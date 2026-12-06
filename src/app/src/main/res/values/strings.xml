@@ -1,11 +1,15 @@
 <resources>
     <string name="app_name">欧宝</string>
     <string name="accessibility_service_label">欧宝画面采集</string>
-    <string name="accessibility_service_description">在开启共享后，截图并加密发送到配对的接收端。</string>
+    <string name="accessibility_service_description">仅在执行任务时按需读取屏幕画面，绝不申请无障碍手势点击权限。</string>
     <string name="import_pairing">导入配对文件</string>
     <string name="enable_capture">开启取屏权限</string>
-    <string name="start_standalone_standby">开启独立待命（闭眼休眠）</string>
+    <string name="start_standalone_standby">开启独立待命</string>
     <string name="start_sharing">开始共享画面</string>
-    <string name="not_sharing">未共享</string>
-    <string name="agent_settings">端侧 Agent 设置</string>
+    <string name="not_sharing">就绪</string>
+    <string name="agent_settings">设置</string>
+    <string name="chat_input_hint">发消息交代任务…</string>
+    <string name="chat_reply_hint">直接输入你的回答…</string>
+    <string name="send_action">发送</string>
+    <string name="hard_stop_action">急停</string>
 </resources>

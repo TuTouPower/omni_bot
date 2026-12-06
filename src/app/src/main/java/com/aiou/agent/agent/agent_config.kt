@@ -75,7 +75,15 @@ internal data class TaskRecord(
     val createdAtMs: Long,
     val notes: List<String> = emptyList(),
     val noteProgress: String? = null,
-)
+    val source: String = SOURCE_TYPED,
+    val wakeWord: String = "",
+    val blockedReason: String = "",
+) {
+    companion object {
+        const val SOURCE_TYPED = "typed"
+        const val SOURCE_VOICE = "voice"
+    }
+}
 
 /** Pure retention logic shared by the Android store and its JVM tests. */
 internal object HistoryPruner {

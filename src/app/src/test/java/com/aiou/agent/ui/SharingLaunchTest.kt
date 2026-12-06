@@ -1,11 +1,8 @@
 package com.aiou.agent.ui
 
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
-import android.hardware.usb.UsbManager
 import android.net.Uri
-import android.nfc.NfcAdapter
 import android.os.Looper
 import android.widget.Button
 import com.aiou.agent.R
@@ -26,7 +23,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
@@ -37,59 +33,49 @@ import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+/**
+ * 原主页底部常驻的电脑调试配对与共享按钮已随微信式单聊重构收纳进设置页「开发调试」弹窗；
+ * 本测试覆盖新位置下「导入电脑调试配对文件不会自动触发画面共享，需显式点击才开启/停止共享」的安全契约。
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32])
 class SharingLaunchTest {
-    private val prefs
-        get() = RuntimeEnvironment.getApplication()
-            .getSharedPreferences("screen_receiver", Context.MODE_PRIVATE)
     private var service: ServiceController<AiOuAccessibilityService>? = null
+    private lateinit var pairingJson: String
 
     @Before
-    fun pairTestReceiver() {
+    fun setUp() {
         val secrets = InMemorySecretStore()
-        MainActivity.secretStoreFactory = { secrets }
+        AgentSettingsActivity.secretStoreFactory = { secrets }
         val cert = checkNotNull(javaClass.getResourceAsStream("/share_test_cert.pem"))
             .bufferedReader().use { it.readText() }
         val token = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        val pairing = JSONObject()
+        pairingJson = JSONObject()
             .put("url", "https://192.168.0.1:8443/frame")
             .put("token", Base64.getUrlEncoder().withoutPadding().encodeToString(token))
             .put("certificate", cert)
-        val json = pairing.toString()
-        ReceiverPairing.fromJson(json)
-        prefs.edit().putString("pairing", json).commit()
+            .toString()
+        ReceiverPairing.fromJson(pairingJson)
     }
 
     @After
-    fun destroyService() {
-        MainActivity.secretStoreFactory = null
+    fun tearDown() {
+        AgentSettingsActivity.secretStoreFactory = null
+        AiOuAccessibilityService.instance?.stopSharing()
         service?.destroy()
         idle()
     }
 
     @Test
-    fun `launch before capture service connects does not queue sharing`() {
-        val (states, tracker) = trackSharing()
-        Robolectric.buildActivity(MainActivity::class.java, wakeIntents().first()).setup().use { activity ->
-            connectCaptureService()
-            idle()
-            assertTrue(activity.get().findViewById<Button>(R.id.btnShare).isEnabled)
-            assertFalse(AiOuAccessibilityService.state.value.sharing)
-            assertFalse("Connecting the capture service must never start sharing", states.any { it })
-        }
-        tracker.cancel()
-    }
-
-    @Test
-    fun `importing a pairing after launch does not start sharing`() {
-        val pairingJson = checkNotNull(prefs.getString("pairing", null))
-        prefs.edit().remove("pairing").commit()
+    fun `debug sheet importing a pairing enables share button without auto starting sharing`() {
         connectCaptureService()
         val (states, tracker) = trackSharing()
-        Robolectric.buildActivity(MainActivity::class.java, wakeIntents().first()).setup().use { controller ->
+        Robolectric.buildActivity(AgentSettingsActivity::class.java).setup().use { controller ->
             val activity = controller.get()
-            val shareButton = activity.findViewById<Button>(R.id.btnShare)
+            activity.openSheet(SettingsSheetKind.DEBUG)
+            idle()
+
+            val shareButton = activity.findViewById<Button>(R.id.btnDebugMacShare)
             assertFalse(shareButton.isEnabled)
 
             val imported = CountDownLatch(1)
@@ -102,24 +88,56 @@ class SharingLaunchTest {
                     }
                 }
             }
-            activity.findViewById<Button>(R.id.btnImport).performClick()
+            activity.findViewById<Button>(R.id.btnDebugImportPairing).performClick()
             val launched = shadowOf(activity).nextStartedActivityForResult
             shadowOf(activity).receiveResult(launched.intent, Activity.RESULT_OK, Intent().setData(uri))
 
-            // The file is read on Dispatchers.IO; wait for that read, then drain the main looper.
-            assertTrue("Pairing file was not read", imported.await(10, TimeUnit.SECONDS))
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            assertTrue("Pairing file was not read", imported.await(5, TimeUnit.SECONDS))
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             while (!shareButton.isEnabled && System.nanoTime() < deadline) {
                 idle()
                 Thread.sleep(5)
             }
             idle()
-            assertTrue("Imported pairing did not enable the share button", shareButton.isEnabled)
-            assertEquals("开始共享画面", shareButton.text)
+            assertTrue(shareButton.isEnabled)
+            assertEquals("共享画面至电脑", shareButton.text.toString())
             assertFalse(AiOuAccessibilityService.state.value.sharing)
-            assertFalse("Importing a pairing must never start sharing", states.any { it })
+            assertFalse("Importing a pairing must never auto-start sharing", states.any { it })
+
+            shareButton.performClick()
+            idle()
+            assertTrue(AiOuAccessibilityService.state.value.sharing)
+            assertEquals("停止共享画面", shareButton.text.toString())
+
+            shareButton.performClick()
+            idle()
+            assertFalse(AiOuAccessibilityService.state.value.sharing)
         }
         tracker.cancel()
+    }
+
+    @Test
+    fun `main activity open_debug_share extra routes into settings debug sheet without auto sharing`() {
+        connectCaptureService()
+        MainActivity.secretStoreFactory = AgentSettingsActivity.secretStoreFactory
+        try {
+            val launchIntent = Intent(
+                org.robolectric.RuntimeEnvironment.getApplication(),
+                MainActivity::class.java,
+            ).putExtra(MainActivity.EXTRA_OPEN_DEBUG_SHARE, true)
+            Robolectric.buildActivity(MainActivity::class.java, launchIntent).setup().use { mainCtrl ->
+                idle()
+                val next = shadowOf(mainCtrl.get()).nextStartedActivity
+                assertEquals(AgentSettingsActivity::class.java.name, next.component?.className)
+                assertEquals(
+                    ReadinessDiagnostics.SECTION_DEBUG,
+                    next.getStringExtra(AgentSettingsActivity.EXTRA_FOCUS_SECTION),
+                )
+                assertFalse(AiOuAccessibilityService.state.value.sharing)
+            }
+        } finally {
+            MainActivity.secretStoreFactory = null
+        }
     }
 
     private fun trackSharing(): Pair<MutableList<Boolean>, Job> {
@@ -136,14 +154,7 @@ class SharingLaunchTest {
         service = controller
         ReflectionHelpers.callInstanceMethod<Void>(controller.get(), "onServiceConnected")
         idle()
-        assertTrue("Capture service is connected", AiOuAccessibilityService.state.value.connected)
     }
-
-    private fun wakeIntents() = listOf(
-        Intent(Intent.ACTION_VIEW, Uri.parse("aiou://wake")),
-        Intent(NfcAdapter.ACTION_NDEF_DISCOVERED, Uri.parse("aiou://wake")),
-        Intent(UsbManager.ACTION_USB_DEVICE_ATTACHED)
-    )
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 }

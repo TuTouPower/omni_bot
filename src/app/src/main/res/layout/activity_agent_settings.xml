@@ -1,333 +1,315 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:padding="20dp">
+    android:background="@color/app_bg">
 
     <LinearLayout
+        android:id="@+id/llSettingsMainView"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="match_parent"
         android:orientation="vertical">
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="端侧 Agent 与外设设置"
-            android:textColor="@color/text_primary"
-            android:textSize="20sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:text="语音识别（ASR）"
-            android:textColor="@color/text_secondary" />
-
-        <EditText
-            android:id="@+id/etAsrBase"
-            android:saveEnabled="false"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="Base URL"
-            android:importantForAutofill="no"
-            android:inputType="textUri" />
-
-        <EditText
-            android:id="@+id/etAsrKey"
-            android:saveEnabled="false"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="API Key（系统加密存储）"
-            android:importantForAutofill="no"
-            android:inputType="textPassword" />
-
-        <EditText
-            android:id="@+id/etAsrModel"
-            android:saveEnabled="false"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="模型名"
-            android:importantForAutofill="no"
-            android:inputType="text" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:text="多模态大模型（VLM）"
-            android:textColor="@color/text_secondary" />
-
-        <EditText
-            android:id="@+id/etVlmBase"
-            android:saveEnabled="false"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="Base URL"
-            android:importantForAutofill="no"
-            android:inputType="textUri" />
-
-        <EditText
-            android:id="@+id/etVlmKey"
-            android:saveEnabled="false"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="API Key（系统加密存储）"
-            android:importantForAutofill="no"
-            android:inputType="textPassword" />
-
-        <EditText
-            android:id="@+id/etVlmModel"
-            android:saveEnabled="false"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="模型名"
-            android:importantForAutofill="no"
-            android:inputType="text" />
-
-        <EditText
-            android:id="@+id/etMaxSteps"
-            android:saveEnabled="false"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="最大步数"
-            android:importantForAutofill="no"
-            android:inputType="number" />
-
-        <EditText
-            android:id="@+id/etCaptureShortSide"
-            android:saveEnabled="false"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="模型截图短边上限（像素，推荐 540~720）"
-            android:importantForAutofill="no"
-            android:inputType="number" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:text="单板外设连接与板载唤醒词"
-            android:textColor="@color/text_secondary" />
-
-        <TextView
-            android:id="@+id/tvPeripheralStatus"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="外设未连接"
-            android:textColor="@color/text_primary" />
-
-        <EditText
-            android:id="@+id/etHidToken"
-            android:saveEnabled="false"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="外设鉴权口令（HID Token，系统加密存储）"
-            android:importantForAutofill="no"
-            android:inputType="textPassword" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnConnectPeripheral"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="连接外设并读取唤醒词" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnUnpairPeripheral"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="解除外设绑定并重开配对窗" />
-
-        <Spinner
-            android:id="@+id/spinnerWakeWord"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnApplyWakeWord"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="切换板载唤醒词" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:text="外设无线固件升级（BLE OTA）"
-            android:textColor="@color/text_secondary" />
-
-        <TextView
-            android:id="@+id/tvOtaFirmwareInfo"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="当前固件：未连接外设"
-            android:textColor="@color/text_primary" />
-
-        <TextView
-            android:id="@+id/tvOtaPackageStatus"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="未选择固件包"
-            android:textColor="@color/text_secondary" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnSelectOtaFirmware"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="选择固件包（.bin）" />
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:orientation="horizontal">
+            android:layout_height="48dp"
+            android:background="@color/app_header"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="6dp"
+            android:paddingEnd="12dp">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnStartOta"
+            <ImageButton
+                android:id="@+id/btnSettingsBack"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="返回"
+                android:padding="7dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_nav_back" />
+
+            <TextView
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_marginStart="2dp"
                 android:layout_weight="1"
-                android:text="开始无线升级" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnAbortOta"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:text="中止升级" />
+                android:text="设置"
+                android:textColor="@color/text_primary"
+                android:textSize="17sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
-        <ProgressBar
-            android:id="@+id/pbOtaProgress"
-            style="?android:attr/progressBarStyleHorizontal"
+        <View
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:max="100"
-            android:progress="0"
-            android:visibility="gone" />
+            android:layout_height="1px"
+            android:background="@color/app_divider" />
 
-        <TextView
-            android:id="@+id/tvOtaProgress"
+        <ScrollView
+            android:id="@+id/svSettingsScroll"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text=""
-            android:textColor="@color/text_secondary" />
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:scrollbars="none">
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:text="蓝牙无线指针模式"
-            android:textColor="@color/text_secondary" />
-
-        <RadioGroup
-            android:id="@+id/rgBlePointerPolicy"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
-
-            <RadioButton
-                android:id="@+id/rbBlePointerAuto"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="自动优先绝对触控（不支持自动降级相对鼠标）" />
+                android:orientation="vertical"
+                android:paddingStart="16dp"
+                android:paddingTop="10dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="24dp">
 
-            <RadioButton
-                android:id="@+id/rbBlePointerAbs"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="强制蓝牙绝对触控" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="12dp"
+                    android:paddingBottom="6dp"
+                    android:text="运行守护"
+                    android:textColor="@color/text_muted"
+                    android:textSize="12sp" />
 
-            <RadioButton
-                android:id="@+id/rbBlePointerRel"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="强制蓝牙相对鼠标" />
-        </RadioGroup>
+                <LinearLayout
+                    android:id="@+id/llGroupGuard"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_inset_group"
+                    android:orientation="vertical" />
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:text="运行模式与执行语音提示"
-            android:textColor="@color/text_secondary" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:paddingStart="12dp"
+                    android:paddingBottom="4dp"
+                    android:text="ESP32 外设"
+                    android:textColor="@color/text_muted"
+                    android:textSize="12sp" />
 
-        <RadioGroup
-            android:id="@+id/rgScopeMode"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
+                <LinearLayout
+                    android:id="@+id/llGroupPeripheral"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_inset_group"
+                    android:orientation="vertical" />
 
-            <RadioButton
-                android:id="@+id/rbScopeDaily"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="日常使用模式（默认：全应用开放，保留支付/密码等高风险拦截）" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:paddingStart="12dp"
+                    android:paddingBottom="4dp"
+                    android:text="模型与执行"
+                    android:textColor="@color/text_muted"
+                    android:textSize="12sp" />
 
-            <RadioButton
-                android:id="@+id/rbScopeDevTest"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="开发测试模式（仅允许测试靶场与系统界面，拦截第三方应用）" />
-        </RadioGroup>
+                <LinearLayout
+                    android:id="@+id/llGroupModel"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_inset_group"
+                    android:orientation="vertical" />
 
-        <CheckBox
-            android:id="@+id/cbAnnounceSteps"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="执行步骤语音提示（默认关闭保持静音，完成/提问/风险提示始终播报）" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:paddingStart="12dp"
+                    android:paddingBottom="4dp"
+                    android:text="外观与数据"
+                    android:textColor="@color/text_muted"
+                    android:textSize="12sp" />
 
-        <TextView
-            android:id="@+id/tvConfigStatus"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:textColor="@color/text_secondary" />
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_inset_group"
+                    android:orientation="vertical">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnSaveConfig"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:text="保存设置" />
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="8dp">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnExportAgentBackup"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="导出加密备份" />
+                        <LinearLayout
+                            android:id="@+id/llThemeSegment"
+                            android:layout_width="match_parent"
+                            android:layout_height="34dp"
+                            android:background="@drawable/bg_seg_track"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:padding="3dp">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnRestoreAgentBackup"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="从加密备份恢复" />
+                            <TextView
+                                android:id="@+id/btnThemeSystem"
+                                android:layout_width="0dp"
+                                android:layout_height="match_parent"
+                                android:layout_weight="1"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:text="跟随系统"
+                                android:textColor="@color/text_muted"
+                                android:textSize="12.5sp" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnHardStop"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="硬急停（中止任务并释放外设）" />
+                            <TextView
+                                android:id="@+id/btnThemeLight"
+                                android:layout_width="0dp"
+                                android:layout_height="match_parent"
+                                android:layout_weight="1"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:text="浅色"
+                                android:textColor="@color/text_muted"
+                                android:textSize="12.5sp" />
+
+                            <TextView
+                                android:id="@+id/btnThemeDark"
+                                android:layout_width="0dp"
+                                android:layout_height="match_parent"
+                                android:layout_weight="1"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:text="深色"
+                                android:textColor="@color/text_muted"
+                                android:textSize="12.5sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1px"
+                        android:layout_marginStart="15dp"
+                        android:background="@color/app_divider" />
+
+                    <LinearLayout
+                        android:id="@+id/llGroupDataRows"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:paddingStart="12dp"
+                    android:paddingBottom="4dp"
+                    android:text="开发调试"
+                    android:textColor="@color/text_muted"
+                    android:textSize="12sp" />
+
+                <LinearLayout
+                    android:id="@+id/llGroupDebug"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_inset_group"
+                    android:orientation="vertical" />
+
+                <TextView
+                    android:id="@+id/tvConfigStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:text="设置、密钥、任务历史和偏好记忆在本机加密保存。"
+                    android:textColor="@color/text_muted"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </ScrollView>
     </LinearLayout>
-</ScrollView>
+
+    <LinearLayout
+        android:id="@+id/llWakeWordsView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/app_bg"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="@color/app_header"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="6dp"
+            android:paddingEnd="14dp">
+
+            <ImageButton
+                android:id="@+id/btnWakeWordsBack"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="返回设置"
+                android:padding="7dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_nav_back" />
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="2dp"
+                android:layout_weight="1"
+                android:text="离线唤醒词"
+                android:textColor="@color/text_primary"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvWakeWordsCount"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="0 个"
+                android:textColor="@color/text_muted"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1px"
+            android:background="@color/app_divider" />
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingStart="16dp"
+                android:paddingTop="14dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="28dp">
+
+                <LinearLayout
+                    android:id="@+id/llWakeWordsListGroup"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_inset_group"
+                    android:orientation="vertical" />
+
+                <TextView
+                    android:id="@+id/tvWakeWordsHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:text="唤醒词保存在 ESP32 外设板载闪存中，断电重启后依然生效。"
+                    android:textColor="@color/text_muted"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </ScrollView>
+    </LinearLayout>
+
+    <include layout="@layout/include_settings_sheets" />
+</FrameLayout>

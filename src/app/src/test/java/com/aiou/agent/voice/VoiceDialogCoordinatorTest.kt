@@ -778,4 +778,58 @@ class VoiceDialogCoordinatorTest {
             taskPool.shutdownNow()
         }
     }
+
+    @Test
+    fun `reopenFollowUpListen restores follow-up context after timeout and emits accurate listening state transitions`() {
+        val tts = FakeTts()
+        val voiceControl = FakeVoiceControl()
+        val tailScheduler = ManualScheduler()
+        val followUpScheduler = ManualScheduler()
+        val speech = SpeechCoordinator(
+            engine = tts,
+            mute = voiceControl,
+            feedback = object : VoiceFeedback { override fun notify(message: String) = Unit },
+            tailGuardMs = SpeechCoordinator.DEFAULT_TAIL_GUARD_MS,
+            scheduleAfter = tailScheduler::schedule,
+        )
+        val listeningEvents = mutableListOf<Boolean>()
+        val launchedGoals = mutableListOf<String>()
+        val coordinator = VoiceDialogCoordinator(
+            speech = speech,
+            voiceControl = voiceControl,
+            transcribeWav = { _, _ -> AsrResult.Success("南区店") },
+            runGoal = { goal ->
+                launchedGoals += goal
+                RunResult(LocalAgentRuntime.STATUS_FINISHED, 1, reply = "已完成")
+            },
+            onHardStop = {},
+            scheduleFollowUpTimeout = followUpScheduler::schedule,
+            asrExecutor = { it.run() },
+            taskExecutor = { it.run() },
+            onFollowUpListeningChanged = { listeningEvents += it },
+        )
+
+        coordinator.onGoalFinished("点麦当劳套餐", RunResult(LocalAgentRuntime.STATUS_ASK_USER, 1, reply = "选哪家分店？"))
+        tts.finishLast()
+        tailScheduler.runAll()
+        assertEquals(listOf(true), listeningEvents)
+
+        followUpScheduler.runAll()
+        assertEquals(listOf(true, false), listeningEvents)
+        assertEquals(VoiceDialogState.IDLE, coordinator.state)
+
+        assertTrue(coordinator.reopenFollowUpListen("点麦当劳套餐", "选哪家分店？"))
+        assertEquals(listOf(true, false, true), listeningEvents)
+        assertEquals(VoiceDialogState.AWAITING_FOLLOW_UP, coordinator.state)
+
+        val adpcm = ByteArray(10) { 0x11 }
+        coordinator.onBleAudioPacket(buildPacket(BleVoiceGatt.FLAG_START, 0))
+        coordinator.onBleAudioPacket(buildPacket(BleVoiceGatt.FLAG_DATA, 1, adpcm))
+        coordinator.onBleAudioPacket(buildPacket(BleVoiceGatt.FLAG_END, 2))
+        assertEquals(listOf(true, false, true, false, false), listeningEvents)
+        assertEquals(1, launchedGoals.size)
+        assertTrue(launchedGoals.single().contains("点麦当劳套餐"))
+        assertTrue(launchedGoals.single().contains("选哪家分店？"))
+        assertTrue(launchedGoals.single().contains("南区店"))
+    }
 }

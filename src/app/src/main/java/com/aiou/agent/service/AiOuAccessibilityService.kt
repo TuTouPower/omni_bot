@@ -62,12 +62,15 @@ class AiOuAccessibilityService : AccessibilityService() {
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private val onDemandCaptureCounter = AtomicLong(0L)
     private var sharingJob: Job? = null
+    private var capsuleController: EdgeCapsuleOverlayController? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         Log.i(TAG, "Screen capture service connected")
         stopSharing()
         instance = this
+        capsuleController?.destroy()
+        capsuleController = EdgeCapsuleOverlayController(this, scope)
         status.value = SharingState(connected = true)
     }
 
@@ -76,6 +79,9 @@ class AiOuAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        observedWindowsHook = null
+        capsuleController?.destroy()
+        capsuleController = null
         if (instance === this) {
             stopSharing()
             instance = null
@@ -117,6 +123,7 @@ class AiOuAccessibilityService : AccessibilityService() {
 
     internal var onDemandShotHook: (((CaptureShotResult) -> Unit) -> Unit)? = null
     internal var onDemandBitmapHook: (() -> Bitmap?)? = null
+    internal var observedWindowsHook: (() -> List<ObservedWindow>)? = null
 
     /** 仅在本地任务步内显式调用的单次按需截图，按短边压缩但保留原始屏幕宽高元数据，不做轮询。 */
     internal fun captureOnDemandShot(
@@ -151,26 +158,36 @@ class AiOuAccessibilityService : AccessibilityService() {
                 latch.countDown()
             }
             else -> {
-                takeScreenshot(
-                    Display.DEFAULT_DISPLAY,
-                    screenshotExecutor,
-                    object : TakeScreenshotCallback {
-                        override fun onSuccess(result: ScreenshotResult) {
-                            val captured = captureFromScreenshot(result, active = !timedOut.get())
-                            outcome = completeOnDemandBitmapShot(
-                                bitmap = captured?.bitmap,
-                                maxShortSidePx = maxShortSidePx,
-                                active = !timedOut.get(),
-                            )
-                            latch.countDown()
-                        }
+                val captureAction = {
+                    takeScreenshot(
+                        Display.DEFAULT_DISPLAY,
+                        screenshotExecutor,
+                        object : TakeScreenshotCallback {
+                            override fun onSuccess(result: ScreenshotResult) {
+                                val captured = captureFromScreenshot(result, active = !timedOut.get())
+                                outcome = completeOnDemandBitmapShot(
+                                    bitmap = captured?.bitmap,
+                                    maxShortSidePx = maxShortSidePx,
+                                    active = !timedOut.get(),
+                                )
+                                latch.countDown()
+                            }
 
-                        override fun onFailure(errorCode: Int) {
-                            outcome = classifyScreenshotError(errorCode)
-                            latch.countDown()
-                        }
-                    },
-                )
+                            override fun onFailure(errorCode: Int) {
+                                outcome = classifyScreenshotError(errorCode)
+                                latch.countDown()
+                            }
+                        },
+                    )
+                    latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+                }
+                val awaited = capsuleController?.withTemporarilyHiddenForCapture(captureAction)
+                    ?: captureAction()
+                if (!awaited) {
+                    timedOut.set(true)
+                    return CaptureShotResult.Failed("无障碍截图超时")
+                }
+                return outcome
             }
         }
         if (!latch.await(timeoutMs, TimeUnit.MILLISECONDS)) {

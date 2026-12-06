@@ -94,12 +94,11 @@ class StandaloneStandbyUiTest {
     }
 
     @Test
-    fun `standalone standby works without mac pairing or wifi and builds notification with stop and hard-stop actions`() {
+    fun `settings standby sheet starts standalone standby without mac pairing or wifi and builds stop and hard-stop notification`() {
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecrets()
-        MainActivity.secretStoreFactory = { secrets }
+        AgentSettingsActivity.secretStoreFactory = { secrets }
 
-        // 清除 Mac 配对并关闭活跃 Wi-Fi 网络
         app.getSharedPreferences("screen_receiver", Context.MODE_PRIVATE).edit().clear().commit()
         val cm = app.getSystemService(ConnectivityManager::class.java)
         shadowOf(cm).setDefaultNetworkActive(false)
@@ -112,30 +111,28 @@ class StandaloneStandbyUiTest {
         )
         connectService()
 
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        shadowOf(Looper.getMainLooper()).idle()
-        val standbyButton = controller.get().findViewById<Button>(R.id.btnStandaloneStandby)
-        assertTrue("本地配置就绪时无需电脑配对和 Wi-Fi 即可开启独立待命", standbyButton.isEnabled)
+        Robolectric.buildActivity(AgentSettingsActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            activity.openSheet(SettingsSheetKind.STANDBY_CHECKUP)
+            shadowOf(Looper.getMainLooper()).idle()
+            val standbyButton = activity.findViewById<Button>(R.id.btnSheetToggleStandby)
+            standbyButton.performClick()
+            shadowOf(Looper.getMainLooper()).idle()
 
-        standbyButton.performClick()
-        shadowOf(Looper.getMainLooper()).idle()
+            val state = AiOuAccessibilityService.state.value
+            assertTrue(state.sharing)
+            assertEquals(StandbyMode.STANDALONE, state.standbyMode)
+            assertEquals(0L, state.onDemandCaptures)
 
-        val state = AiOuAccessibilityService.state.value
-        assertTrue(state.sharing)
-        assertEquals(StandbyMode.STANDALONE, state.standbyMode)
-        assertEquals(0L, state.onDemandCaptures)
+            val notification = SharingNotification(app).build(standalone = true)
+            val actionTitles = notification.actions.map { it.title.toString() }
+            assertEquals(listOf("暂停/停止待命", "急停释放"), actionTitles)
 
-        // 验证前台通知包含「暂停/停止待命」与「急停释放」两个一键入口
-        val notification = SharingNotification(app).build(standalone = true)
-        val actionTitles = notification.actions.map { it.title.toString() }
-        assertEquals(listOf("暂停/停止待命", "急停释放"), actionTitles)
-
-        // 通知栏一键停止待命
-        StopSharingReceiver().onReceive(app, Intent())
-        shadowOf(Looper.getMainLooper()).idle()
-        assertFalse(AiOuAccessibilityService.state.value.sharing)
-        assertEquals(StandbyMode.NONE, AiOuAccessibilityService.state.value.standbyMode)
-        controller.pause().stop().destroy()
+            StopSharingReceiver().onReceive(app, Intent())
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(AiOuAccessibilityService.state.value.sharing)
+            assertEquals(StandbyMode.NONE, AiOuAccessibilityService.state.value.standbyMode)
+        }
     }
 
     @Test
@@ -410,5 +407,4 @@ class StandaloneStandbyUiTest {
             assertTrue(configStatus.text.contains("解除绑定失败"))
         }
     }
-
 }

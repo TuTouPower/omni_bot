@@ -36,7 +36,10 @@ internal data class AgentState(
                     .put("steps", record.steps)
                     .put("createdAtMs", record.createdAtMs)
                     .put("notes", JSONArray(record.notes))
-                    .put("note_progress", record.noteProgress ?: JSONObject.NULL))
+                    .put("note_progress", record.noteProgress ?: JSONObject.NULL)
+                    .put("source", record.source)
+                    .put("wake_word", record.wakeWord)
+                    .put("blocked_reason", record.blockedReason))
             }
         })
         .put("user_memory", JSONObject(memory))
@@ -92,6 +95,21 @@ internal data class AgentState(
             } else {
                 null
             }
+            val source = if (record.has("source") && !record.isNull("source")) {
+                record.string("source")
+            } else {
+                TaskRecord.SOURCE_TYPED
+            }
+            val wakeWord = if (record.has("wake_word") && !record.isNull("wake_word")) {
+                record.string("wake_word")
+            } else {
+                ""
+            }
+            val blockedReason = if (record.has("blocked_reason") && !record.isNull("blocked_reason")) {
+                record.string("blocked_reason")
+            } else {
+                ""
+            }
             TaskRecord(
                 id = record.string("id"),
                 goal = record.string("goal"),
@@ -101,6 +119,9 @@ internal data class AgentState(
                 createdAtMs = record.integral("createdAtMs"),
                 notes = rawNotes,
                 noteProgress = noteProgress,
+                source = source,
+                wakeWord = wakeWord,
+                blockedReason = blockedReason,
             )
         }
 

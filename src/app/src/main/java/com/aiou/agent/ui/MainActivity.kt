@@ -6,66 +6,90 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.KeyEvent
 import android.view.View
-import android.widget.ScrollView
+import android.view.inputmethod.EditorInfo
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.aiou.agent.R
 import com.aiou.agent.agent.AgentConfig
+import com.aiou.agent.agent.AgentScopeMode
 import com.aiou.agent.agent.AndroidKeystoreSecretStore
+import com.aiou.agent.agent.CapsulePhase
+import com.aiou.agent.agent.LiveSessionState
 import com.aiou.agent.agent.LocalAgentStore
 import com.aiou.agent.agent.PeripheralStatusSnapshot
 import com.aiou.agent.agent.SecretStore
 import com.aiou.agent.agent.StandaloneAgentHost
 import com.aiou.agent.agent.TaskRecord
 import com.aiou.agent.agent.TaskSummaryFormatter
+import com.aiou.agent.bridge.HidMode
 import com.aiou.agent.databinding.ActivityMainBinding
 import com.aiou.agent.net.ReceiverPairing
 import com.aiou.agent.service.AccessibilitySelfHeal
 import com.aiou.agent.service.AiOuAccessibilityService
+import com.aiou.agent.service.EdgeCapsuleOverlayController
 import com.aiou.agent.service.SelfHealAction
 import com.aiou.agent.service.SelfHealRetryPolicy
 import com.aiou.agent.service.StandbyMode
 import com.aiou.agent.service.WakeIntentRouter
 import com.aiou.agent.service.WakeTrigger
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okio.buffer
-import okio.source
 
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("screen_receiver", MODE_PRIVATE) }
     private val agentStore by lazy {
         val secrets = secretStoreFactory?.invoke(this) ?: AndroidKeystoreSecretStore(this)
         LocalAgentStore(this, secrets)
     }
+
     private var pairing: ReceiverPairing? = null
     private var loadedConfig: AgentConfig? = null
-    private var latestTaskRecord: TaskRecord? = null
+    private var taskRecords: List<TaskRecord> = emptyList()
     private var localConfigReady = false
     private var localDataError: String? = null
     private var message: String? = null
+    private var copiedRecordId: String? = null
+    private var lastRenderedChatDigest: String = ""
+
     private var pendingAutoStandby = false
     private var pendingStandaloneStart = false
     private var pendingNotificationCheck = false
     private var pendingBluetoothReconnect = false
     private var pendingGoal: String? = null
     private var awaitingStandby = false
-    private var checkupExpanded = false
     private var highlightedCheckupId: String? = null
     private var ttsProbe: TtsHealthProbe? = null
     private var activityDestroyed = false
+
+    private val clearToastRunnable = Runnable {
+        if (!activityDestroyed && !isDestroyed) {
+            binding.tvStatus.visibility = View.GONE
+        }
+    }
+
+    private val clearCopyRunnable = Runnable {
+        if (!activityDestroyed && !isDestroyed) {
+            copiedRecordId = null
+            lastRenderedChatDigest = ""
+            render()
+        }
+    }
 
     private val bluetoothConnectPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -76,7 +100,7 @@ class MainActivity : AppCompatActivity() {
         if (granted) {
             if (highlightedCheckupId == "bluetooth_permission") highlightedCheckupId = null
             when {
-                goal != null -> launchStandaloneGoal(goal)
+                goal != null -> dispatchUserInput(goal)
                 reconnect -> reconnectPeripheralAsync()
                 else -> showMessage("已授予蓝牙附近设备权限")
             }
@@ -85,20 +109,17 @@ class MainActivity : AppCompatActivity() {
             val permanentlyDenied = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 !shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT)
             if (permanentlyDenied) {
-                showMessage("蓝牙附近设备权限已被永久拒绝，正打开应用权限设置…")
+                showMessage("蓝牙权限已被永久拒绝，正打开应用权限设置…")
                 launchSettingsWithFallback(
                     ReadinessNavigator.buildBluetoothPermissionSettingsIntents(packageName),
-                    "无法直达应用权限设置，请在系统设置 → 应用 → 欧宝 中授予附近设备权限。",
+                    "请在系统设置 → 应用 → 欧宝 中授予附近设备权限。",
                 )
             } else {
-                showMessage("未授予蓝牙连接权限（附近设备），请在系统设置中授权后再执行需要外设的任务")
+                showMessage("请授予蓝牙连接权限后再连接 ESP32 外设")
             }
         }
     }
 
-    private val importFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) importPairing(uri)
-    }
     private val notificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -114,69 +135,83 @@ class MainActivity : AppCompatActivity() {
                 showMessage("通知权限已被永久拒绝，正打开通知设置…")
                 launchSettingsWithFallback(
                     ReadinessNavigator.buildNotificationSettingsIntents(packageName),
-                    "无法直达通知设置，已打开应用或系统设置。",
+                    "请在系统通知设置中允许欧宝通知。",
                 )
             } else {
-                showMessage("请允许通知，以便在任何界面暂停或停止待命。")
+                showMessage("请允许通知，以便后台待命和随时急停。")
             }
         } else if (onlyCheck) {
             if (highlightedCheckupId == "notifications") highlightedCheckupId = null
-            showMessage("已允许待命控制通知权限")
+            ensureSilentStandbyIfReady()
+            showMessage("已允许待命与急停通知")
         } else if (pendingAutoStandby) {
             pendingAutoStandby = false
             autoStandby()
         } else if (pendingStandaloneStart) {
             pendingStandaloneStart = false
             startStandaloneStandby()
-        } else {
-            startSharing()
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        ThemePreferences.applySaved(this)
         super.onCreate(savedInstanceState)
         StandaloneAgentHost.ensureInitialized()
         binding = ActivityMainBinding.inflate(layoutInflater)
         binding.root.applyEdgeToEdgeInsets()
         setContentView(binding.root)
+
+        binding.tvStatus.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = (999 * resources.displayMetrics.density)
+            setColor(ContextCompat.getColor(this@MainActivity, R.color.toast_bg))
+        }
+        binding.viewRunningDot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(ContextCompat.getColor(this@MainActivity, R.color.brand_emerald))
+        }
+
         ttsProbe = (ttsProbeFactory ?: { ctx, cb -> AndroidTtsHealthProbe(ctx, cb) })(
             this
         ) { render() }
 
         reloadLocalSettings()
-        binding.btnRunCheckup.setOnClickListener { runOneTapCheckup() }
-        binding.btnImport.setOnClickListener { importFile.launch(arrayOf("*/*")) }
-        binding.btnAgentSettings.setOnClickListener {
-            startActivity(Intent(this, AgentSettingsActivity::class.java))
+
+        binding.btnEspBadge.setOnClickListener {
+            openSettingsSection(ReadinessDiagnostics.SECTION_PERIPHERAL)
         }
-        binding.btnAccessibility.setOnClickListener {
-            launchSettingsWithFallback(
-                ReadinessNavigator.buildAccessibilitySettingsIntents(packageName),
-                "未找到无障碍设置页面，已改为打开系统设置。",
-            )
-        }
-        binding.btnStandaloneStandby.setOnClickListener {
-            val state = AiOuAccessibilityService.state.value
-            if (state.standbyMode == StandbyMode.STANDALONE) {
-                StandaloneAgentHost.hardStop()
-                AiOuAccessibilityService.instance?.stopSharing("已停止独立待命")
-            } else {
-                startStandaloneStandby()
+        binding.btnStandbyBadge.setOnClickListener {
+            when (AiOuAccessibilityService.state.value.standbyMode) {
+                StandbyMode.STANDALONE -> openSettingsSection(ReadinessDiagnostics.SECTION_STANDBY)
+                StandbyMode.MAC_SHARE -> openSettingsSection(ReadinessDiagnostics.SECTION_DEBUG)
+                StandbyMode.NONE -> startStandaloneStandby()
             }
         }
-        binding.btnRunGoal.setOnClickListener { handleRunGoalClick() }
+        binding.btnAgentSettings.setOnClickListener {
+            openSettingsSection(null)
+        }
+        binding.btnVoiceWake.setOnClickListener {
+            handleManualVoiceWakeClick()
+        }
+        binding.btnSendTask.setOnClickListener {
+            handleSendMessageClick()
+        }
+        binding.etChatInput.setOnEditorActionListener { _, actionId, event ->
+            val enterPressed = event?.keyCode == KeyEvent.KEYCODE_ENTER &&
+                event.action == KeyEvent.ACTION_DOWN &&
+                !event.isShiftPressed
+            if (actionId == EditorInfo.IME_ACTION_SEND || enterPressed) {
+                handleSendMessageClick()
+                true
+            } else {
+                false
+            }
+        }
         binding.btnMainHardStop.setOnClickListener {
             StandaloneAgentHost.hardStop()
-            showMessage("已触发急停并释放外设")
+            showMessage("已触发急停并立即释放外设")
         }
-        binding.btnCopyLatestTask.setOnClickListener { copyLatestTaskToClipboard() }
-        binding.btnShare.setOnClickListener {
-            if (AiOuAccessibilityService.state.value.standbyMode == StandbyMode.MAC_SHARE) {
-                AiOuAccessibilityService.instance?.stopSharing()
-            } else {
-                startSharing()
-            }
-        }
+
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
@@ -192,6 +227,9 @@ class MainActivity : AppCompatActivity() {
                     StandaloneAgentHost.peripheralState.collect { render() }
                 }
                 launch {
+                    StandaloneAgentHost.sessionState.collect { render() }
+                }
+                launch {
                     StandaloneAgentHost.recordVersion.collect {
                         reloadLocalSettings()
                         render()
@@ -203,8 +241,14 @@ class MainActivity : AppCompatActivity() {
         handleWakeIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        EdgeCapsuleOverlayController.setMainActivityVisible(true)
+    }
+
     override fun onResume() {
         super.onResume()
+        EdgeCapsuleOverlayController.setMainActivityVisible(true)
         reloadLocalSettings()
         val report = evaluateCurrentReport()
         val resolvedHighlight = highlightedCheckupId?.let { id ->
@@ -219,6 +263,11 @@ class MainActivity : AppCompatActivity() {
         render()
     }
 
+    override fun onStop() {
+        EdgeCapsuleOverlayController.setMainActivityVisible(false)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -226,7 +275,32 @@ class MainActivity : AppCompatActivity() {
         handleWakeIntent(intent)
     }
 
+    override fun onDestroy() {
+        activityDestroyed = true
+        EdgeCapsuleOverlayController.setMainActivityVisible(false)
+        mainHandler.removeCallbacks(clearToastRunnable)
+        mainHandler.removeCallbacks(clearCopyRunnable)
+        ttsProbe?.shutdown()
+        ttsProbe = null
+        super.onDestroy()
+    }
+
+    private fun openSettingsSection(section: String?) {
+        startActivity(
+            Intent(this, AgentSettingsActivity::class.java).apply {
+                if (section != null) {
+                    putExtra(AgentSettingsActivity.EXTRA_FOCUS_SECTION, section)
+                }
+            }
+        )
+    }
+
     private fun handleWakeIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_DEBUG_SHARE, false) == true) {
+            intent.removeExtra(EXTRA_OPEN_DEBUG_SHARE)
+            openSettingsSection(ReadinessDiagnostics.SECTION_DEBUG)
+            return
+        }
         if (WakeIntentRouter.from(intent) == WakeTrigger.NONE) return
         val component = AccessibilitySelfHeal.componentName(this)
         val enabled = Settings.Secure.getString(
@@ -265,12 +339,12 @@ class MainActivity : AppCompatActivity() {
                 showMessage("正在恢复无障碍服务绑定，就绪后自动进入待命…")
             }
             !localReady && macPairing == null ->
-                showMessage("请先在「端侧 Agent 设置」完成本地模型配置（或导入开发调试配对文件）")
+                showMessage("请先在设置中完成模型密钥配置（或导入开发调试配对文件）")
             !notificationGranted() -> {
                 pendingAutoStandby = true
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
-            !service.canShowControls() -> showMessage("请在系统通知设置中启用 欧宝待命通知。")
+            !service.canShowControls() -> showMessage("请在系统通知设置中启用欧宝待命通知。")
             localReady -> {
                 service.startStandaloneStandby()
                 prefs.edit().putInt(SELF_HEAL_ATTEMPTS, 0).apply()
@@ -286,14 +360,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    override fun onDestroy() {
-        activityDestroyed = true
-        ttsProbe?.shutdown()
-        ttsProbe = null
-        super.onDestroy()
-    }
-
-    private fun startStandaloneStandby() {
+    internal fun startStandaloneStandby() {
         val blocker = evaluateCurrentReport().firstBlockerForLaunch(requireBluetoothForGoal = false)
         if (blocker != null) {
             if (blocker.id == "notifications" &&
@@ -310,7 +377,7 @@ class MainActivity : AppCompatActivity() {
         }
         val service = AiOuAccessibilityService.instance ?: run {
             spotlightItem("accessibility")
-            showMessage("请先开启无障碍取屏权限")
+            showMessage("请先开启无障碍看屏权限")
             return
         }
         highlightedCheckupId = null
@@ -318,10 +385,47 @@ class MainActivity : AppCompatActivity() {
         service.startStandaloneStandby()
     }
 
-    private fun handleRunGoalClick() {
-        val goal = binding.etQuickGoal.text?.toString()?.trim().orEmpty()
-        if (goal.isEmpty()) {
-            showMessage("请输入要执行的任务内容")
+    private fun ensureSilentStandbyIfReady() {
+        val service = AiOuAccessibilityService.instance ?: return
+        if (service.canShowControls() &&
+            localConfigReady &&
+            AiOuAccessibilityService.state.value.standbyMode == StandbyMode.NONE
+        ) {
+            service.startStandaloneStandby()
+        }
+    }
+
+    private fun handleManualVoiceWakeClick() {
+        reloadLocalSettings()
+        val peripheral = StandaloneAgentHost.peripheralState.value
+        if (!peripheral.connected) {
+            spotlightItem("peripheral_link")
+            showMessage("请先连接 ESP32 外设麦克风，或直接在输入框打字发送")
+            return
+        }
+        binding.btnVoiceWake.isEnabled = false
+        lifecycleScope.launch {
+            val opened = withContext(Dispatchers.IO) {
+                StandaloneAgentHost.triggerManualVoiceListen(applicationContext, agentStore) { msg ->
+                    runOnUiThread { showMessage(msg) }
+                }
+            }
+            if (!activityDestroyed && !isDestroyed) {
+                binding.btnVoiceWake.isEnabled = true
+                render()
+                if (opened) {
+                    showMessage("🎙️ ESP32 麦克风已开启免唤醒收听，请直接说话…")
+                } else {
+                    showMessage("外设语音通道繁忙或未就绪，请稍后重试或直接打字")
+                }
+            }
+        }
+    }
+
+    private fun handleSendMessageClick() {
+        val text = binding.etChatInput.text?.toString()?.trim().orEmpty()
+        if (text.isEmpty()) {
+            showMessage("请输入要交代的任务内容")
             return
         }
         reloadLocalSettings()
@@ -331,14 +435,43 @@ class MainActivity : AppCompatActivity() {
         if (blocker != null) {
             if (blocker.id == "bluetooth_permission" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 spotlightItem(blocker.id)
-                pendingGoal = goal
+                pendingGoal = text
                 bluetoothConnectPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
                 return
             }
-            guideBlockedLaunch("任务", blocker)
+            guideBlockedLaunch("发送任务", blocker)
             return
         }
-        launchStandaloneGoal(goal)
+        binding.etChatInput.setText("")
+        dispatchUserInput(text)
+    }
+
+    private fun dispatchUserInput(text: String) {
+        highlightedCheckupId = null
+        ensureSilentStandbyIfReady()
+        val session = StandaloneAgentHost.sessionState.value
+        if (session.phase == CapsulePhase.ASKING && !session.pendingQuestion.isNullOrBlank()) {
+            StandaloneAgentHost.submitTypedFollowUp(this, text, agentStore) { statusMsg ->
+                runOnUiThread { showTransientIfErrorOrDone(statusMsg) }
+            }
+        } else {
+            StandaloneAgentHost.startGoal(
+                context = this,
+                goal = text,
+                store = agentStore,
+                source = TaskRecord.SOURCE_TYPED,
+                displayGoal = text,
+            ) { statusMsg ->
+                runOnUiThread { showTransientIfErrorOrDone(statusMsg) }
+            }
+        }
+    }
+
+    private fun showTransientIfErrorOrDone(statusMsg: String) {
+        if (statusMsg.startsWith("执行中：") || statusMsg.startsWith("已完成第")) {
+            return
+        }
+        showMessage(statusMsg)
     }
 
     private fun reloadLocalSettings() {
@@ -350,142 +483,210 @@ class MainActivity : AppCompatActivity() {
         if (snapshotResult.isFailure) {
             localDataError = "无法读取本机配置，请在设置中验证并恢复备份。"
             pairing = null
-            latestTaskRecord = null
+            taskRecords = emptyList()
             return
         }
         pairing = runCatching { snapshot?.pairing?.let(ReceiverPairing::fromJson) }.getOrElse {
             localDataError = "无法读取调试配对，请重新导入有效配对文件。"
             null
         }
-        latestTaskRecord = snapshot?.records?.maxByOrNull { it.createdAtMs }
+        taskRecords = snapshot?.records.orEmpty()
     }
 
     private fun notificationGranted(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    private fun importPairing(uri: Uri) {
-        lifecycleScope.launch {
-            try {
-                val config = withContext(Dispatchers.IO) {
-                    val content = contentResolver.openInputStream(uri)?.source()?.buffer()?.use {
-                        require(!it.request(8193))
-                        it.readUtf8()
-                    } ?: error("无法读取配对文件")
-                    agentStore.savePairing(content)
-                }
-                pairing = config
-                localDataError = null
-                showMessage(null)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                showMessage("无法导入。请选择 Mac 接收端生成的有效配对文件。")
-            }
-        }
-    }
-
-    private fun startSharing() {
-        val service = AiOuAccessibilityService.instance ?: return
-        val config = pairing ?: return
-        if (!service.canShowControls()) {
-            if (!notificationGranted()) {
-                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            } else {
-                showMessage("请在系统通知设置中启用 欧宝的画面共享通知。")
-            }
-            return
-        }
-        showMessage(null)
-        service.startSharing(config)
-    }
-
     private fun hasBluetoothConnectPermission(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
             checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
-    private fun launchStandaloneGoal(goal: String) {
-        highlightedCheckupId = null
-        showMessage(null)
-        StandaloneAgentHost.startGoal(this, goal, agentStore) { statusMsg ->
-            runOnUiThread { showMessage(statusMsg) }
-        }
-    }
-
     private fun showMessage(text: String?) {
         if (activityDestroyed || isDestroyed) return
         message = text
+        mainHandler.removeCallbacks(clearToastRunnable)
+        if (!text.isNullOrBlank()) {
+            mainHandler.postDelayed(clearToastRunnable, 2_800L)
+        }
         render()
     }
 
     private fun render() {
         if (activityDestroyed || isDestroyed) return
-        val state = AiOuAccessibilityService.state.value
-        val localReady = localConfigReady
+        val serviceState = AiOuAccessibilityService.state.value
         val peripheral = StandaloneAgentHost.peripheralState.value
-        val receiver = pairing?.url
-        val report = evaluateCurrentReport(state, peripheral)
+        val liveSession = StandaloneAgentHost.sessionState.value
+        val report = evaluateCurrentReport(serviceState, peripheral)
 
-        binding.tvReadinessHeader.text = report.overallSummary
-        renderFourLights(report)
+        renderTopEspBadge(serviceState.standbyMode, peripheral)
+        renderTopStandbyBadge(serviceState.standbyMode)
 
-        val showCheckup = checkupExpanded || !report.allReady || highlightedCheckupId != null
-        binding.cardCheckupList.visibility = if (showCheckup) View.VISIBLE else View.GONE
-        if (showCheckup) {
-            binding.tvCheckupSubheader.text = if (report.allReady) {
-                "全部核心就绪项目已确认（可直接试播离线中文语音）"
-            } else {
-                "以下异常项已自动置顶，点击右侧按钮直接修复："
-            }
-            ReadinessRenderer.renderCheckupItems(
-                context = this,
-                container = binding.llCheckupItems,
-                items = report.items,
-                highlightedItemId = highlightedCheckupId,
-                onFixClick = ::executeQuickFix,
-            )
-        }
+        ChatStreamRenderer.renderAlertStack(
+            context = this,
+            container = binding.llAlertStack,
+            report = report,
+            highlightedItemId = highlightedCheckupId,
+            onFixClick = ::executeQuickFix,
+            onRowTap = { item ->
+                highlightedCheckupId = if (highlightedCheckupId == item.id) null else item.id
+                showMessage("${item.title}：${item.reason}")
+            },
+        )
 
-        binding.tvStandaloneSummary.text = buildString {
-            append(if (localReady) "独立模式：本地模型已配置" else "独立模式：待配置本地模型")
-            append(" ｜ ")
-            append(peripheral.linkSummary)
-            append(" ｜ 按需取屏次数：").append(state.onDemandCaptures)
-        }
-        binding.btnStandaloneStandby.isEnabled = true
-        binding.btnStandaloneStandby.text = if (state.standbyMode == StandbyMode.STANDALONE) {
-            "停止独立待命"
+        val isRunning = liveSession.phase == CapsulePhase.RUNNING
+        binding.llChatInputBar.visibility = if (isRunning) View.GONE else View.VISIBLE
+        binding.llRunningBar.visibility = if (isRunning) View.VISIBLE else View.GONE
+        if (isRunning) {
+            binding.tvRunningStep.text = liveSession.stepText.ifBlank { "正在操控屏幕…" }
         } else {
-            getString(R.string.start_standalone_standby)
+            binding.etChatInput.hint = getString(
+                if (liveSession.phase == CapsulePhase.ASKING) {
+                    R.string.chat_reply_hint
+                } else {
+                    R.string.chat_input_hint
+                }
+            )
+            if (liveSession.phase == CapsulePhase.ASKING && liveSession.voiceListening) {
+                binding.btnVoiceWake.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 8f * resources.displayMetrics.density
+                    setColor(ContextCompat.getColor(this@MainActivity, R.color.standby_mac_bg))
+                    setStroke(
+                        (1.5f * resources.displayMetrics.density).toInt().coerceAtLeast(1),
+                        ContextCompat.getColor(this@MainActivity, R.color.cyan_accent),
+                    )
+                }
+            } else {
+                binding.btnVoiceWake.setBackgroundResource(R.drawable.bg_chat_input)
+            }
         }
-        binding.btnRunGoal.isEnabled = true
-        binding.tvReceiver.text = if (receiver == null) "未导入电脑调试配对文件（日常独立模式不需要）" else
-            "调试接收端 ${receiver.host}:${receiver.port}"
-        binding.btnImport.isEnabled = !state.sharing
-        binding.btnAccessibility.isEnabled = !state.connected
-        binding.btnAccessibility.text = if (state.connected) "取屏权限已开启" else getString(R.string.enable_capture)
-        binding.btnShare.isEnabled = state.connected && pairing != null
-        binding.btnShare.text = if (state.standbyMode == StandbyMode.MAC_SHARE) "停止共享" else getString(R.string.start_sharing)
-        binding.tvStatus.text = message ?: localDataError ?: state.message
-        val detail = if (message == null) state.detail else null
-        binding.tvDetail.text = detail
-        binding.tvDetail.visibility = if (detail.isNullOrBlank()) View.GONE else View.VISIBLE
-        renderLatestTask(latestTaskRecord)
+
+        val bannerText = message ?: localDataError
+        if (!bannerText.isNullOrBlank()) {
+            binding.tvStatus.text = bannerText
+            binding.tvStatus.visibility = View.VISIBLE
+        } else {
+            binding.tvStatus.text = serviceState.message
+            binding.tvStatus.visibility = View.GONE
+        }
+
+        renderChatIfChanged(taskRecords, liveSession, peripheral.activeWakeWord)
     }
 
-    private fun renderLatestTask(record: TaskRecord?) {
-        if (record == null) {
-            binding.cardLatestTask.visibility = View.GONE
-            return
+    private fun renderTopEspBadge(
+        standbyMode: StandbyMode,
+        peripheral: PeripheralStatusSnapshot,
+    ) {
+        val online = peripheral.connected || standbyMode == StandbyMode.MAC_SHARE
+        val label = when {
+            peripheral.connected && peripheral.mode == HidMode.USB_ABS -> "USB 直连"
+            peripheral.connected && peripheral.mode == HidMode.BLE_ABS -> "蓝牙直触"
+            peripheral.connected && peripheral.mode == HidMode.BLE_REL -> "蓝牙鼠标"
+            peripheral.connected -> "外设已连"
+            standbyMode == StandbyMode.MAC_SHARE -> "调试共享"
+            else -> "未连接"
         }
-        binding.cardLatestTask.visibility = View.VISIBLE
-        binding.tvLatestTaskMeta.text = TaskSummaryFormatter.formatMeta(record)
-        binding.tvLatestTaskReply.text = TaskSummaryFormatter.formatReply(record)
-        binding.tvLatestTaskNotes.text = TaskSummaryFormatter.formatNotesSection(record)
+        val bgRes = if (online) R.color.esp_online_bg else R.color.esp_offline_bg
+        val fgRes = if (online) R.color.esp_online_fg else R.color.esp_offline_fg
+        val dotColor = ContextCompat.getColor(
+            this,
+            if (online) R.color.brand_emerald else R.color.danger_accent,
+        )
+        binding.btnEspBadge.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = (999 * resources.displayMetrics.density)
+            setColor(ContextCompat.getColor(this@MainActivity, bgRes))
+        }
+        binding.viewEspDot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(dotColor)
+        }
+        binding.tvEspBadgeText.text = label
+        binding.tvEspBadgeText.setTextColor(ContextCompat.getColor(this, fgRes))
     }
 
-    private fun copyLatestTaskToClipboard() {
-        val record = latestTaskRecord ?: return
+    private data class BadgeStyle(val label: String, val bgRes: Int, val fgRes: Int, val dotRes: Int)
+
+    private fun renderTopStandbyBadge(standbyMode: StandbyMode) {
+        val style = when (standbyMode) {
+            StandbyMode.STANDALONE -> BadgeStyle("闭眼待命", R.color.esp_online_bg, R.color.esp_online_fg, R.color.brand_emerald)
+            StandbyMode.MAC_SHARE -> BadgeStyle("调试共享", R.color.standby_mac_bg, R.color.standby_mac_fg, R.color.cyan_accent)
+            StandbyMode.NONE -> BadgeStyle("开启待命", R.color.standby_idle_bg, R.color.standby_idle_fg, R.color.amber_accent)
+        }
+        binding.btnStandbyBadge.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = (999 * resources.displayMetrics.density)
+            setColor(ContextCompat.getColor(this@MainActivity, style.bgRes))
+        }
+        binding.viewStandbyDot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(ContextCompat.getColor(this@MainActivity, style.dotRes))
+        }
+        binding.tvStandbyBadgeText.text = style.label
+        binding.tvStandbyBadgeText.setTextColor(ContextCompat.getColor(this, style.fgRes))
+    }
+
+    private fun renderChatIfChanged(
+        records: List<TaskRecord>,
+        liveSession: LiveSessionState,
+        activeWakeWord: String,
+    ) {
+        val scopeMode = loadedConfig?.scopeMode ?: AgentScopeMode.DAILY
+        val nightBit = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        val digest = buildString {
+            append(nightBit).append('|')
+            append(scopeMode.name).append('|')
+            append(copiedRecordId).append('|')
+            append(activeWakeWord).append('|')
+            append(liveSession.hashCode()).append('|')
+            records.forEach { rec ->
+                append(rec.id).append(':').append(rec.status).append(':').append(rec.notes.size).append(';')
+            }
+        }
+        if (digest == lastRenderedChatDigest) return
+        lastRenderedChatDigest = digest
+
+        ChatStreamRenderer.renderChatStream(
+            context = this,
+            container = binding.llChatStream,
+            records = records,
+            liveSession = liveSession,
+            activeWakeWord = activeWakeWord,
+            copiedRecordId = copiedRecordId,
+            scopeMode = scopeMode,
+            onCopyRecord = ::copyTaskRecordToClipboard,
+            onQuickSuggestion = { prompt ->
+                binding.etChatInput.setText(prompt)
+                binding.etChatInput.setSelection(prompt.length)
+            },
+            onResumeHandoff = {
+                StandaloneAgentHost.resumeAfterStopOrHandoff(
+                    context = this,
+                    store = agentStore,
+                    afterManualHandoff = true,
+                ) { statusMsg ->
+                    runOnUiThread { showTransientIfErrorOrDone(statusMsg) }
+                }
+            },
+            onResumeStop = {
+                StandaloneAgentHost.resumeAfterStopOrHandoff(
+                    context = this,
+                    store = agentStore,
+                    afterManualHandoff = false,
+                ) { statusMsg ->
+                    runOnUiThread { showTransientIfErrorOrDone(statusMsg) }
+                }
+            },
+            onDismissSession = { StandaloneAgentHost.dismissSessionOverlay() },
+        )
+        binding.svChatStream.post {
+            if (!activityDestroyed && !isDestroyed) {
+                binding.svChatStream.fullScroll(View.FOCUS_DOWN)
+            }
+        }
+    }
+
+    private fun copyTaskRecordToClipboard(record: TaskRecord) {
         val copied = runCatching {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 ?: error("剪贴板服务不可用")
@@ -494,15 +695,19 @@ class MainActivity : AppCompatActivity() {
             )
         }
         if (copied.isSuccess) {
-            showMessage("已复制最近任务结果与小账本摘录")
+            copiedRecordId = record.id
+            lastRenderedChatDigest = ""
+            mainHandler.removeCallbacks(clearCopyRunnable)
+            mainHandler.postDelayed(clearCopyRunnable, 1_500L)
+            showMessage("已复制结果与小账本摘录")
         } else {
             showMessage("复制失败：无法写入系统剪贴板")
         }
     }
 
-    private fun evaluateCurrentReport(
+    internal fun evaluateCurrentReport(
         serviceState: com.aiou.agent.service.SharingState = AiOuAccessibilityService.state.value,
-        peripheral: com.aiou.agent.agent.PeripheralStatusSnapshot = StandaloneAgentHost.peripheralState.value,
+        peripheral: PeripheralStatusSnapshot = StandaloneAgentHost.peripheralState.value,
     ): CheckupReport {
         val probe = ttsProbe ?: DisabledTtsHealthProbe
         val input = ReadinessCollector.collect(
@@ -516,65 +721,17 @@ class MainActivity : AppCompatActivity() {
         return ReadinessDiagnostics.evaluate(input)
     }
 
-    private fun renderFourLights(report: CheckupReport) {
-        val tiles = listOf(
-            Triple(ReadinessLightId.SCREEN_AND_NOTIFICATION, binding.cardLightScreen,
-                Triple(binding.tvLightScreenTitle, binding.tvLightScreenBadge, binding.tvLightScreenDetail)),
-            Triple(ReadinessLightId.BLUETOOTH_PERIPHERAL, binding.cardLightPeripheral,
-                Triple(binding.tvLightPeripheralTitle, binding.tvLightPeripheralBadge, binding.tvLightPeripheralDetail)),
-            Triple(ReadinessLightId.VOICE_WAKE_AND_TTS, binding.cardLightVoice,
-                Triple(binding.tvLightVoiceTitle, binding.tvLightVoiceBadge, binding.tvLightVoiceDetail)),
-            Triple(ReadinessLightId.MODEL_API, binding.cardLightModel,
-                Triple(binding.tvLightModelTitle, binding.tvLightModelBadge, binding.tvLightModelDetail)),
-        )
-        val highlightedLight = report.items.firstOrNull { it.id == highlightedCheckupId }?.light
-        for ((id, card, views) in tiles) {
-            val lightState = report.light(id)
-            ReadinessRenderer.bindLightTile(
-                context = this,
-                card = card,
-                titleView = views.first,
-                badgeView = views.second,
-                detailView = views.third,
-                state = lightState,
-                highlighted = id == highlightedLight,
-                onClick = { spotlightItem(lightState.focusItemId) },
-            )
-        }
-    }
-
-    private fun runOneTapCheckup() {
-        reloadLocalSettings()
-        checkupExpanded = true
-        val report = evaluateCurrentReport()
-        highlightedCheckupId = report.items.firstOrNull { !it.ready }?.id
-        showMessage(report.overallSummary)
-        focusCheckupCard()
-    }
-
     private fun guideBlockedLaunch(actionName: String, blocker: CheckupItem) {
         spotlightItem(blocker.id)
-        val suffix = if (blocker.fixLabel.isNotBlank()) "，请点击上方「${blocker.fixLabel}」" else ""
-        showMessage("${actionName}受阻【${blocker.light.title}】：${blocker.reason}$suffix")
+        showMessage("${actionName}受阻：${blocker.reason}")
     }
 
     private fun spotlightItem(itemId: String?) {
-        checkupExpanded = true
         highlightedCheckupId = itemId
         render()
-        focusCheckupCard()
     }
 
-    private fun focusCheckupCard() {
-        val scroll = binding.root as? ScrollView ?: return
-        binding.cardCheckupList.post {
-            if (!activityDestroyed && !isDestroyed) {
-                scroll.requestChildFocus(binding.cardCheckupList, binding.cardCheckupList)
-            }
-        }
-    }
-
-    private fun executeQuickFix(item: CheckupItem) {
+    internal fun executeQuickFix(item: CheckupItem) {
         when (item.fixAction) {
             QuickFixAction.NONE -> Unit
             QuickFixAction.SELF_HEAL_ACCESSIBILITY -> selfHealAccessibility()
@@ -624,11 +781,7 @@ class MainActivity : AppCompatActivity() {
             )
             QuickFixAction.OPEN_AGENT_SETTINGS,
             QuickFixAction.RESTORE_BACKUP_IN_SETTINGS -> {
-                startActivity(
-                    Intent(this, AgentSettingsActivity::class.java).apply {
-                        item.focusSection?.let { putExtra(AgentSettingsActivity.EXTRA_FOCUS_SECTION, it) }
-                    }
-                )
+                openSettingsSection(item.focusSection)
             }
         }
     }
@@ -687,8 +840,7 @@ class MainActivity : AppCompatActivity() {
         reloadLocalSettings()
         val token = loadedConfig?.hidToken?.trim().orEmpty()
         if (token.isEmpty()) {
-            spotlightItem("peripheral_link")
-            showMessage("尚未填写外设鉴权口令，请先到设置页填写 HID Token")
+            openSettingsSection(ReadinessDiagnostics.SECTION_PERIPHERAL)
             return
         }
         showMessage("正在连接外设并核对配对状态…")
@@ -710,6 +862,7 @@ class MainActivity : AppCompatActivity() {
     internal fun highlightedCheckupItemId(): String? = highlightedCheckupId
 
     companion object {
+        const val EXTRA_OPEN_DEBUG_SHARE = "open_debug_share"
         private const val SELF_HEAL_ATTEMPTS = "self_heal_attempts"
         private const val SELF_HEAL_LAST_MS = "self_heal_last_ms"
         internal var secretStoreFactory: ((Context) -> SecretStore)? = null

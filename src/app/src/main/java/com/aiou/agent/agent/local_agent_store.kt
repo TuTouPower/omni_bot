@@ -20,6 +20,8 @@ internal class LocalAgentStore(
 
     fun loadRecords(): List<TaskRecord> = loadSnapshot().records
 
+    fun clearRecords() = update { it.copy(records = emptyList()) }
+
     fun append(record: TaskRecord, nowMs: Long = System.currentTimeMillis()) = update { state ->
         val config = state.config
         state.copy(records = HistoryPruner.prune(

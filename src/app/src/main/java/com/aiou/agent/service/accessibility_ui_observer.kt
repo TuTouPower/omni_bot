@@ -188,6 +188,7 @@ internal class AccessibilityUiObserver(
     }
 
     private fun collectObservedWindows(service: AccessibilityService): List<ObservedWindow> {
+        (service as? AiOuAccessibilityService)?.observedWindowsHook?.invoke()?.let { return it }
         val out = mutableListOf<ObservedWindow>()
         for (window in service.windows.orEmpty()) {
             val root = window.root ?: continue

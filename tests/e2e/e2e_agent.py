@@ -295,7 +295,7 @@ class Adb(AdbBase):
         )
 
     def start_sharing(self):
-        self.shell(f"am start -W -n {MAIN_ACTIVITY}")
+        self.shell(f"am start -W -n {MAIN_ACTIVITY} --ez open_debug_share true")
         xml = self.shell_text(
             'xml=$(mktemp /data/local/tmp/aiou-share.XXXXXX) || exit 1; '
             'trap \'rm -f "$xml"\' EXIT; '
@@ -307,13 +307,16 @@ class Adb(AdbBase):
         except ET.ParseError as error:
             raise E2EError(missing) from error
 
+        share_ids = {f"{APP}:id/btnDebugMacShare", f"{APP}:id/btnShare"}
+        stop_labels = {"停止共享画面", "停止共享"}
+        start_labels = {"共享画面至电脑", "开始共享画面"}
         for node in view.iter("node"):
-            if node.get("resource-id") != f"{APP}:id/btnShare" or node.get("package") != APP:
+            if node.get("resource-id") not in share_ids or node.get("package") != APP:
                 continue
-            if node.get("text") == "停止共享":
+            if node.get("text") in stop_labels:
                 return
             if (
-                node.get("text") != "开始共享画面"
+                node.get("text") not in start_labels
                 or node.get("enabled") != "true"
                 or node.get("clickable") != "true"
             ):

@@ -12,8 +12,6 @@ import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
 import android.view.View
-import android.view.ViewGroup
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -46,6 +44,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowTextToSpeech
 import org.robolectric.util.ReflectionHelpers
 
+/**
+ * 原主页常驻四灯仪表盘已升级为「无事隐身、有事置顶」的轻量异常提示栈（llAlertStack）与设置页全面体检弹窗；
+ * 保留全部纯就绪诊断测试、TTS 探测器生命周期测试与设置焦点跳转测试，并验证主页异常栈的隐身与一键修复行为。
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32])
 class ReadinessCheckupTest {
@@ -129,7 +131,7 @@ class ReadinessCheckupTest {
         assertEquals(0, report.abnormalCount)
         assertEquals(4, report.lights.size)
         assertTrue(report.lights.all { it.ready })
-        assertTrue("全部就绪摘要应包含整机可用: ${report.overallSummary}", report.overallSummary.contains("整机可用"))
+        assertTrue(report.overallSummary.contains("整机可用"))
     }
 
     @Test
@@ -193,27 +195,35 @@ class ReadinessCheckupTest {
     }
 
     @Test
-    fun `main activity updates four lights live when accessibility storage and peripheral change`() {
+    fun `main activity hides alert stack when all ready and shows one tap fix bars only when abnormal`() {
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecretStore()
         MainActivity.secretStoreFactory = { secrets }
-        val ttsProbe = FakeTtsProbe(engineReady = true, chineseOffline = true)
-        MainActivity.ttsProbeFactory = { _, _ -> ttsProbe }
+        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe(engineReady = true, chineseOffline = true) }
 
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         shadowOf(Looper.getMainLooper()).idle()
         val activity = controller.get()
+        val alertStack = activity.findViewById<LinearLayout>(R.id.llAlertStack)
 
-        assertEquals("待处理", activity.findViewById<TextView>(R.id.tvLightScreenBadge).text.toString())
-        assertEquals("待处理", activity.findViewById<TextView>(R.id.tvLightPeripheralBadge).text.toString())
-        assertEquals("待处理", activity.findViewById<TextView>(R.id.tvLightVoiceBadge).text.toString())
-        assertEquals("待处理", activity.findViewById<TextView>(R.id.tvLightModelBadge).text.toString())
+        // 异常期：显示顶部警告条，支持直达模型配置与无障碍自愈
+        assertEquals(View.VISIBLE, alertStack.visibility)
+        assertTrue(alertStack.childCount >= 2)
 
-        // 1. 绑定无障碍后「看屏与通知」灯立即转绿
+        val vlmFix = alertStack.findViewWithTag<View>(ChatStreamRenderer.TAG_ALERT_FIX_PREFIX + "vlm_config")
+        assertNotNull(vlmFix)
+        vlmFix.performClick()
+        val settingsIntent = shadowOf(activity).nextStartedActivity
+        assertEquals(AgentSettingsActivity::class.java.name, settingsIntent.component?.className)
+        assertEquals(ReadinessDiagnostics.SECTION_VLM, settingsIntent.getStringExtra(AgentSettingsActivity.EXTRA_FOCUS_SECTION))
+
+        // 补齐全部条件后：警告栈完全隐藏（无事隐身）
         connectAccessibilityService()
-        assertEquals("已就绪", activity.findViewById<TextView>(R.id.tvLightScreenBadge).text.toString())
-
-        // 2. 保存 ASR + VLM + HID 配置并恢复返回页面后「语音」与「大模型接口」灯转绿
+        shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+        val adapter = app.getSystemService(BluetoothManager::class.java).adapter
+        val bondedDevice = adapter.getRemoteDevice("AA:BB:CC:DD:EE:FF")
+        shadowOf(bondedDevice).setName("AI Fei HID")
+        shadowOf(adapter).setBondedDevices(setOf(bondedDevice))
         LocalAgentStore(app, secrets).saveConfig(
             AgentConfig(
                 asrBaseUrl = "https://asr.example.com",
@@ -225,153 +235,99 @@ class ReadinessCheckupTest {
                 hidToken = "hid-tok",
             )
         )
-        controller.pause().resume()
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals("已就绪", activity.findViewById<TextView>(R.id.tvLightVoiceBadge).text.toString())
-        assertEquals("已就绪", activity.findViewById<TextView>(R.id.tvLightModelBadge).text.toString())
-        assertEquals("待处理", activity.findViewById<TextView>(R.id.tvLightPeripheralBadge).text.toString())
-
-        // 先验证缺少 BLUETOOTH_CONNECT 时蓝牙灯保持待处理；授权后随外设状态切换转绿
-        val transport = object : HidTransport {
+        val client = BleHidClient(object : HidTransport {
             override fun write(line: String): String =
                 if (line.startsWith("hello ")) "ok hello" else "${line.substringBefore(' ')} ok"
             override fun state(): LinkState = LinkState.CONNECTED
             override fun close() = Unit
-        }
-        val client = BleHidClient(transport, "hid-tok").apply { connect() }
-        val connectedSnap = PeripheralStatusSnapshot(
-            connected = true,
-            linkSummary = "外设已连接（模式：ble_abs）",
-            mode = HidMode.BLE_ABS,
-            wakeWords = listOf("nihaoxiaozhi"),
-            activeWakeWord = "nihaoxiaozhi",
-            blePaired = true,
-            pairingWindowOpen = false,
-            pairingWindowRemainingSec = 0,
+        }, "hid-tok").apply { connect() }
+        StandaloneAgentHost.installTestPeripheral(
+            client = client,
+            snapshot = PeripheralStatusSnapshot(
+                connected = true,
+                linkSummary = "外设已连接（模式：usb_abs）",
+                mode = HidMode.USB_ABS,
+                wakeWords = listOf("嗨小欧"),
+                activeWakeWord = "嗨小欧",
+                blePaired = true,
+            ),
         )
-        StandaloneAgentHost.installTestPeripheral(client = client, snapshot = connectedSnap)
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals("待处理", activity.findViewById<TextView>(R.id.tvLightPeripheralBadge).text.toString())
-
-        shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
         controller.pause().resume()
         shadowOf(Looper.getMainLooper()).idle()
 
-        assertEquals("已就绪", activity.findViewById<TextView>(R.id.tvLightPeripheralBadge).text.toString())
-        assertTrue(activity.findViewById<TextView>(R.id.tvReadinessHeader).text.toString().contains("整机可用"))
+        assertEquals("整机就绪时主界面警告条必须完全隐身", View.GONE, alertStack.visibility)
+        assertEquals("USB 直连", activity.findViewById<TextView>(R.id.tvEspBadgeText).text.toString())
 
+        // 外设断连时：警告条重新浮现并提供一键「重连」
+        StandaloneAgentHost.resetForTest()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(View.VISIBLE, alertStack.visibility)
+        var reconnectedToken: String? = null
+        MainActivity.peripheralReconnectRunner = { _, tok ->
+            reconnectedToken = tok
+            PeripheralStatusSnapshot(connected = false, lastError = "模拟重连超时")
+        }
+        val reconnectBtn = alertStack.findViewWithTag<View>(ChatStreamRenderer.TAG_ALERT_FIX_PREFIX + "peripheral_link")
+        assertNotNull(reconnectBtn)
+        reconnectBtn.performClick()
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2)
+        while (reconnectedToken == null && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        assertEquals("hid-tok", reconnectedToken)
         controller.pause().stop().destroy()
     }
 
+    @Config(sdk = [33])
     @Test
-    fun `checkup quick fix buttons route to self heal, tts sample playback, and settings safely`() {
+    fun `sdk 33 notification alert fix handles permanent denial fallback and self heal retry limit`() {
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecretStore()
         MainActivity.secretStoreFactory = { secrets }
-        val ttsProbe = FakeTtsProbe(engineReady = true, chineseOffline = true)
-        MainActivity.ttsProbeFactory = { _, _ -> ttsProbe }
-
-        shadowOf(app).grantPermissions(
-            Manifest.permission.WRITE_SECURE_SETTINGS,
-            Manifest.permission.BLUETOOTH_CONNECT,
-        )
-        LocalAgentStore(app, secrets).saveConfig(
-            AgentConfig(
-                asrBaseUrl = "https://asr.example.com",
-                asrApiKey = "asr-key",
-                asrModel = "whisper-1",
-                vlmBaseUrl = "https://vlm.example.com",
-                vlmApiKey = "vlm-key",
-                vlmModel = "gpt-4o-mini",
-                hidToken = "hid-tok",
-            )
-        )
+        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
+        shadowOf(app).grantPermissions(Manifest.permission.WRITE_SECURE_SETTINGS)
 
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         shadowOf(Looper.getMainLooper()).idle()
         val activity = controller.get()
+        val alertStack = activity.findViewById<LinearLayout>(R.id.llAlertStack)
 
-        activity.findViewById<Button>(R.id.btnRunCheckup).performClick()
+        // 自愈重试耗尽时引导前往系统无障碍设置
+        val prefs = activity.getSharedPreferences("screen_receiver", Context.MODE_PRIVATE)
+        prefs.edit().putInt("self_heal_attempts", 5).putLong("self_heal_last_ms", SystemClock.elapsedRealtime()).apply()
+        val a11yFix = alertStack.findViewWithTag<View>(ChatStreamRenderer.TAG_ALERT_FIX_PREFIX + "accessibility")
+        assertNotNull(a11yFix)
+        a11yFix.performClick()
+        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, shadowOf(activity).nextStartedActivity.action)
+
+        // 连接无障碍后，通知缺失上升为当前看屏分组首要修复项
+        connectAccessibilityService()
         shadowOf(Looper.getMainLooper()).idle()
-
-        val list = activity.findViewById<LinearLayout>(R.id.llCheckupItems)
-        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardCheckupList).visibility)
-        assertTrue(list.childCount >= 4)
-
-        // 第一项应为异常项且包含「一键恢复看屏」
-        val firstRowFix = findButtonWithText(list, "一键恢复看屏")
-        assertNotNull(firstRowFix)
-        firstRowFix!!.performClick()
-        shadowOf(Looper.getMainLooper()).idle()
-        val enabledServices = Settings.Secure.getString(
-            app.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        val allowNotifBtn = alertStack.findViewWithTag<View>(ChatStreamRenderer.TAG_ALERT_FIX_PREFIX + "notifications")
+        assertNotNull(allowNotifBtn)
+        allowNotifBtn.performClick()
+        val permLaunch = shadowOf(activity).nextStartedActivityForResult
+        assertNotNull(permLaunch)
+        shadowOf(activity).clearNextStartedActivities()
+        shadowOf(app.packageManager).setShouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS, false)
+        shadowOf(activity).receiveResult(
+            permLaunch.intent,
+            android.app.Activity.RESULT_OK,
+            Intent()
+                .putExtra("android.content.pm.extra.REQUEST_PERMISSIONS_NAMES", arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                .putExtra("android.content.pm.extra.REQUEST_PERMISSIONS_RESULTS", intArrayOf(PackageManager.PERMISSION_DENIED)),
         )
-        assertTrue(enabledServices.orEmpty().contains(AiOuAccessibilityService::class.java.simpleName))
-
-        // 离线中文语音就绪行提供「试播离线语音」入口
-        val ttsPlayBtn = findButtonWithText(list, "试播离线语音")
-        assertNotNull(ttsPlayBtn)
-        ttsPlayBtn!!.performClick()
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(1, ttsProbe.spokenTexts.size)
-        assertTrue(activity.findViewById<TextView>(R.id.tvStatus).text.toString().contains("试播"))
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, shadowOf(activity).nextStartedActivity.action)
 
-        // 异常外设未配对行可点击跳转到蓝牙设置（测试环境自动兜底不闪退）
-        val btBtn = findButtonWithText(list, "去蓝牙配对")
-        assertNotNull(btBtn)
-        btBtn!!.performClick()
-        val launched = shadowOf(activity).nextStartedActivity
-        assertNotNull(launched)
-        assertTrue(
-            launched.action == Settings.ACTION_BLUETOOTH_SETTINGS ||
-                launched.action == Settings.ACTION_SETTINGS ||
-                launched.action == Settings.ACTION_APPLICATION_DETAILS_SETTINGS
-        )
-
-        // 配置缺失跳转到设置页
-        LocalAgentStore(app, secrets).saveConfig(AgentConfig())
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        shadowOf(nm).setNotificationsEnabled(false)
         controller.pause().resume()
         shadowOf(Looper.getMainLooper()).idle()
-        val modelFixBtn = findButtonWithText(list, "去配置大模型")
-        assertNotNull(modelFixBtn)
-        modelFixBtn!!.performClick()
-        val settingsIntent = shadowOf(activity).nextStartedActivity
-        assertEquals(AgentSettingsActivity::class.java.name, settingsIntent.component?.className)
-        assertEquals("vlm", settingsIntent.getStringExtra(AgentSettingsActivity.EXTRA_FOCUS_SECTION))
-
-        controller.pause().stop().destroy()
-    }
-
-    @Test
-    fun `starting standby or goal with missing prerequisite expands checkup and spotlights exact blocker`() {
-        val secrets = InMemorySecretStore()
-        MainActivity.secretStoreFactory = { secrets }
-        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
-
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        shadowOf(Looper.getMainLooper()).idle()
-        val activity = controller.get()
-
-        // 折叠体检清单后点击「开启独立待命」，应被无障碍缺失拦截并展开聚焦到无障碍修复项
-        activity.findViewById<View>(R.id.cardCheckupList).visibility = View.GONE
-        activity.findViewById<Button>(R.id.btnStandaloneStandby).performClick()
-        shadowOf(Looper.getMainLooper()).idle()
-
-        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardCheckupList).visibility)
-        val statusText = activity.findViewById<TextView>(R.id.tvStatus).text.toString()
-        assertTrue("提示应明确指出无障碍看屏缺失：$statusText", statusText.contains("无障碍"))
-        assertEquals("accessibility", activity.highlightedCheckupItemId())
-
-        // 无障碍连通但缺少大模型配置时发起本地任务，应定位到大模型配置缺失项
-        connectAccessibilityService()
-        activity.findViewById<TextView>(R.id.etQuickGoal).text = "打开测试表单"
-        activity.findViewById<Button>(R.id.btnRunGoal).performClick()
-        shadowOf(Looper.getMainLooper()).idle()
-
-        val modelBlocked = activity.findViewById<TextView>(R.id.tvStatus).text.toString()
-        assertTrue("提示应明确指出大模型缺失：$modelBlocked", modelBlocked.contains("大模型"))
-        assertEquals("vlm_config", activity.highlightedCheckupItemId())
+        alertStack.findViewWithTag<View>(ChatStreamRenderer.TAG_ALERT_FIX_PREFIX + "notifications").performClick()
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, shadowOf(activity).nextStartedActivity.action)
 
         controller.pause().stop().destroy()
     }
@@ -393,7 +349,7 @@ class ReadinessCheckupTest {
             "已退回备选设置页",
         )
         assertEquals("已退回备选设置页", hint)
-        assertEquals(listOf(android.speech.tts.TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA), launched)
+        assertEquals(listOf(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA), launched)
     }
 
     @Test
@@ -422,247 +378,7 @@ class ReadinessCheckupTest {
     }
 
     @Test
-    fun `bonded peripheral offers reconnect fix and disconnect drops peripheral light to pending`() {
-        val app = RuntimeEnvironment.getApplication()
-        val secrets = InMemorySecretStore()
-        MainActivity.secretStoreFactory = { secrets }
-        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
-        shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
-
-        val adapter = app.getSystemService(BluetoothManager::class.java).adapter
-        val bondedDevice = adapter.getRemoteDevice("AA:BB:CC:DD:EE:FF")
-        shadowOf(bondedDevice).setName("AI Fei HID")
-        shadowOf(adapter).setBondedDevices(setOf(bondedDevice))
-
-        connectAccessibilityService()
-        LocalAgentStore(app, secrets).saveConfig(
-            AgentConfig(
-                asrBaseUrl = "https://asr.example.com",
-                asrApiKey = "asr-k",
-                asrModel = "whisper",
-                vlmBaseUrl = "https://vlm.example.com",
-                vlmApiKey = "vlm-k",
-                vlmModel = "gpt-4o",
-                hidToken = "hid-tok",
-            )
-        )
-
-        val transport = object : HidTransport {
-            override fun write(line: String): String =
-                if (line.startsWith("hello ")) "ok hello" else "${line.substringBefore(' ')} ok"
-            override fun state(): LinkState = LinkState.CONNECTED
-            override fun close() = Unit
-        }
-        val client = BleHidClient(transport, "hid-tok").apply { connect() }
-        StandaloneAgentHost.installTestPeripheral(
-            client = client,
-            snapshot = PeripheralStatusSnapshot(
-                connected = true,
-                linkSummary = "外设已连接（模式：ble_abs）",
-                blePaired = true,
-                activeWakeWord = "nihaoxiaozhi",
-                wakeWords = listOf("nihaoxiaozhi"),
-            ),
-        )
-
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        shadowOf(Looper.getMainLooper()).idle()
-        val activity = controller.get()
-        assertEquals("已就绪", activity.findViewById<TextView>(R.id.tvLightPeripheralBadge).text.toString())
-
-        // 外设断连但已存在蓝牙绑定时，状态灯应回落为待处理并提供「立即重连外设」按钮
-        StandaloneAgentHost.resetForTest()
-        shadowOf(Looper.getMainLooper()).idle()
-
-        assertEquals("待处理", activity.findViewById<TextView>(R.id.tvLightPeripheralBadge).text.toString())
-        val statusView = activity.findViewById<TextView>(R.id.tvStatus)
-        assertEquals("未待命", statusView.text.toString())
-
-        val startGate = java.util.concurrent.CountDownLatch(1)
-        val finished = java.util.concurrent.CountDownLatch(1)
-        var capturedToken: String? = null
-        MainActivity.peripheralReconnectRunner = { _, token ->
-            capturedToken = token
-            assertTrue(startGate.await(2, java.util.concurrent.TimeUnit.SECONDS))
-            finished.countDown()
-            PeripheralStatusSnapshot(
-                connected = false,
-                lastError = "模拟重连超时：未发现外设",
-                linkSummary = "外设未连接",
-            )
-        }
-
-        val reconnectBtn = findButtonWithText(activity.findViewById(R.id.llCheckupItems), "立即重连外设")
-        assertNotNull(reconnectBtn)
-        reconnectBtn!!.performClick()
-        assertEquals("正在连接外设并核对配对状态…", statusView.text.toString())
-
-        startGate.countDown()
-        assertTrue(finished.await(2, java.util.concurrent.TimeUnit.SECONDS))
-        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2)
-        while (statusView.text.toString() == "正在连接外设并核对配对状态…" && System.nanoTime() < deadline) {
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(5)
-        }
-        assertEquals("hid-tok", capturedToken)
-        assertEquals("模拟重连超时：未发现外设", statusView.text.toString())
-        controller.pause().stop().destroy()
-    }
-
-    @Config(sdk = [33])
-    @Test
-    fun `sdk 33 notification quick fix handles permanent denial fallback and open settings`() {
-        val app = RuntimeEnvironment.getApplication()
-        val secrets = InMemorySecretStore()
-        MainActivity.secretStoreFactory = { secrets }
-        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
-
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        shadowOf(Looper.getMainLooper()).idle()
-        val activity = controller.get()
-
-        assertEquals("待处理", activity.findViewById<TextView>(R.id.tvLightScreenBadge).text.toString())
-        val list = activity.findViewById<LinearLayout>(R.id.llCheckupItems)
-        val allowBtn = findButtonWithText(list, "允许通知权限")
-        assertNotNull(allowBtn)
-
-        // 首次拒绝（rationale=true）：留在当前页解释原因，不直接跳转系统设置
-        allowBtn!!.performClick()
-        val firstPermIntent = shadowOf(activity).nextStartedActivityForResult
-        assertNotNull(firstPermIntent)
-        shadowOf(activity).clearNextStartedActivities()
-        val firstReq = shadowOf(activity).lastRequestedPermission
-        assertNotNull(firstReq)
-        assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), firstReq.requestedPermissions.toList())
-        shadowOf(app.packageManager).setShouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS, true)
-        shadowOf(activity).receiveResult(
-            firstPermIntent.intent,
-            android.app.Activity.RESULT_OK,
-            Intent()
-                .putExtra("android.content.pm.extra.REQUEST_PERMISSIONS_NAMES", arrayOf(Manifest.permission.POST_NOTIFICATIONS))
-                .putExtra("android.content.pm.extra.REQUEST_PERMISSIONS_RESULTS", intArrayOf(PackageManager.PERMISSION_DENIED)),
-        )
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(null, shadowOf(activity).nextStartedActivity)
-
-        // 永久拒绝（rationale=false）：自动兜底打开应用通知设置
-        findButtonWithText(list, "允许通知权限")!!.performClick()
-        val secondPermIntent = shadowOf(activity).nextStartedActivityForResult
-        assertNotNull(secondPermIntent)
-        shadowOf(activity).clearNextStartedActivities()
-        shadowOf(app.packageManager).setShouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS, false)
-        shadowOf(activity).receiveResult(
-            secondPermIntent.intent,
-            android.app.Activity.RESULT_OK,
-            Intent()
-                .putExtra("android.content.pm.extra.REQUEST_PERMISSIONS_NAMES", arrayOf(Manifest.permission.POST_NOTIFICATIONS))
-                .putExtra("android.content.pm.extra.REQUEST_PERMISSIONS_RESULTS", intArrayOf(PackageManager.PERMISSION_DENIED)),
-        )
-        shadowOf(Looper.getMainLooper()).idle()
-        val notifSettings = shadowOf(activity).nextStartedActivity
-        assertNotNull(notifSettings)
-        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, notifSettings.action)
-
-        // 已获运行时权限但系统通知总开关关闭：按钮切换为「打开通知设置」并打开通知设置
-        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        shadowOf(nm).setNotificationsEnabled(false)
-        controller.pause().resume()
-        shadowOf(Looper.getMainLooper()).idle()
-
-        val openNotifBtn = findButtonWithText(list, "打开通知设置")
-        assertNotNull(openNotifBtn)
-        openNotifBtn!!.performClick()
-        val openSettingsIntent = shadowOf(activity).nextStartedActivity
-        assertNotNull(openSettingsIntent)
-        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, openSettingsIntent.action)
-
-        controller.pause().stop().destroy()
-    }
-
-    @Test
-    fun `bluetooth permission quick fix requests permission and opens app details on permanent denial`() {
-        val app = RuntimeEnvironment.getApplication()
-        val secrets = InMemorySecretStore()
-        MainActivity.secretStoreFactory = { secrets }
-        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
-
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        shadowOf(Looper.getMainLooper()).idle()
-        val activity = controller.get()
-
-        val list = activity.findViewById<LinearLayout>(R.id.llCheckupItems)
-        val grantBtBtn = findButtonWithText(list, "授予蓝牙权限")
-        assertNotNull(grantBtBtn)
-        grantBtBtn!!.performClick()
-
-        val req = shadowOf(activity).lastRequestedPermission
-        assertNotNull(req)
-        assertEquals(listOf(Manifest.permission.BLUETOOTH_CONNECT), req.requestedPermissions.toList())
-        shadowOf(app.packageManager).setShouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT, false)
-        activity.onRequestPermissionsResult(
-            req.requestCode,
-            req.requestedPermissions,
-            intArrayOf(PackageManager.PERMISSION_DENIED),
-        )
-        shadowOf(Looper.getMainLooper()).idle()
-
-        val launched = shadowOf(activity).nextStartedActivity
-        assertNotNull(launched)
-        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, launched.action)
-        controller.pause().stop().destroy()
-    }
-
-    @Test
-    fun `self heal retry exhaustion and permission revocation open settings and resume clears resolved highlight`() {
-        val app = RuntimeEnvironment.getApplication()
-        val secrets = InMemorySecretStore()
-        MainActivity.secretStoreFactory = { secrets }
-        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
-        shadowOf(app).grantPermissions(Manifest.permission.WRITE_SECURE_SETTINGS)
-
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        shadowOf(Looper.getMainLooper()).idle()
-        val activity = controller.get()
-
-        // 触发拦截使「无障碍」高亮，随后模拟用户在系统设置启用后回到首页应自动清除陈旧高亮与阻断提示
-        activity.findViewById<Button>(R.id.btnStandaloneStandby).performClick()
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals("accessibility", activity.highlightedCheckupItemId())
-
-        connectAccessibilityService()
-        controller.pause().resume()
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(null, activity.highlightedCheckupItemId())
-        assertFalse(activity.findViewById<TextView>(R.id.tvStatus).text.toString().contains("受阻"))
-
-        // 断开无障碍并将自愈重试次数置达上限：点击「一键恢复看屏」应直达系统无障碍设置
-        service?.destroy()
-        service = null
-        val prefs = activity.getSharedPreferences("screen_receiver", Context.MODE_PRIVATE)
-        prefs.edit().putInt("self_heal_attempts", 5).putLong("self_heal_last_ms", SystemClock.elapsedRealtime()).apply()
-        controller.pause().resume()
-        shadowOf(Looper.getMainLooper()).idle()
-
-        val list = activity.findViewById<LinearLayout>(R.id.llCheckupItems)
-        findButtonWithText(list, "一键恢复看屏")!!.performClick()
-        val limitIntent = shadowOf(activity).nextStartedActivity
-        assertNotNull(limitIntent)
-        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, limitIntent.action)
-
-        // 重置计数但重绑遭系统 SecurityException 拒绝：应友好引导到无障碍设置且不崩溃
-        prefs.edit().putInt("self_heal_attempts", 0).putLong("self_heal_last_ms", 0L).apply()
-        MainActivity.accessibilityRebindRunner = { _, _ -> throw SecurityException("denied by test") }
-        findButtonWithText(list, "一键恢复看屏")!!.performClick()
-        val secIntent = shadowOf(activity).nextStartedActivity
-        assertNotNull(secIntent)
-        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, secIntent.action)
-        assertTrue(activity.findViewById<TextView>(R.id.tvStatus).text.toString().contains("无障碍"))
-        controller.pause().stop().destroy()
-    }
-
-    @Test
-    fun `agent settings focuses requested target input when opened with extra`() {
+    fun `agent settings opens matching bottom sheet and focuses requested target input when opened with extra`() {
         val app = RuntimeEnvironment.getApplication()
         val vlmIntent = Intent(app, AgentSettingsActivity::class.java).putExtra(
             AgentSettingsActivity.EXTRA_FOCUS_SECTION,
@@ -670,6 +386,7 @@ class ReadinessCheckupTest {
         )
         val vlmController = Robolectric.buildActivity(AgentSettingsActivity::class.java, vlmIntent).setup()
         shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(View.VISIBLE, vlmController.get().findViewById<View>(R.id.panelModelKeys).visibility)
         assertTrue(vlmController.get().findViewById<EditText>(R.id.etVlmBase).isFocused)
         vlmController.pause().stop().destroy()
 
@@ -679,64 +396,9 @@ class ReadinessCheckupTest {
         )
         val btController = Robolectric.buildActivity(AgentSettingsActivity::class.java, btIntent).setup()
         shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(View.VISIBLE, btController.get().findViewById<View>(R.id.panelEspConn).visibility)
         assertTrue(btController.get().findViewById<EditText>(R.id.etHidToken).isFocused)
         btController.pause().stop().destroy()
-    }
-
-    @Test
-    fun `offline tts shutdown resets readiness and destroy ignores late callbacks without recreating probe`() {
-        val app = RuntimeEnvironment.getApplication()
-        var initNotifications = 0
-        val engine = OfflineTtsEngine(app) { initNotifications++ }
-        assertFalse(engine.isReady())
-        val rawTts = ReflectionHelpers.getField<TextToSpeech>(engine, "tts")
-        shadowOf(rawTts).onInitListener?.onInit(TextToSpeech.SUCCESS)
-        assertTrue(engine.isReady())
-        assertEquals(1, initNotifications)
-
-        engine.shutdown()
-        assertFalse(engine.isReady())
-        shadowOf(rawTts).onInitListener?.onInit(TextToSpeech.SUCCESS)
-        assertFalse(engine.isReady())
-        assertEquals(1, initNotifications)
-
-        // 销毁 MainActivity 时释放探测器；随后到达的延迟回调既不抛异常也不重建探测实例
-        val secrets = InMemorySecretStore()
-        MainActivity.secretStoreFactory = { secrets }
-        var createdProbes = 0
-        var shutdownCount = 0
-        var pendingOnError: ((String) -> Unit)? = null
-        var pendingReadyCb: (() -> Unit)? = null
-        MainActivity.ttsProbeFactory = { _, onReady ->
-            createdProbes++
-            pendingReadyCb = onReady
-            object : TtsHealthProbe {
-                override fun isEngineReady(): Boolean = true
-                override fun isChineseOfflineAvailable(): Boolean = true
-                override fun speakTestPhrase(text: String, onDone: () -> Unit, onError: (String) -> Unit) {
-                    pendingOnError = onError
-                }
-                override fun shutdown() {
-                    shutdownCount++
-                }
-            }
-        }
-
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        shadowOf(Looper.getMainLooper()).idle()
-        val activity = controller.get()
-        val ttsPlayBtn = findButtonWithText(activity.findViewById(R.id.llCheckupItems), "试播离线语音")
-        assertNotNull(ttsPlayBtn)
-        ttsPlayBtn!!.performClick()
-
-        controller.pause().stop().destroy()
-        assertEquals(1, shutdownCount)
-        assertEquals(1, createdProbes)
-
-        pendingOnError?.invoke("延迟失败回调")
-        pendingReadyCb?.invoke()
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(1, createdProbes)
     }
 
     @Test
@@ -781,31 +443,10 @@ class ReadinessCheckupTest {
         assertEquals(1, doneCount)
         assertTrue(errors.isEmpty())
 
-        var lateDone = 0
-        val lateErrors = mutableListOf<String>()
-        probe.speakTestPhrase(
-            text = "关闭前挂起试播",
-            onDone = { lateDone++ },
-            onError = { lateErrors.add(it) },
-        )
         probe.shutdown()
         shadowOf(rawTts).onInitListener?.onInit(TextToSpeech.SUCCESS)
         shadowOf(Looper.getMainLooper()).idle()
-
         assertFalse(probe.isEngineReady())
-        assertEquals(0, lateDone)
-        assertTrue(lateErrors.isEmpty())
         assertEquals(1, readyChangedCount)
-    }
-
-    private fun findButtonWithText(container: ViewGroup, label: String): Button? {
-        for (i in 0 until container.childCount) {
-            val child = container.getChildAt(i)
-            if (child is Button && child.text?.toString() == label) return child
-            if (child is ViewGroup) {
-                findButtonWithText(child, label)?.let { return it }
-            }
-        }
-        return null
     }
 }

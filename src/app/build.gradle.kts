@@ -38,6 +38,10 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
             it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+            it.jvmArgs("-Duser.home=${System.getProperty("user.home")}")
+            System.getProperty("omni.screenshot.dir")?.let { dir ->
+                it.systemProperty("omni.screenshot.dir", dir)
+            }
         }
     }
 

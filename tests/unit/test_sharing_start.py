@@ -68,3 +68,33 @@ def test_adb_refuses_to_tap_after_foreground_switch():
         adb.start_sharing()
 
     assert adb.shell.call_count == 1
+
+
+def debug_sheet_sharing_button(label, enabled="true"):
+    return (
+        '<hierarchy><node package="com.aiou.agent" resource-id="com.aiou.agent:id/btnDebugMacShare" '
+        f'text="{label}" enabled="{enabled}" clickable="true" bounds="[40,600][340,676]" /></hierarchy>'
+    )
+
+
+def test_adb_opens_debug_share_sheet_and_taps_debug_mac_share_button():
+    adb = Adb()
+    adb.shell = Mock()
+    adb.current_package = Mock(return_value="com.aiou.agent")
+    adb.shell_text = Mock(return_value=debug_sheet_sharing_button("共享画面至电脑"))
+
+    adb.start_sharing()
+
+    assert "--ez open_debug_share true" in adb.shell.call_args_list[0].args[0]
+    assert adb.shell.call_args_list[-1].args == ("input tap 190 638",)
+
+
+def test_adb_leaves_active_debug_sheet_sharing_running():
+    adb = Adb()
+    adb.shell = Mock()
+    adb.current_package = Mock(return_value="com.aiou.agent")
+    adb.shell_text = Mock(return_value=debug_sheet_sharing_button("停止共享画面"))
+
+    adb.start_sharing()
+
+    assert adb.shell.call_count == 1

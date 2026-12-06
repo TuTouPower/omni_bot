@@ -71,6 +71,7 @@ internal class VoiceDialogCoordinator(
     private val scheduleFollowUpTimeout: (Long, () -> Unit) -> () -> Unit = ::defaultFollowUpTimer,
     private val asrExecutor: Executor = defaultAsrExecutor,
     private val taskExecutor: Executor = defaultTaskExecutor,
+    private val onFollowUpListeningChanged: (Boolean) -> Unit = {},
 ) {
     private data class PendingFollowUp(
         val accumulatedGoal: String,
@@ -123,6 +124,7 @@ internal class VoiceDialogCoordinator(
                 pendingFollowUp = null
                 state = VoiceDialogState.IDLE
             }
+            onFollowUpListeningChanged(false)
             return
         }
         val question = result.reply.ifBlank { "请确认下一步操作" }
@@ -133,13 +135,16 @@ internal class VoiceDialogCoordinator(
                 cancelFollowUpTimerLocked()
                 pendingFollowUp = null
                 state = VoiceDialogState.IDLE
-                return
+                return@synchronized null
             }
             cancelFollowUpTimerLocked()
             pendingFollowUp = PendingFollowUp(goal, question, nextTurn)
             followUpToken += 1
             state = VoiceDialogState.SPEAKING_QUESTION
             followUpToken
+        } ?: run {
+            onFollowUpListeningChanged(false)
+            return
         }
         val spoken = speech.speak(question) { completed ->
             if (!completed) {
@@ -163,6 +168,7 @@ internal class VoiceDialogCoordinator(
                 if (!opened) {
                     clearIfTokenMatches(currentTurn)
                 } else {
+                    onFollowUpListeningChanged(true)
                     onStatus("请直接回答：$question")
                 }
             }
@@ -170,6 +176,36 @@ internal class VoiceDialogCoordinator(
         if (!spoken) {
             clearIfTokenMatches(currentTurn)
         }
+    }
+
+    /** 追问收音超时后手动原位重开一轮免唤醒续听窗口，保留原有追问上下文。 */
+    fun reopenFollowUpListen(accumulatedGoal: String, question: String): Boolean {
+        val cleanQuestion = question.trim().ifEmpty { "请确认下一步操作" }
+        val token = synchronized(lock) {
+            if (state == VoiceDialogState.RUNNING_TASK) return false
+            cancelFollowUpTimerLocked()
+            val turn = (pendingFollowUp?.turnCount ?: 1).coerceIn(1, maxFollowUpTurns)
+            pendingFollowUp = PendingFollowUp(
+                accumulatedGoal = accumulatedGoal.ifBlank { cleanQuestion },
+                question = cleanQuestion,
+                turnCount = turn,
+            )
+            followUpToken += 1
+            val targetToken = followUpToken
+            state = VoiceDialogState.AWAITING_FOLLOW_UP
+            cancelFollowUpTimer = scheduleFollowUpTimeout(followUpTimeoutMs) {
+                onFollowUpTimeout(targetToken)
+            }
+            targetToken
+        }
+        val opened = runCatching { voiceControl.openFollowUpListen() }.getOrDefault(false)
+        if (!opened) {
+            clearIfTokenMatches(token)
+            return false
+        }
+        onFollowUpListeningChanged(true)
+        onStatus("请直接回答：$cleanQuestion")
+        return true
     }
 
     /** 手动急停或断开时取消所有语音播报、在途 ASR 请求与待续听状态。 */
@@ -182,6 +218,7 @@ internal class VoiceDialogCoordinator(
             state = VoiceDialogState.IDLE
             activeAsrStop.also { activeAsrStop = null }
         }
+        onFollowUpListeningChanged(false)
         asrToCancel?.trigger()
         speech.cancel()
     }
@@ -193,6 +230,9 @@ internal class VoiceDialogCoordinator(
             if (ctx != null) cancelFollowUpTimerLocked()
             val stop = HardStopController().also { activeAsrStop = it }
             ctx to stop
+        }
+        if (followUpContext != null) {
+            onFollowUpListeningChanged(false)
         }
         if (capture == null) {
             clearActiveAsrStop(asrStop)
@@ -265,33 +305,48 @@ internal class VoiceDialogCoordinator(
     }
 
     private fun onFollowUpTimeout(expectedToken: Long) {
-        synchronized(lock) {
-            if (followUpToken != expectedToken || state != VoiceDialogState.AWAITING_FOLLOW_UP) return
-            followUpToken += 1
-            cancelFollowUpTimerLocked()
-            pendingFollowUp = null
-            assembler.discard()
-            state = VoiceDialogState.IDLE
+        val expired = synchronized(lock) {
+            if (followUpToken != expectedToken || state != VoiceDialogState.AWAITING_FOLLOW_UP) {
+                false
+            } else {
+                followUpToken += 1
+                cancelFollowUpTimerLocked()
+                pendingFollowUp = null
+                assembler.discard()
+                state = VoiceDialogState.IDLE
+                true
+            }
         }
+        if (expired) onFollowUpListeningChanged(false)
     }
 
     private fun clearIfTokenMatches(expectedToken: Long) {
-        synchronized(lock) {
-            if (followUpToken != expectedToken) return
-            cancelFollowUpTimerLocked()
-            pendingFollowUp = null
-            state = VoiceDialogState.IDLE
+        val cleared = synchronized(lock) {
+            if (followUpToken != expectedToken) {
+                false
+            } else {
+                cancelFollowUpTimerLocked()
+                pendingFollowUp = null
+                state = VoiceDialogState.IDLE
+                true
+            }
         }
+        if (cleared) onFollowUpListeningChanged(false)
     }
 
     private fun resetToIdleIfTokenMatches(expectedToken: Long) {
-        synchronized(lock) {
-            if (followUpToken != expectedToken) return
-            followUpToken += 1
-            cancelFollowUpTimerLocked()
-            pendingFollowUp = null
-            state = VoiceDialogState.IDLE
+        val reset = synchronized(lock) {
+            if (followUpToken != expectedToken) {
+                false
+            } else {
+                followUpToken += 1
+                cancelFollowUpTimerLocked()
+                pendingFollowUp = null
+                state = VoiceDialogState.IDLE
+                true
+            }
         }
+        if (reset) onFollowUpListeningChanged(false)
     }
 
     private fun cancelFollowUpTimerLocked() {

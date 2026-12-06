@@ -6,7 +6,6 @@ import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.nfc.NfcAdapter
 import android.os.Looper
-import android.widget.Button
 import android.widget.TextView
 import com.aiou.agent.R
 import com.aiou.agent.agent.InMemorySecretStore
@@ -27,7 +26,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
-import java.io.ByteArrayInputStream
 import java.security.SecureRandom
 import java.util.Base64
 
@@ -101,14 +99,13 @@ class WakeAutoStandbyTest {
     }
 
     @Test
-    fun `manual stop followed by a physical wake re-enters standby`() {
+    fun `stop standby followed by a physical wake re-enters standby`() {
         connectCaptureService()
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup()
-        val shareButton = activity.get().findViewById<Button>(R.id.btnShare)
-        shareButton.performClick()
+        AiOuAccessibilityService.instance?.startStandaloneStandby()
         idle()
         assertTrue(AiOuAccessibilityService.state.value.sharing)
-        shareButton.performClick()
+        AiOuAccessibilityService.instance?.stopSharing("手动停止待命")
         idle()
         assertFalse(AiOuAccessibilityService.state.value.sharing)
 

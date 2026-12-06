@@ -31,6 +31,7 @@ internal class StandaloneVoiceRuntime(
     },
     private val asrHttpClient: OkHttpClient = AsrClient.defaultHttpClient(),
     tailGuardMs: Long = SpeechCoordinator.DEFAULT_TAIL_GUARD_MS,
+    onFollowUpListeningChanged: (Boolean) -> Unit = {},
 ) {
     private val bleControlExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "aiou-voice-ble").apply { isDaemon = true }
@@ -90,11 +91,15 @@ internal class StandaloneVoiceRuntime(
         runGoal = runGoal,
         onHardStop = onHardStop,
         onStatus = onStatus,
+        onFollowUpListeningChanged = onFollowUpListeningChanged,
     )
 
     fun onBleAudioPacket(raw: ByteArray) = coordinator.onBleAudioPacket(raw)
 
     fun onGoalFinished(goal: String, result: RunResult) = coordinator.onGoalFinished(goal, result)
+
+    fun reopenFollowUpListen(accumulatedGoal: String, question: String): Boolean =
+        coordinator.reopenFollowUpListen(accumulatedGoal, question)
 
     fun cancelAll() = coordinator.cancelAll()
 

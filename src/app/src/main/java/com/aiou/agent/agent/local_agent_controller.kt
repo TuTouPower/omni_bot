@@ -13,21 +13,30 @@ internal class LocalAgentController(
     private val feedback: AgentFeedback,
     httpClient: OkHttpClient = VlmClient.defaultHttpClient(),
     private val stop: HardStopController = AgentStopHub.controller(),
+    private val onStepSnapshot: ((Int, NotebookSnapshot) -> Unit)? = null,
 ) {
     private val vlmClient = VlmClient(config, httpClient, stop)
 
-    internal fun runGoalBlocking(goal: String): RunResult {
+    internal fun runGoalBlocking(
+        goal: String,
+        displayGoal: String = goal,
+        source: String = TaskRecord.SOURCE_TYPED,
+        wakeWord: String = "",
+    ): RunResult {
         val result = runtime().run(goal)
         store.append(
             TaskRecord(
                 id = UUID.randomUUID().toString(),
-                goal = goal,
+                goal = displayGoal.ifBlank { goal },
                 status = result.status,
                 reply = result.reply,
                 steps = result.stepsExecuted,
                 createdAtMs = System.currentTimeMillis(),
                 notes = result.notes,
                 noteProgress = result.noteProgress,
+                source = source,
+                wakeWord = wakeWord,
+                blockedReason = result.blockedReason,
             )
         )
         return result
@@ -53,5 +62,6 @@ internal class LocalAgentController(
         feedback = feedback,
         stop = stop,
         memory = { store.loadMemory().map { "${it.key}=${it.value}" } },
+        onStepSnapshot = onStepSnapshot,
     )
 }

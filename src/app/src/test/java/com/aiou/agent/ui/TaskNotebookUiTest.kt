@@ -4,7 +4,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Looper
 import android.view.View
-import android.widget.Button
+import android.view.ViewGroup
+import android.widget.LinearLayout
 import android.widget.TextView
 import com.aiou.agent.R
 import com.aiou.agent.agent.AgentConfig
@@ -14,7 +15,6 @@ import com.aiou.agent.agent.RunResult
 import com.aiou.agent.agent.StandaloneAgentHost
 import com.aiou.agent.agent.TaskRecord
 import org.junit.After
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -26,6 +26,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
+/**
+ * 原单张 cardLatestTask 已升级为微信式完整历史对话流（每条任务独立呈现用户气泡 + AI 结果/比价小账本卡片 + 一键复制）；
+ * 本测试验证空态欢迎引导、多条历史对话与小账本摘录展示、按条复制及实时流式追加更新。
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32])
 class TaskNotebookUiTest {
@@ -45,10 +49,11 @@ class TaskNotebookUiTest {
     fun tearDown() {
         MainActivity.secretStoreFactory = null
         MainActivity.ttsProbeFactory = null
+        StandaloneAgentHost.resetForTest()
     }
 
     @Test
-    fun `main activity displays latest task summary and notebook entries and copies to clipboard`() {
+    fun `chat stream renders welcome state then chronological task cards with notebook comparison and copy`() {
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecretStore()
         MainActivity.secretStoreFactory = { secrets }
@@ -57,11 +62,11 @@ class TaskNotebookUiTest {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         shadowOf(Looper.getMainLooper()).idle()
         val activity = controller.get()
+        val stream = activity.findViewById<LinearLayout>(R.id.llChatStream)
 
-        // 无历史任务时卡片隐藏
-        assertEquals(View.GONE, activity.findViewById<View>(R.id.cardLatestTask).visibility)
+        // 空记录时展示自然欢迎气泡，而非空白死页面或假历史记录
+        assertTrue(collectAllText(stream).contains("我是欧宝"))
 
-        // 写入带汇总与小账本摘录的记录并恢复至前台，验证卡片展示与剪贴板复制
         val store = LocalAgentStore(app, secrets)
         store.append(
             TaskRecord(
@@ -71,8 +76,10 @@ class TaskNotebookUiTest {
                 reply = "A 店冰美式 12 元最低",
                 steps = 3,
                 createdAtMs = 10_000L,
-                notes = listOf("A店 冰美式 12元", "B店 冰美式 15元", "C店 冰美式 18元"),
+                notes = listOf("A店：¥12 最低", "B店：¥15", "C店：¥18"),
                 noteProgress = "3/3",
+                source = TaskRecord.SOURCE_VOICE,
+                wakeWord = "嗨小欧",
             ),
             nowMs = 10_000L,
         )
@@ -80,28 +87,25 @@ class TaskNotebookUiTest {
         controller.pause().resume()
         shadowOf(Looper.getMainLooper()).idle()
 
-        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.cardLatestTask).visibility)
-        val meta = activity.findViewById<TextView>(R.id.tvLatestTaskMeta).text.toString()
-        val reply = activity.findViewById<TextView>(R.id.tvLatestTaskReply).text.toString()
-        val notes = activity.findViewById<TextView>(R.id.tvLatestTaskNotes).text.toString()
-        assertTrue(meta.contains("对比三家咖啡价格"))
-        assertTrue(meta.contains("3/3"))
-        assertTrue(reply.contains("A 店冰美式 12 元最低"))
-        assertTrue(notes.contains("1. A店 冰美式 12元"))
-        assertTrue(notes.contains("2. B店 冰美式 15元"))
-        assertTrue(notes.contains("3. C店 冰美式 18元"))
+        val renderedText = collectAllText(stream)
+        assertTrue(renderedText.contains("对比三家咖啡价格"))
+        assertTrue(renderedText.contains("嗨小欧"))
+        assertTrue(renderedText.contains("A 店冰美式 12 元最低"))
+        assertTrue(renderedText.contains("¥12 最低"))
+        assertTrue(renderedText.contains("3/3"))
 
-        activity.findViewById<Button>(R.id.btnCopyLatestTask).performClick()
+        val copyBtn = stream.findViewWithTag<View>(ChatStreamRenderer.TAG_COPY_BTN_PREFIX + "rec-1")
+        assertNotNull(copyBtn)
+        copyBtn.performClick()
         shadowOf(Looper.getMainLooper()).idle()
 
         val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
         assertNotNull(copied)
         assertTrue(copied!!.contains("A 店冰美式 12 元最低"))
-        assertTrue(copied.contains("1. A店 冰美式 12元"))
-        assertTrue(activity.findViewById<TextView>(R.id.tvStatus).text.toString().contains("已复制"))
+        assertTrue(copied.contains("1. A店：¥12 最低"))
 
-        // 追加一条无摘录的提问暂停记录后回到首页，展示应同步切换至最新记录与友好空白兜底
+        // 追加追问气泡与新完成任务时，历史对话不丢失且按时间顺序完整保留
         store.append(
             TaskRecord(
                 id = "rec-2",
@@ -113,18 +117,6 @@ class TaskNotebookUiTest {
             ),
             nowMs = 20_000L,
         )
-        controller.pause().resume()
-        shadowOf(Looper.getMainLooper()).idle()
-
-        val latestMeta = activity.findViewById<TextView>(R.id.tvLatestTaskMeta).text.toString()
-        val latestReply = activity.findViewById<TextView>(R.id.tvLatestTaskReply).text.toString()
-        val latestNotes = activity.findViewById<TextView>(R.id.tvLatestTaskNotes).text.toString()
-        assertTrue(latestMeta.contains("确认支付金额"))
-        assertTrue(latestMeta.contains("待确认"))
-        assertTrue(latestReply.contains("请确认是否支付 38 元？"))
-        assertTrue(latestNotes.contains("本次任务无摘录条目"))
-
-        // 不经过 onResume：通过 StandaloneAgentHost.runManagedGoal 完结并触发 recordVersion 时，前台卡片应实时刷新
         store.saveConfig(
             AgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
@@ -147,7 +139,7 @@ class TaskNotebookUiTest {
                         reply = "今日共花费 55 元",
                         steps = 2,
                         createdAtMs = 30_000L,
-                        notes = listOf("外卖 35 元", "打车 20 元"),
+                        notes = listOf("外卖：35 元", "打车：20 元"),
                         noteProgress = "2/2",
                     ),
                     nowMs = 30_000L,
@@ -156,17 +148,32 @@ class TaskNotebookUiTest {
                     status = "finished",
                     stepsExecuted = 2,
                     reply = "今日共花费 55 元",
-                    notes = listOf("外卖 35 元", "打车 20 元"),
+                    notes = listOf("外卖：35 元", "打车：20 元"),
                     noteProgress = "2/2",
                 )
             },
         )
         shadowOf(Looper.getMainLooper()).idle()
 
-        assertTrue(activity.findViewById<TextView>(R.id.tvLatestTaskMeta).text.toString().contains("核对今日外卖与打车明细"))
-        assertTrue(activity.findViewById<TextView>(R.id.tvLatestTaskReply).text.toString().contains("今日共花费 55 元"))
-        assertTrue(activity.findViewById<TextView>(R.id.tvLatestTaskNotes).text.toString().contains("1. 外卖 35 元"))
+        val updatedText = collectAllText(stream)
+        assertTrue("早期历史消息仍保留在对话流中", updatedText.contains("对比三家咖啡价格"))
+        assertTrue("中间追问气泡保留在对话流中", updatedText.contains("请确认是否支付 38 元？"))
+        assertTrue("最新完成卡片实时追加到底部", updatedText.contains("今日共花费 55 元"))
 
         controller.pause().stop().destroy()
+    }
+
+    private fun collectAllText(root: View): String {
+        val sb = StringBuilder()
+        fun visit(v: View) {
+            if (v is TextView && v.visibility == View.VISIBLE) {
+                sb.append(v.text).append('\n')
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) visit(v.getChildAt(i))
+            }
+        }
+        visit(root)
+        return sb.toString()
     }
 }

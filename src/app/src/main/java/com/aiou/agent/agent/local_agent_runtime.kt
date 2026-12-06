@@ -13,6 +13,7 @@ internal class LocalAgentRuntime(
     private val feedback: AgentFeedback,
     private val stop: HardStopController,
     private val memory: () -> List<String> = { emptyList() },
+    private val onStepSnapshot: ((Int, NotebookSnapshot) -> Unit)? = null,
 ) {
     private class LoopSession {
         val executed = mutableListOf<AgentAction>()
@@ -218,6 +219,7 @@ internal class LocalAgentRuntime(
         }
 
         session.lastActionSummary = ActionChaining.buildChainSummary(chainSummaries, abortReason, truncatedTo)
+        onStepSnapshot?.invoke(session.executed.size, session.notebook.snapshot())
         feedback.notify(decision.thought.ifBlank { "已完成第${session.executed.size}步" }, FeedbackCategory.STEP_PROGRESS)
         return waitAndCheckStuck(frame, session)
     }

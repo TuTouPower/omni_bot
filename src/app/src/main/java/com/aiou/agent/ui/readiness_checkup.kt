@@ -531,5 +531,7 @@ internal object ReadinessDiagnostics {
     const val SECTION_ASR = "asr"
     const val SECTION_VLM = "vlm"
     const val SECTION_PERIPHERAL = "peripheral"
+    const val SECTION_STANDBY = "standby"
     const val SECTION_BACKUP = "backup"
+    const val SECTION_DEBUG = "debug"
 }
