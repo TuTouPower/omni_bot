@@ -6,13 +6,13 @@ ROOT = Path(__file__).resolve().parent.parent
 APP = "com.aiou.agent"
 MAIN_ACTIVITY = f"{APP}/.ui.MainActivity"
 ACCESSIBILITY = f"{APP}/{APP}.service.AiOuAccessibilityService"
-ACCESSIBILITY_LABEL = "AI 欧画面采集"
+ACCESSIBILITY_LABEL = "欧宝画面采集"
 TEST_APP = "com.aiou.testapp"
 TEST_HOME = f"{TEST_APP}/.TestHomeActivity"
 
 APP_ALIASES = {
     "测试App": [TEST_APP],
-    "AI欧测试": [TEST_APP],
+    "欧宝测试": [TEST_APP],
     "测试": [TEST_APP],
     "设置": ["com.android.settings"],
 }

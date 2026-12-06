@@ -265,7 +265,7 @@ def fetch(directory, pairing):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="AI 欧局域网画面接收端")
+    parser = argparse.ArgumentParser(description="欧宝局域网画面接收端")
     parser.add_argument("--state-dir", type=Path, default=Path(".gradle/screen_receiver"))
     commands = parser.add_subparsers(dest="command", required=True)
     setup = commands.add_parser("init", help="生成 Mac 局域网接收端配对文件")

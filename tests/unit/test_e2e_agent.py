@@ -265,7 +265,7 @@ DIALOG_WINDOW_XML = """<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
 
 SYSTEM_WINDOW_XML = """<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
 <hierarchy rotation="0">
-  <node class="android.widget.TextView" package="com.android.permissioncontroller" text="允许 AI欧测试 访问相机？" clickable="false" checked="false" bounds="[80,700][1000,820]" />
+  <node class="android.widget.TextView" package="com.android.permissioncontroller" text="允许 欧宝测试 访问相机？" clickable="false" checked="false" bounds="[80,700][1000,820]" />
   <node class="android.widget.Button" package="com.android.permissioncontroller" text="允许" clickable="true" checked="false" bounds="[640,1200][900,1300]" />
 </hierarchy>"""
 
@@ -294,7 +294,7 @@ def test_parse_ui_elements_covers_system_window_and_bottom_sheet():
     from e2e_agent import parse_ui_elements
 
     assert _labels(parse_ui_elements(SYSTEM_WINDOW_XML, 1080, 2400)) == [
-        "允许 AI欧测试 访问相机？",
+        "允许 欧宝测试 访问相机？",
         "允许",
     ]
     assert _labels(parse_ui_elements(SHEET_WINDOW_XML, 1080, 2400)) == ["底部弹窗：选项一"]

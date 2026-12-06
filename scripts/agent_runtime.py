@@ -494,7 +494,7 @@ class AgentRuntime:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="AI 欧 Mac 侧决策编排运行时")
+    parser = argparse.ArgumentParser(description="欧宝 Mac 侧决策编排运行时")
     parser.add_argument("--check-config", action="store_true", help="检查 WorkBuddy 配置并退出")
     return parser
 

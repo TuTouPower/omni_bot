@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">AI 欧取屏</string>
-    <string name="accessibility_service_label">AI 欧画面采集</string>
+    <string name="app_name">欧宝</string>
+    <string name="accessibility_service_label">欧宝画面采集</string>
     <string name="accessibility_service_description">在开启共享后，截图并加密发送到配对的接收端。</string>
     <string name="import_pairing">导入配对文件</string>
     <string name="enable_capture">开启取屏权限</string>

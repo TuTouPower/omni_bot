@@ -176,7 +176,7 @@ class TestControlsActivity : TestBaseActivity() {
     private fun postNotification() {
         val notification = NotificationCompat.Builder(this, "test_notifications")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("AI 欧测试通知")
+            .setContentTitle("欧宝测试通知")
             .setContentText("这是一条测试通知")
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()

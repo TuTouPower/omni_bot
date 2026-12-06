@@ -211,7 +211,7 @@ class Adb(AdbBase):
             time.sleep(0.5)
             if self.accessibility_bound():
                 return
-        raise E2EError("无障碍服务仍未绑定，请在系统设置中手动关闭再开启「AI 欧画面采集」")
+        raise E2EError("无障碍服务仍未绑定，请在系统设置中手动关闭再开启「欧宝画面采集」")
 
     def ensure_accessibility(self):
         if not self.accessibility_enabled() or not self.accessibility_bound():

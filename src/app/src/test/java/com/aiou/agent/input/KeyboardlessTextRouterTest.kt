@@ -98,8 +98,8 @@ class KeyboardlessTextRouterTest {
 
         assertEquals(InputRoute.NODE_SET_TEXT, router.dispatch("hello 42"))
         assertEquals(InputRoute.NODE_SET_TEXT, router.dispatch("你好，测试"))
-        assertEquals(InputRoute.NODE_SET_TEXT, router.dispatch("AI欧取屏 v2.0"))
-        assertEquals(listOf("hello 42", "你好，测试", "AI欧取屏 v2.0"), node.written)
+        assertEquals(InputRoute.NODE_SET_TEXT, router.dispatch("欧宝 v2.0"))
+        assertEquals(listOf("hello 42", "你好，测试", "欧宝 v2.0"), node.written)
         assertTrue("直填成功时不得污染剪贴板", clipboard.written.isEmpty())
         assertTrue("直填成功时不得触发指针操作", pointer.events.isEmpty())
     }

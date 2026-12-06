@@ -47,7 +47,7 @@ internal sealed class SystemIntent {
 /** Tier-0 fast path: deterministic system intents need no screenshot or coordinates. */
 internal object IntentFastPath {
     private val DEEP_LINK = Regex("aiou://\\S+")
-    private val TEST_APP = Regex("(打开|启动|进入)(测试App|测试应用|AI欧测试)")
+    private val TEST_APP = Regex("(打开|启动|进入)(测试App|测试应用|欧宝测试)")
     private val SETTINGS = Regex("(打开|进入|去)?设置")
     private val DESKTOP = Regex("(回到|去|打开)?(桌面|主屏)")
     private val BACK = Regex("(返回|后退)")

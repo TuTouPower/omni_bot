@@ -184,7 +184,7 @@ class Suite:
         self.adb.start_test_app()
         time.sleep(1)
         self.ui = Ui(self.adb)
-        self.ui.wait_text("AI 欧测试 App", timeout=5)
+        self.ui.wait_text("欧宝测试 App", timeout=5)
 
     def run(self, cases):
         failures = []
@@ -216,7 +216,7 @@ def test_tabs(suite):
     ui.tap("我的")
     ui.wait_text("当前标签：3")
     ui.tap("返回首页")
-    ui.wait_text("AI 欧测试 App")
+    ui.wait_text("欧宝测试 App")
 
 
 @test("表单输入与开关")
@@ -294,7 +294,7 @@ def test_controls(suite):
     ui.tap("发送通知")
     ui.wait_text("已发送通知", timeout=5)
     notifications = suite.adb.shell_text("dumpsys notification --noredact")
-    if "AI 欧测试通知" not in notifications:
+    if "欧宝测试通知" not in notifications:
         raise AssertionError("通知栏没有测试通知")
     ui.tap("选择日期")
     cancel = ui.any_text(["取消", "Cancel"], timeout=4)

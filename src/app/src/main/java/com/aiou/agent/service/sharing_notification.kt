@@ -24,7 +24,7 @@ internal class SharingNotification(private val context: Context) {
         manager.getNotificationChannel(CHANNEL).importance != NotificationManager.IMPORTANCE_NONE
 
     fun build(standalone: Boolean = false): Notification {
-        val title = if (standalone) "AI 欧独立助手待命中（闭眼休眠）" else "AI 欧画面共享已开启"
+        val title = if (standalone) "欧宝独立助手待命中（闭眼休眠）" else "欧宝画面共享已开启"
         val body = if (standalone) {
             "空闲期零截图；点按「暂停/停止待命」或「急停释放」"
         } else {

@@ -53,7 +53,7 @@ class DeviceUi(adb_common.AdbBase):
                 self.controls[((x1 + x2) // 2, (y1 + y2) // 2)] = (label, action)
 
         if self.page == "home":
-            add("AI 欧测试 App")
+            add("欧宝测试 App")
             add("打开网页页", action="web")
             add("打开媒体页", action="media")
         elif self.page == "web":

@@ -88,7 +88,7 @@ class MainActivity : AppCompatActivity() {
                 showMessage("蓝牙附近设备权限已被永久拒绝，正打开应用权限设置…")
                 launchSettingsWithFallback(
                     ReadinessNavigator.buildBluetoothPermissionSettingsIntents(packageName),
-                    "无法直达应用权限设置，请在系统设置 → 应用 → AI 欧 中授予附近设备权限。",
+                    "无法直达应用权限设置，请在系统设置 → 应用 → 欧宝 中授予附近设备权限。",
                 )
             } else {
                 showMessage("未授予蓝牙连接权限（附近设备），请在系统设置中授权后再执行需要外设的任务")
@@ -270,7 +270,7 @@ class MainActivity : AppCompatActivity() {
                 pendingAutoStandby = true
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
-            !service.canShowControls() -> showMessage("请在系统通知设置中启用 AI 欧待命通知。")
+            !service.canShowControls() -> showMessage("请在系统通知设置中启用 欧宝待命通知。")
             localReady -> {
                 service.startStandaloneStandby()
                 prefs.edit().putInt(SELF_HEAL_ATTEMPTS, 0).apply()
@@ -392,7 +392,7 @@ class MainActivity : AppCompatActivity() {
             if (!notificationGranted()) {
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else {
-                showMessage("请在系统通知设置中启用 AI 欧的画面共享通知。")
+                showMessage("请在系统通知设置中启用 欧宝的画面共享通知。")
             }
             return
         }
