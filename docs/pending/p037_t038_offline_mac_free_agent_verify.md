@@ -11,5 +11,6 @@ status: "todo"
 - 2026-12-03T01:05:37+08:00 补充：独立 BLE GATT/HID 链路已由手机 debug 入口走通，见 `p036`。生产入口仍没有装配 `LocalAgentController`、`VoiceBridge`，也未调用 `AgentStopHub.installHid()` 接上真实执行器。
 - 2026-12-03T10:19:26+08:00 t041/t042 生产总装与真机复验补记：`StandaloneAgentHost`、`StandaloneVoiceRuntime`、`PeripheralActuator`、`OnDemandFrameSource`、`AccessibilityUiObserver`、`AgentScopeMode`（日常默认/开发测试双模式）及 `AgentStopHub.installHid()` 已全部在生产入口完成总装并合入本地 `main`（`690c5f2`）；魅族 20 脱离电脑（无配对文件、无 `screen_receiver.py`）已实测 62 秒空闲待命零截图（`captures=0->0`）、7 步含中文「你好，独立助手」上屏与滑动、任务后恢复零截图、`HardStopReceiver` 42–56ms 硬急停释放按键、离线中文 TTS（`d006`）与同连接加密 BLE `'m'`→`'u'`→`'l'` 全通、`test_testapp.py` 11/11 通过。同步承接 `t042_code_f007`（minor：动作执行中急停优先判 `stop.isStopped()`）。
 - 2026-12-03T10:41:00+08:00 纯代码细化闭环：已落地 `t042_code_f007`（`LocalAgentRuntime.run()` 在决策返回后、动作执行 `!result.ok` 分支及 `runFastPath` 优先判定 `stop.isStopped()` 返回 `STATUS_STOPPED`，不再误报「任务受阻：已急停」，并新增 `VoiceDialogCoordinatorTest` 回归单测），全量门禁与魅族 20 回归全绿。
-- 未完成：INMP441 物理硅麦到货且独立供电 + 填入外部 ASR/VLM Key 后的真机人声唤醒发起、多轮免唤醒口头续答、日常模式下真实第三方应用人工现场验证、微信/媒体并发。继续挂账。
+- 2026-12-06T19:45:00+08:00 硬件更新：原 `wgsd旗舰店` 所购 ¥9.02 国产版 INMP441（深圳发货）到货存在问题已退货，2026-12-06 已重购 `Xnvi旗舰店` `INMP441模块向下焊排针`（¥16.67，浙江金华发货，预计 2026-12-08 18:00 前送达）；主控板（`智赞 ESP32-S3-N16R8`）、`10cm` 杜邦线与 `NTAG215` 抗磁贴纸均已到位。
+- 未完成：重购的 `Xnvi旗舰店` INMP441 物理硅麦到货且独立供电 + 填入外部 ASR/VLM Key 后的真机人声唤醒发起、多轮免唤醒口头续答、日常模式下真实第三方应用人工现场验证、微信/媒体并发。继续挂账。
 - 处理：未开；离线实现已随主线合入，真机全链路待补。
