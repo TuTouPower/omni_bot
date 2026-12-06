@@ -23,7 +23,7 @@
         android:textColor="#4B5563"
         android:textSize="15sp" />
 
-    <com.aifei.testapp.TestCanvasView
+    <com.aiou.testapp.TestCanvasView
         android:id="@+id/canvasView"
         android:layout_width="match_parent"
         android:layout_height="400dp"

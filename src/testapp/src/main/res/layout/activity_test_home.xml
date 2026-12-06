@@ -14,7 +14,7 @@
             android:id="@+id/tvHomeTitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="AI 飞测试 App"
+            android:text="AI 欧测试 App"
             android:textColor="#111827"
             android:textSize="26sp"
             android:textStyle="bold" />

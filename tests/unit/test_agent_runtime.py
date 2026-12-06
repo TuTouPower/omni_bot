@@ -124,7 +124,7 @@ def test_runtime_single_step_and_multi_step_finish():
         FakeFrame(1080, 2400, b"frame-3", 3),
     ]
     observer = FakeObserver(
-        packages=["com.aifei.testapp"],
+        packages=["com.aiou.testapp"],
         elements_seq=[[_el("首页")], [_el("列表页")], [_el("列表页")]],
     )
     decider = FakeDecider(
@@ -154,7 +154,7 @@ def test_runtime_stuck_triggers_recovery_and_terminates_safely():
     same_frame = FakeFrame(1080, 2400, b"same", 1)
     frames = [FakeFrame(1080, 2400, b"same", i) for i in range(1, 20)]
     observer = FakeObserver(
-        packages=["com.aifei.testapp"],
+        packages=["com.aiou.testapp"],
         elements_seq=[[_el("静态按钮")]],
     )
     decider = FakeDecider([{"action": "tap", "nx": 100, "ny": 200, "thought": "重复点击"}])
@@ -181,7 +181,7 @@ def test_runtime_stuck_triggers_recovery_and_terminates_safely():
 def test_runtime_blocks_high_risk_action_and_interface():
     frames = [FakeFrame(1080, 2400, b"f1", 1)]
     observer = FakeObserver(
-        packages=["com.aifei.testapp"],
+        packages=["com.aiou.testapp"],
         elements_seq=[[_el("立即支付")]],
     )
     decider = FakeDecider([{"action": "tap", "nx": 500, "ny": 500, "thought": "点击按钮"}])
@@ -220,7 +220,7 @@ def test_runtime_blocks_non_whitelist_package_and_open_app():
     assert actuator.calls == []
 
     # Also test open_app targeting non-whitelist package
-    observer2 = FakeObserver(packages=["com.aifei.testapp"], elements_seq=[[_el("首页")]])
+    observer2 = FakeObserver(packages=["com.aiou.testapp"], elements_seq=[[_el("首页")]])
     decider2 = FakeDecider([{"action": "open_app", "app": "com.tencent.mm", "thought": "打开微信"}])
     actuator2 = FakeActuator()
     runtime2 = AgentRuntime(
@@ -237,7 +237,7 @@ def test_runtime_blocks_non_whitelist_package_and_open_app():
 
 def test_package_allowed_uses_explicit_system_interface_allowlist():
     for package in (
-        "com.aifei.testapp",
+        "com.aiou.testapp",
         "android",
         "com.android.systemui",
         "com.android.documentsui",
@@ -258,8 +258,8 @@ def test_package_allowed_uses_explicit_system_interface_allowlist():
         "com.android.settings.intelligence",
         "com.android.launcher3.quickstep",
         "com.meizu.flyme.launcher.evil",
-        "com.aifei.testapp.evil",
-        "com.aifei.testappx",
+        "com.aiou.testapp.evil",
+        "com.aiou.testappx",
     ):
         assert not package_allowed(package), package
 
@@ -290,7 +290,7 @@ def test_runtime_allows_input_text_on_test_app():
         FakeFrame(1080, 2400, b"frame-2", 2),
     ]
     observer = FakeObserver(
-        packages=["com.aifei.testapp"],
+        packages=["com.aiou.testapp"],
         elements_seq=[[_el("输入框")], [_el("输入框")]],
     )
     decider = FakeDecider(
@@ -316,7 +316,7 @@ def test_runtime_allows_input_text_on_test_app():
 
 def test_runtime_open_app_rejects_prefix_similar_system_package():
     frames = [FakeFrame(1080, 2400, b"frame-open", 1)]
-    observer = FakeObserver(packages=["com.aifei.testapp"], elements_seq=[[_el("首页")]])
+    observer = FakeObserver(packages=["com.aiou.testapp"], elements_seq=[[_el("首页")]])
     decider = FakeDecider(
         [{"action": "open_app", "app": "com.android.systemui.overlay.common", "thought": "打开"}]
     )
@@ -341,7 +341,7 @@ def test_runtime_vision_only_does_not_inject_elements():
         FakeFrame(1080, 2400, b"frame-b", 2),
     ]
     observer = FakeObserver(
-        packages=["com.aifei.testapp"],
+        packages=["com.aiou.testapp"],
         elements_seq=[[_el("不应该注入的控件")]],
     )
     decider = FakeDecider([{"action": "finish", "reply": "纯视觉完成"}])
@@ -361,7 +361,7 @@ def test_runtime_vision_only_does_not_inject_elements():
     assert decider.seen_calls[0]["elements"] == []
 
 
-def _state(package="com.aifei.testapp", unlocked=True, width=1080, height=2400):
+def _state(package="com.aiou.testapp", unlocked=True, width=1080, height=2400):
     return UiObservation(package=package, unlocked=unlocked, width=width, height=height)
 
 
@@ -579,7 +579,7 @@ def test_readback_watermark_starts_after_the_action_completed():
 def test_runtime_requires_observer_observation_capability():
     class PackageOnlyObserver:
         def current_package(self):
-            return "com.aifei.testapp"
+            return "com.aiou.testapp"
 
         def ui_elements(self, width, height):
             return []
@@ -631,7 +631,7 @@ def test_runtime_blocks_when_observer_observation_fails():
 
     actuator = FakeActuator()
     runtime = _tap_runtime(
-        FailingUiStateObserver(["com.aifei.testapp"], [[_el("首页")]]),
+        FailingUiStateObserver(["com.aiou.testapp"], [[_el("首页")]]),
         FakeDecider([{"action": "tap", "nx": 100, "ny": 200}]),
         actuator,
         FakeFrameSource([FakeFrame(1080, 2400, b"frame-1", 1)]),
@@ -653,7 +653,7 @@ def test_runtime_blocks_when_ui_observation_fails():
     actuator = FakeActuator()
     decider = FakeDecider([{"action": "tap", "nx": 100, "ny": 200}])
     runtime = _tap_runtime(
-        FailingElementsObserver(["com.aifei.testapp"], [[_el("首页")]]),
+        FailingElementsObserver(["com.aiou.testapp"], [[_el("首页")]]),
         decider,
         actuator,
         FakeFrameSource([FakeFrame(1080, 2400, b"frame-1", 1)]),
@@ -672,7 +672,7 @@ def test_runtime_blocks_on_empty_ui_tree_even_with_risky_override(allow_risky):
     actuator = FakeActuator()
     decider = FakeDecider([{"action": "tap", "nx": 100, "ny": 200}])
     runtime = _tap_runtime(
-        FakeObserver(["com.aifei.testapp"], [[]]),
+        FakeObserver(["com.aiou.testapp"], [[]]),
         decider,
         actuator,
         FakeFrameSource([FakeFrame(1080, 2400, b"frame-1", 1)]),
@@ -691,7 +691,7 @@ def test_runtime_checks_ui_risk_in_vision_only_mode():
     actuator = FakeActuator()
     decider = FakeDecider([{"action": "tap", "nx": 100, "ny": 200}])
     runtime = _tap_runtime(
-        FakeObserver(["com.aifei.testapp"], [[_el("立即支付")]]),
+        FakeObserver(["com.aiou.testapp"], [[_el("立即支付")]]),
         decider,
         actuator,
         FakeFrameSource([FakeFrame(1080, 2400, b"frame-1", 1)]),
@@ -719,7 +719,7 @@ def test_runtime_detects_popup_change_from_element_signature():
         FakeFrame(1080, 2400, b"same-frame", 2),
     ]
     observer = FakeObserver(
-        ["com.aifei.testapp"],
+        ["com.aiou.testapp"],
         [[_el("打开列表页")], [_el("测试对话框"), _el("确定")]],
     )
     runtime = _tap_runtime(observer, decider, actuator, FakeFrameSource(frames))
@@ -733,7 +733,7 @@ def test_runtime_detects_popup_change_from_element_signature():
 def test_runtime_blocks_when_readback_ui_observation_fails():
     class ReadbackFailingObserver(FakeObserver):
         def __init__(self):
-            super().__init__(["com.aifei.testapp"], [[_el("打开列表页")]])
+            super().__init__(["com.aiou.testapp"], [[_el("打开列表页")]])
             self.ui_calls = 0
 
         def ui_elements(self, width, height):

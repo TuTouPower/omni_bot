@@ -236,11 +236,11 @@ int main(int argc, char **argv) {
     img[12] = 0x09;
     img[13] = 0x00;
     uint8_t digest[32];
-    aifei::Sha256 h;
+    aiou::Sha256 h;
     h.init();
     h.update(img.data(), img.size());
     h.finish(digest);
-    const std::string sha = aifei::Sha256::hexLower(digest);
+    const std::string sha = aiou::Sha256::hexLower(digest);
 
     firmware_ble_stub::gattWriteText(kControlUuid, "2 ota_begin 512 " + sha + " 256");
     loop();
@@ -264,13 +264,13 @@ int main(int argc, char **argv) {
     loop();
 
     uint8_t writtenDigest[32];
-    aifei::Sha256 wh;
+    aiou::Sha256 wh;
     wh.init();
     if (!firmware_ota_stub::written_image.empty()) {
       wh.update(firmware_ota_stub::written_image.data(), firmware_ota_stub::written_image.size());
     }
     wh.finish(writtenDigest);
-    const std::string writtenSha = aifei::Sha256::hexLower(writtenDigest);
+    const std::string writtenSha = aiou::Sha256::hexLower(writtenDigest);
     Preferences verifyPrefs;
     verifyPrefs.begin("ble_hid", true);
     const String savedPhone = verifyPrefs.getString("phone");
@@ -306,11 +306,11 @@ int main(int argc, char **argv) {
     img[12] = 0x09;
     img[13] = 0x00;
     uint8_t digest[32];
-    aifei::Sha256 h;
+    aiou::Sha256 h;
     h.init();
     h.update(img.data(), img.size());
     h.finish(digest);
-    const std::string goodSha = aifei::Sha256::hexLower(digest);
+    const std::string goodSha = aiou::Sha256::hexLower(digest);
     const std::string sha(64, 'b');
 
     firmware_ble_stub::gattWriteText(kControlUuid, "hello " + std::string(HID_TOKEN));
@@ -375,11 +375,11 @@ int main(int argc, char **argv) {
     img[12] = 0x09;
     img[13] = 0x00;
     uint8_t digest[32];
-    aifei::Sha256 h;
+    aiou::Sha256 h;
     h.init();
     h.update(img.data(), img.size());
     h.finish(digest);
-    const std::string sha = aifei::Sha256::hexLower(digest);
+    const std::string sha = aiou::Sha256::hexLower(digest);
 
     // 1. Unencrypted peer write attempts must be blocked by GATT permissions.
     {

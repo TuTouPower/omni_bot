@@ -23,4 +23,4 @@ if ! install_result=$(adb install -r "$APK_PATH" 2>&1); then
 fi
 
 echo "$install_result"
-adb shell am start -n com.aifei.agent/.ui.MainActivity
+adb shell am start -n com.aiou.agent/.ui.MainActivity

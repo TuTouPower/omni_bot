@@ -8,7 +8,7 @@ from typing import Callable, Optional
 
 logger = logging.getLogger(__name__)
 
-TEST_APP_PACKAGE = "com.aifei.testapp"
+TEST_APP_PACKAGE = "com.aiou.testapp"
 
 CHINESE_PUNCTUATION_MAP = {
     "，": ",",

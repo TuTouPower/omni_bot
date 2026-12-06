@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.aifei.agent"
+    namespace = "com.aiou.agent"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.aifei.agent"
+        applicationId = "com.aiou.agent"
         minSdk = 30
         targetSdk = 35
         versionCode = 3

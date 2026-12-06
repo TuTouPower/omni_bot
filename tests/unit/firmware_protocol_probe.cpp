@@ -34,21 +34,21 @@ int main(int argc, char **argv) {
   const std::string mode = argv[1];
 
   if (mode == "limits") {
-    std::cout << aifei::kMaxLineBytes;
+    std::cout << aiou::kMaxLineBytes;
     return 0;
   }
 
   if (mode == "accumulate") {
-    aifei::LineAccumulator accumulator;
-    auto status = aifei::LineAccumulator::Status::kPending;
+    aiou::LineAccumulator accumulator;
+    auto status = aiou::LineAccumulator::Status::kPending;
     for (char ch : read_all()) {
       status = accumulator.feed(ch);
-      if (status != aifei::LineAccumulator::Status::kPending) break;
+      if (status != aiou::LineAccumulator::Status::kPending) break;
     }
     const char *name = "pending";
-    if (status == aifei::LineAccumulator::Status::kComplete) name = "complete";
-    if (status == aifei::LineAccumulator::Status::kOverflow) name = "overflow";
-    if (status == aifei::LineAccumulator::Status::kPending && accumulator.overflowed()) {
+    if (status == aiou::LineAccumulator::Status::kComplete) name = "complete";
+    if (status == aiou::LineAccumulator::Status::kOverflow) name = "overflow";
+    if (status == aiou::LineAccumulator::Status::kPending && accumulator.overflowed()) {
       name = "overflow";
     }
     std::cout << name << " stored=" << accumulator.line().size()
@@ -59,7 +59,7 @@ int main(int argc, char **argv) {
   if (mode == "split") {
     std::string id;
     std::string rest;
-    if (!aifei::splitRequest(read_all(), &id, &rest)) {
+    if (!aiou::splitRequest(read_all(), &id, &rest)) {
       std::cout << "err";
       return 0;
     }
@@ -68,12 +68,12 @@ int main(int argc, char **argv) {
   }
 
   if (mode == "parse") {
-    const aifei::Parsed parsed = aifei::parseCommand(read_all());
+    const aiou::Parsed parsed = aiou::parseCommand(read_all());
     if (!parsed.ok) {
       std::cout << "err text=" << hex(parsed.error);
       return 0;
     }
-    std::cout << "ok kind=" << aifei::kindName(parsed.command.kind)
+    std::cout << "ok kind=" << aiou::kindName(parsed.command.kind)
               << " count=" << parsed.command.count << " values=";
     for (int i = 0; i < parsed.command.count; i++) {
       if (i) std::cout << ',';

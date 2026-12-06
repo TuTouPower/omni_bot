@@ -2,7 +2,7 @@
 
 #include "audio.h"
 
-namespace aifei::audio {
+namespace aiou::audio {
 
 class VoiceSession {
  public:
@@ -102,4 +102,4 @@ class VoiceSession {
   uint32_t speechWaitMs_ = kSpeechWaitMs;
 };
 
-}  // namespace aifei::audio
+}  // namespace aiou::audio

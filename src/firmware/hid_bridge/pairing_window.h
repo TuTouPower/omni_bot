@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <string>
 
-namespace aifei {
+namespace aiou {
 
 constexpr uint32_t kPairingWindowMs = 180000;
 constexpr uint32_t kButtonDebounceMs = 20;
@@ -134,4 +134,4 @@ class PairingResetButton {
   uint32_t pressedAtMs_ = 0;
 };
 
-}  // namespace aifei
+}  // namespace aiou

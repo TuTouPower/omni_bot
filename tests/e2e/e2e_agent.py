@@ -134,7 +134,7 @@ def parse_ui_elements(xml, width, height):
 
 
 def pairing_config(state_dir):
-    path = state_dir / "aifei_pairing.json"
+    path = state_dir / "aiou_pairing.json"
     if not path.exists():
         raise E2EError(f"缺少配对文件 {path}，先运行 scripts/screen_receiver.py init")
     return json.loads(path.read_text(encoding="utf-8"))
@@ -211,7 +211,7 @@ class Adb(AdbBase):
             time.sleep(0.5)
             if self.accessibility_bound():
                 return
-        raise E2EError("无障碍服务仍未绑定，请在系统设置中手动关闭再开启「AI 飞画面采集」")
+        raise E2EError("无障碍服务仍未绑定，请在系统设置中手动关闭再开启「AI 欧画面采集」")
 
     def ensure_accessibility(self):
         if not self.accessibility_enabled() or not self.accessibility_bound():
@@ -297,7 +297,7 @@ class Adb(AdbBase):
     def start_sharing(self):
         self.shell(f"am start -W -n {MAIN_ACTIVITY}")
         xml = self.shell_text(
-            'xml=$(mktemp /data/local/tmp/aifei-share.XXXXXX) || exit 1; '
+            'xml=$(mktemp /data/local/tmp/aiou-share.XXXXXX) || exit 1; '
             'trap \'rm -f "$xml"\' EXIT; '
             'uiautomator dump "$xml" >/dev/null && cat "$xml"'
         )
@@ -329,7 +329,7 @@ class Adb(AdbBase):
 
     def ui_elements(self, width, height):
         xml = self.shell_text(
-            'xml=$(mktemp /data/local/tmp/aifei-ui.XXXXXX) || exit 1; '
+            'xml=$(mktemp /data/local/tmp/aiou-ui.XXXXXX) || exit 1; '
             'trap \'rm -f "$xml"\' EXIT; '
             'uiautomator dump "$xml" >/dev/null && cat "$xml"'
         )
@@ -543,7 +543,7 @@ def command_doctor(args):
     print(f"无障碍启用: {'是' if adb.accessibility_enabled() else '否'}")
     print(f"无障碍绑定: {'是' if adb.accessibility_bound() else '否'}")
     pairing = pairing_config(args.state_dir)
-    print(f"配对文件: {args.state_dir / 'aifei_pairing.json'}")
+    print(f"配对文件: {args.state_dir / 'aiou_pairing.json'}")
     print(f"接收端运行: {'是' if receiver_running(pairing) else '否'}")
     WorkBuddy(base, key, model).check()
     print(f"WorkBuddy 模型: {model} 可用")

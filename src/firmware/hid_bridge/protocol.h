@@ -10,7 +10,7 @@
 #include <cstdlib>
 #include <string>
 
-namespace aifei {
+namespace aiou {
 
 constexpr std::size_t kMaxLineBytes = 512;
 constexpr long kAxisMax = 32767;
@@ -444,4 +444,4 @@ inline Parsed parseGuardedCommand(const std::string &request) {
   }
 }
 
-}  // namespace aifei
+}  // namespace aiou

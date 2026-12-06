@@ -53,7 +53,7 @@ static BleOtaService ota;
 static bool subsystemsReady = false;
 static uint32_t controlLink = 0;
 static bool bleAbsEnabled = true;
-static aifei::ActivePath lastActivePath = aifei::ActivePath::kUsbAbs;
+static aiou::ActivePath lastActivePath = aiou::ActivePath::kUsbAbs;
 #if ENABLE_VOICE
 static VoiceService voice(bleHid);
 static bool voiceReady = false;
@@ -65,7 +65,7 @@ struct PendingWakeReply {
 };
 static PendingWakeReply wakeReply;
 #else
-static aifei::PairingResetButton resetButton;
+static aiou::PairingResetButton resetButton;
 #endif
 static DualMouse mouse(bleHid);
 static DualConsumer consumer(bleHid);
@@ -86,8 +86,8 @@ static const uint16_t AC_BACK = 0x0224;
 WiFiServer server(HID_PORT);
 WiFiClient client;
 WiFiClient candidate;
-aifei::LineAccumulator inputBuffer;
-aifei::LineAccumulator candidateBuffer;
+aiou::LineAccumulator inputBuffer;
+aiou::LineAccumulator candidateBuffer;
 uint32_t candidateStarted = 0;
 uint32_t lastWifiTry = 0;
 bool authenticated = false;
@@ -143,13 +143,13 @@ void wakeUsbIfMounted() {
   }
 }
 
-aifei::ActivePath activePath() {
+aiou::ActivePath activePath() {
   const bool touchAvailable = bleAbsEnabled && bleHid.touchSubscribed();
-  return aifei::choosePath(tud_mounted() && !tud_suspended(), bleHid.ready(), touchAvailable);
+  return aiou::choosePath(tud_mounted() && !tud_suspended(), bleHid.ready(), touchAvailable);
 }
 
 bool hidReady() {
-  return lastActivePath == aifei::ActivePath::kUsbAbs
+  return lastActivePath == aiou::ActivePath::kUsbAbs
       ? usbReady() : !releasePending && bleHid.ready();
 }
 
@@ -176,7 +176,7 @@ bool moveWithinBudget(long dx, long dy, int step) {
 }
 
 MoveResult movePacedInternal(long dx, long dy, int step, int maxStep) {
-  step = constrain(step, (int)aifei::kStepMin, maxStep);
+  step = constrain(step, (int)aiou::kStepMin, maxStep);
   if (!moveWithinBudget(dx, dy, step)) return MOVE_OVER_BUDGET;
   const uint32_t started = millis();
   while (dx || dy) {
@@ -195,7 +195,7 @@ MoveResult movePacedInternal(long dx, long dy, int step, int maxStep) {
 }
 
 MoveResult movePaced(long dx, long dy, int step = STEP) {
-  return movePacedInternal(dx, dy, step, (int)aifei::kStepMax);
+  return movePacedInternal(dx, dy, step, (int)aiou::kStepMax);
 }
 }  // namespace
 
@@ -215,7 +215,7 @@ void releaseAll() {
 }
 
 void refreshActivePath() {
-  const aifei::ActivePath path = activePath();
+  const aiou::ActivePath path = activePath();
   if (path == lastActivePath) return;
   releaseAll();
   lastActivePath = path;
@@ -232,9 +232,9 @@ bool handleControlDuringGesture() {
   // At most one queue's worth per poll so a writer cannot starve HID timing.
   for (std::size_t i = 0; i < BleGattControl::kQueueCapacity && gatt.takeFrame(&frame, &handle, &link); ++i) {
     if (link != gattCommandLink || !controlConnected()) continue;
-    const aifei::GattFrameResult out = gatt.session().feed(frame, millis());
-    const bool isCommand = out.kind == aifei::GattFrameResult::Kind::kCommand;
-    const bool reset = isCommand && out.command.kind == aifei::Kind::kReset;
+    const aiou::GattFrameResult out = gatt.session().feed(frame, millis());
+    const bool isCommand = out.kind == aiou::GattFrameResult::Kind::kCommand;
+    const bool reset = isCommand && out.command.kind == aiou::Kind::kReset;
     if ((out.releaseRequired || reset) && !interrupted) {
       releaseAll();
       interrupted = true;
@@ -259,8 +259,8 @@ String statusJson() {
   json += ",\"rssi\":" + String(WiFi.RSSI());
 #endif
   json += ",\"heap\":" + String(ESP.getFreeHeap());
-  json += ",\"mode\":\"" + String(aifei::pathName(lastActivePath)) + "\"";
-  json += ",\"usb\":\"" + String(lastActivePath == aifei::ActivePath::kUsbAbs ? "ok" : "asleep") + "\"";
+  json += ",\"mode\":\"" + String(aiou::pathName(lastActivePath)) + "\"";
+  json += ",\"usb\":\"" + String(lastActivePath == aiou::ActivePath::kUsbAbs ? "ok" : "asleep") + "\"";
   json += ",\"ble\":\"" + String(bleHid.ready() ? "ok" : "unavailable") + "\"";
   json += ",\"ble_abs\":true";
   json += ",\"path_guard\":true";
@@ -268,7 +268,7 @@ String statusJson() {
   json += ",\"ble_paired\":" + String(bleHid.paired() ? "true" : "false");
   json += ",\"pairing_window_open\":" + String(bleHid.pairingWindowOpen() ? "true" : "false");
   json += ",\"pairing_window_remaining_sec\":" + String(bleHid.pairingWindowRemainingSec());
-  json += ",\"fw_version\":\"" + String(AIFEI_FW_VERSION) + "\"";
+  json += ",\"fw_version\":\"" + String(AIOU_FW_VERSION) + "\"";
   json += ",\"ota_slot\":\"" + ota.slotName() + "\"";
   json += ",\"ota_active\":" + String(ota.active() ? "true" : "false");
   json += "}";
@@ -303,7 +303,7 @@ String executeRelativeHome() {
 }
 
 String executeRelativeMove(long dx, long dy, int step) {
-  step = constrain(step, (int)aifei::kStepMin, (int)aifei::kStepMax);
+  step = constrain(step, (int)aiou::kStepMin, (int)aiou::kStepMax);
   if (!moveWithinBudget(dx, dy, step)) return "err move exceeds budget";
   const MoveResult result = movePaced(dx, dy, step);
   if (result == MOVE_ABORTED) {
@@ -315,7 +315,7 @@ String executeRelativeMove(long dx, long dy, int step) {
 }
 
 String executeRelativeFlick(long dx, long dy, int step) {
-  step = constrain(step, (int)aifei::kStepMin, (int)aifei::kStepMax);
+  step = constrain(step, (int)aiou::kStepMin, (int)aiou::kStepMax);
   if (!moveWithinBudget(dx, dy, step)) return "err flick exceeds budget";
   if (!controlConnected()) return "err disconnected";
   mouse.press(MOUSE_LEFT);
@@ -328,14 +328,14 @@ String executeRelativeFlick(long dx, long dy, int step) {
   return "ok";
 }
 
-String runInputCommand(const aifei::Command &command) {
-  using aifei::Kind;
-  if (!aifei::commandAllowed(lastActivePath, command.kind)) return aifei::absolutePathError();
+String runInputCommand(const aiou::Command &command) {
+  using aiou::Kind;
+  if (!aiou::commandAllowed(lastActivePath, command.kind)) return aiou::absolutePathError();
   const long a = command.values[0];
   const long b = command.values[1];
   const long c = command.values[2];
-  const bool usbAbs = lastActivePath == aifei::ActivePath::kUsbAbs;
-  const bool bleAbs = lastActivePath == aifei::ActivePath::kBleAbs;
+  const bool usbAbs = lastActivePath == aiou::ActivePath::kUsbAbs;
+  const bool bleAbs = lastActivePath == aiou::ActivePath::kBleAbs;
 
   switch (command.kind) {
     case Kind::kHome:
@@ -452,9 +452,9 @@ String runInputCommand(const aifei::Command &command) {
 
 // Replies that do not depend on the transport are shared by the Wi-Fi and GATT
 // channels, so `result` can replay any command across both.
-String runCommonCommand(const aifei::Command &command) {
-  using aifei::Kind;
-  if (!command.expectedPath.empty() && command.expectedPath != aifei::pathName(lastActivePath)) {
+String runCommonCommand(const aiou::Command &command) {
+  using aiou::Kind;
+  if (!command.expectedPath.empty() && command.expectedPath != aiou::pathName(lastActivePath)) {
     return "err pointer path changed";
   }
   if (ota.blocksCommand(command.kind)) return "err ota in progress";
@@ -474,8 +474,8 @@ String runCommonCommand(const aifei::Command &command) {
 bool performControlledUnpair();
 void resetControlAfterUnpair();
 
-String runCommand(const aifei::Command &command) {
-  using aifei::Kind;
+String runCommand(const aiou::Command &command) {
+  using aiou::Kind;
   wakeUsbIfMounted();
   refreshActivePath();
   const String common = runCommonCommand(command);
@@ -551,12 +551,12 @@ void serviceCandidate() {
   while (candidate.available()) {
     int ch = candidate.read();
     if (ch < 0) return;
-    const aifei::LineAccumulator::Status status = candidateBuffer.feed(static_cast<char>(ch));
-    if (status == aifei::LineAccumulator::Status::kPending) continue;
+    const aiou::LineAccumulator::Status status = candidateBuffer.feed(static_cast<char>(ch));
+    if (status == aiou::LineAccumulator::Status::kPending) continue;
     const std::string hello = candidateBuffer.line();
     candidateBuffer.reset();
     const std::string expected = std::string("hello ") + HID_TOKEN;
-    if (status == aifei::LineAccumulator::Status::kOverflow || hello != expected) {
+    if (status == aiou::LineAccumulator::Status::kOverflow || hello != expected) {
       candidate.println("err auth");
       discardCandidate();
       // 无活动会话时的防御性释放保持既有行为；有会话时不得改动旧输入状态。
@@ -586,7 +586,7 @@ void processLine(const std::string &line, bool overflow) {
   if (overflow) {
     std::string id;
     std::string rest;
-    if (aifei::splitRequest(line, &id, &rest)) {
+    if (aiou::splitRequest(line, &id, &rest)) {
       client.println(String(id.c_str()) + " err line too long");
     } else {
       client.println("err line too long");
@@ -595,11 +595,11 @@ void processLine(const std::string &line, bool overflow) {
   }
   std::string id;
   std::string rest;
-  if (!aifei::splitRequest(line, &id, &rest)) {
+  if (!aiou::splitRequest(line, &id, &rest)) {
     client.println("err missing request id");
     return;
   }
-  const aifei::Parsed parsed = aifei::parseGuardedCommand(rest);
+  const aiou::Parsed parsed = aiou::parseGuardedCommand(rest);
   const String request_id(id.c_str());
   uint32_t started = millis();
   String reply = parsed.ok ? runCommand(parsed.command)
@@ -612,26 +612,26 @@ void processLine(const std::string &line, bool overflow) {
 
 // BLE GATT commands share the Wi-Fi command semantics but are validated by the
 // GATT session state machine before they reach here.
-String runGattCommand(const aifei::Command &command, const String &request_id, uint32_t link,
+String runGattCommand(const aiou::Command &command, const String &request_id, uint32_t link,
                       uint16_t handle = 0) {
   GattCommandScope scope(link);
   wakeUsbIfMounted();
   refreshActivePath();
   String reply = runCommonCommand(command);
 #if ENABLE_VOICE
-  if (!reply.length() && command.kind == aifei::Kind::kWakeList) {
+  if (!reply.length() && command.kind == aiou::Kind::kWakeList) {
     reply = voiceReady && voice.initialized() ? "ok " + String(voice.selection().list().c_str())
                                                : "err voice unavailable";
   }
 #endif
   if (!reply.length()) {
-    if (command.kind == aifei::Kind::kUnpair) {
+    if (command.kind == aiou::Kind::kUnpair) {
       releaseAll();
       reply = bleHid.clearStoredOwner() ? "ok" : "err unpair failed";
-    } else if (command.kind == aifei::Kind::kReset) {
+    } else if (command.kind == aiou::Kind::kReset) {
       releaseAll();
       reply = "ok";
-    } else if (command.kind == aifei::Kind::kOtaBegin) {
+    } else if (command.kind == aiou::Kind::kOtaBegin) {
       releaseAll();
 #if ENABLE_VOICE
       voice.setOtaBusy(true);
@@ -643,14 +643,14 @@ String runGattCommand(const aifei::Command &command, const String &request_id, u
         voice.setOtaBusy(false);
 #endif
       }
-    } else if (command.kind == aifei::Kind::kOtaEnd) {
+    } else if (command.kind == aiou::Kind::kOtaEnd) {
       reply = ota.endOta(link);
       if (!reply.startsWith("ok")) {
 #if ENABLE_VOICE
         voice.setOtaBusy(false);
 #endif
       }
-    } else if (command.kind == aifei::Kind::kOtaAbort) {
+    } else if (command.kind == aiou::Kind::kOtaAbort) {
       if (ota.rebooting()) {
         reply = "err ota rebooting";
       } else {
@@ -666,15 +666,15 @@ String runGattCommand(const aifei::Command &command, const String &request_id, u
       reply = runInputCommand(command);
     }
   }
-  if (command.kind != aifei::Kind::kResult) keepReply(request_id, reply);
+  if (command.kind != aiou::Kind::kResult) keepReply(request_id, reply);
   return reply;
 }
 
 #if ENABLE_VOICE
-String requestWakeChange(const aifei::Command &command, const String &id, uint16_t handle,
+String requestWakeChange(const aiou::Command &command, const String &id, uint16_t handle,
                          uint32_t link) {
   if (!voiceReady || !voice.initialized()) return "err voice unavailable";
-  const int index = aifei::audio::wakeIndex(command.text);
+  const int index = aiou::audio::wakeIndex(command.text);
   if (!voice.selection().available(index)) return "err unknown wake word";
   if (wakeReply.id.length()) return "err wake switch busy";
   wakeReply = {id, handle, link, gatt.session().epoch()};
@@ -688,7 +688,7 @@ void replyToWakeChange(uint32_t link) {
 
   if (wakeReply.link == link && wakeReply.session == gatt.session().epoch() &&
       gatt.session().authenticated()) {
-    using aifei::audio::WakeChange;
+    using aiou::audio::WakeChange;
     String reply;
     switch (static_cast<WakeChange>(result)) {
       case WakeChange::kOk: reply = "ok"; break;
@@ -704,8 +704,8 @@ void replyToWakeChange(uint32_t link) {
 }
 #endif
 
-static_assert(aifei::kAxisMax == AbsMouse::FULL, "protocol axis range must match AbsMouse::FULL");
-static_assert(aifei::kRelativeMax == AbsMouse::MAX_MOVE,
+static_assert(aiou::kAxisMax == AbsMouse::FULL, "protocol axis range must match AbsMouse::FULL");
+static_assert(aiou::kRelativeMax == AbsMouse::MAX_MOVE,
               "protocol relative range must match AbsMouse::MAX_MOVE");
 
 void resetControlAfterUnpair() {
@@ -727,9 +727,9 @@ extern "C" bool verifyRollbackLater() { return true; }
 
 void setup() {
   Serial.begin(115200);
-  Serial.println(aifei::kFirmwareMeta);
+  Serial.println(aiou::kFirmwareMeta);
 #if !ENABLE_VOICE
-  pinMode(aifei::kPinResetButton, INPUT_PULLUP);
+  pinMode(aiou::kPinResetButton, INPUT_PULLUP);
 #endif
   ota.initBootState();
   bool gattOk = false;
@@ -779,7 +779,7 @@ void setup() {
   Serial.println();
   if (WiFi.status() == WL_CONNECTED) {
     Serial.println("Wi-Fi " + WiFi.localIP().toString());
-    if (MDNS.begin("aifei-hid")) MDNS.addService("aifei-hid", "tcp", HID_PORT);
+    if (MDNS.begin("aiou-hid")) MDNS.addService("aiou-hid", "tcp", HID_PORT);
   } else {
     Serial.println("Wi-Fi not connected; will retry");
   }
@@ -802,19 +802,19 @@ void processGattControlFrames(uint32_t link) {
   uint32_t frameLink = 0;
   while (gatt.takeFrame(&frame, &handle, &frameLink)) {
     if (!link || frameLink != link || link != bleHid.ownerLink()) continue;
-    const aifei::GattFrameResult out = gatt.session().feed(frame, millis());
+    const aiou::GattFrameResult out = gatt.session().feed(frame, millis());
     if (out.releaseRequired) {
       abortReceivingOta();
       releaseAll();
     }
-    if (out.kind != aifei::GattFrameResult::Kind::kCommand) {
+    if (out.kind != aiou::GattFrameResult::Kind::kCommand) {
       if (link == bleHid.ownerLink()) gatt.notifyReply(out.reply, handle);
       continue;
     }
     const String id(out.request_id.c_str());
     String reply;
 #if ENABLE_VOICE
-    if (out.command.kind == aifei::Kind::kWakeSet) {
+    if (out.command.kind == aiou::Kind::kWakeSet) {
       reply = ota.blocksCommand(out.command.kind) ? String("err ota in progress")
                                                   : requestWakeChange(out.command, id, handle, link);
       if (!reply.length()) continue;
@@ -824,7 +824,7 @@ void processGattControlFrames(uint32_t link) {
     {
       reply = runGattCommand(out.command, id, link, handle);
     }
-    const bool committedUnpair = out.command.kind == aifei::Kind::kUnpair && reply == "ok";
+    const bool committedUnpair = out.command.kind == aiou::Kind::kUnpair && reply == "ok";
     const bool stillConnected = link == bleHid.ownerLink();
     if (stillConnected) {
       const String numbered = id + " " + reply;
@@ -852,7 +852,7 @@ void loop() {
   }
 #else
   ota.pollBootConfirm(subsystemsReady, true);
-  if (resetButton.poll(digitalRead(aifei::kPinResetButton) == LOW, false, false, millis())) {
+  if (resetButton.poll(digitalRead(aiou::kPinResetButton) == LOW, false, false, millis())) {
     performControlledUnpair();
   }
 #endif
@@ -920,9 +920,9 @@ void loop() {
   }
 
   while (client.available()) {
-    const aifei::LineAccumulator::Status status = inputBuffer.feed(client.read());
-    if (status == aifei::LineAccumulator::Status::kPending) continue;
-    processLine(inputBuffer.line(), status == aifei::LineAccumulator::Status::kOverflow);
+    const aiou::LineAccumulator::Status status = inputBuffer.feed(client.read());
+    if (status == aiou::LineAccumulator::Status::kPending) continue;
+    processLine(inputBuffer.line(), status == aiou::LineAccumulator::Status::kOverflow);
     inputBuffer.reset();
   }
 

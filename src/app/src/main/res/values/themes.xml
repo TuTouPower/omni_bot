@@ -1,12 +1,12 @@
 <resources>
-    <style name="Theme.AiFei" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.AiOu" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">@color/brand_primary</item>
         <item name="colorPrimaryDark">@color/brand_primary_dark</item>
         <item name="android:windowBackground">@color/brand_surface</item>
         <item name="android:statusBarColor">@color/brand_surface</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
-    <style name="Theme.AiFei.Transient" parent="Theme.AiFei">
+    <style name="Theme.AiOu.Transient" parent="Theme.AiOu">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowIsFloating">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>

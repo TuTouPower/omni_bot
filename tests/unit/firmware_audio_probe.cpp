@@ -23,9 +23,9 @@ std::string toHex(const uint8_t *data, size_t count) {
 }
 
 std::vector<int16_t> makeSpeech() {
-  std::vector<int16_t> pcm(aifei::audio::kAdpcmBlockSamples);
+  std::vector<int16_t> pcm(aiou::audio::kAdpcmBlockSamples);
   for (size_t i = 0; i < pcm.size(); i++) {
-    const double t = static_cast<double>(i) / aifei::audio::kSampleRateHz;
+    const double t = static_cast<double>(i) / aiou::audio::kSampleRateHz;
     const double envelope = 0.3 + 0.5 * std::abs(std::sin(3.14159 * t * 3));
     pcm[i] = static_cast<int16_t>(12000 * envelope * std::sin(2 * 3.14159 * 220 * t));
   }
@@ -35,10 +35,10 @@ std::vector<int16_t> makeSpeech() {
 int adpcmRoundTrip() {
   const std::vector<int16_t> pcm = makeSpeech();
   std::vector<uint8_t> compressed(4096);
-  aifei::audio::AdpcmEncoder encoder;
+  aiou::audio::AdpcmEncoder encoder;
   const size_t encoded = encoder.encode(pcm.data(), pcm.size(), compressed.data(), compressed.size());
   std::vector<int16_t> decoded(4096);
-  aifei::audio::AdpcmDecoder decoder;
+  aiou::audio::AdpcmDecoder decoder;
   const size_t decodedCount = decoder.decode(compressed.data(), encoded, decoded.data(), decoded.size());
   long maxError = 0;
   for (size_t i = 0; i < decodedCount && i < pcm.size(); i++) {
@@ -52,10 +52,10 @@ int adpcmRoundTrip() {
 int adpcmTruncate() {
   const std::vector<int16_t> pcm = makeSpeech();
   std::vector<uint8_t> compressed(20);
-  aifei::audio::AdpcmEncoder encoder;
+  aiou::audio::AdpcmEncoder encoder;
   const size_t encoded = encoder.encode(pcm.data(), pcm.size(), compressed.data(), compressed.size());
   std::vector<int16_t> decoded(4096);
-  aifei::audio::AdpcmDecoder decoder;
+  aiou::audio::AdpcmDecoder decoder;
   const size_t decodedCount = decoder.decode(compressed.data(), encoded, decoded.data(), decoded.size());
   std::printf("encoded=%zu decoded=%zu hex=%s\n", encoded, decodedCount,
               toHex(compressed.data(), encoded).c_str());
@@ -63,7 +63,7 @@ int adpcmTruncate() {
 }
 
 int ringScenario() {
-  aifei::audio::PcmRing<8> ring;
+  aiou::audio::PcmRing<8> ring;
   int16_t batch[12];
   for (int i = 0; i < 12; i++) batch[i] = static_cast<int16_t>(100 + i);
   const size_t dropped = ring.push(batch, 12);
@@ -76,13 +76,13 @@ int ringScenario() {
   return 0;
 }
 
-const char *eventName(aifei::audio::VadEvent event) {
+const char *eventName(aiou::audio::VadEvent event) {
   switch (event) {
-    case aifei::audio::VadEvent::kSpeechStart:
+    case aiou::audio::VadEvent::kSpeechStart:
       return "start";
-    case aifei::audio::VadEvent::kSilenceEnd:
+    case aiou::audio::VadEvent::kSilenceEnd:
       return "silence_end";
-    case aifei::audio::VadEvent::kMaxDurationEnd:
+    case aiou::audio::VadEvent::kMaxDurationEnd:
       return "max_end";
     default:
       return "none";
@@ -90,14 +90,14 @@ const char *eventName(aifei::audio::VadEvent event) {
 }
 
 int vadScenario() {
-  aifei::audio::Vad vad(200, 300, 2000);
+  aiou::audio::Vad vad(200, 300, 2000);
   std::string line;
   uint32_t now = 0;
   while (std::getline(std::cin, line)) {
     std::istringstream stream(line);
     std::string command;
     stream >> command;
-    aifei::audio::VadEvent event = aifei::audio::VadEvent::kNone;
+    aiou::audio::VadEvent event = aiou::audio::VadEvent::kNone;
     if (command == "feed") {
       unsigned rms = 0;
       stream >> rms >> now;
@@ -119,14 +119,14 @@ int vadScenario() {
 }
 
 int framerScenario() {
-  aifei::audio::AudioFramer framer;
+  aiou::audio::AudioFramer framer;
   std::vector<uint8_t> out(32);
   const uint8_t payload[4] = {0xde, 0xad, 0xbe, 0xef};
-  const size_t start = framer.build(out.data(), out.size(), aifei::audio::AudioFlags::kStart, nullptr, 0);
+  const size_t start = framer.build(out.data(), out.size(), aiou::audio::AudioFlags::kStart, nullptr, 0);
   const std::string startHex = toHex(out.data(), start);
-  const size_t data = framer.build(out.data(), 10, aifei::audio::AudioFlags::kData, payload, 4);
+  const size_t data = framer.build(out.data(), 10, aiou::audio::AudioFlags::kData, payload, 4);
   const std::string dataHex = toHex(out.data(), data);
-  const size_t end = framer.build(out.data(), out.size(), aifei::audio::AudioFlags::kEnd, nullptr, 0);
+  const size_t end = framer.build(out.data(), out.size(), aiou::audio::AudioFlags::kEnd, nullptr, 0);
   const std::string endHex = toHex(out.data(), end);
   std::printf("start=%zu:%s data=%zu:%s end=%zu:%s seq=%u\n", start, startHex.c_str(), data,
               dataHex.c_str(), end, endHex.c_str(), framer.sequence());
@@ -134,35 +134,35 @@ int framerScenario() {
 }
 
 int abortScenario() {
-  aifei::audio::PcmRing<8> ring;
+  aiou::audio::PcmRing<8> ring;
   int16_t batch[4] = {1, 2, 3, 4};
   ring.push(batch, 4);
-  aifei::audio::Vad vad(200, 300, 2000);
+  aiou::audio::Vad vad(200, 300, 2000);
   vad.trigger(10);
-  aifei::audio::AudioFramer framer;
-  uint8_t frame[aifei::audio::AudioFramer::kHeaderBytes];
-  framer.build(frame, sizeof(frame), aifei::audio::AudioFlags::kData, nullptr, 0);
+  aiou::audio::AudioFramer framer;
+  uint8_t frame[aiou::audio::AudioFramer::kHeaderBytes];
+  framer.build(frame, sizeof(frame), aiou::audio::AudioFlags::kData, nullptr, 0);
   bool recording = true;
-  aifei::audio::abortAudioSession(ring, vad, framer, recording);
+  aiou::audio::abortAudioSession(ring, vad, framer, recording);
   std::printf("recording=%d ring=%zu vad=%d seq=%u\n", recording ? 1 : 0, ring.size(),
               vad.recording() ? 1 : 0, framer.sequence());
   return 0;
 }
 
 int framerNullScenario() {
-  aifei::audio::AudioFramer framer;
+  aiou::audio::AudioFramer framer;
   uint8_t out[16];
-  const size_t bytes = framer.build(out, sizeof(out), aifei::audio::AudioFlags::kData, nullptr, 4);
+  const size_t bytes = framer.build(out, sizeof(out), aiou::audio::AudioFlags::kData, nullptr, 4);
   std::printf("bytes=%zu hex=%s\n", bytes, toHex(out, bytes).c_str());
   return 0;
 }
 
 int limitsScenario() {
   std::printf("rate=%u channels=%u bits=%u frame=%zu block=%zu pins=%d,%d,%d,%d reserved=%d\n",
-              aifei::audio::kSampleRateHz, aifei::audio::kChannels, aifei::audio::kBitsPerSample,
-              aifei::audio::kSamplesPerFrame, aifei::audio::kAdpcmBlockSamples,
-              aifei::audio::kPinI2sSck, aifei::audio::kPinI2sWs, aifei::audio::kPinI2sSd,
-              aifei::audio::kPinPtt, aifei::audio::isReservedPin(aifei::audio::kPinI2sSck) ? 1 : 0);
+              aiou::audio::kSampleRateHz, aiou::audio::kChannels, aiou::audio::kBitsPerSample,
+              aiou::audio::kSamplesPerFrame, aiou::audio::kAdpcmBlockSamples,
+              aiou::audio::kPinI2sSck, aiou::audio::kPinI2sWs, aiou::audio::kPinI2sSd,
+              aiou::audio::kPinPtt, aiou::audio::isReservedPin(aiou::audio::kPinI2sSck) ? 1 : 0);
   return 0;
 }
 

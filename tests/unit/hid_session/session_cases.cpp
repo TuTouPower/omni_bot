@@ -92,44 +92,44 @@ int main(int argc, char** argv) {
         checkReleased();
 
         const uint32_t link = bleHid.ownerLink();
-        const String status = runGattCommand(aifei::parseCommand("status").command, "1", link);
+        const String status = runGattCommand(aiou::parseCommand("status").command, "1", link);
         CHECK(std::string(status.c_str()).find("\"mode\":\"ble_abs\"") != std::string::npos);
         CHECK(std::string(status.c_str()).find("\"ble_abs\":true") != std::string::npos);
         CHECK(std::string(status.c_str()).find("\"keyboard\":false") != std::string::npos);
         CHECK(std::string(status.c_str()).find("\"ble\":\"ok\"") != std::string::npos);
 
         const size_t beforeReject = ble_sdk::sent;
-        CHECK(runGattCommand(aifei::parseCommand("type hello").command, "2", link) ==
+        CHECK(runGattCommand(aiou::parseCommand("type hello").command, "2", link) ==
               "err keyboard disabled");
-        CHECK(runGattCommand(aifei::parseCommand("key ctrl+v").command, "3", link) ==
+        CHECK(runGattCommand(aiou::parseCommand("key ctrl+v").command, "3", link) ==
               "err keyboard disabled");
         CHECK(ble_sdk::sent == beforeReject);
 
         // Relative fallback mode allows pointer, long press + drag, scroll, back, homescreen, and reset.
-        CHECK(runGattCommand(aifei::parseCommand("ble_mode rel").command, "4", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("ble_mode rel").command, "4", link) == "ok");
         const size_t beforeMove = ble_sdk::sent;
-        CHECK(runGattCommand(aifei::parseCommand("move 12 -8").command, "5", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("move 12 -8").command, "5", link) == "ok");
         CHECK(ble_sdk::sent > beforeMove);
         const size_t beforeDrag = ble_sdk::sent;
-        CHECK(runGattCommand(aifei::parseCommand("press").command, "6", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("press").command, "6", link) == "ok");
         CHECK(mouse_buttons == MOUSE_LEFT);
-        CHECK(runGattCommand(aifei::parseCommand("move 10 5").command, "7", link) == "ok");
-        CHECK(runGattCommand(aifei::parseCommand("release").command, "8", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("move 10 5").command, "7", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("release").command, "8", link) == "ok");
         CHECK(mouse_buttons == 0 && ble_sdk::sent >= beforeDrag + 3);
         const size_t beforeClick = ble_sdk::sent;
-        CHECK(runGattCommand(aifei::parseCommand("click").command, "9", link) == "ok");
-        CHECK(runGattCommand(aifei::parseCommand("scroll -2 1").command, "10", link) == "ok");
-        CHECK(runGattCommand(aifei::parseCommand("back").command, "11", link) == "ok");
-        CHECK(runGattCommand(aifei::parseCommand("homescreen").command, "12", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("click").command, "9", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("scroll -2 1").command, "10", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("back").command, "11", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("homescreen").command, "12", link) == "ok");
         CHECK(ble_sdk::sent > beforeClick + 4);
 
         // Emergency reset while holding mouse button releases held state cleanly.
-        CHECK(runGattCommand(aifei::parseCommand("press").command, "13", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("press").command, "13", link) == "ok");
         CHECK(mouse_buttons == MOUSE_LEFT);
         const size_t beforeResetMouse = ble_sdk::sent_by_id[BleHid::Mouse];
         const size_t beforeResetConsumer = ble_sdk::sent_by_id[BleHid::Consumer];
         const size_t beforeResetTouch = ble_sdk::sent_by_id[BleHid::Touch];
-        CHECK(runGattCommand(aifei::parseCommand("reset").command, "14", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("reset").command, "14", link) == "ok");
         CHECK(ble_sdk::sent_by_id[BleHid::Mouse] == beforeResetMouse + 1);
         CHECK(ble_sdk::sent_by_id[BleHid::Consumer] > beforeResetConsumer);
         CHECK(ble_sdk::sent_by_id[BleHid::Touch] == beforeResetTouch + 1);
@@ -139,24 +139,24 @@ int main(int argc, char** argv) {
         // USB path also reports keyboard=false, rejects keyboard commands, and handles gestures + reset.
         usb_mounted = true;
         loop();
-        const String usbStatus = runGattCommand(aifei::parseCommand("status").command, "15", link);
+        const String usbStatus = runGattCommand(aiou::parseCommand("status").command, "15", link);
         CHECK(std::string(usbStatus.c_str()).find("\"mode\":\"usb_abs\"") != std::string::npos);
         CHECK(std::string(usbStatus.c_str()).find("\"keyboard\":false") != std::string::npos);
-        CHECK(runGattCommand(aifei::parseCommand("type hello").command, "16", link) ==
+        CHECK(runGattCommand(aiou::parseCommand("type hello").command, "16", link) ==
               "err keyboard disabled");
-        CHECK(runGattCommand(aifei::parseCommand("key ctrl+v").command, "17", link) ==
+        CHECK(runGattCommand(aiou::parseCommand("key ctrl+v").command, "17", link) ==
               "err keyboard disabled");
-        CHECK(runGattCommand(aifei::parseCommand("tap 100 100").command, "18", link) == "ok");
-        CHECK(runGattCommand(aifei::parseCommand("hold 100 100 100").command, "19", link) == "ok");
-        CHECK(runGattCommand(aifei::parseCommand("swipe 100 100 200 200 100").command, "20", link) ==
+        CHECK(runGattCommand(aiou::parseCommand("tap 100 100").command, "18", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("hold 100 100 100").command, "19", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("swipe 100 100 200 200 100").command, "20", link) ==
               "ok");
-        CHECK(runGattCommand(aifei::parseCommand("scroll -2 0").command, "21", link) == "ok");
-        CHECK(runGattCommand(aifei::parseCommand("back").command, "22", link) == "ok");
-        CHECK(runGattCommand(aifei::parseCommand("homescreen").command, "23", link) == "ok");
-        CHECK(runGattCommand(aifei::parseCommand("press").command, "24", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("scroll -2 0").command, "21", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("back").command, "22", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("homescreen").command, "23", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("press").command, "24", link) == "ok");
         CHECK(usb_touch_pressed);
         CHECK(mouse_buttons == 0);
-        CHECK(runGattCommand(aifei::parseCommand("reset").command, "25", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("reset").command, "25", link) == "ok");
         checkReleased();
         return 0;
     }
@@ -199,13 +199,13 @@ int main(int argc, char** argv) {
         const size_t touchBefore = ble_sdk::sent_by_id[BleHid::Touch];
 
         ble_sdk::mouse_reports.clear();
-        CHECK(runGattCommand(aifei::parseCommand("flick 20 -5 40").command, "1", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("flick 20 -5 40").command, "1", link) == "ok");
         CHECK(ble_sdk::mouse_reports.size() == 3);
         CHECK(ble_sdk::mouse_reports[0][0] == MOUSE_LEFT);
         CHECK(ble_sdk::mouse_reports[1][0] == MOUSE_LEFT && ble_sdk::mouse_reports[1][1] == 20);
         CHECK(ble_sdk::mouse_reports[2][0] == 0);
-        CHECK(runGattCommand(aifei::parseCommand("move 10 5").command, "2", link) == "ok");
-        CHECK(runGattCommand(aifei::parseCommand("click").command, "3", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("move 10 5").command, "2", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("click").command, "3", link) == "ok");
         CHECK(ble_sdk::mouse_reports[4][0] == MOUSE_LEFT && ble_sdk::mouse_reports[5][0] == 0);
         CHECK(ble_sdk::sent_by_id[BleHid::Touch] == touchBefore);
         return 0;
@@ -216,11 +216,11 @@ int main(int argc, char** argv) {
         pairPhone(1);
         loop();
         const uint32_t link = bleHid.ownerLink();
-        CHECK(runGattCommand(aifei::parseCommand("ble_mode rel").command, "1", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("ble_mode rel").command, "1", link) == "ok");
 
         usb_mounted = true;
         const size_t mouseBefore = ble_sdk::sent_by_id[BleHid::Mouse];
-        CHECK(runGattCommand(aifei::parseCommand("tap 16384 10240").command, "2", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("tap 16384 10240").command, "2", link) == "ok");
         CHECK(usb_abs_x == 16384 && usb_abs_y == 10240);
         CHECK(ble_sdk::sent_by_id[BleHid::Mouse] == mouseBefore + 1); // Neutral only.
         checkReleased();
@@ -292,7 +292,7 @@ int main(int argc, char** argv) {
         const size_t mouseBefore = ble_sdk::sent_by_id[BleHid::Mouse];
 
         // Direct tap emits touch down + touch up at exact coordinates, zero relative mouse moves.
-        CHECK(runGattCommand(aifei::parseCommand("tap 16384 10240").command, "1", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("tap 16384 10240").command, "1", link) == "ok");
         CHECK(ble_sdk::sent_by_id[BleHid::Mouse] == mouseBefore);
         CHECK(ble_sdk::touch_reports.size() == 2);
         CHECK((ble_sdk::touch_reports[0][0] & 1) == 1);
@@ -303,7 +303,7 @@ int main(int argc, char** argv) {
         // Direct long press holds tip down then lifts cleanly.
         ble_sdk::touch_reports.clear();
         const uint32_t holdStart = clock_ms;
-        CHECK(runGattCommand(aifei::parseCommand("hold 8192 20000 300").command, "2", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("hold 8192 20000 300").command, "2", link) == "ok");
         CHECK(clock_ms - holdStart >= 300);
         CHECK(ble_sdk::touch_reports.size() == 2);
         CHECK((ble_sdk::touch_reports[0][0] & 1) == 1);
@@ -313,7 +313,7 @@ int main(int argc, char** argv) {
 
         // Smooth swipe interpolates multiple touch points and lifts at destination.
         ble_sdk::touch_reports.clear();
-        CHECK(runGattCommand(aifei::parseCommand("swipe 4000 10000 24000 10000 240").command, "3",
+        CHECK(runGattCommand(aiou::parseCommand("swipe 4000 10000 24000 10000 240").command, "3",
                              link) == "ok");
         CHECK(ble_sdk::sent_by_id[BleHid::Mouse] == mouseBefore);
         CHECK(ble_sdk::touch_reports.size() >= 10);
@@ -344,39 +344,39 @@ int main(int argc, char** argv) {
         const uint32_t link = bleHid.ownerLink();
 
         // Raw mouse hold in ble_abs releases before transition to ble_rel.
-        CHECK(runGattCommand(aifei::parseCommand("press").command, "2", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("press").command, "2", link) == "ok");
         CHECK(mouse_buttons == MOUSE_LEFT);
-        CHECK(runGattCommand(aifei::parseCommand("ble_mode rel").command, "3", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("ble_mode rel").command, "3", link) == "ok");
         checkReleased();
-        const String relStatus = runGattCommand(aifei::parseCommand("status").command, "4", link);
+        const String relStatus = runGattCommand(aiou::parseCommand("status").command, "4", link);
         CHECK(std::string(relStatus.c_str()).find("\"mode\":\"ble_rel\"") != std::string::npos);
         CHECK(std::string(relStatus.c_str()).find("\"ble_abs\":true") != std::string::npos);
         const size_t beforeRejectedTap = ble_sdk::sent;
-        CHECK(runGattCommand(aifei::parseCommand("tap 100 100").command, "5", link) ==
+        CHECK(runGattCommand(aiou::parseCommand("tap 100 100").command, "5", link) ==
               "err absolute commands require absolute mode");
         CHECK(ble_sdk::sent == beforeRejectedTap);
 
         // Large relative move (-656, -656, step 40) is paced cleanly in ble_rel without int8 truncation.
         const size_t beforeHomeMove = ble_sdk::sent_by_id[BleHid::Mouse];
-        CHECK(runGattCommand(aifei::parseCommand("move -656 -656 40").command, "6", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("move -656 -656 40").command, "6", link) == "ok");
         CHECK(ble_sdk::sent_by_id[BleHid::Mouse] >= beforeHomeMove + 17);
 
         // Hold relative mouse button then hotplug USB -> loop() releases held state and switches to usb_abs.
-        CHECK(runGattCommand(aifei::parseCommand("press").command, "7", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("press").command, "7", link) == "ok");
         CHECK(mouse_buttons == MOUSE_LEFT);
         usb_mounted = true;
         loop();
         checkReleased();
-        const String usbStatus = runGattCommand(aifei::parseCommand("status").command, "8", link);
+        const String usbStatus = runGattCommand(aiou::parseCommand("status").command, "8", link);
         CHECK(std::string(usbStatus.c_str()).find("\"mode\":\"usb_abs\"") != std::string::npos);
 
         // Unplug USB -> returns to ble_rel (since ble_mode rel was selected), then switch back to ble_abs.
         usb_mounted = false;
         loop();
-        const String backRelStatus = runGattCommand(aifei::parseCommand("status").command, "9", link);
+        const String backRelStatus = runGattCommand(aiou::parseCommand("status").command, "9", link);
         CHECK(std::string(backRelStatus.c_str()).find("\"mode\":\"ble_rel\"") != std::string::npos);
-        CHECK(runGattCommand(aifei::parseCommand("ble_mode abs").command, "10", link) == "ok");
-        const String backAbsStatus = runGattCommand(aifei::parseCommand("status").command, "11", link);
+        CHECK(runGattCommand(aiou::parseCommand("ble_mode abs").command, "10", link) == "ok");
+        const String backAbsStatus = runGattCommand(aiou::parseCommand("status").command, "11", link);
         CHECK(std::string(backAbsStatus.c_str()).find("\"mode\":\"ble_abs\"") != std::string::npos);
         return 0;
     }
@@ -396,12 +396,12 @@ int main(int argc, char** argv) {
                 usb_mounted = true;
             }
         };
-        CHECK(runGattCommand(aifei::parseCommand("hold 5000 6000 650").command, "1", link) ==
+        CHECK(runGattCommand(aiou::parseCommand("hold 5000 6000 650").command, "1", link) ==
               "err gesture interrupted");
         on_delay = {};
         CHECK(mounted);
         checkReleased();
-        const String usbStatus = runGattCommand(aifei::parseCommand("status").command, "2", link);
+        const String usbStatus = runGattCommand(aiou::parseCommand("status").command, "2", link);
         CHECK(std::string(usbStatus.c_str()).find("\"mode\":\"usb_abs\"") != std::string::npos);
         usb_mounted = false;
         loop();
@@ -414,7 +414,7 @@ int main(int argc, char** argv) {
                 BLEServer{}.disconnect(1);
             }
         };
-        const String reply = runGattCommand(aifei::parseCommand("hold 8000 9000 200").command, "4", link);
+        const String reply = runGattCommand(aiou::parseCommand("hold 8000 9000 200").command, "4", link);
         on_delay = {};
         CHECK(disconnected);
         CHECK(reply == "err disconnected");
@@ -437,9 +437,9 @@ int main(int argc, char** argv) {
         loop();
         CHECK(!hidReady());
         const uint32_t link = bleHid.ownerLink();
-        CHECK(runGattCommand(aifei::parseCommand("type abc").command, "1", link) ==
+        CHECK(runGattCommand(aiou::parseCommand("type abc").command, "1", link) ==
               "err keyboard disabled");
-        CHECK(runGattCommand(aifei::parseCommand("key enter").command, "2", link) ==
+        CHECK(runGattCommand(aiou::parseCommand("key enter").command, "2", link) ==
               "err keyboard disabled");
         return 0;
     }
@@ -449,7 +449,7 @@ int main(int argc, char** argv) {
         loop();
         const uint32_t link = bleHid.ownerLink();
         CHECK(link != 0);
-        CHECK(runGattCommand(aifei::parseCommand("press").command, "1", link) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("press").command, "1", link) == "ok");
         CHECK(usb_touch_pressed);
         CHECK(BLEServer{}.disconnect(1));
         loop();
@@ -472,7 +472,7 @@ int main(int argc, char** argv) {
                 BLEServer{}.disconnect(1);
             }
         };
-        const String reply = runGattCommand(aifei::parseCommand("hold 100 100 100").command, "1", link);
+        const String reply = runGattCommand(aiou::parseCommand("hold 100 100 100").command, "1", link);
         on_delay = {};
         CHECK(disconnected);
         CHECK(reply == "err disconnected");
@@ -488,14 +488,14 @@ int main(int argc, char** argv) {
         // USB enters suspend while mounted; idle loop() must not deadlock USB priority.
         usb_ready = false;
         loop();
-        CHECK(lastActivePath != aifei::ActivePath::kUsbAbs);
+        CHECK(lastActivePath != aiou::ActivePath::kUsbAbs);
         on_usb_wakeup = [] { usb_ready = true; };
         const uint32_t link = bleHid.ownerLink();
-        const String status = runGattCommand(aifei::parseGuardedCommand("status").command, "1", link);
+        const String status = runGattCommand(aiou::parseGuardedCommand("status").command, "1", link);
         on_usb_wakeup = {};
         CHECK(usb_wakeups >= 1);
         CHECK(std::string(status.c_str()).find("\"mode\":\"usb_abs\"") != std::string::npos);
-        CHECK(runGattCommand(aifei::parseGuardedCommand("in_mode usb_abs tap 100 200").command, "2", link) == "ok");
+        CHECK(runGattCommand(aiou::parseGuardedCommand("in_mode usb_abs tap 100 200").command, "2", link) == "ok");
         CHECK(usb_abs_presses >= 1);
         return 0;
     }
@@ -505,20 +505,20 @@ int main(int argc, char** argv) {
         pairPhone(1);
         loop();
         const uint32_t link = bleHid.ownerLink();
-        CHECK(runGattCommand(aifei::parseGuardedCommand("ble_mode rel").command, "1", link) == "ok");
-        CHECK(runGattCommand(aifei::parseGuardedCommand("press").command, "2", link) == "ok");
+        CHECK(runGattCommand(aiou::parseGuardedCommand("ble_mode rel").command, "1", link) == "ok");
+        CHECK(runGattCommand(aiou::parseGuardedCommand("press").command, "2", link) == "ok");
         CHECK(mouse_buttons == MOUSE_LEFT);
         // Simulate USB mounted but suspended/not-ready when reset triggers releaseAll().
         usb_mounted = true;
         usb_ready = false;
-        CHECK(runGattCommand(aifei::parseGuardedCommand("reset").command, "3", link) == "ok");
+        CHECK(runGattCommand(aiou::parseGuardedCommand("reset").command, "3", link) == "ok");
         CHECK(usbReleasePending);
         CHECK(mouse_buttons == 0);
         // Subsequent BLE relative move must NOT re-assert MOUSE_LEFT (stale BleMouse::buttons_ bug).
         usb_mounted = false;
         loop();
         const size_t beforeMove = ble_sdk::mouse_reports.size();
-        CHECK(runGattCommand(aifei::parseGuardedCommand("move 10 0 10").command, "4", link) == "ok");
+        CHECK(runGattCommand(aiou::parseGuardedCommand("move 10 0 10").command, "4", link) == "ok");
         CHECK(ble_sdk::mouse_reports.size() > beforeMove);
         CHECK(ble_sdk::mouse_reports.back()[0] == 0);
         return 0;
@@ -608,7 +608,7 @@ int main(int argc, char** argv) {
         CHECK(usb_touch_pressed);
 
         // Keep BLE link active past kGattSessionTimeoutMs (10s) and verify loop() releases USB touch.
-        clock_ms += aifei::kGattSessionTimeoutMs + 1;
+        clock_ms += aiou::kGattSessionTimeoutMs + 1;
         loop();
         checkReleased();
         CHECK(bleHid.ownerLink() != 0);
@@ -639,7 +639,7 @@ int main(int argc, char** argv) {
                     ble_sdk::control_write(ch, ble_sdk::peer);
                 }
             };
-            const String reply = runGattCommand(aifei::parseGuardedCommand(cmd).command, "1", link);
+            const String reply = runGattCommand(aiou::parseGuardedCommand(cmd).command, "1", link);
             on_delay = {};
             CHECK(queued);
             CHECK(reply == "err gesture interrupted");
@@ -702,7 +702,7 @@ int main(int argc, char** argv) {
         CHECK(bleHid.pairingWindowRemainingSec() == 0);
         CHECK(Preferences::phone == phone);
         const std::string pairedStatus(
-            runGattCommand(aifei::parseCommand("status").command, "1", bleHid.ownerLink()).c_str());
+            runGattCommand(aiou::parseCommand("status").command, "1", bleHid.ownerLink()).c_str());
         CHECK(pairedStatus.find("\"ble_paired\":true") != std::string::npos);
         CHECK(pairedStatus.find("\"pairing_window_open\":false") != std::string::npos);
         CHECK(pairedStatus.find("\"pairing_window_remaining_sec\":0") != std::string::npos);
@@ -725,7 +725,7 @@ int main(int argc, char** argv) {
         pairPhone(3);
         loop();
         CHECK(hidReady());
-        CHECK(runGattCommand(aifei::parseCommand("tap 500 500").command, "2", bleHid.ownerLink()) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("tap 500 500").command, "2", bleHid.ownerLink()) == "ok");
         return 0;
     }
     if (scenario == "pairing_unauthenticated_unpair_rejected_and_authenticated_unpair_reopens_window") {
@@ -734,7 +734,7 @@ int main(int argc, char** argv) {
         setup();
         pairPhone(1);
         loop();
-        CHECK(runGattCommand(aifei::parseCommand("press").command, "1", bleHid.ownerLink()) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("press").command, "1", bleHid.ownerLink()) == "ok");
         CHECK(mouse_buttons == MOUSE_LEFT);
 
         ble_sdk::writeControl("1 unpair");
@@ -784,7 +784,7 @@ int main(int argc, char** argv) {
         setup();
         pairPhone(1);
         loop();
-        CHECK(runGattCommand(aifei::parseCommand("press").command, "1", bleHid.ownerLink()) == "ok");
+        CHECK(runGattCommand(aiou::parseCommand("press").command, "1", bleHid.ownerLink()) == "ok");
         CHECK(mouse_buttons == MOUSE_LEFT);
 
         button_pressed = true;
@@ -1000,7 +1000,7 @@ int main(int argc, char** argv) {
         VoiceService::CaptureState vs;
         auto pushPcm = [&](int16_t sample, size_t blocks) {
             for (size_t b = 0; b < blocks; ++b) {
-                for (size_t i = 0; i < aifei::audio::kSamplesPerFrame; ++i) {
+                for (size_t i = 0; i < aiou::audio::kSamplesPerFrame; ++i) {
                     I2SClass::pending_pcm.push_back(static_cast<uint8_t>(sample & 0xFF));
                     I2SClass::pending_pcm.push_back(static_cast<uint8_t>((sample >> 8) & 0xFF));
                 }

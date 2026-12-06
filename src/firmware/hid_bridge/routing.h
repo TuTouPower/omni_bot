@@ -8,7 +8,7 @@
 
 #include "protocol.h"
 
-namespace aifei {
+namespace aiou {
 
 enum class ActivePath { kUsbAbs, kBleAbs, kBleRel };
 
@@ -49,4 +49,4 @@ inline bool commandAllowed(ActivePath path, Kind kind) {
 
 inline const char *absolutePathError() { return "err absolute commands require absolute mode"; }
 
-}  // namespace aifei
+}  // namespace aiou

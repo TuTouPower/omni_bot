@@ -5,8 +5,8 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 ROOT = Path(__file__).resolve().parents[2]
 TESTAPP = ROOT / "src" / "testapp" / "src"
 
-TEXT_ACTION = "com.aifei.testapp.action.SET_TEXT"
-DUMP_ACTION = "com.aifei.testapp.action.DUMP_UI"
+TEXT_ACTION = "com.aiou.testapp.action.SET_TEXT"
+DUMP_ACTION = "com.aiou.testapp.action.DUMP_UI"
 
 
 def manifest(source_set: str) -> ElementTree.Element:

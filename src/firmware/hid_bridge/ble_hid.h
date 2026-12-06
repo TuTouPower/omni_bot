@@ -393,7 +393,7 @@ private:
                                                        : sizeof(TouchReport);
   mutable std::mutex stateMux_;
   Preferences preferences_;
-  aifei::PairingWindow pairing_;
+  aiou::PairingWindow pairing_;
   BLEServer server_;
   BLECharacteristic reports_[Touch + 1];
   std::atomic<uint32_t> peer_{NO_PEER};

@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.aifei.testapp"
+    namespace = "com.aiou.testapp"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.aifei.testapp"
+        applicationId = "com.aiou.testapp"
         minSdk = 30
         targetSdk = 35
         versionCode = 1

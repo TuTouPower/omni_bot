@@ -12,7 +12,7 @@
 
 #include "protocol.h"
 
-namespace aifei {
+namespace aiou {
 
 constexpr std::size_t kGattMaxFrameBytes = kMaxLineBytes;
 constexpr uint32_t kGattSessionTimeoutMs = 10000;
@@ -120,4 +120,4 @@ class GattControlSession {
   bool releasePending_ = false;
 };
 
-}  // namespace aifei
+}  // namespace aiou

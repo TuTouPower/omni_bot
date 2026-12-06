@@ -30,7 +30,7 @@ class BleGattControl {
              const std::function<uint32_t(const BLEConnInfo &)> &ownerLink) {
     // A full protocol frame must fit in a single ATT value.
     if (!BLE.setMTU(517)) return false;
-    session_ = aifei::GattControlSession(token);
+    session_ = aiou::GattControlSession(token);
     BLEService service = server.createService(BLEUUID(kServiceUuid), 12);
     if (!service) return false;
     control_ = service.createCharacteristic(
@@ -97,18 +97,18 @@ class BleGattControl {
     status_.notify(reinterpret_cast<const uint8_t *>(json.data()), json.size());
   }
 
-  aifei::GattControlSession &session() { return session_; }
+  aiou::GattControlSession &session() { return session_; }
   void onDisconnect() { session_.onDisconnect(); }
 
  private:
   static constexpr std::size_t kQueueDepth = kQueueCapacity + 1;
   // +1 so a frame one byte over the 512-byte limit reaches GattControlSession
   // and is rejected with "err line too long" rather than executed truncated.
-  static constexpr std::size_t kQueueFrameBytes = aifei::kGattMaxFrameBytes + 1;
+  static constexpr std::size_t kQueueFrameBytes = aiou::kGattMaxFrameBytes + 1;
   portMUX_TYPE queueMux_ = portMUX_INITIALIZER_UNLOCKED;
   BLECharacteristic control_;
   BLECharacteristic status_;
-  aifei::GattControlSession session_{""};
+  aiou::GattControlSession session_{""};
   char queue_[kQueueDepth][kQueueFrameBytes];
   uint16_t lengths_[kQueueDepth] = {};
   uint16_t handles_[kQueueDepth] = {};
@@ -118,15 +118,15 @@ class BleGattControl {
   uint8_t tail_ = 0;
 
   static bool canInterrupt(const uint8_t *data, std::size_t length) {
-    if (length > aifei::kGattMaxFrameBytes) return false;
+    if (length > aiou::kGattMaxFrameBytes) return false;
     const std::string_view line(reinterpret_cast<const char *>(data), length);
     if (line.rfind("hello", 0) == 0) return true;
     if (line.find("reset") == std::string_view::npos) return false;
     std::string id;
     std::string rest;
-    if (!aifei::splitRequest(std::string(line), &id, &rest)) return false;
-    const auto parsed = aifei::parseCommand(rest);
-    return parsed.ok && parsed.command.kind == aifei::Kind::kReset;
+    if (!aiou::splitRequest(std::string(line), &id, &rest)) return false;
+    const auto parsed = aiou::parseCommand(rest);
+    return parsed.ok && parsed.command.kind == aiou::Kind::kReset;
   }
 
   void enqueue(const uint8_t *data, std::size_t length, uint16_t handle, uint32_t link) {

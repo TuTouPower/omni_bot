@@ -78,7 +78,7 @@ def test_router_testapp_broadcast_for_testapp_package():
         testapp_sender=sent_testapp.append,
         strategy="auto",
     )
-    route = router.dispatch("你好，测试", package="com.aifei.testapp")
+    route = router.dispatch("你好，测试", package="com.aiou.testapp")
     assert route == "testapp_broadcast"
     assert sent_testapp == ["你好，测试"]
     assert sent_ascii == []
@@ -99,8 +99,8 @@ def test_router_keyboardless_testapp_broadcast_routes_ascii_without_hid_keyboard
         strategy="testapp_broadcast",
     )
 
-    assert router.dispatch("Hello 42!", package="com.aifei.testapp") == "testapp_broadcast"
-    assert router.dispatch("你好，纯鼠标", package="com.aifei.testapp") == "testapp_broadcast"
+    assert router.dispatch("Hello 42!", package="com.aiou.testapp") == "testapp_broadcast"
+    assert router.dispatch("你好，纯鼠标", package="com.aiou.testapp") == "testapp_broadcast"
     assert sent_testapp == ["Hello 42!", "你好，纯鼠标"]
 
 
@@ -112,7 +112,7 @@ def test_router_keyboardless_auto_rejects_when_no_non_keyboard_sink_available():
         strategy="auto",
     )
     with pytest.raises(ChineseInputError, match="键盘"):
-        router.dispatch("hello", package="com.aifei.testapp")
+        router.dispatch("hello", package="com.aiou.testapp")
 
 
 def test_router_segmented_ime_aborts_atomically_when_ascii_sender_missing():

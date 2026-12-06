@@ -11,13 +11,13 @@
 
 #include "protocol.h"
 
-#ifndef AIFEI_FW_VERSION
-#define AIFEI_FW_VERSION "0.4.0"
+#ifndef AIOU_FW_VERSION
+#define AIOU_FW_VERSION "0.4.0"
 #endif
 
-namespace aifei {
+namespace aiou {
 
-inline constexpr char kFirmwareMeta[] = "AIFEI_FW_META:ver=" AIFEI_FW_VERSION ";";
+inline constexpr char kFirmwareMeta[] = "AIOU_FW_META:ver=" AIOU_FW_VERSION ";";
 
 class Sha256 {
  public:
@@ -329,4 +329,4 @@ class OtaSession {
   uint32_t linkEpoch_ = 0;
 };
 
-}  // namespace aifei
+}  // namespace aiou

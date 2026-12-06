@@ -14,7 +14,7 @@ from agent_runtime_common import load_properties
 ROOT = Path(__file__).resolve().parent.parent
 logger = logging.getLogger(__name__)
 
-# Matches aifei::kMaxLineBytes in src/firmware/hid_bridge/protocol.h: the whole
+# Matches aiou::kMaxLineBytes in src/firmware/hid_bridge/protocol.h: the whole
 # "<id> <command>" request line, excluding the newline.
 MAX_REQUEST_BYTES = 512
 DEFAULT_REL_SCREEN_WIDTH = 1080
@@ -234,7 +234,7 @@ class RelativePointer:
         if width <= 0 or height <= 0:
             raise ValueError(f"屏幕尺寸必须为正数: {width}x{height}")
         if gain is None:
-            raw_gain = os.environ.get("AIFEI_REL_MOUSE_GAIN", "").strip()
+            raw_gain = os.environ.get("AIOU_REL_MOUSE_GAIN", "").strip()
             gain = float(raw_gain) if raw_gain else DEFAULT_REL_GAIN
         else:
             gain = float(gain)

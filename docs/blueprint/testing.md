@@ -14,9 +14,9 @@ project_configured
 
 `tests/unit/test_firmware_dual_mode.py`、`tests/unit/test_firmware_ble_touch.py` 与 `tests/unit/test_hid_session_firmware.py` 覆盖三路径模式路由（`usb_abs` / `ble_abs` / `ble_rel`）、`ble_mode` 动态切换、BLE 绝对触控报告构造、GATT 越界拒绝、未订阅触控时相对鼠标就绪、按住断连、手势中急停、跨路径点击拒绝及 BLE 配对安全窗超时/主人锁/受控解绑恢复边界；`tests/unit/test_firmware_pairing_window.py` 用可控时钟验证 `PairingWindow`（180s 边界、32 位 `millis()` 回绕、主人回连豁免）与 `PairingResetButton`（20ms 消抖、8s 阈值、录音/人声互斥与释放误触发防护）；`tests/unit/test_firmware_audio.py`、`tests/unit/test_firmware_wake.py` 和 `tests/unit/test_wake_model_package.py` 覆盖音频压缩、分包、VAD、静音、断链清理、模型选择和分区写入。
 
-唤醒自愈真机验收前置：一次性通过 `adb shell pm grant com.aifei.agent android.permission.WRITE_SECURE_SETTINGS` 授权（重装机需重授）。该权限只用于刷新 `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES` 重绑 `AiFeiAccessibilityService`，不授予手势能力。真机用例见「唤醒自愈真机验收」。
+唤醒自愈真机验收前置：一次性通过 `adb shell pm grant com.aiou.agent android.permission.WRITE_SECURE_SETTINGS` 授权（重装机需重授）。该权限只用于刷新 `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES` 重绑 `AiOuAccessibilityService`，不授予手势能力。真机用例见「唤醒自愈真机验收」。
 
-端侧 Agent 的 JVM 单测位于 `src/app/src/test/java/com/aifei/agent/agent/`、`src/app/src/test/java/com/aifei/agent/service/` 与 `src/app/src/test/java/com/aifei/agent/ui/`，覆盖本地加密配置与历史清理、第 0 层意图直达、OpenAI 多模态请求与单/多动作解析、按需短边缩图与 Mac 长边编码、有界确定性动作连发与逐步门禁、自适应快等、风险护栏、来电与自身界面防自噬护栏、发送前未上屏/防重发门禁、画面变化上下文回传、硬急停与闭环状态机；全部离线运行。脱离 Mac 的真机全链路验收需要设备空闲与 `t036` 合入，当前登记在 `docs/pending/p037_t038_offline_mac_free_agent_verify.md`，不进 `test_cmd`。
+端侧 Agent 的 JVM 单测位于 `src/app/src/test/java/com/aiou/agent/agent/`、`src/app/src/test/java/com/aiou/agent/service/` 与 `src/app/src/test/java/com/aiou/agent/ui/`，覆盖本地加密配置与历史清理、第 0 层意图直达、OpenAI 多模态请求与单/多动作解析、按需短边缩图与 Mac 长边编码、有界确定性动作连发与逐步门禁、自适应快等、风险护栏、来电与自身界面防自噬护栏、发送前未上屏/防重发门禁、画面变化上下文回传、硬急停与闭环状态机；全部离线运行。脱离 Mac 的真机全链路验收需要设备空闲与 `t036` 合入，当前登记在 `docs/pending/p037_t038_offline_mac_free_agent_verify.md`，不进 `test_cmd`。
 
 ## doctor_cmd
 
@@ -76,8 +76,8 @@ python3 tests/e2e/test_testapp.py
 
 设备占用时本用例不跑，登记 pending，待设备空闲后补验；离线侧以 `:app:testDebugUnitTest` 覆盖 Intent 路由、自愈判定、免电脑独立待命状态机、空闲零截图门控、按需取帧冷却退避与通知停止/急停状态机。
 
-1. `adb shell pm grant com.aifei.agent android.permission.WRITE_SECURE_SETTINGS`，确认无障碍服务已开启并在「端侧 Agent 设置」填好本地多模态模型配置与外设口令（无需导入电脑配对文件，不启动 `screen_receiver.py`）。
-2. 将 App 从最近任务划掉或执行 `adb shell am force-stop com.aifei.agent`，贴近 `NTAG215` 标签拉起；`adb shell dumpsys accessibility` 应显示 `AiFeiAccessibilityService` 已绑定，App 自动进入 `StandbyMode.STANDALONE` 并退回后台，通知栏显示「暂停/停止待命」与「急停释放」。
+1. `adb shell pm grant com.aiou.agent android.permission.WRITE_SECURE_SETTINGS`，确认无障碍服务已开启并在「端侧 Agent 设置」填好本地多模态模型配置与外设口令（无需导入电脑配对文件，不启动 `screen_receiver.py`）。
+2. 将 App 从最近任务划掉或执行 `adb shell am force-stop com.aiou.agent`，贴近 `NTAG215` 标签拉起；`adb shell dumpsys accessibility` 应显示 `AiOuAccessibilityService` 已绑定，App 自动进入 `StandbyMode.STANDALONE` 并退回后台，通知栏显示「暂停/停止待命」与「急停释放」。
 3. 静置独立待命 60 秒，确认 `onDemandCaptures` 保持为 `0`（零周期性截图）；随后发起多步含中文输入的任务，核验外设真实完成应用拉起、点击、免键盘中文上屏与滑动，任务结束或急停后 `onDemandCaptures` 不再增长。
 4. 在长按或执行中点按通知栏/设置页「急停释放」，核验在途请求取消且外设 1 秒内收到 `reset` 并中止手势；点按「暂停/停止待命」确认会话释放、前台通知消失。
 5. 重复清理后插拔 ESP32 USB 设备（VID `12346`）拉起，核验同样的自愈绑定与后台待命；若 Flyme「强行停止」态屏蔽 USB 广播，按 NFC 主通道回退并记录。

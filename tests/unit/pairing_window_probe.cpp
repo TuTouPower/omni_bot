@@ -12,7 +12,7 @@ int main(int argc, char **argv) {
   const std::string scenario = argv[1];
 
   if (scenario == "unbound_window_lifecycle") {
-    aifei::PairingWindow pw;
+    aiou::PairingWindow pw;
     pw.begin("", 1000);
     assert(!pw.hasOwner());
     assert(pw.pairingWindowOpen(1000));
@@ -45,7 +45,7 @@ int main(int argc, char **argv) {
   }
 
   if (scenario == "claim_owner_and_reject_stranger") {
-    aifei::PairingWindow pw;
+    aiou::PairingWindow pw;
     pw.begin("", 500);
     assert(pw.canClaimOwner(5000));
     assert(pw.claimOwner("12:34:56:78:9a:bc", 5000));
@@ -65,7 +65,7 @@ int main(int argc, char **argv) {
   }
 
   if (scenario == "boot_with_stored_owner_and_reopen_wrap") {
-    aifei::PairingWindow pw;
+    aiou::PairingWindow pw;
     pw.begin("11:22:33:44:55:66", 0);
     assert(pw.hasOwner());
     assert(!pw.pairingWindowOpen(0));
@@ -93,7 +93,7 @@ int main(int argc, char **argv) {
   }
 
   if (scenario == "button_reset_threshold_and_voice_guard") {
-    aifei::PairingResetButton btn;
+    aiou::PairingResetButton btn;
     // Short press (7999ms after 20ms debounce) does not trigger.
     assert(!btn.poll(true, false, false, 100));
     assert(!btn.poll(true, false, false, 120));   // debounced press start at 120

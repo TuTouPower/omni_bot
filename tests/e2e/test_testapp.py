@@ -46,8 +46,8 @@ class Ui:
         last = None
         for _ in range(4):
             try:
-                self.adb.shell("uiautomator dump /sdcard/aifei_test_ui.xml")
-                xml = self.adb.shell_text("cat /sdcard/aifei_test_ui.xml")
+                self.adb.shell("uiautomator dump /sdcard/aiou_test_ui.xml")
+                xml = self.adb.shell_text("cat /sdcard/aiou_test_ui.xml")
                 root = ET.fromstring(xml)
                 nodes = []
                 for node in root.iter("node"):
@@ -184,7 +184,7 @@ class Suite:
         self.adb.start_test_app()
         time.sleep(1)
         self.ui = Ui(self.adb)
-        self.ui.wait_text("AI 飞测试 App", timeout=5)
+        self.ui.wait_text("AI 欧测试 App", timeout=5)
 
     def run(self, cases):
         failures = []
@@ -216,7 +216,7 @@ def test_tabs(suite):
     ui.tap("我的")
     ui.wait_text("当前标签：3")
     ui.tap("返回首页")
-    ui.wait_text("AI 飞测试 App")
+    ui.wait_text("AI 欧测试 App")
 
 
 @test("表单输入与开关")
@@ -294,7 +294,7 @@ def test_controls(suite):
     ui.tap("发送通知")
     ui.wait_text("已发送通知", timeout=5)
     notifications = suite.adb.shell_text("dumpsys notification --noredact")
-    if "AI 飞测试通知" not in notifications:
+    if "AI 欧测试通知" not in notifications:
         raise AssertionError("通知栏没有测试通知")
     ui.tap("选择日期")
     cancel = ui.any_text(["取消", "Cancel"], timeout=4)
@@ -419,11 +419,11 @@ def test_canvas(suite):
 @test("深链打开页面")
 def test_deep_link(suite):
     ui = suite.ui
-    suite.adb.shell("am start -a android.intent.action.VIEW -d aifei-test://tabs")
+    suite.adb.shell("am start -a android.intent.action.VIEW -d aiou-test://tabs")
     ui.wait_text("标签页", timeout=5)
     suite.adb.back()
     time.sleep(0.5)
-    suite.adb.shell("am start -a android.intent.action.VIEW -d aifei-test://canvas")
+    suite.adb.shell("am start -a android.intent.action.VIEW -d aiou-test://canvas")
     ui.wait_text("画板与手势", timeout=5)
 
 
@@ -437,7 +437,7 @@ def main():
 
     adb = Adb()
     adb.require_device()
-    adb.shell("pm grant com.aifei.testapp android.permission.POST_NOTIFICATIONS", check=False)
+    adb.shell("pm grant com.aiou.testapp android.permission.POST_NOTIFICATIONS", check=False)
     suite = Suite(adb)
     try:
         failures = suite.run(cases)
@@ -446,7 +446,7 @@ def main():
             adb.ensure_accessibility()
         except Exception:
             pass
-        adb.shell("am force-stop com.aifei.testapp", check=False)
+        adb.shell("am force-stop com.aiou.testapp", check=False)
     count = len(cases)
     failed = len(failures)
     print(f"\n选中 {count} 项，执行 {count} 项，通过 {count - failed} 项，失败 {failed} 项")

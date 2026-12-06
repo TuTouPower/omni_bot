@@ -16,7 +16,7 @@ class DualMouse {
   explicit DualMouse(BleHid &hid) : ble_(hid), bleTouch_(hid) {}
 
   void begin() { abs_.begin(); }
-  void setPath(aifei::ActivePath path) { path_ = path; }
+  void setPath(aiou::ActivePath path) { path_ = path; }
 
   void moveTo(long x, long y) {
     if (usb()) {
@@ -80,12 +80,12 @@ class DualMouse {
   }
 
  private:
-  bool usb() const { return path_ == aifei::ActivePath::kUsbAbs; }
-  bool bleAbs() const { return path_ == aifei::ActivePath::kBleAbs; }
+  bool usb() const { return path_ == aiou::ActivePath::kUsbAbs; }
+  bool bleAbs() const { return path_ == aiou::ActivePath::kBleAbs; }
   AbsMouse abs_;
   BleMouse ble_;
   BleTouch bleTouch_;
-  aifei::ActivePath path_ = aifei::ActivePath::kUsbAbs;
+  aiou::ActivePath path_ = aiou::ActivePath::kUsbAbs;
 };
 
 class DualConsumer {
@@ -93,7 +93,7 @@ class DualConsumer {
   explicit DualConsumer(BleHid &hid) : ble_(hid) {}
 
   void begin() { usb_.begin(); }
-  void setPath(aifei::ActivePath path) { path_ = path; }
+  void setPath(aiou::ActivePath path) { path_ = path; }
 
   void press(uint16_t usage) {
     if (usb()) usb_.press(usage);
@@ -110,8 +110,8 @@ class DualConsumer {
   }
 
  private:
-  bool usb() const { return path_ == aifei::ActivePath::kUsbAbs; }
+  bool usb() const { return path_ == aiou::ActivePath::kUsbAbs; }
   USBHIDConsumerControl usb_;
   BleConsumer ble_;
-  aifei::ActivePath path_ = aifei::ActivePath::kUsbAbs;
+  aiou::ActivePath path_ = aiou::ActivePath::kUsbAbs;
 };

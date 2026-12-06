@@ -230,7 +230,7 @@ def initialize(directory, host, port):
         "token": secrets.token_urlsafe(32),
         "certificate": certificate.read_text(encoding="ascii"),
     }
-    path = directory / "aifei_pairing.json"
+    path = directory / "aiou_pairing.json"
     with path.open("x", encoding="utf-8") as file:
         json.dump(pairing, file)
     print(f"配对文件已生成。请导入 {path}。")
@@ -265,7 +265,7 @@ def fetch(directory, pairing):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="AI 飞局域网画面接收端")
+    parser = argparse.ArgumentParser(description="AI 欧局域网画面接收端")
     parser.add_argument("--state-dir", type=Path, default=Path(".gradle/screen_receiver"))
     commands = parser.add_subparsers(dest="command", required=True)
     setup = commands.add_parser("init", help="生成 Mac 局域网接收端配对文件")
@@ -280,7 +280,7 @@ def main():
         if args.command == "init":
             initialize(directory, args.host, args.port)
             return
-        pairing = json.loads((directory / "aifei_pairing.json").read_text(encoding="utf-8"))
+        pairing = json.loads((directory / "aiou_pairing.json").read_text(encoding="utf-8"))
         if args.command == "serve":
             logging.basicConfig(level=logging.INFO, format="%(message)s")
             serve(directory, pairing)

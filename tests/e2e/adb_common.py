@@ -18,7 +18,7 @@ if str(_SCRIPTS_DIR) not in sys.path:
 
 from agent_runtime_common import TEST_APP
 
-TEST_APP_SET_TEXT_ACTION = "com.aifei.testapp.action.SET_TEXT"
+TEST_APP_SET_TEXT_ACTION = "com.aiou.testapp.action.SET_TEXT"
 TEST_APP_TEXT_RECEIVER = f"{TEST_APP}/.TestTextReceiver"
 
 

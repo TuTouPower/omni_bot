@@ -11,7 +11,7 @@
 #include <cstdint>
 #include <cstring>
 
-namespace aifei {
+namespace aiou {
 namespace audio {
 
 constexpr uint32_t kSampleRateHz = 16000;
@@ -309,4 +309,4 @@ inline void abortAudioSession(PcmRing<Capacity> &ring, Vad &vad, AudioFramer &fr
 }
 
 }  // namespace audio
-}  // namespace aifei
+}  // namespace aiou

@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <string>
 
-namespace aifei::audio {
+namespace aiou::audio {
 
 struct WakeModel {
   const char *id;
@@ -27,6 +27,7 @@ inline constexpr WakeModel kWakeModels[] = {
     {"himiaomiao", "wn9_himiaomiao_tts"},
 };
 inline constexpr int kWakeModelCount = sizeof(kWakeModels) / sizeof(kWakeModels[0]);
+inline constexpr char kDefaultWakeId[] = "haixiaoou";
 static_assert(kWakeModelCount <= 32, "WakeSelection bitmask holds at most 32 models");
 
 inline int wakeIndex(const std::string &id) {
@@ -55,8 +56,14 @@ class WakeSelection {
       active_.store(stored);
       return;
     }
+    const int preferred = wakeIndex(kDefaultWakeId);
+    if (preferred != stored && available(preferred) && load(preferred)) {
+      activate(preferred);
+      active_.store(preferred);
+      return;
+    }
     for (int i = 0; i < kWakeModelCount; ++i) {
-      if (i == stored || !available(i) || !load(i)) continue;
+      if (i == stored || i == preferred || !available(i) || !load(i)) continue;
       activate(i);
       active_.store(i);
       return;
@@ -95,4 +102,4 @@ class WakeSelection {
   std::atomic<int> active_{-1};
 };
 
-}  // namespace aifei::audio
+}  // namespace aiou::audio

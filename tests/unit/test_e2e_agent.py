@@ -48,7 +48,7 @@ def test_normalize_decision_sleep_becomes_wait():
 
 
 def test_package_allowed_only_test_app_and_system():
-    assert package_allowed("com.aifei.testapp")
+    assert package_allowed("com.aiou.testapp")
     assert package_allowed("com.android.settings")
     assert not package_allowed("com.tencent.mm")
 
@@ -89,19 +89,19 @@ def test_adb_input_text_rejected_on_system_ui_before_sending():
 
 # 旧契约测试 test_adb_input_text_allowed_on_test_app 已整体移除：
 # 测试 App 上走 `adb shell input text` 会被第三方中文输入法（如微信输入法）吞入拼音缓冲，
-# Adb.input_text 仅面向 com.aifei.testapp，已统一改为 TestTextReceiver 广播注入。
+# Adb.input_text 仅面向 com.aiou.testapp，已统一改为 TestTextReceiver 广播注入。
 def test_adb_input_text_routes_ascii_and_chinese_via_testapp_broadcast():
     adb = Adb()
     adb.shell = Mock()
-    adb.current_package = Mock(return_value="com.aifei.testapp")
+    adb.current_package = Mock(return_value="com.aiou.testapp")
 
     adb.input_text("Alice")
     adb.input_text("你好 world")
 
     calls = [call.args[0] for call in adb.shell.call_args_list]
     assert calls == [
-        "am broadcast -a com.aifei.testapp.action.SET_TEXT -n com.aifei.testapp/.TestTextReceiver --es text Alice",
-        "am broadcast -a com.aifei.testapp.action.SET_TEXT -n com.aifei.testapp/.TestTextReceiver --es text '你好 world'",
+        "am broadcast -a com.aiou.testapp.action.SET_TEXT -n com.aiou.testapp/.TestTextReceiver --es text Alice",
+        "am broadcast -a com.aiou.testapp.action.SET_TEXT -n com.aiou.testapp/.TestTextReceiver --es text '你好 world'",
     ]
     assert not any(cmd.startswith("input text ") for cmd in calls)
 
@@ -125,7 +125,7 @@ def test_hid_input_text_enforces_testapp_guard_and_explicit_keyboard_flag():
     bridge.send.assert_not_called()
     adb._send_testapp_text.assert_not_called()
 
-    adb.current_package = Mock(return_value="com.aifei.testapp")
+    adb.current_package = Mock(return_value="com.aiou.testapp")
     HidGestures(adb, bridge).input_text("hello")
     bridge.type_text.assert_called_once_with("hello")
 
@@ -172,14 +172,14 @@ def test_adb_ui_state_parses_package_lock_and_geometry():
         side_effect=[
             "mWakefulness=Awake",
             "    init=1080x2400 cur=1080x2400\n"
-            "    mCurrentFocus=Window{c44ce95 u0 com.aifei.testapp/.TestHomeActivity}\n"
+            "    mCurrentFocus=Window{c44ce95 u0 com.aiou.testapp/.TestHomeActivity}\n"
             "    isKeyguardShowing=false",
         ]
     )
 
     state = adb.ui_state()
 
-    assert state.package == "com.aifei.testapp"
+    assert state.package == "com.aiou.testapp"
     assert state.unlocked is True
     assert (state.width, state.height) == (1080, 2400)
 
@@ -252,26 +252,26 @@ def test_adb_ui_state_fails_closed_when_dumpsys_lacks_fields(power, window):
 
 ACTIVITY_WINDOW_XML = """<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
 <hierarchy rotation="0">
-  <node class="android.widget.TextView" package="com.aifei.testapp" text="底层页面" clickable="false" checked="false" bounds="[0,0][1080,200]" />
-  <node class="android.widget.Button" package="com.aifei.testapp" text="打开列表页" clickable="true" checked="false" bounds="[40,300][500,420]" />
+  <node class="android.widget.TextView" package="com.aiou.testapp" text="底层页面" clickable="false" checked="false" bounds="[0,0][1080,200]" />
+  <node class="android.widget.Button" package="com.aiou.testapp" text="打开列表页" clickable="true" checked="false" bounds="[40,300][500,420]" />
 </hierarchy>"""
 
 DIALOG_WINDOW_XML = """<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
 <hierarchy rotation="0">
-  <node class="android.widget.TextView" package="com.aifei.testapp" text="测试对话框" clickable="false" checked="false" bounds="[80,800][1000,900]" />
-  <node class="android.widget.Button" package="com.aifei.testapp" text="确定" clickable="true" checked="false" bounds="[640,1200][900,1300]" />
-  <node class="android.widget.Button" package="com.aifei.testapp" text="取消" clickable="true" checked="false" bounds="[200,1200][500,1300]" />
+  <node class="android.widget.TextView" package="com.aiou.testapp" text="测试对话框" clickable="false" checked="false" bounds="[80,800][1000,900]" />
+  <node class="android.widget.Button" package="com.aiou.testapp" text="确定" clickable="true" checked="false" bounds="[640,1200][900,1300]" />
+  <node class="android.widget.Button" package="com.aiou.testapp" text="取消" clickable="true" checked="false" bounds="[200,1200][500,1300]" />
 </hierarchy>"""
 
 SYSTEM_WINDOW_XML = """<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
 <hierarchy rotation="0">
-  <node class="android.widget.TextView" package="com.android.permissioncontroller" text="允许 AI飞测试 访问相机？" clickable="false" checked="false" bounds="[80,700][1000,820]" />
+  <node class="android.widget.TextView" package="com.android.permissioncontroller" text="允许 AI欧测试 访问相机？" clickable="false" checked="false" bounds="[80,700][1000,820]" />
   <node class="android.widget.Button" package="com.android.permissioncontroller" text="允许" clickable="true" checked="false" bounds="[640,1200][900,1300]" />
 </hierarchy>"""
 
 SHEET_WINDOW_XML = """<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
 <hierarchy rotation="0">
-  <node class="android.widget.Button" package="com.aifei.testapp" text="底部弹窗：选项一" clickable="true" checked="false" bounds="[80,1500][1000,1620]" />
+  <node class="android.widget.Button" package="com.aiou.testapp" text="底部弹窗：选项一" clickable="true" checked="false" bounds="[80,1500][1000,1620]" />
 </hierarchy>"""
 
 
@@ -294,7 +294,7 @@ def test_parse_ui_elements_covers_system_window_and_bottom_sheet():
     from e2e_agent import parse_ui_elements
 
     assert _labels(parse_ui_elements(SYSTEM_WINDOW_XML, 1080, 2400)) == [
-        "允许 AI飞测试 访问相机？",
+        "允许 AI欧测试 访问相机？",
         "允许",
     ]
     assert _labels(parse_ui_elements(SHEET_WINDOW_XML, 1080, 2400)) == ["底部弹窗：选项一"]
@@ -304,11 +304,11 @@ def test_parse_ui_elements_reports_editable_and_checked_nodes():
     from e2e_agent import parse_ui_elements
 
     xml = """<hierarchy rotation="0">
-      <node class="android.widget.EditText" package="com.aifei.testapp" text="" clickable="true" checked="false" bounds="[40,300][500,420]" />
-      <node class="androidx.appcompat.widget.AppCompatEditText" package="com.aifei.testapp" text="" clickable="true" checked="false" bounds="[40,650][500,770]" />
-      <node class="android.widget.CheckBox" package="com.aifei.testapp" text="同意" clickable="true" checkable="true" checked="true" bounds="[40,500][500,620]" />
-      <node class="android.widget.Button" package="com.aifei.testapp" text="普通按钮" clickable="true" checkable="false" checked="false" bounds="[40,900][500,1020]" />
-      <node class="android.widget.CheckBox" package="com.aifei.testapp" text="未同意" clickable="true" checkable="true" checked="false" bounds="[40,1100][500,1220]" />
+      <node class="android.widget.EditText" package="com.aiou.testapp" text="" clickable="true" checked="false" bounds="[40,300][500,420]" />
+      <node class="androidx.appcompat.widget.AppCompatEditText" package="com.aiou.testapp" text="" clickable="true" checked="false" bounds="[40,650][500,770]" />
+      <node class="android.widget.CheckBox" package="com.aiou.testapp" text="同意" clickable="true" checkable="true" checked="true" bounds="[40,500][500,620]" />
+      <node class="android.widget.Button" package="com.aiou.testapp" text="普通按钮" clickable="true" checkable="false" checked="false" bounds="[40,900][500,1020]" />
+      <node class="android.widget.CheckBox" package="com.aiou.testapp" text="未同意" clickable="true" checkable="true" checked="false" bounds="[40,1100][500,1220]" />
     </hierarchy>"""
 
     elements = parse_ui_elements(xml, 1080, 2400)
@@ -324,7 +324,7 @@ def test_parse_ui_elements_skips_nodes_outside_the_frame():
     from e2e_agent import parse_ui_elements
 
     xml = """<hierarchy rotation="0">
-      <node class="android.widget.Button" package="com.aifei.testapp" text="屏幕外" clickable="true" bounds="[2000,2000][2200,2200]" />
+      <node class="android.widget.Button" package="com.aiou.testapp" text="屏幕外" clickable="true" bounds="[2000,2000][2200,2200]" />
     </hierarchy>"""
 
     assert parse_ui_elements(xml, 1080, 2400) == []
@@ -334,7 +334,7 @@ def test_parse_ui_elements_keeps_clipped_nodes_with_negative_bounds():
     from e2e_agent import parse_ui_elements
 
     xml = """<hierarchy rotation="0">
-      <node class="android.widget.Button" package="com.aifei.testapp" text="裁切按钮" clickable="true" bounds="[-100,300][400,420]" />
+      <node class="android.widget.Button" package="com.aiou.testapp" text="裁切按钮" clickable="true" bounds="[-100,300][400,420]" />
     </hierarchy>"""
 
     elements = parse_ui_elements(xml, 1080, 2400)
@@ -347,8 +347,8 @@ def test_parse_ui_elements_drops_layout_noise_but_keeps_clickable_containers():
     from e2e_agent import parse_ui_elements
 
     xml = """<hierarchy rotation="0">
-      <node class="android.widget.FrameLayout" package="com.aifei.testapp" text="" clickable="false" checkable="false" bounds="[0,0][1080,2400]" />
-      <node class="android.widget.LinearLayout" package="com.aifei.testapp" text="" clickable="true" checkable="false" bounds="[0,1200][1080,1400]" />
+      <node class="android.widget.FrameLayout" package="com.aiou.testapp" text="" clickable="false" checkable="false" bounds="[0,0][1080,2400]" />
+      <node class="android.widget.LinearLayout" package="com.aiou.testapp" text="" clickable="true" checkable="false" bounds="[0,1200][1080,1400]" />
     </hierarchy>"""
 
     elements = parse_ui_elements(xml, 1080, 2400)
@@ -951,7 +951,7 @@ def test_hid_gestures_ble_rel_uses_firmware_home_and_path_guard(monkeypatch):
     import hid_client
 
     monkeypatch.setattr(hid_client.time, "sleep", lambda *_: None)
-    monkeypatch.setenv("AIFEI_REL_MOUSE_GAIN", "2.0")
+    monkeypatch.setenv("AIOU_REL_MOUSE_GAIN", "2.0")
     adb = Adb()
     bridge = _bridge_with_mode("ble_rel")
     sent = []
@@ -983,7 +983,7 @@ def test_hid_gestures_hotplug_mode_switch_invalidates_relative_cache_and_guards_
     import hid_client
 
     monkeypatch.setattr(hid_client.time, "sleep", lambda *_: None)
-    monkeypatch.setenv("AIFEI_REL_MOUSE_GAIN", "2.0")
+    monkeypatch.setenv("AIOU_REL_MOUSE_GAIN", "2.0")
     adb = Adb()
     bridge = Mock()
     modes = iter(["ble_rel", "ble_rel", "usb_abs", "ble_rel"])
@@ -1016,7 +1016,7 @@ def test_hid_gestures_ble_rel_cleans_up_on_error_and_rehomes_via_firmware_home(m
     import hid_client
 
     monkeypatch.setattr(hid_client.time, "sleep", lambda *_: None)
-    monkeypatch.setenv("AIFEI_REL_MOUSE_GAIN", "2.0")
+    monkeypatch.setenv("AIOU_REL_MOUSE_GAIN", "2.0")
     adb = Adb()
     bridge = _bridge_with_mode("ble_rel")
     sent = []
@@ -1069,7 +1069,7 @@ def test_hid_gestures_ble_rel_executes_execute_action_input_text_with_keyboard_f
     from agent_runtime_action import execute_action
 
     monkeypatch.setattr(hid_client.time, "sleep", lambda *_: None)
-    monkeypatch.setenv("AIFEI_REL_MOUSE_GAIN", "2.0")
+    monkeypatch.setenv("AIOU_REL_MOUSE_GAIN", "2.0")
     adb = Mock()
     adb.current_package.return_value = TEST_APP
     bridge = _bridge_with_mode("ble_rel", keyboard=True)
@@ -1097,7 +1097,7 @@ def test_hid_gestures_ble_rel_executes_execute_action_input_text_with_keyboard_f
 @pytest.mark.parametrize("mode", ["usb_abs", "ble_abs", "ble_rel"])
 def test_hid_gestures_unified_three_path_mouse_only_never_sends_keyboard_commands(mode):
     adb = Adb()
-    adb.current_package = Mock(return_value="com.aifei.testapp")
+    adb.current_package = Mock(return_value="com.aiou.testapp")
     adb._send_testapp_text = Mock()
     bridge = _bridge_with_mode(mode, keyboard=False)
 

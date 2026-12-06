@@ -85,9 +85,9 @@ def test_runtime_uniform_finish_preserves_raw_reply_on_step_record(vision_only):
     frame_source = Mock()
     frame_source.capture.return_value = frame
     observer = Mock()
-    observer.ui_state.return_value = UiObservation("com.aifei.testapp", True, 1000, 2000)
+    observer.ui_state.return_value = UiObservation("com.aiou.testapp", True, 1000, 2000)
     observer.ui_elements.return_value = [
-        {"label": "首页", "package": "com.aifei.testapp", "text": "首页"}
+        {"label": "首页", "package": "com.aiou.testapp", "text": "首页"}
     ]
     decider = Mock()
     decider.decide.return_value = {"action": "finish", "thought": "列表页", "reply": ""}
@@ -114,9 +114,9 @@ def test_e2e_mock_bridge_and_testapp_share_adb_common_layer(monkeypatch):
 
     assert (
         adb_common.parse_foreground_package(
-            "mFocusedApp=AppWindowToken{abc u0 com.aifei.testapp/.FormActivity}\n"
+            "mFocusedApp=AppWindowToken{abc u0 com.aiou.testapp/.FormActivity}\n"
         )
-        == "com.aifei.testapp"
+        == "com.aiou.testapp"
     )
     assert adb_common.parse_foreground_package("unrelated output") == "unknown"
 
@@ -126,21 +126,21 @@ def test_e2e_mock_bridge_and_testapp_share_adb_common_layer(monkeypatch):
         calls.append(cmd)
         if "dumpsys window" in cmd[-1]:
             return subprocess.CompletedProcess(
-                cmd, 0, "mCurrentFocus=Window{1 u0 com.aifei.testapp/.FormActivity}\n", ""
+                cmd, 0, "mCurrentFocus=Window{1 u0 com.aiou.testapp/.FormActivity}\n", ""
             )
         return subprocess.CompletedProcess(cmd, 0, "ok\n", "")
 
     monkeypatch.setattr(adb_common.subprocess, "run", fake_run)
 
     e2e_adb = e2e_agent.Adb(serial="SER-1")
-    assert e2e_adb.current_package() == "com.aifei.testapp"
+    assert e2e_adb.current_package() == "com.aiou.testapp"
     e2e_adb.input_text("你好 world")
     e2e_adb.tap_pixel(120, 340)
     e2e_adb.swipe_pixel(10, 20, 30, 40, 250)
     e2e_adb.keyevent("KEYCODE_BACK")
 
     mock_adb = mock_hid_bridge.Adb(serial="SER-2")
-    assert mock_adb.current_package() == "com.aifei.testapp"
+    assert mock_adb.current_package() == "com.aiou.testapp"
     mock_adb.type_text("你好 world")
     mock_adb.input_ascii_text("a b")
 
@@ -153,8 +153,8 @@ def test_e2e_mock_bridge_and_testapp_share_adb_common_layer(monkeypatch):
     ui.swipe_node("按钮", -50, 10, ms=300)
 
     expected_broadcast = (
-        "am broadcast -a com.aifei.testapp.action.SET_TEXT "
-        "-n com.aifei.testapp/.TestTextReceiver --es text '你好 world'"
+        "am broadcast -a com.aiou.testapp.action.SET_TEXT "
+        "-n com.aiou.testapp/.TestTextReceiver --es text '你好 world'"
     )
     shell_cmds = [cmd[-1] for cmd in calls if "shell" in cmd]
     assert shell_cmds.count(expected_broadcast) == 2
