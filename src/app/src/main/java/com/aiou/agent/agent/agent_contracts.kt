@@ -18,6 +18,7 @@ internal interface UiObserver {
     fun snapshot(): UiSnapshot
     fun elements(): List<String>
     fun contentSignature(): String? = null
+    fun observeIndexed(): IndexedObservation? = null
 }
 
 internal interface Decider {
@@ -58,6 +59,11 @@ internal interface HarnessToolbox {
     fun listApps(query: String): String = ""
     fun readScreen(): String = ""
     fun resolveElementCenter(target: String): Pair<Int, Int>? = null
+    fun resolveTarget(target: String): TargetResolution? =
+        resolveElementCenter(target)?.let { (x, y) ->
+            TargetResolution.Matched(IndexedElement.synthetic(target, x, y), x, y, "legacy")
+        }
+    fun enabledTools(): Set<HarnessTool> = HarnessTool.DEFAULT_ALL
     fun remember(key: String, value: String): String = ""
     fun resolveForegroundAppLabel(packageName: String): String = packageName
     fun currentTimeSummary(): String = ""

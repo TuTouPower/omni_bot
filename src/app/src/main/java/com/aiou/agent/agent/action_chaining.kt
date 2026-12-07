@@ -74,6 +74,7 @@ internal object ActionChaining {
         is AgentAction.Wait -> "wait(${action.ms}ms)"
         is AgentAction.ListApps -> "list_apps(${action.query.take(16)})"
         AgentAction.ReadScreen -> "read_screen"
+        AgentAction.RequestImage -> "request_image"
         is AgentAction.Remember -> "remember(${action.key.take(16)})"
         AgentAction.Back -> "back"
         AgentAction.Home -> "home"

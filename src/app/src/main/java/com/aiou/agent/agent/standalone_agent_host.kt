@@ -1177,6 +1177,24 @@ internal object StandaloneAgentHost {
         }
     }
 
+    internal fun buildExtraContext(
+        store: LocalAgentStore,
+        scopeMode: AgentScopeMode,
+    ): List<String> {
+        if (scopeMode != AgentScopeMode.DAILY) return emptyList()
+        return buildList {
+            store.loadRecords().take(5).asReversed().forEach { r ->
+                add(
+                    buildString {
+                        append("近期对话：用户「").append(r.goal.take(40)).append("」→ 状态=").append(r.status)
+                        if (r.reply.isNotBlank()) append("，回复=").append(r.reply.take(60))
+                        if (r.blockedReason.isNotBlank()) append("，原因=").append(r.blockedReason.take(60))
+                    }
+                )
+            }
+        }
+    }
+
     private fun executeConfiguredGoal(
         appContext: Context,
         goal: String,
@@ -1254,26 +1272,7 @@ internal object StandaloneAgentHost {
                     }
                 }
             },
-            extraContext = {
-                if (config.scopeMode == AgentScopeMode.DAILY) {
-                    buildList {
-                        store.loadRecords().take(5).asReversed().forEach { r ->
-                            add(
-                                buildString {
-                                    append("近期对话：用户「").append(r.goal.take(40)).append("」→ 状态=").append(r.status)
-                                    if (r.reply.isNotBlank()) append("，回复=").append(r.reply.take(60))
-                                    if (r.blockedReason.isNotBlank()) append("，原因=").append(r.blockedReason.take(60))
-                                }
-                            )
-                        }
-                        InstalledAppResolver.summarizeInstalledApps(appContext)
-                            .takeIf { it.isNotBlank() }
-                            ?.let { add("本机已安装应用：$it") }
-                    }
-                } else {
-                    emptyList()
-                }
-            },
+            extraContext = { buildExtraContext(store, config.scopeMode) },
             toolbox = object : HarnessToolbox {
                 override fun listApps(query: String): String =
                     if (config.scopeMode == AgentScopeMode.DAILY) {
@@ -1286,6 +1285,9 @@ internal object StandaloneAgentHost {
 
                 override fun resolveElementCenter(target: String): Pair<Int, Int>? =
                     observer.findElementNormalizedCenter(target)
+
+                override fun resolveTarget(target: String): TargetResolution =
+                    observer.resolveTarget(target)
 
                 override fun remember(key: String, value: String): String {
                     store.putMemory(key, value)

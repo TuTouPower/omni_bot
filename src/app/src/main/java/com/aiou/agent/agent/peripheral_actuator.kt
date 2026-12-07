@@ -300,7 +300,7 @@ internal class PeripheralActuator(
         }
         AgentAction.Back -> runClient { it.send("back") }
         AgentAction.Home -> runClient { it.send("homescreen") }
-        AgentAction.Finish, is AgentAction.ListApps, AgentAction.ReadScreen, is AgentAction.Remember -> ExecutionResult(true)
+        AgentAction.Finish, is AgentAction.ListApps, AgentAction.ReadScreen, AgentAction.RequestImage, is AgentAction.Remember -> ExecutionResult(true)
         is AgentAction.TapElement -> {
             val x = action.fallbackX
             val y = action.fallbackY

@@ -20,12 +20,13 @@ internal class VlmClient(
         memory: List<String>,
         step: Int,
         frameSeq: Long,
+        enabledTools: Set<HarnessTool> = HarnessTool.DEFAULT_ALL,
     ): Decision {
         if (frame.width <= 0 || frame.height <= 0) {
             return Decision(error = "invalid_frame_geometry")
         }
         val body = VlmRequestBuilder.build(
-            config, goal, AgentFrameView(frame.jpegBase64, frame.width, frame.height), observation, memory, step, frameSeq
+            config, goal, AgentFrameView(frame.jpegBase64, frame.width, frame.height), observation, memory, step, frameSeq, enabledTools
         )
         val request = Request.Builder()
             .url(config.vlmEndpoint())

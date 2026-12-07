@@ -23,6 +23,11 @@ internal data class ObservationView(
     val notebook: NotebookSnapshot = NotebookSnapshot(),
     val toolOutput: String? = null,
     val currentTime: String = "",
+    val tier: ObservationTier = ObservationTier.STRUCTURE_AND_IMAGE,
+    val imeVisible: Boolean = false,
+    val windowSummary: String = "",
+    val indexedViewText: String = "",
+    val omittedElementCount: Int = 0,
 )
 
 internal sealed class AgentAction {
@@ -36,6 +41,7 @@ internal sealed class AgentAction {
     data class Wait(val ms: Int) : AgentAction()
     data class ListApps(val query: String = "") : AgentAction()
     object ReadScreen : AgentAction()
+    object RequestImage : AgentAction()
     data class Remember(val key: String, val value: String) : AgentAction()
     object Back : AgentAction()
     object Home : AgentAction()
@@ -53,6 +59,7 @@ internal data class Decision(
     val error: String? = null,
     val notes: List<String> = emptyList(),
     val progress: String? = null,
+    val requestImage: Boolean = false,
 ) {
     fun resolvedActions(): List<AgentAction> = when {
         actions.isNotEmpty() -> actions
@@ -62,42 +69,10 @@ internal data class Decision(
 }
 
 internal object VlmRequestBuilder {
-    private val BASE_SYSTEM_PROMPT = """
-你是随身手机智能助手「欧宝」，既能与用户自然聊天答疑，也能通过内置手机操控技能（Mobile-Use Harness）操控手机完成任务。只能输出一个 JSON 对象，不要输出解释或 Markdown。内部思考保持简短（1~2句即可），尽快输出 JSON，切勿反复铺陈分析。
-坐标使用 0..1000 归一化值。字段（tap/long_press 用 x,y；swipe 用 x1,y1,x2,y2 或 direction）：
-{"thought":"简短理由","risk":false,"frame_seq":<本次输入的帧序号>,"reply":"仅finish时填写给用户的完整中文答复","action":{"type":"tap|tap_element|long_press|swipe|scroll|type|key|launch|list_apps|read_screen|remember|wait|back|home|finish","x":500,"y":500,"x1":500,"y1":720,"x2":500,"y2":360,"direction":"up|down|left|right","duration_ms":350,"text":"","target":"","query":"","key":"","value":"","combo":"","package":"应用中文名或真实包名","ms":200}}
-内置手机 Harness 技能（优先善用，严禁盲猜包名或盲点）：
-- list_apps（{"type":"list_apps","query":"关键词"}）：实时读取手机全部已安装应用与真实包名，不填 query 返回全部清单；
-- launch（{"type":"launch","package":"美团"} 或真实包名）：由端侧直接匹配本机已安装应用并启动，无需猜测包名；
-- tap_element（{"type":"tap_element","target":"控件文字","x":500,"y":300}）：优先按无障碍控件树精准定位中心坐标并由外设点击（找不到控件时自动回退到 x,y）；
-- read_screen（{"type":"read_screen"}）：无损读取当前页面全部可见文字（适合密集商品价目、团购券规则与群聊记录）；
-- remember（{"type":"remember","key":"偏好名","value":"内容"}）：长期保存用户的明确偏好（如「只喝果茶」），下次自动回忆。
-当页面稳定且连续步骤不触发跨页面跳变时（如点输入框→type填字→点提交，或连续短滑动），可用 "actions":[...] 一次返回最多 ${ActionParser.MAX_CHAIN_ACTIONS} 个顺序动作（finish 仅可作为最后一项或单独返回）；端侧每步前都会复检风险、包名与焦点，未知或高风险步骤请只返回单步 action。
-外设默认纯鼠标且无实体键盘：输入文字请直接输出 type（由端侧按直填→鼠标点粘贴菜单→屏幕按键完成），切勿依赖 Ctrl+V 或实体回车；遇到页面自带数字盘时可用 tap 逐键点击，提交/确认优先点击页面上的搜索/发送/提交按钮或屏幕软键盘右下角动作键。
-仅在用户需要本人操作时输出 {"ask_user":"需要你确认的问题","frame_seq":<帧序号>}；任务完成时用 finish 并在 reply 填写结果。
-若用户输入属于日常聊天、知识问答或追问前序任务原因/结果（如「你好」「为什么无法打开」「刚才哪家更划算」），无需操作屏幕或启动应用，直接结合「近期对话」在 reply 中自然回答用户问题，并输出 action 为 {"type":"finish"}。
-检测到支付、转账、密码、删除、受保护界面或全屏来电接听页时置 risk=true，绝不代接或代挂来电；顶栏出现来电悬浮横幅时严禁点击横幅区域。
-若当前前台为本助手自身应用（com.aiou.agent），禁止对本应用界面元素下发点击或输入动作，只能输出 home 回桌面、launch 切往目标应用或 finish。
-若上下文提示「上一步动作后画面是否变化：否」，严禁假装操作成功或直接汇报已完成，应核对原因并调整位置或动作。
-浏览页面下方更多内容时，手指应自下向上滑（如 y1=720→y2=360）；常规页面滑动起止纵坐标保持在 200..850 之间，严禁从顶部向下滑以免误拉系统通知栏（若画面被通知栏遮挡，输出 back 收起）。
-跨屏比价、核单或统计汇总时，可在同一 JSON 中附带可选字段 "note":"当前画面可见的一条结构化事实（如店名/日期/金额）"（或 "notes":[...]）及可选 "progress":"已完成/总计" 写入任务小账本，并在同轮照常返回 swipe/tap/finish 等动作；上下文已记录的条目请勿重复摘录。
-""".trimIndent()
-
-    fun systemPrompt(scopeMode: AgentScopeMode): String {
-        val scopeRule = when (scopeMode) {
-            AgentScopeMode.DAILY -> """
-当前为日常使用模式：允许操作常规第三方应用与系统界面；仅在锁屏、受保护界面、密码框、来电界面或涉及支付、转账、密码、删除等高风险动作时置 risk=true。
-日常应用实战防坑规范：
-1. 开屏广告、领券或促销弹窗：只点击外侧关闭按钮「×」或「跳过」，严禁点击弹窗卡片主体或立即领取按钮以免误跳转；
-2. 订单或商品列表卡片：点击卡片中部正文或金额区进入详情，避开顶部店铺名称、头像或进店链接；
-3. 系统权限请求弹窗（定位、相册、通知、通讯录等）：默认点击「不允许 / 暂不 / 仅本次拒绝」，除非用户任务明确要求开启该权限；
-4. 滑动幅度区分：普通信息流或商品/订单列表采用小于半屏的短距离滑动（如纵向位移 250~400）防漏项，仅短视频全屏流才使用长距离翻页滑动（纵向位移 600 以上）；
-5. 应用多开/分身选择弹窗（如系统弹出「选择应用」同时列出主应用与「XX分身」）：若用户指令已明确指定主应用或分身则直接点击对应图标；若用户未指明打开哪一个，输出 {"ask_user":"检测到主应用与分身两个入口，请问打开哪一个？","frame_seq":<帧序号>} 向用户确认，切勿盲选。
-""".trimIndent()
-            AgentScopeMode.DEV_TEST -> "当前为开发测试模式：只允许操作测试 App com.aiou.testapp 与系统界面；其他包一律 risk=true。"
-        }
-        return "$BASE_SYSTEM_PROMPT\n$scopeRule"
-    }
+    fun systemPrompt(
+        scopeMode: AgentScopeMode,
+        enabledTools: Set<HarnessTool> = HarnessTool.DEFAULT_ALL,
+    ): String = PromptAssembler.assembleSystemPrompt(scopeMode, enabledTools)
 
     fun build(
         config: AgentConfig,
@@ -107,19 +82,25 @@ internal object VlmRequestBuilder {
         memory: List<String>,
         step: Int,
         frameSeq: Long,
+        enabledTools: Set<HarnessTool> = HarnessTool.DEFAULT_ALL,
     ): String {
         val contextText = buildString {
             append("任务：").append(goal).append('\n')
             if (observation.currentTime.isNotBlank()) {
                 append("当前时间：").append(observation.currentTime).append('\n')
             }
-            append("第 ").append(step).append(" 步，共 ").append(config.maxSteps).append(" 步。\n")
+            append("第 ").append(step).append(" 步，共 ").append(config.maxSteps)
+                .append(" 步（观察模式：").append(observation.tier.label).append("）。\n")
             append("帧序号：").append(frameSeq).append("，尺寸：").append(frame.width).append('x').append(frame.height).append('\n')
             append("前台包：").append(observation.foregroundPackage)
             if (observation.foregroundLabel.isNotBlank()) append("（").append(observation.foregroundLabel).append("）")
             append('\n')
             append("锁屏：").append(observation.locked).append("；受保护帧：").append(observation.secureFrame)
-            append("；密码框：").append(observation.passwordField).append('\n')
+            append("；密码框：").append(observation.passwordField)
+            append("；软键盘弹出：").append(observation.imeVisible).append('\n')
+            if (observation.windowSummary.isNotBlank()) {
+                append("窗口状态：").append(observation.windowSummary).append('\n')
+            }
             append("上一步动作：").append(observation.lastActionSummary ?: "无（首步）").append('\n')
             when (observation.screenChangedSinceLastAction) {
                 true -> append("上一步动作后画面是否变化：是\n")
@@ -132,8 +113,12 @@ internal object VlmRequestBuilder {
             if (observation.callBannerPresent || !observation.callBannerHint.isNullOrBlank()) {
                 append("安全提示：").append(observation.callBannerHint ?: "顶栏存在来电悬浮横幅，严禁点击横幅区域").append('\n')
             }
-            if (observation.elements.isNotEmpty()) {
-                append("界面元素：").append(observation.elements.joinToString(" | ")).append('\n')
+            if (observation.tier != ObservationTier.STATUS_ONLY) {
+                if (observation.indexedViewText.isNotBlank()) {
+                    append("界面元素（分区 @编号 视图）：\n").append(observation.indexedViewText).append('\n')
+                } else if (observation.elements.isNotEmpty()) {
+                    append("界面元素：").append(observation.elements.joinToString(" | ")).append('\n')
+                }
             }
             if (!observation.toolOutput.isNullOrBlank()) {
                 append("工具返回结果：\n").append(observation.toolOutput).append('\n')
@@ -145,18 +130,20 @@ internal object VlmRequestBuilder {
         }
         val content = JSONArray().apply {
             put(JSONObject().put("type", "text").put("text", contextText))
-            put(
-                JSONObject().put("type", "image_url").put(
-                    "image_url",
-                    JSONObject().put("url", "data:image/jpeg;base64,${frame.jpegBase64}")
+            if (observation.tier == ObservationTier.STRUCTURE_AND_IMAGE) {
+                put(
+                    JSONObject().put("type", "image_url").put(
+                        "image_url",
+                        JSONObject().put("url", "data:image/jpeg;base64,${frame.jpegBase64}")
+                    )
                 )
-            )
+            }
         }
         return JSONObject()
             .put("model", config.vlmModel)
             .put(
                 "messages", JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", systemPrompt(config.scopeMode)))
+                    .put(JSONObject().put("role", "system").put("content", systemPrompt(config.scopeMode, enabledTools)))
                     .put(JSONObject().put("role", "user").put("content", content))
             )
             .put("temperature", 0)
@@ -200,6 +187,7 @@ internal object ActionParser {
         ).firstOrNull()
         val notes = parseNotes(json)
         val progress = json.optNonBlankString("progress")
+        val requestImage = json.optBoolean("request_image", false) || json.optBoolean("need_image", false)
         json.optNonBlankString("ask_user")?.let {
             return Decision(
                 askUser = it,
@@ -222,7 +210,7 @@ internal object ActionParser {
 
         val rawActions = json.optJSONArray("actions")
         if (rawActions != null && rawActions.length() > 0) {
-            return parseChainActions(rawActions, thought, reply, frameSeq, notes, progress)
+            return parseChainActions(rawActions, thought, reply, frameSeq, notes, progress, requestImage)
         }
 
         val (singleAction, singleError) = parseSingleAction(json.opt("action"), fallbackRoot = json)
@@ -241,6 +229,7 @@ internal object ActionParser {
             frameSeq = frameSeq,
             notes = notes,
             progress = progress,
+            requestImage = requestImage,
         )
     }
 
@@ -305,6 +294,7 @@ internal object ActionParser {
         frameSeq: Long?,
         notes: List<String>,
         progress: String?,
+        requestImage: Boolean = false,
     ): Decision {
         if (rawActions.length() > MAX_CHAIN_ACTIONS) {
             return Decision(
@@ -337,6 +327,7 @@ internal object ActionParser {
             frameSeq = frameSeq,
             notes = notes,
             progress = progress,
+            requestImage = requestImage,
         )
     }
 
@@ -382,6 +373,7 @@ internal object ActionParser {
                 actionObject.optString("query").ifBlank { actionObject.optString("text") }.trim()
             )
             "read_screen" -> AgentAction.ReadScreen
+            "request_image", "inspect_image", "view_image" -> AgentAction.RequestImage
             "remember" -> AgentAction.Remember(
                 key = actionObject.optString("key").trim(),
                 value = actionObject.optString("value").ifBlank { actionObject.optString("text") }.trim(),

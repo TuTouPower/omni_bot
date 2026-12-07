@@ -21,6 +21,13 @@ internal class LocalAgentRuntime(
         val executed = mutableListOf<AgentAction>()
         val guardrails = ActionGuardrailState()
         val notebook = TaskNotebook()
+        val visitedPackages = mutableSetOf<String>()
+        var cachedFrame: AgentFrame? = null
+        var cachedPackage: String? = null
+        var cachedSignature: String? = null
+        var forceFreshCapture = false
+        var lastStepWasPureQueryTool = false
+        var explicitImageRequested = false
         var lastDigest: String? = null
         var stuck = 0
         var guardBlocks = 0
@@ -30,6 +37,20 @@ internal class LocalAgentRuntime(
         var lastActionSummary: String? = null
         var lastToolOutput: String? = null
         var lastScreenChanged: Boolean? = null
+
+        fun cacheFrame(frame: AgentFrame, foregroundPkg: String, signature: String?) {
+            cachedFrame = frame
+            cachedPackage = foregroundPkg
+            cachedSignature = signature
+            forceFreshCapture = false
+        }
+
+        fun invalidateCachedFrame() {
+            cachedFrame = null
+            cachedPackage = null
+            cachedSignature = null
+            forceFreshCapture = true
+        }
 
         fun finishWith(
             status: String,
@@ -87,14 +108,47 @@ internal class LocalAgentRuntime(
         return finishLoopExhausted(session)
     }
 
+    private fun acquireStepFrame(
+        preSnap: UiSnapshot,
+        preSig: String?,
+        session: LoopSession,
+    ): AgentFrame? {
+        val cached = session.cachedFrame
+        val samePackage = session.cachedPackage == preSnap.foregroundPackage
+        val sameSignature = session.cachedSignature == null || preSig == session.cachedSignature
+        if (!session.forceFreshCapture && cached != null && samePackage && sameSignature) {
+            return cached
+        }
+        val fresh = frames.latest() ?: return null
+        session.cacheFrame(fresh, preSnap.foregroundPackage, preSig)
+        return fresh
+    }
+
     private fun runSingleStep(goal: String, step: Int, session: LoopSession): StepResolution {
         val preSnap = observer.snapshot()
         checkRiskPause(preSnap, session)?.let { return StepResolution.Terminate(it) }
+        val preSig = observer.contentSignature()
 
-        val frame = frames.latest()
+        val frame = acquireStepFrame(preSnap, preSig, session)
             ?: return StepResolution.Terminate(terminateMissingFrame(session, "无可用屏幕帧"))
         val before = observer.snapshot()
         checkRiskPause(before, session)?.let { return StepResolution.Terminate(it) }
+        if (before.foregroundPackage != preSnap.foregroundPackage) {
+            session.invalidateCachedFrame()
+            val refetched = acquireStepFrame(before, observer.contentSignature(), session)
+                ?: return StepResolution.Terminate(terminateMissingFrame(session, "无可用屏幕帧"))
+            return decideAndExecuteOnFrame(goal, step, refetched, before, session)
+        }
+        return decideAndExecuteOnFrame(goal, step, frame, before, session)
+    }
+
+    private fun decideAndExecuteOnFrame(
+        goal: String,
+        step: Int,
+        frame: AgentFrame,
+        before: UiSnapshot,
+        session: LoopSession,
+    ): StepResolution {
         if (session.lastDigest == null) session.lastDigest = frame.digest
 
         val observation = buildObservation(before, session)
@@ -108,6 +162,9 @@ internal class LocalAgentRuntime(
         val after = observer.snapshot()
         resolveAfterSnapshot(before, after, session)?.let { return it }
 
+        if (decision.requestImage) {
+            session.explicitImageRequested = true
+        }
         session.notebook.record(notes = decision.notes, progress = decision.progress)
 
         decision.askUser?.let { question ->
@@ -123,12 +180,33 @@ internal class LocalAgentRuntime(
         if (firstAction == AgentAction.Finish) {
             return StepResolution.Terminate(finishTask(decision, session))
         }
+        if (firstAction == AgentAction.RequestImage) {
+            return executeRequestImageSkill(session)
+        }
         if (firstAction is AgentAction.ListApps || firstAction is AgentAction.ReadScreen || firstAction is AgentAction.Remember) {
             return executePureHarnessSkill(firstAction, session)
         }
         session.consecutiveToolCalls = 0
+        session.lastStepWasPureQueryTool = false
         session.lastToolOutput = null
         return executeActionChain(resolvedActions, decision, frame, after, session)
+    }
+
+    private fun executeRequestImageSkill(session: LoopSession): StepResolution {
+        session.consecutiveToolCalls++
+        if (session.consecutiveToolCalls > MAX_CONSECUTIVE_TOOL_CALLS) {
+            session.lastToolOutput = "连续请求辅助工具次数过多，请基于当前信息直接执行动作或用 finish 回答用户"
+            session.lastActionSummary = "连续辅助请求过多，已提示直接执行下一步"
+            session.lastStepWasPureQueryTool = false
+            return StepResolution.Continue
+        }
+        session.stuck = 0
+        session.explicitImageRequested = true
+        session.lastStepWasPureQueryTool = false
+        session.lastToolOutput = "已附带当前屏幕截图，请结合图像与控件编号继续决策"
+        session.lastActionSummary = "request_image 已执行并附带当前画面截图"
+        feedback.notify(session.lastActionSummary.orEmpty(), FeedbackCategory.STEP_PROGRESS)
+        return StepResolution.Continue
     }
 
     private fun executePureHarnessSkill(action: AgentAction, session: LoopSession): StepResolution {
@@ -136,6 +214,7 @@ internal class LocalAgentRuntime(
         if (session.consecutiveToolCalls > MAX_CONSECUTIVE_TOOL_CALLS) {
             session.lastToolOutput = "连续调用查询工具次数过多，请基于已有信息直接执行点击/启动动作或用 finish 回答用户"
             session.lastActionSummary = "连续查询过多，已提示直接执行下一步"
+            session.lastStepWasPureQueryTool = false
             return StepResolution.Continue
         }
         val output = when (action) {
@@ -145,6 +224,7 @@ internal class LocalAgentRuntime(
             else -> ""
         }
         session.stuck = 0
+        session.lastStepWasPureQueryTool = true
         session.lastToolOutput = output.ifBlank { "（无返回内容）" }
         session.lastActionSummary = "${ActionChaining.formatAction(action)} 已执行并回传结果"
         session.lastScreenChanged = null
@@ -193,13 +273,13 @@ internal class LocalAgentRuntime(
         after: UiSnapshot,
         session: LoopSession,
     ): StepResolution? {
-        // 模型推理期间若到来电或命中风险条件，必须优先于前台切台/锁屏过期检查立即报风险暂停
         checkRiskPause(after, session)?.let { return StepResolution.Terminate(it) }
         if (after.locked) {
             feedback.notify("任务受阻：前台或锁屏状态已变化", FeedbackCategory.ERROR)
             return StepResolution.Terminate(session.finishWith(STATUS_BLOCKED_STALE, blockedReason = "前台或锁屏状态已变化"))
         }
         if (after.foregroundPackage != before.foregroundPackage) {
+            session.invalidateCachedFrame()
             session.staleTransitions++
             if (session.staleTransitions >= config.stuckThreshold) {
                 feedback.notify("任务受阻：前台或锁屏状态已变化", FeedbackCategory.ERROR)
@@ -316,22 +396,27 @@ internal class LocalAgentRuntime(
         }
 
         val effectiveAction = if (action is AgentAction.TapElement) {
-            val resolved = toolbox.resolveElementCenter(action.target)
+            val resolution = toolbox.resolveTarget(action.target)
+            val isExplicitRef = action.target.trim().startsWith("@")
             when {
-                resolved != null -> AgentAction.Tap(resolved.first, resolved.second)
-                action.fallbackX != null && action.fallbackY != null -> AgentAction.Tap(action.fallbackX, action.fallbackY)
+                resolution is TargetResolution.Matched -> AgentAction.Tap(resolution.centerX, resolution.centerY)
+                !isExplicitRef && action.fallbackX != null && action.fallbackY != null ->
+                    AgentAction.Tap(action.fallbackX, action.fallbackY)
                 else -> {
                     session.guardBlocks++
-                    session.lastToolOutput = "未在当前界面控件树找到「${action.target}」，请参考截图用 tap(x,y) 或先滑动查找"
+                    session.explicitImageRequested = true
+                    val hint = (resolution as? TargetResolution.NotFound)?.diagnosticHint
+                        ?: "未在当前界面控件树找到「${action.target}」，请参考截图用 tap(x,y) 或先滑动查找"
+                    session.lastToolOutput = hint
                     session.lastActionSummary = "tap_element(${action.target}) 未匹配到控件"
                     session.lastScreenChanged = false
-                    val resolution = if (session.guardBlocks >= config.stuckThreshold) {
+                    val stepRes = if (session.guardBlocks >= config.stuckThreshold) {
                         feedback.notify("任务受阻：多次未找到目标控件「${action.target}」", FeedbackCategory.ERROR)
                         StepResolution.Terminate(session.finishWith(STATUS_BLOCKED_EXECUTION, blockedReason = "未找到控件：${action.target}"))
                     } else {
                         StepResolution.Continue
                     }
-                    return handleGuardResolution(resolution, stepIndex, session)
+                    return handleGuardResolution(stepRes, stepIndex, session)
                 }
             }
         } else {
@@ -387,6 +472,9 @@ internal class LocalAgentRuntime(
     private fun waitAndCheckStuck(frame: AgentFrame, session: LoopSession): StepResolution {
         val newer = frames.waitNewerThan(frame.seq, config.frameTimeoutMs)
             ?: return StepResolution.Terminate(terminateMissingFrame(session, "执行后无新帧回读"))
+        val postSnap = observer.snapshot()
+        val postSig = observer.contentSignature()
+        session.cacheFrame(newer, postSnap.foregroundPackage, postSig)
         session.lastScreenChanged = newer.digest != frame.digest
         if (newer.digest == session.lastDigest) session.stuck++ else session.stuck = 0
         session.lastDigest = newer.digest
@@ -419,10 +507,33 @@ internal class LocalAgentRuntime(
         } else {
             null
         }
+        val indexed = observer.observeIndexed()
+        val rawElements = indexed?.elements?.map { it.formatCompactLine() } ?: observer.elements()
+        val elemCount = indexed?.elements?.size ?: rawElements.size
+        val labeledCount = indexed?.elements?.count { !it.password && it.label.isNotBlank() } ?: rawElements.count { it.isNotBlank() }
+        val visualHeavy = indexed?.imageOrCanvasHeavy ?: (elemCount < ObservationTriage.MIN_TEXT_SUFFICIENT_ELEMENTS)
+        val selfForeground = AgentPackages.isSelfPackage(before.foregroundPackage)
+        val enteredNewPkg = before.foregroundPackage.isNotBlank() && before.foregroundPackage !in session.visitedPackages
+        val tier = ObservationTriage.selectTier(
+            justRanPureQueryTool = session.lastStepWasPureQueryTool,
+            explicitImageRequested = session.explicitImageRequested,
+            screenChangedSinceLastAction = session.lastScreenChanged,
+            elementCount = elemCount,
+            labeledElementCount = labeledCount,
+            imageOrCanvasHeavy = visualHeavy,
+            enteredNewPackage = enteredNewPkg,
+            selfAppForeground = selfForeground,
+        )
+        if (before.foregroundPackage.isNotBlank()) {
+            session.visitedPackages.add(before.foregroundPackage)
+        }
+        session.explicitImageRequested = false
+        session.lastStepWasPureQueryTool = false
+
         return ObservationView(
             foregroundPackage = before.foregroundPackage,
             foregroundLabel = toolbox.resolveForegroundAppLabel(before.foregroundPackage).ifBlank { before.foregroundPackage },
-            elements = observer.elements(),
+            elements = rawElements,
             locked = before.locked,
             secureFrame = before.secureFrame,
             passwordField = before.passwordField,
@@ -430,10 +541,15 @@ internal class LocalAgentRuntime(
             screenChangedSinceLastAction = session.lastScreenChanged,
             callBannerPresent = before.callBannerRegions.isNotEmpty(),
             callBannerHint = callBannerHint,
-            selfAppForeground = AgentPackages.isSelfPackage(before.foregroundPackage),
+            selfAppForeground = selfForeground,
             notebook = session.notebook.snapshot(),
             toolOutput = session.lastToolOutput,
             currentTime = toolbox.currentTimeSummary(),
+            tier = tier,
+            imeVisible = indexed?.imeVisible ?: false,
+            windowSummary = indexed?.windowSummary().orEmpty(),
+            indexedViewText = indexed?.formattedText.orEmpty(),
+            omittedElementCount = indexed?.omittedCount ?: 0,
         )
     }
 
