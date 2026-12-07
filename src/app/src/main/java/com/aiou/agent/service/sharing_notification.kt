@@ -94,6 +94,7 @@ private fun BroadcastReceiver.runStopOffMainThread(work: () -> Unit) {
 
 class StopSharingReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        AutoRecoveryPreferences.setAutoStandbyPreferred(context, false)
         AgentStopHub.triggerStopOnly()
         AiOuAccessibilityService.instance?.stopSharing("已停止待命")
         SharingNotification(context).hide()

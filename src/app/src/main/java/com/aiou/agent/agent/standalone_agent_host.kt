@@ -1,6 +1,9 @@
 package com.aiou.agent.agent
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Looper
 import android.util.Log
 import com.aiou.agent.bridge.BleBridgeSession
@@ -23,8 +26,10 @@ import com.aiou.agent.executor.SharedPrefsBlePointerPreferenceStore
 import com.aiou.agent.input.TextInputRouter
 import com.aiou.agent.service.AccessibilityUiObserver
 import com.aiou.agent.service.AiOuAccessibilityService
+import com.aiou.agent.service.AutoRecoveryPreferences
 import com.aiou.agent.service.CaptureShotResult
 import com.aiou.agent.service.OnDemandFrameSource
+import com.aiou.agent.ui.MainActivity
 import com.aiou.agent.voice.FilteredVoiceFeedback
 import com.aiou.agent.voice.StandaloneVoiceRuntime
 import com.aiou.agent.voice.VoiceDialogState
@@ -41,7 +46,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+
+internal object BleAutoReconnectBackoff {
+    private val DELAYS_MS = longArrayOf(2_000L, 4_000L, 8_000L, 15_000L, 30_000L, 60_000L)
+    const val MAX_BACKGROUND_ATTEMPTS = 12
+
+    fun delayForAttempt(attempt: Int): Long =
+        DELAYS_MS[attempt.coerceAtLeast(0).coerceAtMost(DELAYS_MS.lastIndex)]
+}
 
 internal data class OtaUiState(
     val active: Boolean = false,
@@ -78,6 +92,14 @@ internal object StandaloneAgentHost {
 
     @Volatile private var otaTransportFactory: ((Context, String) -> OtaTransport)? = null
 
+    private val reconnectExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "aiou-ble-autoreconnect").apply { isDaemon = true }
+    }
+    private val autoReconnectInFlight = AtomicBoolean(false)
+    private var pendingReconnectCancel: (() -> Unit)? = null
+    private var reconnectGeneration: Long = 0L
+
+    @Volatile private var lastAppContext: Context? = null
     @Volatile private var session: BleBridgeSession? = null
     @Volatile private var transport: BleGattTransport? = null
     @Volatile private var clientOverride: BleHidClient? = null
@@ -86,6 +108,10 @@ internal object StandaloneAgentHost {
     @Volatile private var voiceRuntime: StandaloneVoiceRuntime? = null
     @Volatile private var uiVoiceStatusObserver: ((String) -> Unit)? = null
     @Volatile internal var testVlmHttpClient: OkHttpClient? = null
+    @Volatile internal var autoReconnectConnector: ((Context, String) -> PeripheralStatusSnapshot)? = null
+    @Volatile internal var autoReconnectScheduler: ((Long, () -> Unit) -> () -> Unit)? = null
+    @Volatile internal var bondedPeripheralChecker: ((Context) -> Boolean)? = null
+    @Volatile internal var savedTokenResolver: ((Context) -> String)? = null
     @Volatile private var connectedHidToken: String = ""
 
     internal fun activeHidToken(): String = connectedHidToken
@@ -181,6 +207,7 @@ internal object StandaloneAgentHost {
 
     fun connectPeripheral(context: Context, token: String): PeripheralStatusSnapshot {
         val appContext = context.applicationContext
+        lastAppContext = appContext
         ensureInitialized()
         val trimmed = token.trim()
         if (trimmed.isEmpty()) {
@@ -226,7 +253,9 @@ internal object StandaloneAgentHost {
                     )
                 }
             }
+            cancelBackgroundReconnectLocked()
             connectedHidToken = trimmed
+            AutoRecoveryPreferences.markPeripheralConnected(appContext)
             bindConnectedSessionLocked(appContext, newSession, newTransport)
         }
     }
@@ -655,6 +684,8 @@ internal object StandaloneAgentHost {
     fun disconnectPeripheral() {
         voiceRuntime?.cancelAll()
         synchronized(lock) {
+            cancelBackgroundReconnectLocked()
+            lastAppContext?.let { AutoRecoveryPreferences.markPeripheralManuallyDisconnected(it) }
             connectedHidToken = ""
             closeSessionLocked()
             updatePeripheral {
@@ -683,6 +714,9 @@ internal object StandaloneAgentHost {
         }
         voiceRuntime?.cancelAll()
         synchronized(lock) {
+            cancelBackgroundReconnectLocked()
+            lastAppContext?.let { AutoRecoveryPreferences.markPeripheralManuallyDisconnected(it) }
+            connectedHidToken = ""
             closeSessionLocked()
             updatePeripheral {
                 PeripheralStatusSnapshot(
@@ -697,6 +731,131 @@ internal object StandaloneAgentHost {
         return true
     }
 
+    /**
+     * 在应用回到前台、无障碍服务绑定或亮屏/开机时，若用户此前配对并启用过自动重连，
+     * 立即在后台触发一次低功耗无感重连（并在失败后进入有界指数退避）。
+     */
+    fun triggerAutoReconnectIfEligible(
+        context: Context,
+        explicitToken: String? = null,
+        reason: String = "resume",
+    ) {
+        val appContext = context.applicationContext
+        lastAppContext = appContext
+        if (otaRunning.get()) return
+        if (!hasBluetoothConnectPerm(appContext)) return
+        synchronized(lock) {
+            if (clientOverride != null) return
+            if (peripheralFlow.value.connected && activeClient()?.connected == true) return
+        }
+        val token = explicitToken?.trim()?.takeIf { it.isNotEmpty() }
+            ?: connectedHidToken.takeIf { it.isNotEmpty() }
+            ?: resolveSavedHidToken(appContext)
+        if (token.isBlank()) return
+        val hasBonded = checkHasBondedPeripheral(appContext)
+        if (!AutoRecoveryPreferences.shouldAutoReconnectPeripheral(appContext, token, hasBonded)) {
+            return
+        }
+        Log.i(TAG, "Triggering background peripheral auto-reconnect ($reason)")
+        scheduleBackgroundReconnect(appContext, token, attempt = 0, delayMs = 0L)
+    }
+
+    private fun scheduleBackgroundReconnect(
+        appContext: Context,
+        token: String,
+        attempt: Int,
+        delayMs: Long,
+    ) {
+        if (token.isBlank() || attempt >= BleAutoReconnectBackoff.MAX_BACKGROUND_ATTEMPTS) return
+        val expectedGen: Long
+        synchronized(lock) {
+            if (otaRunning.get() || clientOverride != null) return
+            if (peripheralFlow.value.connected && activeClient()?.connected == true) return
+            pendingReconnectCancel?.invoke()
+            reconnectGeneration += 1
+            expectedGen = reconnectGeneration
+            val scheduler = autoReconnectScheduler ?: ::defaultScheduleReconnect
+            pendingReconnectCancel = scheduler(delayMs) {
+                runBackgroundReconnectAttempt(appContext, token, attempt, expectedGen)
+            }
+        }
+    }
+
+    private fun runBackgroundReconnectAttempt(
+        appContext: Context,
+        token: String,
+        attempt: Int,
+        expectedGen: Long,
+    ) {
+        val stillValid = synchronized(lock) {
+            reconnectGeneration == expectedGen &&
+                !otaRunning.get() &&
+                clientOverride == null &&
+                !(peripheralFlow.value.connected && activeClient()?.connected == true)
+        }
+        if (!stillValid) return
+        if (!hasBluetoothConnectPerm(appContext)) return
+        val hasBonded = checkHasBondedPeripheral(appContext)
+        if (!AutoRecoveryPreferences.shouldAutoReconnectPeripheral(appContext, token, hasBonded)) return
+        if (!autoReconnectInFlight.compareAndSet(false, true)) return
+        try {
+            val connector = autoReconnectConnector ?: ::connectPeripheral
+            val snap = runCatching { connector(appContext, token) }.getOrNull()
+            if (snap?.connected == true) {
+                AutoRecoveryPreferences.markPeripheralConnected(appContext)
+                synchronized(lock) { cancelBackgroundReconnectLocked() }
+                return
+            }
+        } finally {
+            autoReconnectInFlight.set(false)
+        }
+        val shouldRetry = synchronized(lock) {
+            reconnectGeneration == expectedGen &&
+                !otaRunning.get() &&
+                clientOverride == null &&
+                !peripheralFlow.value.connected
+        }
+        if (shouldRetry) {
+            val nextAttempt = attempt + 1
+            if (nextAttempt < BleAutoReconnectBackoff.MAX_BACKGROUND_ATTEMPTS) {
+                scheduleBackgroundReconnect(
+                    appContext = appContext,
+                    token = token,
+                    attempt = nextAttempt,
+                    delayMs = BleAutoReconnectBackoff.delayForAttempt(nextAttempt),
+                )
+            }
+        }
+    }
+
+    private fun defaultScheduleReconnect(delayMs: Long, task: () -> Unit): () -> Unit {
+        val future = reconnectExecutor.schedule(task, delayMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+        return { future.cancel(false) }
+    }
+
+    private fun cancelBackgroundReconnectLocked() {
+        reconnectGeneration += 1
+        pendingReconnectCancel?.invoke()
+        pendingReconnectCancel = null
+    }
+
+    private fun hasBluetoothConnectPerm(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
+    private fun checkHasBondedPeripheral(context: Context): Boolean =
+        (bondedPeripheralChecker ?: { ctx ->
+            runCatching { BleDeviceDiscovery(ctx).bondedCandidates().isNotEmpty() }.getOrDefault(false)
+        })(context)
+
+    private fun resolveSavedHidToken(context: Context): String =
+        (savedTokenResolver ?: { ctx ->
+            runCatching {
+                val secrets = MainActivity.secretStoreFactory?.invoke(ctx) ?: AndroidKeystoreSecretStore(ctx)
+                LocalAgentStore(ctx, secrets).loadConfig().hidToken.trim()
+            }.getOrDefault("")
+        })(context)
+
     internal fun activeTransport(): BleGattTransport? = transport
     internal fun activeClient(): BleHidClient? = clientOverride ?: session?.client
     internal fun activePointer(): PointerExecutor? = pointerExecutor
@@ -709,6 +868,7 @@ internal object StandaloneAgentHost {
         snapshot: PeripheralStatusSnapshot? = null,
     ) {
         synchronized(lock) {
+            cancelBackgroundReconnectLocked()
             closeSessionLocked()
             clientOverride = client
             pointerExecutor = pointer
@@ -730,6 +890,14 @@ internal object StandaloneAgentHost {
 
     internal fun resetForTest() {
         synchronized(lock) {
+            cancelBackgroundReconnectLocked()
+            autoReconnectInFlight.set(false)
+            lastAppContext?.let { AutoRecoveryPreferences.clearForTest(it) }
+            lastAppContext = null
+            autoReconnectConnector = null
+            autoReconnectScheduler = null
+            bondedPeripheralChecker = null
+            savedTokenResolver = null
             voiceRuntime?.speech?.hostSpeakingObserver = null
             voiceRuntime?.shutdown()
             voiceRuntime = null
@@ -1165,6 +1333,7 @@ internal object StandaloneAgentHost {
 
     internal fun handleLinkTransition(origin: BleBridgeSession, state: String) {
         var shouldCancelVoice = false
+        var scheduleFollowUpBackoff: Pair<Context, String>? = null
         synchronized(lock) {
             if (session !== origin) return
             when (state) {
@@ -1173,15 +1342,34 @@ internal object StandaloneAgentHost {
                     updatePeripheral {
                         it.copy(connected = false, linkSummary = "外设已断开（$state）")
                     }
+                    if (state == "reconnect_failed" && !otaRunning.get()) {
+                        val ctx = lastAppContext
+                        val tok = connectedHidToken
+                        if (ctx != null && tok.isNotBlank()) {
+                            scheduleFollowUpBackoff = ctx to tok
+                        }
+                    }
                 }
-                "reconnected" -> updatePeripheral {
-                    it.copy(connected = true, linkSummary = "外设已自动重连", lastError = null)
+                "reconnected" -> {
+                    cancelBackgroundReconnectLocked()
+                    updatePeripheral {
+                        it.copy(connected = true, linkSummary = "外设已自动重连", lastError = null)
+                    }
                 }
                 else -> Unit
             }
+            Unit
         }
         if (shouldCancelVoice) {
             voiceRuntime?.cancelAll()
+        }
+        scheduleFollowUpBackoff?.let { (ctx, tok) ->
+            scheduleBackgroundReconnect(
+                appContext = ctx,
+                token = tok,
+                attempt = 0,
+                delayMs = BleAutoReconnectBackoff.delayForAttempt(0),
+            )
         }
     }
 

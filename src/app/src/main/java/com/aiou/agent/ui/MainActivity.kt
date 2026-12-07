@@ -39,7 +39,9 @@ import com.aiou.agent.databinding.ActivityMainBinding
 import com.aiou.agent.net.ReceiverPairing
 import com.aiou.agent.service.AccessibilitySelfHeal
 import com.aiou.agent.service.AiOuAccessibilityService
+import com.aiou.agent.service.AutoRecoveryPreferences
 import com.aiou.agent.service.EdgeCapsuleOverlayController
+import com.aiou.agent.service.SeamlessRecoveryCoordinator
 import com.aiou.agent.service.SelfHealAction
 import com.aiou.agent.service.SelfHealRetryPolicy
 import com.aiou.agent.service.StandbyMode
@@ -254,6 +256,18 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         EdgeCapsuleOverlayController.setMainActivityVisible(true)
         reloadLocalSettings()
+        SeamlessRecoveryCoordinator.trySilentAccessibilityHeal(
+            context = this,
+            rebindRunner = accessibilityRebindRunner,
+        )
+        if (AutoRecoveryPreferences.isAutoStandbyPreferred(this)) {
+            ensureSilentStandbyIfReady()
+        }
+        StandaloneAgentHost.triggerAutoReconnectIfEligible(
+            context = applicationContext,
+            explicitToken = loadedConfig?.hidToken,
+            reason = "main_resume",
+        )
         val report = evaluateCurrentReport()
         val resolvedHighlight = highlightedCheckupId?.let { id ->
             report.items.firstOrNull { it.id == id }?.ready == true

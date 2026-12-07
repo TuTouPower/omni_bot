@@ -43,6 +43,8 @@ import com.aiou.agent.executor.BlePointerPreferenceStore
 import com.aiou.agent.executor.SharedPrefsBlePointerPreferenceStore
 import com.aiou.agent.net.ReceiverPairing
 import com.aiou.agent.service.AiOuAccessibilityService
+import com.aiou.agent.service.AutoRecoveryPreferences
+import com.aiou.agent.service.SeamlessRecoveryCoordinator
 import com.aiou.agent.service.StandbyMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -568,6 +570,7 @@ class AgentSettingsActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             if (AiOuAccessibilityService.state.value.standbyMode == StandbyMode.STANDALONE) {
+                AutoRecoveryPreferences.setAutoStandbyPreferred(applicationContext, false)
                 StandaloneAgentHost.hardStop()
                 service.stopSharing("已停止独立待命")
                 status.text = "已停止后台独立待命"
@@ -583,6 +586,15 @@ class AgentSettingsActivity : AppCompatActivity() {
             }
             renderStandbyCheckupSheet()
             renderGroupedSummary()
+        }
+
+        findViewById<Button>(R.id.btnBatteryUnrestricted).setOnClickListener {
+            val hint = ReadinessNavigator.launchWithFallback(
+                this,
+                SeamlessRecoveryCoordinator.buildBatteryExemptionIntents(packageName),
+                "请在系统电池设置中将欧宝设为「无限制」，并在多任务界面锁定卡片。",
+            )
+            if (hint != null) status.text = hint
         }
 
         findViewById<Button>(R.id.btnDebugImportPairing).setOnClickListener {
@@ -999,6 +1011,18 @@ class AgentSettingsActivity : AppCompatActivity() {
             "停止后台独立待命"
         } else {
             "开启后台独立待命（闭眼休眠）"
+        }
+        val ignoringBattery = SeamlessRecoveryCoordinator.isIgnoringBatteryOptimizations(this)
+        val keepAliveText = findViewById<TextView>(R.id.tvKeepAliveGuide)
+        val batteryBtn = findViewById<Button>(R.id.btnBatteryUnrestricted)
+        if (ignoringBattery) {
+            keepAliveText.text = "电池已设为无限制；建议在系统多任务页下拉锁定欧宝卡片防清理"
+            batteryBtn.text = "已无限制"
+            batteryBtn.isEnabled = false
+        } else {
+            keepAliveText.text = "建议开启电池无限制，并在多任务页锁定欧宝卡片防杀后台"
+            batteryBtn.text = "电池无限制"
+            batteryBtn.isEnabled = true
         }
         val input = ReadinessCollector.collect(
             context = this,

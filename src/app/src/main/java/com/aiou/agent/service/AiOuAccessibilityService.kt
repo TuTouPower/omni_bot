@@ -2,6 +2,10 @@ package com.aiou.agent.service
 
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.net.ConnectivityManager
@@ -17,6 +21,7 @@ import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import com.aiou.agent.agent.AgentConfig
+import com.aiou.agent.agent.StandaloneAgentHost
 import com.aiou.agent.net.ConnectionPhase
 import com.aiou.agent.net.ReceiverPairing
 import com.aiou.agent.net.ReconnectBackoffPolicy
@@ -63,15 +68,36 @@ class AiOuAccessibilityService : AccessibilityService() {
     private val onDemandCaptureCounter = AtomicLong(0L)
     private var sharingJob: Job? = null
     private var capsuleController: EdgeCapsuleOverlayController? = null
+    private var screenWakeReceiverRegistered = false
+    private val screenWakeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent?) {
+            val action = intent?.action ?: return
+            if (action != Intent.ACTION_USER_PRESENT && action != Intent.ACTION_SCREEN_ON) return
+            if (AutoRecoveryPreferences.isAutoStandbyPreferred(applicationContext) &&
+                status.value.standbyMode == StandbyMode.NONE &&
+                canShowControls()
+            ) {
+                startStandaloneStandby()
+            }
+            StandaloneAgentHost.triggerAutoReconnectIfEligible(applicationContext, reason = action)
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         Log.i(TAG, "Screen capture service connected")
         stopSharing()
         instance = this
+        SeamlessRecoveryCoordinator.resetSelfHealCounter(applicationContext)
+        registerScreenWakeReceiver()
         capsuleController?.destroy()
         capsuleController = EdgeCapsuleOverlayController(this, scope)
-        status.value = SharingState(connected = true)
+        if (AutoRecoveryPreferences.isAutoStandbyPreferred(applicationContext) && canShowControls()) {
+            startStandaloneStandby()
+        } else {
+            status.value = SharingState(connected = true)
+        }
+        StandaloneAgentHost.triggerAutoReconnectIfEligible(applicationContext, reason = "service_connected")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
@@ -80,6 +106,7 @@ class AiOuAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         observedWindowsHook = null
+        unregisterScreenWakeReceiver()
         capsuleController?.destroy()
         capsuleController = null
         if (instance === this) {
@@ -90,6 +117,28 @@ class AiOuAccessibilityService : AccessibilityService() {
         scope.cancel()
         screenshotExecutor.shutdown()
         super.onDestroy()
+    }
+
+    private fun registerScreenWakeReceiver() {
+        unregisterScreenWakeReceiver()
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        val registered = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenWakeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(screenWakeReceiver, filter)
+            }
+        }.isSuccess
+        screenWakeReceiverRegistered = registered
+    }
+
+    private fun unregisterScreenWakeReceiver() {
+        if (!screenWakeReceiverRegistered) return
+        screenWakeReceiverRegistered = false
+        runCatching { unregisterReceiver(screenWakeReceiver) }
     }
 
     internal fun canShowControls(): Boolean = controls.isEnabled()
@@ -106,6 +155,8 @@ class AiOuAccessibilityService : AccessibilityService() {
      */
     internal fun startStandaloneStandby() {
         if (!canShowControls()) return
+        AutoRecoveryPreferences.setAutoStandbyPreferred(applicationContext, true)
+        SeamlessRecoveryCoordinator.resetSelfHealCounter(applicationContext)
         val existingJob = sharingJob
         sharingJob = null
         existingJob?.cancel()
