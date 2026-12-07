@@ -66,6 +66,7 @@ internal object VlmRequestBuilder {
 检测到支付、转账、密码、删除、受保护界面或全屏来电接听页时置 risk=true，绝不代接或代挂来电；顶栏出现来电悬浮横幅时严禁点击横幅区域。
 若当前前台为本助手自身应用（com.aiou.agent），禁止对本应用界面元素下发点击或输入动作，只能输出 home 回桌面、launch 切往目标应用或 finish。
 若上下文提示「上一步动作后画面是否变化：否」，严禁假装操作成功或直接汇报已完成，应核对原因并调整位置或动作。
+浏览页面下方更多内容时，手指应自下向上滑（如 y1=720→y2=360）；常规页面滑动起止纵坐标保持在 200..850 之间，严禁从顶部向下滑以免误拉系统通知栏（若画面被通知栏遮挡，输出 back 收起）。
 跨屏比价、核单或统计汇总时，可在同一 JSON 中附带可选字段 "note":"当前画面可见的一条结构化事实（如店名/日期/金额）"（或 "notes":[...]）及可选 "progress":"已完成/总计" 写入任务小账本，并在同轮照常返回 swipe/tap/finish 等动作；上下文已记录的条目请勿重复摘录。
 """.trimIndent()
 
@@ -77,7 +78,8 @@ internal object VlmRequestBuilder {
 1. 开屏广告、领券或促销弹窗：只点击外侧关闭按钮「×」或「跳过」，严禁点击弹窗卡片主体或立即领取按钮以免误跳转；
 2. 订单或商品列表卡片：点击卡片中部正文或金额区进入详情，避开顶部店铺名称、头像或进店链接；
 3. 系统权限请求弹窗（定位、相册、通知、通讯录等）：默认点击「不允许 / 暂不 / 仅本次拒绝」，除非用户任务明确要求开启该权限；
-4. 滑动幅度区分：普通信息流或商品/订单列表采用小于半屏的短距离滑动（如纵向位移 250~400）防漏项，仅短视频全屏流才使用长距离翻页滑动（纵向位移 600 以上）。
+4. 滑动幅度区分：普通信息流或商品/订单列表采用小于半屏的短距离滑动（如纵向位移 250~400）防漏项，仅短视频全屏流才使用长距离翻页滑动（纵向位移 600 以上）；
+5. 应用多开/分身选择弹窗（如系统弹出「选择应用」同时列出主应用与「XX分身」）：若用户指令已明确指定主应用或分身则直接点击对应图标；若用户未指明打开哪一个，输出 {"ask_user":"检测到主应用与分身两个入口，请问打开哪一个？","frame_seq":<帧序号>} 向用户确认，切勿盲选。
 """.trimIndent()
             AgentScopeMode.DEV_TEST -> "当前为开发测试模式：只允许操作测试 App com.aiou.testapp 与系统界面；其他包一律 risk=true。"
         }
@@ -139,7 +141,7 @@ internal object VlmRequestBuilder {
                     .put(JSONObject().put("role", "user").put("content", content))
             )
             .put("temperature", 0)
-            .put("max_tokens", 512)
+            .put("max_tokens", 4096)
             .toString()
     }
 
@@ -249,7 +251,19 @@ internal object ActionParser {
         return try {
             JSONObject(content) to null
         } catch (_: JSONException) {
-            null to "invalid_action_json"
+            extractFallbackJson(content)?.let { it to null } ?: (null to "invalid_action_json")
+        }
+    }
+
+    private fun extractFallbackJson(content: String): JSONObject? {
+        val cleaned = stripFence(content.replace(Regex("(?s)<think>.*?</think>"), "").trim())
+        val start = cleaned.indexOf('{')
+        val end = cleaned.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        return try {
+            JSONObject(cleaned.substring(start, end + 1))
+        } catch (_: JSONException) {
+            null
         }
     }
 

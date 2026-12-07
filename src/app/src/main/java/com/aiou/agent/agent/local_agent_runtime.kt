@@ -22,6 +22,7 @@ internal class LocalAgentRuntime(
         var lastDigest: String? = null
         var stuck = 0
         var guardBlocks = 0
+        var staleTransitions = 0
         var pendingGuardBlock: GuardOutcome.BlockRecoverable? = null
         var lastActionSummary: String? = null
         var lastScreenChanged: Boolean? = null
@@ -46,6 +47,7 @@ internal class LocalAgentRuntime(
 
     private sealed class StepResolution {
         object Continue : StepResolution()
+        object RetryTransientTransition : StepResolution()
         data class Terminate(val result: RunResult) : StepResolution()
     }
 
@@ -59,22 +61,25 @@ internal class LocalAgentRuntime(
         if (intent != null) return runFastPath(intent, goal)
 
         val session = LoopSession()
-        repeat(config.maxSteps) { stepIndex ->
-            if (stop.isStopped()) return@repeat
-            when (val resolution = runSingleStep(goal, stepIndex + 1, session)) {
+        var actionStep = 1
+        while (actionStep <= config.maxSteps && !stop.isStopped()) {
+            when (val resolution = runSingleStep(goal, actionStep, session)) {
                 is StepResolution.Terminate -> return resolution.result
-                StepResolution.Continue -> Unit
+                StepResolution.RetryTransientTransition -> continue
+                StepResolution.Continue -> actionStep++
             }
         }
         return finishLoopExhausted(session)
     }
 
     private fun runSingleStep(goal: String, step: Int, session: LoopSession): StepResolution {
-        val before = observer.snapshot()
-        checkRiskPause(before, session)?.let { return StepResolution.Terminate(it) }
+        val preSnap = observer.snapshot()
+        checkRiskPause(preSnap, session)?.let { return StepResolution.Terminate(it) }
 
         val frame = frames.latest()
             ?: return StepResolution.Terminate(terminateMissingFrame(session, "无可用屏幕帧"))
+        val before = observer.snapshot()
+        checkRiskPause(before, session)?.let { return StepResolution.Terminate(it) }
         if (session.lastDigest == null) session.lastDigest = frame.digest
 
         val observation = buildObservation(before, session)
@@ -86,7 +91,7 @@ internal class LocalAgentRuntime(
         checkDecisionValidity(decision, frame, session)?.let { return it }
 
         val after = observer.snapshot()
-        checkAfterSnapshot(before, after, session)?.let { return StepResolution.Terminate(it) }
+        resolveAfterSnapshot(before, after, session)?.let { return it }
 
         session.notebook.record(notes = decision.notes, progress = decision.progress)
 
@@ -136,17 +141,30 @@ internal class LocalAgentRuntime(
         return null
     }
 
-    private fun checkAfterSnapshot(
+    private fun resolveAfterSnapshot(
         before: UiSnapshot,
         after: UiSnapshot,
         session: LoopSession,
-    ): RunResult? {
+    ): StepResolution? {
         // 模型推理期间若到来电或命中风险条件，必须优先于前台切台/锁屏过期检查立即报风险暂停
-        checkRiskPause(after, session)?.let { return it }
-        if (after.foregroundPackage != before.foregroundPackage || after.locked) {
+        checkRiskPause(after, session)?.let { return StepResolution.Terminate(it) }
+        if (after.locked) {
             feedback.notify("任务受阻：前台或锁屏状态已变化", FeedbackCategory.ERROR)
-            return session.finishWith(STATUS_BLOCKED_STALE, blockedReason = "前台或锁屏状态已变化")
+            return StepResolution.Terminate(session.finishWith(STATUS_BLOCKED_STALE, blockedReason = "前台或锁屏状态已变化"))
         }
+        if (after.foregroundPackage != before.foregroundPackage) {
+            session.staleTransitions++
+            if (session.staleTransitions >= config.stuckThreshold) {
+                feedback.notify("任务受阻：前台或锁屏状态已变化", FeedbackCategory.ERROR)
+                return StepResolution.Terminate(session.finishWith(STATUS_BLOCKED_STALE, blockedReason = "前台或锁屏状态已变化"))
+            }
+            val fromPkg = before.foregroundPackage.ifBlank { "未知" }
+            val toPkg = after.foregroundPackage.ifBlank { "未知" }
+            session.lastActionSummary = "前台已从 $fromPkg 切换至 $toPkg，已丢弃旧画面决策并重新取帧"
+            session.lastScreenChanged = true
+            return StepResolution.RetryTransientTransition
+        }
+        session.staleTransitions = 0
         return null
     }
 

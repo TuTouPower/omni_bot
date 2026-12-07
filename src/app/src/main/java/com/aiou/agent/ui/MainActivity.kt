@@ -263,6 +263,11 @@ class MainActivity : AppCompatActivity() {
         render()
     }
 
+    override fun onPause() {
+        EdgeCapsuleOverlayController.setMainActivityVisible(false)
+        super.onPause()
+    }
+
     override fun onStop() {
         EdgeCapsuleOverlayController.setMainActivityVisible(false)
         super.onStop()

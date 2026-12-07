@@ -132,6 +132,7 @@ internal class PeripheralActuator(
         is AgentAction.Type -> handleType(action.text)
         is AgentAction.Key -> handleKey(action.combo)
         is AgentAction.Launch -> if (launcher(action.packageName)) {
+            settlePostLaunchWindow()
             ExecutionResult(true)
         } else {
             ExecutionResult(false, "无法打开目标应用：${action.packageName}")
@@ -181,6 +182,14 @@ internal class PeripheralActuator(
         return ExecutionResult(true)
     }
 
+    private fun settlePostLaunchWindow() {
+        if (uiSignatureProvider == null || stop.isStopped()) return
+        waitAdaptively(LAUNCH_TRANSITION_TIMEOUT_MS)
+        if (!stop.isStopped()) {
+            sleeper(LAUNCH_ANIMATION_SETTLE_MS)
+        }
+    }
+
     private fun waitAdaptively(ms: Long) {
         val budget = ms.coerceAtLeast(0L)
         if (budget == 0L || stop.isStopped()) return
@@ -205,5 +214,7 @@ internal class PeripheralActuator(
     private companion object {
         const val DEFAULT_HOLD_MS = 650
         const val WAIT_SLICE_MS = 100L
+        const val LAUNCH_TRANSITION_TIMEOUT_MS = 800L
+        const val LAUNCH_ANIMATION_SETTLE_MS = 150L
     }
 }

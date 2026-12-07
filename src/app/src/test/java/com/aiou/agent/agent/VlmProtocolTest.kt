@@ -344,4 +344,33 @@ class VlmProtocolTest {
             executed,
         )
     }
+
+    @Test
+    fun `request allows reasoning model budget and parser extracts json after think block`() {
+        val req = JSONObject(
+            VlmRequestBuilder.build(
+                config(),
+                "打开设置",
+                AgentFrameView("QUJD", 1080, 2400),
+                ObservationView("com.android.settings"),
+                emptyList(),
+                1,
+                5L,
+            )
+        )
+        assertTrue(req.getInt("max_tokens") >= 2048)
+
+        val withThink = """
+            <think>让我先看看当前界面。</think>
+            思考完毕：```json
+            {"thought":"向下浏览","frame_seq":5,"action":{"type":"swipe","x1":500,"y1":720,"x2":500,"y2":360}}
+            ```
+        """.trimIndent()
+        val parsed = ActionParser.parse(response(withThink))
+        assertEquals(null, parsed.error)
+        assertEquals(AgentAction.Swipe(500, 720, 500, 360, 350), parsed.action)
+
+        val truncated = ActionParser.parse(response("我先分析一下截图内容，但还没输出动作"))
+        assertEquals("invalid_action_json", truncated.error)
+    }
 }

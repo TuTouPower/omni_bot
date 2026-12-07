@@ -3,7 +3,9 @@ package com.aiou.agent.bridge
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import android.util.Log
+import android.view.accessibility.AccessibilityNodeInfo
 import com.aiou.agent.agent.AgentAction
 import com.aiou.agent.agent.AgentFeedback
 import com.aiou.agent.agent.AgentFrame
@@ -41,6 +43,7 @@ import com.aiou.agent.service.AiOuAccessibilityService
 import com.aiou.agent.service.CaptureShotResult
 import com.aiou.agent.service.HardStopReceiver
 import com.aiou.agent.service.OnDemandFrameSource
+import com.aiou.agent.ui.MainActivity
 import java.io.File
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -398,6 +401,85 @@ class BleHidDebugReceiver : BroadcastReceiver() {
                             "hidReady=${verify.hidToken.isNotBlank()} scope=${verify.scopeMode}"
                     )
                 }.onFailure { Log.e(TAG, "config-applied ok=false err=${it.message}") }
+                return true
+            }
+            "exec:connect_peripheral" -> {
+                Thread {
+                    runCatching {
+                        val store = LocalAgentStore(appContext, AndroidKeystoreSecretStore(appContext))
+                        val token = store.loadConfig().hidToken.trim()
+                        check(token.isNotBlank()) { "missing_hid_token" }
+                        val snap = StandaloneAgentHost.connectPeripheral(appContext, token)
+                        Log.i(
+                            TAG,
+                            "peripheral-connect connected=${snap.connected} mode=${snap.mode} " +
+                                "wake=${snap.activeWakeWord} words=${snap.wakeWords.size} err=${snap.lastError}"
+                        )
+                    }.onFailure { Log.e(TAG, "peripheral-connect ok=false err=${it.message}") }
+                }.apply { isDaemon = true }.start()
+                return true
+            }
+            "exec:ui_send_goal" -> {
+                val goalFile = File(appContext.filesDir, "debug_goal.txt")
+                Thread {
+                    runCatching {
+                        val goal = try { goalFile.readText().trim() } finally { goalFile.delete() }
+                        check(goal.isNotBlank()) { "empty_goal" }
+                        appContext.startActivity(
+                            Intent(appContext, MainActivity::class.java).apply {
+                                addFlags(
+                                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                        Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                )
+                            }
+                        )
+                        var inputNode: AccessibilityNodeInfo? = null
+                        var sendNode: AccessibilityNodeInfo? = null
+                        repeat(10) {
+                            Thread.sleep(250)
+                            val svc = AiOuAccessibilityService.instance
+                            val candidateRoots = buildList {
+                                svc?.rootInActiveWindow?.let(::add)
+                                svc?.windows.orEmpty().mapNotNull { it.root }.forEach(::add)
+                            }
+                            for (root in candidateRoots) {
+                                if (inputNode == null) {
+                                    inputNode = root.findAccessibilityNodeInfosByViewId("com.aiou.agent:id/etChatInput").firstOrNull()
+                                }
+                                if (sendNode == null) {
+                                    sendNode = root.findAccessibilityNodeInfosByViewId("com.aiou.agent:id/btnSendTask").firstOrNull()
+                                }
+                            }
+                            if (inputNode != null && sendNode != null) return@repeat
+                        }
+                        val targetInput = checkNotNull(inputNode) { "missing_etChatInput" }
+                        val targetSend = checkNotNull(sendNode) { "missing_btnSendTask" }
+                        val args = Bundle().apply {
+                            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, goal)
+                        }
+                        val setOk = targetInput.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                        Thread.sleep(350)
+                        val clickOk = targetSend.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        Log.i(TAG, "ui-send-goal Dispatched textLen=${goal.length} setOk=$setOk clickOk=$clickOk")
+                    }.onFailure { Log.e(TAG, "ui-send-goal ok=false err=${it.message}") }
+                }.apply { isDaemon = true }.start()
+                return true
+            }
+            "exec:latest_record" -> {
+                runCatching {
+                    val store = LocalAgentStore(appContext, AndroidKeystoreSecretStore(appContext))
+                    val rec = store.loadRecords().firstOrNull()
+                    val sess = StandaloneAgentHost.sessionState.value
+                    val periph = StandaloneAgentHost.peripheralState.value
+                    Log.i(
+                        TAG,
+                        "latest-record phase=${sess.phase} running=${StandaloneAgentHost.isTaskRunning()} " +
+                            "periph=${periph.connected} mode=${periph.mode} id=${rec?.id} " +
+                            "status=${rec?.status} steps=${rec?.steps} reason=${rec?.blockedReason} " +
+                            "reply=${rec?.reply?.replace('\n', ' ')}"
+                    )
+                }.onFailure { Log.e(TAG, "latest-record ok=false err=${it.message}") }
                 return true
             }
             else -> return false

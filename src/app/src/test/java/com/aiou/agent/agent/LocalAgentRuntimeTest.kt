@@ -234,4 +234,119 @@ class LocalAgentRuntimeTest {
             AgentStopHub.controller().reset()
         }
     }
+
+    @Test
+    fun `foreground transition during model inference discards stale action and retries on fresh window`() {
+        var nextSeq = 0L
+        val frames = object : FrameSource {
+            override fun latest(): AgentFrame {
+                nextSeq++
+                return AgentFrame(nextSeq, "b64-$nextSeq", "digest-$nextSeq", nextSeq * 100L)
+            }
+            override fun waitNewerThan(seq: Long, timeoutMs: Long): AgentFrame? = latest()
+        }
+        var foregroundPkg = AgentPackages.SELF_APP
+        val observer = object : UiObserver {
+            override fun snapshot(): UiSnapshot = UiSnapshot(foregroundPkg, allowedPackage = true)
+            override fun elements(): List<String> = listOf("选择应用", "微信", "微信分身")
+        }
+        val observedPackages = mutableListOf<String>()
+        val lastSummaries = mutableListOf<String?>()
+        val decider = object : Decider {
+            override fun decide(
+                goal: String,
+                frame: AgentFrame,
+                observation: ObservationView,
+                memory: List<String>,
+                step: Int,
+            ): Decision {
+                observedPackages += observation.foregroundPackage
+                lastSummaries += observation.lastActionSummary
+                return if (frame.seq == 1L) {
+                    foregroundPkg = "com.android.intentresolver"
+                    Decision(
+                        action = AgentAction.Tap(100, 200),
+                        thought = "旧画面动作",
+                        frameSeq = frame.seq,
+                        notes = listOf("过期备注不应落账"),
+                    )
+                } else {
+                    Decision(
+                        action = AgentAction.Finish,
+                        reply = "已识别分身弹窗",
+                        frameSeq = frame.seq,
+                    )
+                }
+            }
+        }
+        val actuator = FakeActuator()
+        val runtime = LocalAgentRuntime(
+            config = AgentRunConfig(maxSteps = 1, stuckThreshold = 3, frameTimeoutMs = 10),
+            frames = frames,
+            observer = observer,
+            decider = decider,
+            actuator = actuator,
+            feedback = FakeFeedback(),
+            stop = HardStopController(),
+        )
+
+        val result = runtime.run("打开微信")
+        assertEquals(LocalAgentRuntime.STATUS_FINISHED, result.status)
+        assertEquals("已识别分身弹窗", result.reply)
+        assertTrue("切台时不得执行旧画面的点击动作", actuator.actions.isEmpty())
+        assertTrue("切台丢弃的旧决策备注不得保留", result.notes.isEmpty())
+        assertEquals(listOf(AgentPackages.SELF_APP, "com.android.intentresolver"), observedPackages)
+        assertTrue(lastSummaries[1]?.contains("com.android.intentresolver") == true)
+    }
+
+    @Test
+    fun `repeated foreground oscillation stops at stuckThreshold with blocked_stale`() {
+        var nextSeq = 0L
+        val frames = object : FrameSource {
+            override fun latest(): AgentFrame {
+                nextSeq++
+                return AgentFrame(nextSeq, "b64-$nextSeq", "digest-$nextSeq", nextSeq * 100L)
+            }
+            override fun waitNewerThan(seq: Long, timeoutMs: Long): AgentFrame? = latest()
+        }
+        var foregroundPkg = AgentPackages.SELF_APP
+        val observer = object : UiObserver {
+            override fun snapshot(): UiSnapshot = UiSnapshot(foregroundPkg, allowedPackage = true)
+            override fun elements(): List<String> = emptyList()
+        }
+        var deciderCalls = 0
+        val decider = object : Decider {
+            override fun decide(
+                goal: String,
+                frame: AgentFrame,
+                observation: ObservationView,
+                memory: List<String>,
+                step: Int,
+            ): Decision {
+                deciderCalls++
+                foregroundPkg = if (foregroundPkg == AgentPackages.SELF_APP) {
+                    "com.android.intentresolver"
+                } else {
+                    AgentPackages.SELF_APP
+                }
+                return Decision(action = AgentAction.Tap(100, 200), frameSeq = frame.seq)
+            }
+        }
+        val actuator = FakeActuator()
+        val runtime = LocalAgentRuntime(
+            config = AgentRunConfig(maxSteps = 5, stuckThreshold = 2, frameTimeoutMs = 10),
+            frames = frames,
+            observer = observer,
+            decider = decider,
+            actuator = actuator,
+            feedback = FakeFeedback(),
+            stop = HardStopController(),
+        )
+
+        val result = runtime.run("打开微信")
+        assertEquals(LocalAgentRuntime.STATUS_BLOCKED_STALE, result.status)
+        assertEquals("前台或锁屏状态已变化", result.blockedReason)
+        assertEquals(2, deciderCalls)
+        assertTrue(actuator.actions.isEmpty())
+    }
 }
