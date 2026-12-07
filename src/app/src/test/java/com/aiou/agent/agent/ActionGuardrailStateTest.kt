@@ -35,6 +35,7 @@ class ActionGuardrailStateTest {
 
         val keyBlocked = guard.evaluateBeforeExecute(AgentAction.Key("enter"), multiFieldSnap)
         assertTrue(keyBlocked is GuardOutcome.BlockRecoverable)
+        assertTrue((keyBlocked as GuardOutcome.BlockRecoverable).reason.contains("未上屏"))
 
         val mixedGuard = ActionGuardrailState()
         val cityButton = ClickableTarget("选择城市", NormalizedRect(100, 400, 350, 480))
@@ -65,10 +66,25 @@ class ActionGuardrailStateTest {
             clickableTargets = listOf(sendAfterImeClose),
         )
         shiftedGuard.recordExecuted(AgentAction.Tap(890, 535), ExecutionResult(true), snapBefore)
+        val shiftedOutcome = shiftedGuard.evaluateBeforeExecute(AgentAction.Tap(890, 915), snapAfter)
         assertTrue(
             "发送按钮因键盘收起纵坐标位移后仍须凭同一发送标签拦截重复点击",
-            shiftedGuard.evaluateBeforeExecute(AgentAction.Tap(890, 915), snapAfter) is GuardOutcome.BlockRecoverable,
+            shiftedOutcome is GuardOutcome.BlockRecoverable,
         )
+        assertTrue((shiftedOutcome as GuardOutcome.BlockRecoverable).reason.contains("重复"))
+
+        // 输入框非空或 editableFields 为空时，键盘收起位移后的同一发送按钮仍须拦截重复点击
+        val snapAfterNonEmptyField = snapAfter.copy(
+            editableFields = listOf(EditableFieldState("残留草稿", focused = true)),
+        )
+        val shiftedNonEmpty = shiftedGuard.evaluateBeforeExecute(AgentAction.Tap(890, 915), snapAfterNonEmptyField)
+        assertTrue(shiftedNonEmpty is GuardOutcome.BlockRecoverable)
+        assertTrue((shiftedNonEmpty as GuardOutcome.BlockRecoverable).reason.contains("重复"))
+
+        val snapAfterNoEditable = snapAfter.copy(editableFields = emptyList())
+        val shiftedNoEditable = shiftedGuard.evaluateBeforeExecute(AgentAction.Tap(890, 915), snapAfterNoEditable)
+        assertTrue(shiftedNoEditable is GuardOutcome.BlockRecoverable)
+        assertTrue((shiftedNoEditable as GuardOutcome.BlockRecoverable).reason.contains("重复"))
 
         val iconViewIdGuard = ActionGuardrailState()
         val iconSendTarget = ClickableTarget("", NormalizedRect(840, 880, 960, 950), viewId = "com.tencent.mm:id/btn_send")
@@ -85,5 +101,31 @@ class ActionGuardrailStateTest {
         val uncommittedOutcome = iconViewIdGuard.evaluateBeforeExecute(AgentAction.Tap(900, 915), iconSnap)
         assertTrue(uncommittedOutcome is GuardOutcome.BlockRecoverable)
         assertTrue((uncommittedOutcome as GuardOutcome.BlockRecoverable).reason.contains("未上屏"))
+
+        // 非发送语义 viewId（如 sender_name）不得被误判为发送按钮而拦截二次点击
+        val nonSendViewIdGuard = ActionGuardrailState()
+        val senderNameTarget = ClickableTarget("张三", NormalizedRect(120, 220, 420, 290), viewId = "com.tencent.mm:id/sender_name")
+        val senderSnap = UiSnapshot(
+            foregroundPackage = "com.tencent.mm",
+            allowedPackage = true,
+            clickableTargets = listOf(senderNameTarget),
+        )
+        nonSendViewIdGuard.recordExecuted(AgentAction.Type("你好"), ExecutionResult(true), senderSnap)
+        nonSendViewIdGuard.recordExecuted(AgentAction.Tap(250, 255), ExecutionResult(true), senderSnap)
+        assertTrue(nonSendViewIdGuard.evaluateBeforeExecute(AgentAction.Tap(250, 255), senderSnap) is GuardOutcome.Allow)
+
+        // 连续提交回车动作（Key("enter")）防重复发送
+        val enterDupGuard = ActionGuardrailState()
+        val readySnap = UiSnapshot(
+            foregroundPackage = "com.tencent.mm",
+            allowedPackage = true,
+            editableFields = listOf(EditableFieldState("你好", focused = true)),
+        )
+        enterDupGuard.recordExecuted(AgentAction.Type("你好"), ExecutionResult(true), readySnap)
+        assertTrue(enterDupGuard.evaluateBeforeExecute(AgentAction.Key("enter"), readySnap) is GuardOutcome.Allow)
+        enterDupGuard.recordExecuted(AgentAction.Key("enter"), ExecutionResult(true), readySnap)
+        val duplicateEnter = enterDupGuard.evaluateBeforeExecute(AgentAction.Key("enter"), readySnap)
+        assertTrue(duplicateEnter is GuardOutcome.BlockRecoverable)
+        assertTrue((duplicateEnter as GuardOutcome.BlockRecoverable).reason.contains("重复"))
     }
 }
