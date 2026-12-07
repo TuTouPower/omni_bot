@@ -64,8 +64,8 @@ internal data class Decision(
 internal object VlmRequestBuilder {
     private val BASE_SYSTEM_PROMPT = """
 你是随身手机智能助手「欧宝」，既能与用户自然聊天答疑，也能通过内置手机操控技能（Mobile-Use Harness）操控手机完成任务。只能输出一个 JSON 对象，不要输出解释或 Markdown。内部思考保持简短（1~2句即可），尽快输出 JSON，切勿反复铺陈分析。
-坐标使用 0..1000 归一化值。字段：
-{"thought":"简短理由","risk":false,"frame_seq":<本次输入的帧序号>,"reply":"仅finish时填写给用户的完整中文答复","action":{"type":"tap|tap_element|long_press|swipe|type|key|launch|list_apps|read_screen|remember|wait|back|home|finish","x":0,"y":0,"x2":0,"y2":0,"duration_ms":350,"text":"","target":"","query":"","key":"","value":"","combo":"","package":"应用中文名或真实包名","ms":200}}
+坐标使用 0..1000 归一化值。字段（tap/long_press 用 x,y；swipe 用 x1,y1,x2,y2 或 direction）：
+{"thought":"简短理由","risk":false,"frame_seq":<本次输入的帧序号>,"reply":"仅finish时填写给用户的完整中文答复","action":{"type":"tap|tap_element|long_press|swipe|scroll|type|key|launch|list_apps|read_screen|remember|wait|back|home|finish","x":500,"y":500,"x1":500,"y1":720,"x2":500,"y2":360,"direction":"up|down|left|right","duration_ms":350,"text":"","target":"","query":"","key":"","value":"","combo":"","package":"应用中文名或真实包名","ms":200}}
 内置手机 Harness 技能（优先善用，严禁盲猜包名或盲点）：
 - list_apps（{"type":"list_apps","query":"关键词"}）：实时读取手机全部已安装应用与真实包名，不填 query 返回全部清单；
 - launch（{"type":"launch","package":"美团"} 或真实包名）：由端侧直接匹配本机已安装应用并启动，无需猜测包名；
@@ -349,18 +349,28 @@ internal object ActionParser {
 
         val type = actionObject.optString("type", fallbackRoot?.optString("action").orEmpty()).lowercase()
         val action = when (type) {
-            "tap" -> AgentAction.Tap(coord(actionObject, "x"), coord(actionObject, "y"))
+            "tap" -> {
+                val x = optCoord(actionObject, "x", "x1")
+                val y = optCoord(actionObject, "y", "y1")
+                if (x == null || y == null) return null to "missing_coordinates"
+                AgentAction.Tap(x, y)
+            }
             "tap_element", "tap_text" -> AgentAction.TapElement(
                 target = actionObject.optString("target").ifBlank { actionObject.optString("text") }.trim(),
-                fallbackX = if (actionObject.has("x")) coord(actionObject, "x") else null,
-                fallbackY = if (actionObject.has("y")) coord(actionObject, "y") else null,
+                fallbackX = optCoord(actionObject, "x", "x1"),
+                fallbackY = optCoord(actionObject, "y", "y1"),
             )
-            "long_press" -> AgentAction.LongPress(coord(actionObject, "x"), coord(actionObject, "y"))
-            "swipe" -> AgentAction.Swipe(
-                coord(actionObject, "x1"), coord(actionObject, "y1"),
-                coord(actionObject, "x2"), coord(actionObject, "y2"),
-                bounded(actionObject.optInt("duration_ms", 350), 100, 2000),
-            )
+            "long_press" -> {
+                val x = optCoord(actionObject, "x", "x1")
+                val y = optCoord(actionObject, "y", "y1")
+                if (x == null || y == null) return null to "missing_coordinates"
+                AgentAction.LongPress(x, y)
+            }
+            "swipe", "scroll" -> {
+                val (swipeAction, swipeError) = parseSwipeOrScroll(type, actionObject)
+                if (swipeError != null || swipeAction == null) return null to (swipeError ?: "missing_swipe_coordinates")
+                swipeAction
+            }
             "type" -> AgentAction.Type(actionObject.optString("text"))
             "key" -> AgentAction.Key(actionObject.optString("combo"))
             "launch", "open_app" -> AgentAction.Launch(
@@ -397,6 +407,49 @@ internal object ActionParser {
         return action to null
     }
 
+    private fun parseSwipeOrScroll(
+        type: String,
+        actionObject: JSONObject,
+    ): Pair<AgentAction.Swipe?, String?> {
+        val duration = bounded(actionObject.optInt("duration_ms", 350), 100, 2000)
+        val rawX1 = optCoord(actionObject, "x1", "x", "start_x", "from_x")
+        val rawY1 = optCoord(actionObject, "y1", "y", "start_y", "from_y")
+        val rawX2 = optCoord(actionObject, "x2", "end_x", "to_x")
+        val rawY2 = optCoord(actionObject, "y2", "end_y", "to_y")
+        if (rawX1 != null && rawY1 != null && rawX2 != null && rawY2 != null) {
+            // 防护顶部状态栏下拉误触：起手落入 y < 80 的向下滑动统一夹紧到内容区安全起点
+            val safeY1 = if (rawY1 < MIN_SAFE_SWIPE_START_Y && rawY2 > rawY1) SAFE_SWIPE_DOWN_START_Y else rawY1
+            val safeY2 = if (rawY1 < MIN_SAFE_SWIPE_START_Y && rawY2 > rawY1) {
+                max(rawY2, min(850, safeY1 + 240))
+            } else {
+                rawY2
+            }
+            return AgentAction.Swipe(rawX1, safeY1, rawX2, safeY2, duration) to null
+        }
+        val direction = actionObject.optNonBlankString("direction")?.lowercase()
+        if (direction != null) {
+            val coords = if (type == "scroll") {
+                when (direction) {
+                    "down" -> intArrayOf(500, 720, 500, 360)
+                    "up" -> intArrayOf(500, 320, 500, 680)
+                    "right" -> intArrayOf(780, 500, 220, 500)
+                    "left" -> intArrayOf(220, 500, 780, 500)
+                    else -> null
+                }
+            } else {
+                when (direction) {
+                    "up" -> intArrayOf(500, 720, 500, 360)
+                    "down" -> intArrayOf(500, 320, 500, 680)
+                    "left" -> intArrayOf(780, 500, 220, 500)
+                    "right" -> intArrayOf(220, 500, 780, 500)
+                    else -> null
+                }
+            } ?: return null to "invalid_swipe_direction:$direction"
+            return AgentAction.Swipe(coords[0], coords[1], coords[2], coords[3], duration) to null
+        }
+        return null to "missing_swipe_coordinates"
+    }
+
     private fun stripFence(raw: String): String {
         val trimmed = raw.trim()
         if (!trimmed.startsWith("```")) return trimmed
@@ -407,7 +460,22 @@ internal object ActionParser {
         return trimmed.substring(firstNewline + 1, lastFence).trim()
     }
 
-    private fun coord(json: JSONObject, key: String): Int = bounded(json.optInt(key, 0), 0, 1000)
+    private fun optCoord(json: JSONObject, vararg keys: String): Int? {
+        for (key in keys) {
+            if (!json.has(key) || json.isNull(key)) continue
+            val raw = json.opt(key)
+            val parsed = when (raw) {
+                is Number -> raw.toInt()
+                is String -> raw.trim().toIntOrNull()
+                else -> null
+            }
+            if (parsed != null) return bounded(parsed, 0, 1000)
+        }
+        return null
+    }
 
     private fun bounded(value: Int, min: Int, max: Int): Int = max(min, min(max, value))
+
+    private const val MIN_SAFE_SWIPE_START_Y = 80
+    private const val SAFE_SWIPE_DOWN_START_Y = 240
 }

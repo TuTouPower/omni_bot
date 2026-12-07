@@ -459,4 +459,74 @@ class VlmProtocolTest {
         )
         assertEquals(AgentAction.Remember("饮品偏好", "只喝果茶"), remember.action)
     }
+
+    @Test
+    fun `swipe parser aligns prompt x y schema, supports aliases and direction, clamps top status bar start, and rejects missing coords`() {
+        val sysPrompt = VlmRequestBuilder.systemPrompt(AgentScopeMode.DAILY)
+        assertTrue(sysPrompt.contains("\"x1\"") && sysPrompt.contains("\"y1\""))
+
+        val xySwipe = ActionParser.parse(
+            response(
+                JSONObject().put("frame_seq", 1).put(
+                    "action",
+                    JSONObject().put("type", "swipe").put("x", 500).put("y", 720).put("x2", 500).put("y2", 360)
+                )
+            )
+        )
+        assertEquals(null, xySwipe.error)
+        assertEquals(AgentAction.Swipe(500, 720, 500, 360, 350), xySwipe.action)
+
+        val startEndSwipe = ActionParser.parse(
+            response(
+                JSONObject().put("frame_seq", 2).put(
+                    "action",
+                    JSONObject().put("type", "swipe")
+                        .put("start_x", 480).put("start_y", 700).put("end_x", 480).put("end_y", 340).put("duration_ms", 420)
+                )
+            )
+        )
+        assertEquals(AgentAction.Swipe(480, 700, 480, 340, 420), startEndSwipe.action)
+
+        val fromToSwipe = ActionParser.parse(
+            response(
+                JSONObject().put("frame_seq", 3).put(
+                    "action",
+                    JSONObject().put("type", "swipe")
+                        .put("from_x", 520).put("from_y", 680).put("to_x", 520).put("to_y", 300)
+                )
+            )
+        )
+        assertEquals(AgentAction.Swipe(520, 680, 520, 300, 350), fromToSwipe.action)
+
+        val dirSwipeUp = ActionParser.parse(
+            response(JSONObject().put("frame_seq", 4).put("action", JSONObject().put("type", "swipe").put("direction", "up")))
+        )
+        assertEquals(AgentAction.Swipe(500, 720, 500, 360, 350), dirSwipeUp.action)
+
+        val scrollDownContent = ActionParser.parse(
+            response(JSONObject().put("frame_seq", 5).put("action", JSONObject().put("type", "scroll").put("direction", "down")))
+        )
+        assertEquals(AgentAction.Swipe(500, 720, 500, 360, 350), scrollDownContent.action)
+
+        val topShadeSwipe = ActionParser.parse(
+            response(
+                JSONObject().put("frame_seq", 6).put(
+                    "action",
+                    JSONObject().put("type", "swipe").put("x1", 500).put("y1", 10).put("x2", 500).put("y2", 400)
+                )
+            )
+        )
+        val clamped = topShadeSwipe.action as AgentAction.Swipe
+        assertTrue("向下滑动起点必须避开顶部状态栏区域: $clamped", clamped.y1 >= 80 && clamped.y2 > clamped.y1)
+
+        val missingTap = ActionParser.parse(
+            response(JSONObject().put("frame_seq", 7).put("action", JSONObject().put("type", "tap").put("x", 500)))
+        )
+        assertEquals("missing_coordinates", missingTap.error)
+
+        val missingSwipe = ActionParser.parse(
+            response(JSONObject().put("frame_seq", 8).put("action", JSONObject().put("type", "swipe").put("x2", 500).put("y2", 360)))
+        )
+        assertEquals("missing_swipe_coordinates", missingSwipe.error)
+    }
 }
