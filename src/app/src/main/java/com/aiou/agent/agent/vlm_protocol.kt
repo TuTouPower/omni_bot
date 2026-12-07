@@ -29,6 +29,11 @@ internal data class ObservationView(
     val windowSummary: String = "",
     val indexedViewText: String = "",
     val omittedElementCount: Int = 0,
+    val recentSteps: List<StepLedgerEntry> = emptyList(),
+    val earlyHistoryCapsule: String? = null,
+    val avoidActions: List<String> = emptyList(),
+    val stagnationWarning: String? = null,
+    val lastOutcomeTier: StepOutcomeTier? = null,
 )
 
 internal sealed class AgentAction {
@@ -194,6 +199,24 @@ internal object VlmRequestBuilder {
             if (!observation.lastReceiptSummary.isNullOrBlank()) {
                 append("结构变化回执：").append(observation.lastReceiptSummary).append('\n')
             }
+            if (!observation.earlyHistoryCapsule.isNullOrBlank()) {
+                append("早期历史摘要：\n").append(observation.earlyHistoryCapsule).append('\n')
+            }
+            if (observation.recentSteps.isNotEmpty()) {
+                append("最近 5 步轨迹（动作 → 诚实回执与结构变化）：\n")
+                observation.recentSteps.forEach { item ->
+                    append("- ").append(item.formatRecentLine()).append('\n')
+                }
+            }
+            if (observation.avoidActions.isNotEmpty()) {
+                append("禁止重复动作（Avoid 清单，原样重复将被端侧代码拦截）：\n")
+                observation.avoidActions.forEach { rule ->
+                    append("- ").append(rule).append('\n')
+                }
+            }
+            if (!observation.stagnationWarning.isNullOrBlank()) {
+                append("无推进告警：").append(observation.stagnationWarning).append('\n')
+            }
             if (observation.selfAppForeground || AgentPackages.isSelfPackage(observation.foregroundPackage)) {
                 append("安全提示：当前前台为本助手自身界面，禁止点击或输入自身界面元素，请改用 home 或 launch 切往目标应用。\n")
             }
@@ -249,7 +272,16 @@ internal object VlmRequestBuilder {
         }
         append("：\n")
         nb.notes.forEachIndexed { idx, entry ->
-            append(idx + 1).append(". ").append(entry).append('\n')
+            val meta = nb.entries.getOrNull(idx)
+            append(idx + 1).append(". ").append(entry)
+            if (meta != null && (meta.step > 0 || meta.source.isNotBlank())) {
+                append(" [")
+                if (meta.step > 0) append("步").append(meta.step)
+                if (meta.step > 0 && meta.source.isNotBlank()) append(" · ")
+                if (meta.source.isNotBlank()) append("来源:").append(meta.source)
+                append(']')
+            }
+            append('\n')
         }
     }
 }

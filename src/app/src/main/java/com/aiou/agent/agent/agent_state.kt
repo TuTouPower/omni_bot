@@ -38,6 +38,11 @@ internal data class AgentState(
                     .put("steps", record.steps)
                     .put("createdAtMs", record.createdAtMs)
                     .put("notes", JSONArray(record.notes))
+                    .put("note_entries", JSONArray().apply {
+                        record.noteEntries.forEach { entry ->
+                            put(JSONObject().put("text", entry.text).put("step", entry.step).put("source", entry.source))
+                        }
+                    })
                     .put("note_progress", record.noteProgress ?: JSONObject.NULL)
                     .put("source", record.source)
                     .put("wake_word", record.wakeWord)
@@ -122,6 +127,16 @@ internal data class AgentState(
             } else {
                 ""
             }
+            val parsedEntries = if (record.has("note_entries") && !record.isNull("note_entries")) {
+                val arr = record.getJSONArray("note_entries")
+                (0 until arr.length()).mapNotNull { idx ->
+                    val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                    val txt = obj.optString("text", "")
+                    if (txt.isEmpty()) null else NotebookEntry(txt, obj.optInt("step", 0), obj.optString("source", ""))
+                }
+            } else {
+                rawNotes.map { NotebookEntry(it) }
+            }
             TaskRecord(
                 id = record.string("id"),
                 goal = record.string("goal"),
@@ -134,7 +149,7 @@ internal data class AgentState(
                 source = source,
                 wakeWord = wakeWord,
                 blockedReason = blockedReason,
-            )
+            ).withNoteEntries(parsedEntries)
         }
 
         fun readMemory(memory: JSONObject): Map<String, String> =

@@ -90,4 +90,5 @@ internal data class RunResult(
     val notes: List<String> = emptyList(),
     val noteProgress: String? = null,
     val finishStatus: FinishStatus? = null,
+    val noteEntries: List<NotebookEntry> = emptyList(),
 )

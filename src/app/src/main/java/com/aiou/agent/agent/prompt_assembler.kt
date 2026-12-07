@@ -72,7 +72,7 @@ internal object PromptAssembler {
 
             appendLine("检测到支付、转账、密码、删除、受保护界面或全屏来电接听页时置 risk=true，绝不代接或代挂来电；顶栏出现来电悬浮横幅时严禁点击横幅区域。")
             appendLine(buildSelfAppGuardLine(activeSet))
-            appendLine("若上下文提示「上一步动作后画面是否变化：否」或结构变化回执提示结构无变化/疑似到底，严禁假装操作成功或虚构已完成，应核对回执并调整动作。")
+            appendLine("请结合「最近 5 步轨迹」与「早期历史摘要」避免重复点进已排查过的列表项；若上下文给出「禁止重复动作（Avoid 清单）」或提示结构无变化/疑似到底，必须立即切换动作族（如点文字无效改点外层卡片或短滑，系统返回无效改点顶栏左上角返回控件，连续等待不超过 2 次），且仅在输入回读一致、表单无校验报错并观察到真实完成证据后才输出成功结束。")
 
             if (HarnessTool.SWIPE in activeSet || HarnessTool.SCROLL in activeSet) {
                 val closeShadeNote = if (HarnessTool.BACK in activeSet) "（若画面被通知栏遮挡，输出 back 收起）" else ""

@@ -39,7 +39,7 @@ internal class LocalAgentController(
                 source = source,
                 wakeWord = wakeWord,
                 blockedReason = result.blockedReason,
-            )
+            ).withNoteEntries(result.noteEntries)
         )
         return result
     }
