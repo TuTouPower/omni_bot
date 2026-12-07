@@ -104,14 +104,61 @@ internal object StandaloneAgentHost {
             AgentStopHub.installStopListener {
                 voiceRuntime?.cancelAll()
                 sessionFlow.update { current ->
-                    if (current.phase == CapsulePhase.RUNNING || current.phase == CapsulePhase.ASKING) {
-                        current.copy(
+                    when (current.phase) {
+                        CapsulePhase.RUNNING, CapsulePhase.ASKING -> current.copy(
                             phase = CapsulePhase.STOPPED,
                             stepText = "已急停",
                             voiceListening = false,
+                            speaking = false,
+                            speakingText = "",
                         )
+                        CapsulePhase.SPEAKING -> LiveSessionState()
+                        else -> current.copy(speaking = false, speakingText = "")
+                    }
+                }
+            }
+        }
+    }
+
+    /** 随时打断并终止当前 TTS 语音播报（解除外设静音并收起纯播报胶囊，不影响已完成记录或待回答追问）。 */
+    fun stopSpeaking() {
+        voiceRuntime?.speech?.cancel()
+        applySpeakingState(speaking = false, text = "")
+    }
+
+    private fun onVoiceSpeakingChanged(speaking: Boolean, text: String) {
+        val effective = speaking && (voiceRuntime?.speech?.isSpeaking() != false)
+        applySpeakingState(effective, text)
+    }
+
+    private fun applySpeakingState(speaking: Boolean, text: String) {
+        sessionFlow.update { cur ->
+            if (speaking) {
+                val clean = text.trim()
+                when (cur.phase) {
+                    CapsulePhase.HIDDEN -> cur.copy(
+                        phase = CapsulePhase.SPEAKING,
+                        stepText = clean,
+                        speaking = true,
+                        speakingText = clean,
+                    )
+                    CapsulePhase.SPEAKING -> cur.copy(
+                        stepText = clean.ifBlank { cur.stepText },
+                        speaking = true,
+                        speakingText = clean.ifBlank { cur.speakingText },
+                    )
+                    else -> cur.copy(
+                        speaking = true,
+                        speakingText = clean,
+                    )
+                }
+            } else {
+                when (cur.phase) {
+                    CapsulePhase.SPEAKING -> LiveSessionState()
+                    else -> if (cur.speaking || cur.speakingText.isNotEmpty()) {
+                        cur.copy(speaking = false, speakingText = "")
                     } else {
-                        current
+                        cur
                     }
                 }
             }
@@ -202,6 +249,9 @@ internal object StandaloneAgentHost {
         onStatus: (String) -> Unit = {},
     ): Boolean {
         if (!peripheralFlow.value.connected) return false
+        if (sessionFlow.value.speaking || sessionFlow.value.phase == CapsulePhase.SPEAKING) {
+            stopSpeaking()
+        }
         val runtime = ensureVoiceRuntime(context.applicationContext, store, uiObserver = onStatus)
         val snap = sessionFlow.value
         val question = snap.pendingQuestion
@@ -671,13 +721,16 @@ internal object StandaloneAgentHost {
 
     internal fun installTestVoiceRuntime(runtime: StandaloneVoiceRuntime) {
         synchronized(lock) {
+            voiceRuntime?.speech?.hostSpeakingObserver = null
             voiceRuntime?.shutdown()
+            runtime.speech.hostSpeakingObserver = ::onVoiceSpeakingChanged
             voiceRuntime = runtime
         }
     }
 
     internal fun resetForTest() {
         synchronized(lock) {
+            voiceRuntime?.speech?.hostSpeakingObserver = null
             voiceRuntime?.shutdown()
             voiceRuntime = null
             uiVoiceStatusObserver = null
@@ -723,6 +776,7 @@ internal object StandaloneAgentHost {
                     if (cur.phase == CapsulePhase.ASKING) cur.copy(voiceListening = listening) else cur
                 }
             },
+            onSpeakingChanged = ::onVoiceSpeakingChanged,
         ).also { voiceRuntime = it }
     }
 
@@ -761,9 +815,7 @@ internal object StandaloneAgentHost {
         wakeWord: String = "",
         displayGoal: String = goal,
         connectIfNeeded: (Context, String) -> PeripheralStatusSnapshot = ::connectPeripheral,
-        runner: (Context, String, LocalAgentStore, AgentConfig, HardStopController, (String) -> Unit, Boolean) -> RunResult = { ctx, g, st, cfg, stop, cb, notify ->
-            executeConfiguredGoal(ctx, g, displayGoal, source, wakeWord, st, cfg, stop, cb, notify)
-        },
+        runner: ((Context, String, LocalAgentStore, AgentConfig, HardStopController, (String) -> Unit, Boolean) -> RunResult)? = null,
     ): RunResult {
         ensureInitialized()
         val config = store.loadConfig()
@@ -785,6 +837,7 @@ internal object StandaloneAgentHost {
             onStatus(blockedReason)
             return RunResult(LocalAgentRuntime.STATUS_BLOCKED_EXECUTION, 0, blockedReason = blockedReason)
         }
+        voiceRuntime?.speech?.cancel()
         val stop = AgentStopHub.controller().apply { reset() }
         val shownGoal = displayGoal.ifBlank { goal }
         sessionFlow.value = LiveSessionState(
@@ -795,6 +848,7 @@ internal object StandaloneAgentHost {
             phase = CapsulePhase.RUNNING,
             stepText = "正在执行：$shownGoal",
         )
+        val terminalPublished = AtomicBoolean(false)
         return try {
             if (activeClient()?.connected != true && config.hidToken.isNotBlank()) {
                 connectIfNeeded(appContext, config.hidToken)
@@ -806,9 +860,47 @@ internal object StandaloneAgentHost {
                 if (reportTerminalOnStatus) onStatus("任务已急停中止")
                 return RunResult(LocalAgentRuntime.STATUS_STOPPED, 0)
             }
-            val result = runner(appContext, goal, store, config, stop, onStatus, notifyVoiceFollowUp)
-            applyTerminalSessionState(goal, shownGoal, source, wakeWord, result, notifyVoiceFollowUp)
-            recordVersionFlow.value = recordVersionFlow.value + 1
+            val result = if (runner != null) {
+                runner(appContext, goal, store, config, stop, onStatus, notifyVoiceFollowUp)
+            } else {
+                executeConfiguredGoal(
+                    appContext = appContext,
+                    goal = goal,
+                    displayGoal = shownGoal,
+                    source = source,
+                    wakeWord = wakeWord,
+                    store = store,
+                    config = config,
+                    stop = stop,
+                    onStatus = onStatus,
+                    notifyVoiceFollowUp = notifyVoiceFollowUp,
+                    onRecordPersistedBeforeSpeech = { persistedResult, upcomingSpeech ->
+                        if (terminalPublished.compareAndSet(false, true)) {
+                            applyTerminalSessionState(
+                                fullGoal = goal,
+                                shownGoal = shownGoal,
+                                source = source,
+                                wakeWord = wakeWord,
+                                result = persistedResult,
+                                notifyVoiceFollowUp = notifyVoiceFollowUp,
+                                upcomingSpeech = upcomingSpeech,
+                            )
+                            recordVersionFlow.value = recordVersionFlow.value + 1
+                        }
+                    },
+                )
+            }
+            if (terminalPublished.compareAndSet(false, true)) {
+                applyTerminalSessionState(
+                    fullGoal = goal,
+                    shownGoal = shownGoal,
+                    source = source,
+                    wakeWord = wakeWord,
+                    result = result,
+                    notifyVoiceFollowUp = notifyVoiceFollowUp,
+                )
+                recordVersionFlow.value = recordVersionFlow.value + 1
+            }
             if (reportTerminalOnStatus) {
                 when {
                     result.status == LocalAgentRuntime.STATUS_FINISHED || result.status == LocalAgentRuntime.STATUS_ASK_USER -> Unit
@@ -838,14 +930,17 @@ internal object StandaloneAgentHost {
         wakeWord: String,
         result: RunResult,
         notifyVoiceFollowUp: Boolean,
+        upcomingSpeech: String? = null,
     ) {
+        val cleanSpeech = upcomingSpeech?.trim().orEmpty()
+        val willSpeak = cleanSpeech.isNotEmpty()
         when (result.status) {
             LocalAgentRuntime.STATUS_ASK_USER -> {
                 val question = result.reply.ifBlank { "请确认下一步操作" }
                 val activeVoice = voiceRuntime?.coordinator?.state.let {
                     it == VoiceDialogState.SPEAKING_QUESTION || it == VoiceDialogState.AWAITING_FOLLOW_UP
                 }
-                val listening = peripheralFlow.value.connected && (!notifyVoiceFollowUp || activeVoice)
+                val listening = peripheralFlow.value.connected && !willSpeak && (!notifyVoiceFollowUp || activeVoice)
                 sessionFlow.value = LiveSessionState(
                     activeGoal = fullGoal,
                     displayGoal = shownGoal,
@@ -858,6 +953,8 @@ internal object StandaloneAgentHost {
                     liveProgress = result.noteProgress,
                     pendingQuestion = question,
                     voiceListening = listening,
+                    speaking = willSpeak,
+                    speakingText = if (willSpeak) cleanSpeech else "",
                 )
             }
             LocalAgentRuntime.STATUS_STOPPED -> {
@@ -886,10 +983,28 @@ internal object StandaloneAgentHost {
                     liveNotes = result.notes,
                     liveProgress = result.noteProgress,
                     handoffReason = reason,
+                    speaking = willSpeak,
+                    speakingText = if (willSpeak) cleanSpeech else "",
                 )
             }
             else -> {
-                sessionFlow.value = LiveSessionState()
+                sessionFlow.value = if (willSpeak) {
+                    LiveSessionState(
+                        activeGoal = fullGoal,
+                        displayGoal = shownGoal,
+                        source = source,
+                        wakeWord = wakeWord,
+                        phase = CapsulePhase.SPEAKING,
+                        stepText = cleanSpeech,
+                        stepsCompleted = result.stepsExecuted,
+                        liveNotes = result.notes,
+                        liveProgress = result.noteProgress,
+                        speaking = true,
+                        speakingText = cleanSpeech,
+                    )
+                } else {
+                    LiveSessionState()
+                }
             }
         }
     }
@@ -905,6 +1020,7 @@ internal object StandaloneAgentHost {
         stop: HardStopController,
         onStatus: (String) -> Unit,
         notifyVoiceFollowUp: Boolean,
+        onRecordPersistedBeforeSpeech: (RunResult, String?) -> Unit = { _, _ -> },
     ): RunResult {
         // 绝不把内部任务状态闭包覆写进全局 UI 语音观察者，杜绝 runSpokenGoal 状态回调自递归崩溃
         val voice = ensureVoiceRuntime(appContext, store)
@@ -945,6 +1061,7 @@ internal object StandaloneAgentHost {
             speech = voice.speech,
             onUiMessage = wrappedUiStatus,
             speakAskUser = false,
+            deferTerminalSpeech = true,
         )
         wrappedUiStatus("执行中：$displayGoal")
         val controller = LocalAgentController(
@@ -1020,7 +1137,29 @@ internal object StandaloneAgentHost {
             source = source,
             wakeWord = wakeWord,
         )
-        if (notifyVoiceFollowUp) voice.onGoalFinished(goal, result)
+        val deferredSpeech = feedback.takeDeferredTerminalSpeech()?.takeIf {
+            it.isNotBlank() && !stop.isStopped()
+        }
+        val upcomingSpeech = when {
+            result.status == LocalAgentRuntime.STATUS_ASK_USER && notifyVoiceFollowUp && !stop.isStopped() ->
+                result.reply.ifBlank { "请确认下一步操作" }
+            result.status != LocalAgentRuntime.STATUS_ASK_USER -> deferredSpeech
+            else -> null
+        }
+        // 先完成聊天记录落盘通知与会话状态切换，再启动 TTS 语音播报
+        onRecordPersistedBeforeSpeech(result, upcomingSpeech)
+        if (deferredSpeech != null && !stop.isStopped()) {
+            val spoken = voice.speech.speak(deferredSpeech)
+            if (!spoken) {
+                applySpeakingState(speaking = false, text = "")
+            }
+        }
+        if (notifyVoiceFollowUp) {
+            voice.onGoalFinished(goal, result)
+            if (result.status == LocalAgentRuntime.STATUS_ASK_USER && !voice.speech.isSpeaking()) {
+                applySpeakingState(speaking = false, text = "")
+            }
+        }
         return result
     }
 

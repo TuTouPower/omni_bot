@@ -36,6 +36,7 @@ import kotlin.math.abs
 
 internal data class CapsuleActions(
     val onHardStop: () -> Unit,
+    val onStopSpeaking: () -> Unit = {},
     val onResumeAfterStop: () -> Unit,
     val onCompleteHandoff: () -> Unit,
     val onReturnToApp: () -> Unit,
@@ -46,11 +47,12 @@ internal data class CapsuleActions(
 /**
  * 构建跨应用迷你边缘悬浮胶囊视图：
  * 严格遵循包裹测量（绝不在 WRAP_CONTENT 纵向容器内使用 MATCH_PARENT 子控件），
- * 支持「执行中急停」「追问收音/原位重听」「高风险停手接管与一键收起」「已急停」四态。
+ * 支持「执行中急停」「语音播报中随时停止」「追问收音/原位重听」「高风险停手接管与一键收起」「已急停」五态。
  */
 internal object EdgeCapsuleViewBuilder {
     const val TAG_MAIN_TEXT = "capsule_main_text"
     const val TAG_STOP_BTN = "capsule_stop_btn"
+    const val TAG_STOP_SPEAKING_BTN = "capsule_stop_speaking_btn"
     const val TAG_RESUME_BTN = "capsule_resume_btn"
     const val TAG_HANDOFF_DONE_BTN = "capsule_handoff_done_btn"
     const val TAG_RETURN_APP_BTN = "capsule_return_app_btn"
@@ -82,6 +84,7 @@ internal object EdgeCapsuleViewBuilder {
         container.visibility = View.VISIBLE
 
         val borderColor = when (state.phase) {
+            CapsulePhase.SPEAKING -> Color.parseColor("#8010B981")
             CapsulePhase.ASKING -> Color.parseColor("#A606B6D4")
             CapsulePhase.HANDOFF -> Color.parseColor("#F59E0B")
             else -> Color.parseColor("#2EFFFFFF")
@@ -114,7 +117,7 @@ internal object EdgeCapsuleViewBuilder {
         }
 
         val dotColor = when (state.phase) {
-            CapsulePhase.RUNNING -> Color.parseColor("#10B981")
+            CapsulePhase.RUNNING, CapsulePhase.SPEAKING -> Color.parseColor("#10B981")
             CapsulePhase.ASKING -> Color.parseColor("#22D3EE")
             CapsulePhase.STOPPED -> Color.parseColor("#9CA3AF")
             CapsulePhase.HANDOFF -> Color.parseColor("#F59E0B")
@@ -134,15 +137,17 @@ internal object EdgeCapsuleViewBuilder {
 
         val titleText = buildMainTitleText(state)
         val titleColor = when (state.phase) {
+            CapsulePhase.SPEAKING -> Color.parseColor("#A7F3D0")
             CapsulePhase.ASKING -> Color.parseColor("#67E8F9")
             CapsulePhase.HANDOFF -> Color.parseColor("#FDE68A")
             else -> Color.parseColor("#F8FAFC")
         }
+        val titleMaxWidthDp = if (state.phase == CapsulePhase.SPEAKING) 144 else 172
         val tvMain = TextView(context).apply {
             tag = TAG_MAIN_TEXT
             text = titleText
             textSize = 12f
-            maxWidth = dp(context, 172)
+            maxWidth = dp(context, titleMaxWidthDp)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             setTextColor(titleColor)
@@ -173,7 +178,35 @@ internal object EdgeCapsuleViewBuilder {
                     )
                 )
             }
+            CapsulePhase.SPEAKING -> {
+                mainRow.addView(
+                    pillButton(
+                        context = context,
+                        label = "停止播报",
+                        bgColor = Color.parseColor("#EF4444"),
+                        fgColor = Color.WHITE,
+                        bold = true,
+                        tagValue = TAG_STOP_SPEAKING_BTN,
+                        onClick = actions.onStopSpeaking,
+                    )
+                )
+            }
             CapsulePhase.HANDOFF -> {
+                if (state.speaking) {
+                    mainRow.addView(
+                        pillButton(
+                            context = context,
+                            label = "停止播报",
+                            bgColor = Color.parseColor("#EF4444"),
+                            fgColor = Color.WHITE,
+                            bold = true,
+                            tagValue = TAG_STOP_SPEAKING_BTN,
+                            onClick = actions.onStopSpeaking,
+                        ).apply {
+                            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(context, 5)
+                        }
+                    )
+                }
                 mainRow.addView(
                     pillButton(
                         context = context,
@@ -229,7 +262,10 @@ internal object EdgeCapsuleViewBuilder {
         }
         root.addView(mainRow)
 
-        if (state.phase == CapsulePhase.ASKING || state.phase == CapsulePhase.HANDOFF) {
+        if (state.phase == CapsulePhase.SPEAKING ||
+            state.phase == CapsulePhase.ASKING ||
+            state.phase == CapsulePhase.HANDOFF
+        ) {
             val subRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -240,72 +276,102 @@ internal object EdgeCapsuleViewBuilder {
                     topMargin = dp(context, 6)
                 }
             }
-            if (state.phase == CapsulePhase.HANDOFF) {
-                subRow.addView(
-                    pillButton(
-                        context = context,
-                        label = "我已处理，继续",
-                        bgColor = Color.parseColor("#F59E0B"),
-                        fgColor = Color.parseColor("#111827"),
-                        bold = true,
-                        tagValue = TAG_HANDOFF_DONE_BTN,
-                        onClick = actions.onCompleteHandoff,
-                    ).apply {
-                        (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(context, 6)
-                    }
-                )
-                subRow.addView(
-                    pillButton(
-                        context = context,
-                        label = "返回欧宝",
-                        bgColor = Color.parseColor("#29FFFFFF"),
-                        fgColor = Color.parseColor("#F8FAFC"),
-                        bold = false,
-                        tagValue = TAG_RETURN_APP_BTN,
-                        onClick = actions.onReturnToApp,
-                    )
-                )
-            } else {
-                if (state.voiceListening) {
-                    subRow.addView(
-                        TextView(context).apply {
-                            text = "🎙️ 外设麦收听中"
-                            textSize = 11f
-                            setTextColor(Color.parseColor("#67E8F9"))
-                            layoutParams = LinearLayout.LayoutParams(
-                                LinearLayout.LayoutParams.WRAP_CONTENT,
-                                LinearLayout.LayoutParams.WRAP_CONTENT,
-                            ).apply {
-                                marginEnd = dp(context, 8)
-                            }
-                        }
-                    )
-                } else {
+            when (state.phase) {
+                CapsulePhase.SPEAKING -> {
                     subRow.addView(
                         pillButton(
                             context = context,
-                            label = "🎙️ 语音回答",
-                            bgColor = Color.parseColor("#2E06B6D4"),
-                            fgColor = Color.parseColor("#67E8F9"),
+                            label = "返回欧宝查看全文",
+                            bgColor = Color.parseColor("#29FFFFFF"),
+                            fgColor = Color.parseColor("#F8FAFC"),
+                            bold = false,
+                            tagValue = TAG_RETURN_APP_BTN,
+                            onClick = actions.onReturnToApp,
+                        )
+                    )
+                }
+                CapsulePhase.HANDOFF -> {
+                    subRow.addView(
+                        pillButton(
+                            context = context,
+                            label = "我已处理，继续",
+                            bgColor = Color.parseColor("#F59E0B"),
+                            fgColor = Color.parseColor("#111827"),
                             bold = true,
-                            tagValue = TAG_VOICE_ANSWER_BTN,
-                            onClick = actions.onRetryVoiceAnswer,
+                            tagValue = TAG_HANDOFF_DONE_BTN,
+                            onClick = actions.onCompleteHandoff,
                         ).apply {
                             (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(context, 6)
                         }
                     )
-                }
-                subRow.addView(
-                    pillButton(
-                        context = context,
-                        label = "打字回答",
-                        bgColor = Color.parseColor("#29FFFFFF"),
-                        fgColor = Color.parseColor("#F8FAFC"),
-                        bold = true,
-                        tagValue = TAG_RETURN_APP_BTN,
-                        onClick = actions.onReturnToApp,
+                    subRow.addView(
+                        pillButton(
+                            context = context,
+                            label = "返回欧宝",
+                            bgColor = Color.parseColor("#29FFFFFF"),
+                            fgColor = Color.parseColor("#F8FAFC"),
+                            bold = false,
+                            tagValue = TAG_RETURN_APP_BTN,
+                            onClick = actions.onReturnToApp,
+                        )
                     )
-                )
+                }
+                else -> {
+                    if (state.speaking) {
+                        subRow.addView(
+                            pillButton(
+                                context = context,
+                                label = "停止播报",
+                                bgColor = Color.parseColor("#EF4444"),
+                                fgColor = Color.WHITE,
+                                bold = true,
+                                tagValue = TAG_STOP_SPEAKING_BTN,
+                                onClick = actions.onStopSpeaking,
+                            ).apply {
+                                (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(context, 6)
+                            }
+                        )
+                    } else if (state.voiceListening) {
+                        subRow.addView(
+                            TextView(context).apply {
+                                text = "🎙️ 外设麦收听中"
+                                textSize = 11f
+                                setTextColor(Color.parseColor("#67E8F9"))
+                                layoutParams = LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                                ).apply {
+                                    marginEnd = dp(context, 8)
+                                }
+                            }
+                        )
+                    } else {
+                        subRow.addView(
+                            pillButton(
+                                context = context,
+                                label = "🎙️ 语音回答",
+                                bgColor = Color.parseColor("#2E06B6D4"),
+                                fgColor = Color.parseColor("#67E8F9"),
+                                bold = true,
+                                tagValue = TAG_VOICE_ANSWER_BTN,
+                                onClick = actions.onRetryVoiceAnswer,
+                            ).apply {
+                                (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(context, 6)
+                            }
+                        )
+                    }
+                    subRow.addView(
+                        pillButton(
+                            context = context,
+                            label = "打字回答",
+                            bgColor = Color.parseColor("#29FFFFFF"),
+                            fgColor = Color.parseColor("#F8FAFC"),
+                            bold = true,
+                            tagValue = TAG_RETURN_APP_BTN,
+                            onClick = actions.onReturnToApp,
+                        )
+                    )
+                }
             }
             root.addView(subRow)
         }
@@ -326,8 +392,16 @@ internal object EdgeCapsuleViewBuilder {
                 }
             }
         }
+        CapsulePhase.SPEAKING -> {
+            val content = state.speakingText.ifBlank { state.stepText }.ifBlank { "正在语音播报回复…" }
+            "🔊 $content"
+        }
         CapsulePhase.ASKING -> {
-            val prefix = if (state.voiceListening) "🎙️ " else ""
+            val prefix = when {
+                state.speaking -> "🔊 "
+                state.voiceListening -> "🎙️ "
+                else -> ""
+            }
             prefix + (state.pendingQuestion ?: state.stepText.ifBlank { "请确认下一步" })
         }
         CapsulePhase.STOPPED -> "已急停"
@@ -389,6 +463,7 @@ internal class EdgeCapsuleOverlayController(
 
     private val actions = CapsuleActions(
         onHardStop = { StandaloneAgentHost.hardStop() },
+        onStopSpeaking = { StandaloneAgentHost.stopSpeaking() },
         onResumeAfterStop = {
             val appCtx = serviceContext.applicationContext
             val store = LocalAgentStore(appCtx, AndroidKeystoreSecretStore(appCtx))

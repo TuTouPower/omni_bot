@@ -33,6 +33,7 @@ internal class SpeechCoordinator(
     private val feedback: VoiceFeedback,
     private val tailGuardMs: Long = 0L,
     private val scheduleAfter: (Long, () -> Unit) -> () -> Unit = ::defaultScheduleAfter,
+    private val onSpeakingChanged: (Boolean, String) -> Unit = { _, _ -> },
 ) {
     private val lock = Any()
     private val muteLock = ReentrantLock()
@@ -40,8 +41,33 @@ internal class SpeechCoordinator(
     private var active = false
     private var unmutePending = false
     private var generation = 0L
+    private var notifiedGen = 0L
     private var pendingTailCancel: (() -> Unit)? = null
     private var completionCallback: ((Boolean) -> Unit)? = null
+
+    @Volatile
+    internal var hostSpeakingObserver: ((Boolean, String) -> Unit)? = null
+
+    fun isSpeaking(): Boolean = synchronized(lock) { active }
+
+    private fun dispatchSpeakingChanged(speaking: Boolean, text: String) {
+        runCatching { onSpeakingChanged(speaking, text) }
+        runCatching { hostSpeakingObserver?.invoke(speaking, text) }
+    }
+
+    private fun clearStaleNotifiedStopIfIdle() {
+        val notifyStop = synchronized(lock) {
+            if (!active && notifiedGen != 0L) {
+                notifiedGen = 0L
+                true
+            } else {
+                false
+            }
+        }
+        if (notifyStop) {
+            dispatchSpeakingChanged(false, "")
+        }
+    }
 
     fun speak(text: String): Boolean = speak(text, null)
 
@@ -122,16 +148,30 @@ internal class SpeechCoordinator(
         drainPendingUnmute(async = true)
 
         if (muteFailed) {
+            clearStaleNotifiedStopIfIdle()
             feedback.notify("外设静音确认失败，已取消播报")
             failedCallback?.invoke(false)
             return false
         }
-        if (!proceed) return false
-
-        if (!synchronized(lock) { active && generation == currentGen }) {
-            drainPendingUnmute(async = true)
+        if (!proceed) {
+            clearStaleNotifiedStopIfIdle()
             return false
         }
+
+        val shouldNotifyStart = synchronized(lock) {
+            if (active && generation == currentGen) {
+                notifiedGen = currentGen
+                true
+            } else {
+                false
+            }
+        }
+        if (!shouldNotifyStart) {
+            drainPendingUnmute(async = true)
+            clearStaleNotifiedStopIfIdle()
+            return false
+        }
+        dispatchSpeakingChanged(true, text)
 
         try {
             engine.speak(
@@ -153,9 +193,12 @@ internal class SpeechCoordinator(
 
     fun cancel() {
         val callback: ((Boolean) -> Unit)?
+        val shouldNotifyStop: Boolean
         synchronized(lock) {
             if (!active) return
             cancelTailLocked()
+            shouldNotifyStop = (notifiedGen == generation)
+            notifiedGen = 0L
             generation += 1
             active = false
             unmutePending = true
@@ -166,6 +209,9 @@ internal class SpeechCoordinator(
             runCatching { engine.stop() }
         } finally {
             drainPendingUnmute(async = true)
+        }
+        if (shouldNotifyStop) {
+            dispatchSpeakingChanged(false, "")
         }
         callback?.invoke(false)
     }
@@ -186,9 +232,12 @@ internal class SpeechCoordinator(
 
     private fun completeImmediately(expectedGen: Long, ok: Boolean): Boolean {
         val callback: ((Boolean) -> Unit)?
+        val shouldNotifyStop: Boolean
         synchronized(lock) {
             if (!active || generation != expectedGen) return false
             cancelTailLocked()
+            shouldNotifyStop = (notifiedGen == expectedGen)
+            notifiedGen = 0L
             active = false
             unmutePending = true
             callback = completionCallback
@@ -201,6 +250,9 @@ internal class SpeechCoordinator(
             muteLock.unlock()
         }
         drainPendingUnmute(async = true)
+        if (shouldNotifyStop) {
+            dispatchSpeakingChanged(false, "")
+        }
         callback?.invoke(ok)
         return true
     }

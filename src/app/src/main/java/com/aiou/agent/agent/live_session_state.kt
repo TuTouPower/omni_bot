@@ -3,6 +3,7 @@ package com.aiou.agent.agent
 internal enum class CapsulePhase {
     HIDDEN,
     RUNNING,
+    SPEAKING,
     ASKING,
     STOPPED,
     HANDOFF,
@@ -21,4 +22,6 @@ internal data class LiveSessionState(
     val pendingQuestion: String? = null,
     val voiceListening: Boolean = false,
     val handoffReason: String? = null,
+    val speaking: Boolean = false,
+    val speakingText: String = "",
 )

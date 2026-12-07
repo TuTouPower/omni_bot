@@ -35,6 +35,7 @@ internal object ChatStreamRenderer {
     const val TAG_ALERT_ROW_PREFIX = "alert_row_"
     const val TAG_ALERT_FIX_PREFIX = "alert_fix_"
     const val TAG_COPY_BTN_PREFIX = "copy_record_"
+    const val TAG_STOP_SPEAKING_BTN = "chat_stop_speaking_btn"
     const val TAG_RESUME_HANDOFF_BTN = "chat_resume_handoff_btn"
     const val TAG_RESUME_STOP_BTN = "chat_resume_stop_btn"
     const val TAG_DISMISS_SESSION_BTN = "chat_dismiss_session_btn"
@@ -149,6 +150,7 @@ internal object ChatStreamRenderer {
         onResumeHandoff: () -> Unit,
         onResumeStop: () -> Unit = {},
         onDismissSession: () -> Unit = {},
+        onStopSpeaking: () -> Unit = {},
     ) {
         container.removeAllViews()
         val ordered = records.sortedBy { it.createdAtMs }
@@ -215,11 +217,19 @@ internal object ChatStreamRenderer {
                 )
                 container.addView(buildLiveRunningCardRow(context, liveSession))
             }
+            CapsulePhase.SPEAKING -> {
+                if (ordered.isEmpty()) {
+                    val text = liveSession.speakingText.ifBlank { liveSession.stepText }
+                    if (text.isNotBlank()) {
+                        container.addView(buildBotTextRow(context, text))
+                    }
+                }
+            }
             CapsulePhase.ASKING -> {
-                val hint = if (liveSession.voiceListening) {
-                    "🎙️ 外设麦克风免唤醒收听中，也可直接在下方输入框打字回复"
-                } else {
-                    "请在下方输入框打字回复，或点击左下角麦克风通过外设回答"
+                val hint = when {
+                    liveSession.speaking -> "🔊 正在语音播报提问，也可随时点击停止播报或直接打字回复"
+                    liveSession.voiceListening -> "🎙️ 外设麦克风免唤醒收听中，也可直接在下方输入框打字回复"
+                    else -> "请在下方输入框打字回复，或点击左下角麦克风通过外设回答"
                 }
                 container.addView(buildSystemHintPill(context, hint))
             }
@@ -251,6 +261,46 @@ internal object ChatStreamRenderer {
             }
             CapsulePhase.HIDDEN -> Unit
         }
+
+        if (liveSession.phase == CapsulePhase.SPEAKING || liveSession.speaking) {
+            container.addView(buildSpeakingInterruptBar(context, onStopSpeaking))
+        }
+    }
+
+    private fun buildSpeakingInterruptBar(
+        context: Context,
+        onStopSpeaking: () -> Unit,
+    ): View {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(context, 2)
+                bottomMargin = dp(context, 8)
+            }
+        }
+        row.addView(
+            TextView(context).apply {
+                tag = TAG_STOP_SPEAKING_BTN
+                text = "🔊 停止语音播报"
+                textSize = 12f
+                setTextColor(Color.WHITE)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(context, 999).toFloat()
+                    setColor(ContextCompat.getColor(context, R.color.danger_accent))
+                }
+                setPadding(dp(context, 14), dp(context, 7), dp(context, 14), dp(context, 7))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { onStopSpeaking() }
+            }
+        )
+        return row
     }
 
     private fun renderWelcomeEmptyState(

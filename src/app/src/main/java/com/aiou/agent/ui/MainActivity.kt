@@ -211,6 +211,10 @@ class MainActivity : AppCompatActivity() {
             StandaloneAgentHost.hardStop()
             showMessage("已触发急停并立即释放外设")
         }
+        binding.btnStopSpeaking.setOnClickListener {
+            StandaloneAgentHost.stopSpeaking()
+            showMessage("已停止语音播报")
+        }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -455,6 +459,9 @@ class MainActivity : AppCompatActivity() {
         highlightedCheckupId = null
         ensureSilentStandbyIfReady()
         val session = StandaloneAgentHost.sessionState.value
+        if (session.phase == CapsulePhase.SPEAKING || session.speaking) {
+            StandaloneAgentHost.stopSpeaking()
+        }
         if (session.phase == CapsulePhase.ASKING && !session.pendingQuestion.isNullOrBlank()) {
             StandaloneAgentHost.submitTypedFollowUp(this, text, agentStore) { statusMsg ->
                 runOnUiThread { showTransientIfErrorOrDone(statusMsg) }
@@ -539,6 +546,16 @@ class MainActivity : AppCompatActivity() {
         )
 
         val isRunning = liveSession.phase == CapsulePhase.RUNNING
+        val isSpeaking = liveSession.phase == CapsulePhase.SPEAKING || liveSession.speaking
+        binding.llSpeakingBar.visibility = if (isSpeaking) View.VISIBLE else View.GONE
+        if (isSpeaking) {
+            val preview = liveSession.speakingText.ifBlank { liveSession.stepText }.trim()
+            binding.tvSpeakingSummary.text = if (preview.isNotBlank()) {
+                "🔊 正在播报：$preview"
+            } else {
+                "🔊 正在语音播报回复…"
+            }
+        }
         binding.llChatInputBar.visibility = if (isRunning) View.GONE else View.VISIBLE
         binding.llRunningBar.visibility = if (isRunning) View.VISIBLE else View.GONE
         if (isRunning) {
@@ -683,6 +700,10 @@ class MainActivity : AppCompatActivity() {
                 }
             },
             onDismissSession = { StandaloneAgentHost.dismissSessionOverlay() },
+            onStopSpeaking = {
+                StandaloneAgentHost.stopSpeaking()
+                showMessage("已停止语音播报")
+            },
         )
         binding.svChatStream.post {
             if (!activityDestroyed && !isDestroyed) {

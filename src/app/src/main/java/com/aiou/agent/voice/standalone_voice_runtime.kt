@@ -32,6 +32,7 @@ internal class StandaloneVoiceRuntime(
     private val asrHttpClient: OkHttpClient = AsrClient.defaultHttpClient(),
     tailGuardMs: Long = SpeechCoordinator.DEFAULT_TAIL_GUARD_MS,
     onFollowUpListeningChanged: (Boolean) -> Unit = {},
+    onSpeakingChanged: (Boolean, String) -> Unit = { _, _ -> },
 ) {
     private val bleControlExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "aiou-voice-ble").apply { isDaemon = true }
@@ -75,6 +76,7 @@ internal class StandaloneVoiceRuntime(
             override fun notify(message: String) = onStatus(message)
         },
         tailGuardMs = tailGuardMs,
+        onSpeakingChanged = onSpeakingChanged,
     )
 
     val coordinator: VoiceDialogCoordinator = VoiceDialogCoordinator(

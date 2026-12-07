@@ -42,7 +42,14 @@ internal class FilteredVoiceFeedback(
     private val speech: SpeechCoordinator,
     private val onUiMessage: (String) -> Unit = {},
     private val speakAskUser: Boolean = true,
+    private val deferTerminalSpeech: Boolean = false,
 ) : AgentFeedback {
+    @Volatile
+    private var deferredTerminalMessage: String? = null
+
+    fun takeDeferredTerminalSpeech(): String? =
+        deferredTerminalMessage.also { deferredTerminalMessage = null }
+
     override fun notify(message: String) = notify(message, FeedbackCategory.FINAL_RESULT)
 
     override fun notify(message: String, category: FeedbackCategory) {
@@ -50,6 +57,10 @@ internal class FilteredVoiceFeedback(
         if (message.isBlank()) return
         if (category == FeedbackCategory.STEP_PROGRESS && !announceSteps()) return
         if (category == FeedbackCategory.ASK_USER && !speakAskUser) return
+        if (deferTerminalSpeech && category != FeedbackCategory.STEP_PROGRESS) {
+            deferredTerminalMessage = message
+            return
+        }
         speech.speak(message)
     }
 }
