@@ -175,6 +175,49 @@ internal class AccessibilityUiObserver(
         return "$pkg|${summary.joinToString("\n")}"
     }
 
+    /** 完整读取当前活动应用窗口可见文本与控件（用于 read_screen 技能，避免 40 条/32 字截断）。 */
+    fun readFullScreenText(maxNodes: Int = 150, maxCharsPerNode: Int = 200): String {
+        val service = serviceProvider() ?: return "无障碍服务未就绪"
+        val metrics = service.resources.displayMetrics
+        val active = activeAppWindow(collectObservedWindows(service)) ?: return "当前无可读应用窗口"
+        val ordered = active.nodes
+            .filter { !it.password && (it.label.isNotBlank() || it.editable) }
+            .sortedWith(compareBy<ObservedNode> { it.bounds.top }.thenBy { it.bounds.left })
+        val lines = mutableListOf<String>()
+        for (node in ordered) {
+            if (lines.size >= maxNodes) break
+            val center = boundsToNormalizedCenter(node.bounds, metrics.widthPixels, metrics.heightPixels) ?: continue
+            val tag = when {
+                node.editable -> "输入框"
+                node.clickable -> "可点"
+                else -> "文本"
+            }
+            val text = node.label.replace('\n', ' ').trim().take(maxCharsPerNode)
+            if (text.isEmpty() && !node.editable) continue
+            lines.add("[$tag] $text @(${center.x},${center.y})")
+        }
+        return if (lines.isEmpty()) "当前画面未读取到文本控件" else lines.joinToString("\n")
+    }
+
+    /** 按控件文本或 viewId 在当前活动窗口查找归一化中心坐标（供 tap_element 精准点击）。 */
+    fun findElementNormalizedCenter(target: String): Pair<Int, Int>? {
+        val query = target.trim()
+        if (query.isEmpty()) return null
+        val service = serviceProvider() ?: return null
+        val metrics = service.resources.displayMetrics
+        val active = activeAppWindow(collectObservedWindows(service)) ?: return null
+        val candidates = active.nodes.filter { !it.password && it.enabled }
+        val interactive = candidates.filter { it.clickable || it.editable }
+        val match = interactive.firstOrNull { it.label.equals(query, ignoreCase = true) }
+            ?: candidates.firstOrNull { it.label.equals(query, ignoreCase = true) }
+            ?: interactive.firstOrNull { it.label.contains(query, ignoreCase = true) }
+            ?: candidates.firstOrNull { it.label.contains(query, ignoreCase = true) }
+            ?: candidates.firstOrNull { it.viewId.endsWith("/$query", ignoreCase = true) || it.viewId.equals(query, ignoreCase = true) }
+            ?: return null
+        val center = boundsToNormalizedCenter(match.bounds, metrics.widthPixels, metrics.heightPixels) ?: return null
+        return center.x to center.y
+    }
+
     private fun summarizeServiceWindow(service: AiOuAccessibilityService): Pair<String, List<String>> {
         val metrics = service.resources.displayMetrics
         val windows = collectObservedWindows(service)

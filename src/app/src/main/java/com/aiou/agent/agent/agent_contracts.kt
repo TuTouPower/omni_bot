@@ -54,10 +54,21 @@ internal interface AgentFeedback {
     fun notify(message: String, category: FeedbackCategory) = notify(message)
 }
 
+internal interface HarnessToolbox {
+    fun listApps(query: String): String = ""
+    fun readScreen(): String = ""
+    fun resolveElementCenter(target: String): Pair<Int, Int>? = null
+    fun remember(key: String, value: String): String = ""
+    fun resolveForegroundAppLabel(packageName: String): String = packageName
+    fun currentTimeSummary(): String = ""
+}
+
 internal data class AgentRunConfig(
     val maxSteps: Int,
     val stuckThreshold: Int,
     val frameTimeoutMs: Long = 5_000L,
+    val limitMode: ExecutionLimitMode = ExecutionLimitMode.STEPS,
+    val maxDurationMs: Long = AgentConfig.DEFAULT_MAX_DURATION_SEC * 1_000L,
 )
 
 internal data class RunResult(

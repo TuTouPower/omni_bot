@@ -380,6 +380,8 @@ class BleHidDebugReceiver : BroadcastReceiver() {
                     val base = store.loadConfig()
                     val scope = json.optString("scopeMode", base.scopeMode.name)
                         .let { runCatching { AgentScopeMode.valueOf(it) }.getOrDefault(AgentScopeMode.DAILY) }
+                    val limitMode = json.optString("executionLimitMode", base.executionLimitMode.name)
+                        .let { runCatching { com.aiou.agent.agent.ExecutionLimitMode.valueOf(it) }.getOrDefault(base.executionLimitMode) }
                     val updated = base.copy(
                         vlmBaseUrl = json.optString("vlmBaseUrl", base.vlmBaseUrl),
                         vlmApiKey = json.optString("vlmApiKey", base.vlmApiKey),
@@ -389,6 +391,9 @@ class BleHidDebugReceiver : BroadcastReceiver() {
                         asrModel = json.optString("asrModel", base.asrModel),
                         hidToken = json.optString("hidToken", base.hidToken),
                         scopeMode = scope,
+                        executionLimitMode = limitMode,
+                        maxSteps = json.optInt("maxSteps", base.maxSteps),
+                        maxDurationSec = json.optInt("maxDurationSec", base.maxDurationSec),
                     )
                     val err = updated.validationError()
                     check(err == null) { "validation_failed:$err" }

@@ -21,7 +21,9 @@ internal data class AgentState(
             .put("hid_token", config.hidToken)
             .put("scope_mode", config.scopeMode.name)
             .put("announce_steps", config.announceSteps)
+            .put("execution_limit_mode", config.executionLimitMode.name)
             .put("max_steps", config.maxSteps)
+            .put("max_duration_sec", config.maxDurationSec)
             .put("stuck_threshold", config.stuckThreshold)
             .put("capture_short_side", config.captureMaxShortSide)
             .put("max_history", config.maxHistory)
@@ -64,7 +66,17 @@ internal data class AgentState(
                     hidToken = config.string("hid_token"),
                     scopeMode = AgentScopeMode.valueOf(config.string("scope_mode")),
                     announceSteps = config.get("announce_steps") as Boolean,
+                    executionLimitMode = if (config.has("execution_limit_mode")) {
+                        ExecutionLimitMode.valueOf(config.string("execution_limit_mode"))
+                    } else {
+                        ExecutionLimitMode.STEPS
+                    },
                     maxSteps = config.int("max_steps"),
+                    maxDurationSec = if (config.has("max_duration_sec")) {
+                        config.int("max_duration_sec")
+                    } else {
+                        AgentConfig.DEFAULT_MAX_DURATION_SEC
+                    },
                     stuckThreshold = config.int("stuck_threshold"),
                     captureMaxShortSide = if (config.has("capture_short_side")) {
                         config.int("capture_short_side").also {

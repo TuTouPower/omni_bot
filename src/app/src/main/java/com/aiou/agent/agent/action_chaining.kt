@@ -32,6 +32,7 @@ internal object ActionChaining {
         }
         val lastMeaningful = priorActions.lastOrNull { it !is AgentAction.Wait } ?: return false
         return lastMeaningful is AgentAction.Tap ||
+            lastMeaningful is AgentAction.TapElement ||
             lastMeaningful is AgentAction.LongPress ||
             lastMeaningful is AgentAction.Type
     }
@@ -58,17 +59,22 @@ internal object ActionChaining {
         is AgentAction.Type -> action.text
         is AgentAction.Key -> action.combo
         is AgentAction.Launch -> action.packageName
+        is AgentAction.TapElement -> action.target
         else -> ""
     }
 
     fun formatAction(action: AgentAction): String = when (action) {
         is AgentAction.Tap -> "tap(${action.x}, ${action.y})"
+        is AgentAction.TapElement -> "tap_element(${action.target.take(20)})"
         is AgentAction.LongPress -> "long_press(${action.x}, ${action.y})"
         is AgentAction.Swipe -> "swipe(${action.x1}, ${action.y1} -> ${action.x2}, ${action.y2})"
         is AgentAction.Type -> "type(${action.text.take(20)})"
         is AgentAction.Key -> "key(${action.combo})"
         is AgentAction.Launch -> "launch(${action.packageName})"
         is AgentAction.Wait -> "wait(${action.ms}ms)"
+        is AgentAction.ListApps -> "list_apps(${action.query.take(16)})"
+        AgentAction.ReadScreen -> "read_screen"
+        is AgentAction.Remember -> "remember(${action.key.take(16)})"
         AgentAction.Back -> "back"
         AgentAction.Home -> "home"
         AgentAction.Finish -> "finish"

@@ -383,4 +383,80 @@ class VlmProtocolTest {
         val asrClient = com.aiou.agent.voice.AsrClient.defaultHttpClient()
         assertEquals(30_000, asrClient.readTimeoutMillis)
     }
+
+    @Test
+    fun `action parser extracts nested finish reply, thought fallback, and launch app alias`() {
+        val nestedReply = ActionParser.parse(
+            response(
+                JSONObject()
+                    .put("frame_seq", 3)
+                    .put("action", JSONObject().put("type", "finish").put("reply", "已确认原因"))
+            )
+        )
+        assertEquals(AgentAction.Finish, nestedReply.action)
+        assertEquals("已确认原因", nestedReply.reply)
+
+        val thoughtFallback = ActionParser.parse(
+            response(
+                JSONObject()
+                    .put("thought", "未能打开美团，未找到对应包名")
+                    .put("frame_seq", 4)
+                    .put("action", JSONObject().put("type", "finish"))
+            )
+        )
+        assertEquals(AgentAction.Finish, thoughtFallback.action)
+        assertEquals("未能打开美团，未找到对应包名", thoughtFallback.reply)
+
+        val chainFallback = ActionParser.parse(
+            response(
+                JSONObject()
+                    .put("thought", "已看完屏幕并结束")
+                    .put("frame_seq", 5)
+                    .put("actions", JSONArray().put(JSONObject().put("type", "finish")))
+            )
+        )
+        assertEquals("已看完屏幕并结束", chainFallback.reply)
+
+        val launchAlias = ActionParser.parse(
+            response(
+                JSONObject()
+                    .put("frame_seq", 6)
+                    .put("action", JSONObject().put("type", "launch").put("app", "美团"))
+            )
+        )
+        assertEquals(AgentAction.Launch("美团"), launchAlias.action)
+    }
+
+    @Test
+    fun `action parser supports mobile harness skill actions`() {
+        val listApps = ActionParser.parse(
+            response(JSONObject().put("frame_seq", 1).put("action", JSONObject().put("type", "list_apps").put("query", "美团")))
+        )
+        assertEquals(AgentAction.ListApps("美团"), listApps.action)
+
+        val readScreen = ActionParser.parse(
+            response(JSONObject().put("frame_seq", 2).put("action", JSONObject().put("type", "read_screen")))
+        )
+        assertEquals(AgentAction.ReadScreen, readScreen.action)
+
+        val tapElem = ActionParser.parse(
+            response(
+                JSONObject().put("frame_seq", 3).put(
+                    "action",
+                    JSONObject().put("type", "tap_element").put("target", "团购").put("x", 420).put("y", 310)
+                )
+            )
+        )
+        assertEquals(AgentAction.TapElement("团购", 420, 310), tapElem.action)
+
+        val remember = ActionParser.parse(
+            response(
+                JSONObject().put("frame_seq", 4).put(
+                    "action",
+                    JSONObject().put("type", "remember").put("key", "饮品偏好").put("value", "只喝果茶")
+                )
+            )
+        )
+        assertEquals(AgentAction.Remember("饮品偏好", "只喝果茶"), remember.action)
+    }
 }

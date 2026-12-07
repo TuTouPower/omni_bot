@@ -37,6 +37,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -963,6 +966,50 @@ internal object StandaloneAgentHost {
                         cur
                     }
                 }
+            },
+            extraContext = {
+                if (config.scopeMode == AgentScopeMode.DAILY) {
+                    buildList {
+                        store.loadRecords().take(5).asReversed().forEach { r ->
+                            add(
+                                buildString {
+                                    append("近期对话：用户「").append(r.goal.take(40)).append("」→ 状态=").append(r.status)
+                                    if (r.reply.isNotBlank()) append("，回复=").append(r.reply.take(60))
+                                    if (r.blockedReason.isNotBlank()) append("，原因=").append(r.blockedReason.take(60))
+                                }
+                            )
+                        }
+                        InstalledAppResolver.summarizeInstalledApps(appContext)
+                            .takeIf { it.isNotBlank() }
+                            ?.let { add("本机已安装应用：$it") }
+                    }
+                } else {
+                    emptyList()
+                }
+            },
+            toolbox = object : HarnessToolbox {
+                override fun listApps(query: String): String =
+                    if (config.scopeMode == AgentScopeMode.DAILY) {
+                        InstalledAppResolver.listInstalledAppsFormatted(appContext, query)
+                    } else {
+                        "- 欧宝测试：${AgentPackages.TEST_APP}\n- 设置：${AgentPackages.SETTINGS}"
+                    }
+
+                override fun readScreen(): String = observer.readFullScreenText()
+
+                override fun resolveElementCenter(target: String): Pair<Int, Int>? =
+                    observer.findElementNormalizedCenter(target)
+
+                override fun remember(key: String, value: String): String {
+                    store.putMemory(key, value)
+                    return "已记住用户偏好：$key=$value"
+                }
+
+                override fun resolveForegroundAppLabel(packageName: String): String =
+                    InstalledAppResolver.resolveAppLabel(appContext, packageName)
+
+                override fun currentTimeSummary(): String =
+                    SimpleDateFormat("yyyy-MM-dd EEEE HH:mm", Locale.CHINA).format(Date())
             },
         )
         val result = controller.runGoalBlocking(

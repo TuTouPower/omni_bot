@@ -14,6 +14,8 @@ internal class LocalAgentController(
     httpClient: OkHttpClient = VlmClient.defaultHttpClient(),
     private val stop: HardStopController = AgentStopHub.controller(),
     private val onStepSnapshot: ((Int, NotebookSnapshot) -> Unit)? = null,
+    private val extraContext: () -> List<String> = { emptyList() },
+    private val toolbox: HarnessToolbox = object : HarnessToolbox {},
 ) {
     private val vlmClient = VlmClient(config, httpClient, stop)
 
@@ -46,6 +48,8 @@ internal class LocalAgentController(
         config = AgentRunConfig(
             maxSteps = config.maxSteps,
             stuckThreshold = config.stuckThreshold,
+            limitMode = config.executionLimitMode,
+            maxDurationMs = config.maxDurationSec * 1_000L,
         ),
         frames = frames,
         observer = observer,
@@ -61,7 +65,8 @@ internal class LocalAgentController(
         actuator = actuator,
         feedback = feedback,
         stop = stop,
-        memory = { store.loadMemory().map { "${it.key}=${it.value}" } },
+        memory = { store.loadMemory().map { "${it.key}=${it.value}" } + extraContext() },
         onStepSnapshot = onStepSnapshot,
+        toolbox = toolbox,
     )
 }

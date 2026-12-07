@@ -21,6 +21,7 @@ internal object SettingsUiBuilder {
     const val TAG_ROW_POINTER_MODE = "row_pointer_mode"
     const val TAG_ROW_FIRMWARE_OTA = "row_firmware_ota"
     const val TAG_ROW_MODEL_KEYS = "row_model_keys"
+    const val TAG_ROW_EXECUTION_LIMIT = "row_execution_limit"
     const val TAG_ROW_STEP_TTS = "row_step_tts"
     const val TAG_ROW_RUN_SCOPE = "row_run_scope"
     const val TAG_ROW_STANDBY_CHECKUP = "row_standby_checkup"

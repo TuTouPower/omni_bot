@@ -14,6 +14,8 @@ internal class LocalAgentRuntime(
     private val stop: HardStopController,
     private val memory: () -> List<String> = { emptyList() },
     private val onStepSnapshot: ((Int, NotebookSnapshot) -> Unit)? = null,
+    private val toolbox: HarnessToolbox = object : HarnessToolbox {},
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     private class LoopSession {
         val executed = mutableListOf<AgentAction>()
@@ -23,8 +25,10 @@ internal class LocalAgentRuntime(
         var stuck = 0
         var guardBlocks = 0
         var staleTransitions = 0
+        var consecutiveToolCalls = 0
         var pendingGuardBlock: GuardOutcome.BlockRecoverable? = null
         var lastActionSummary: String? = null
+        var lastToolOutput: String? = null
         var lastScreenChanged: Boolean? = null
 
         fun finishWith(
@@ -61,8 +65,19 @@ internal class LocalAgentRuntime(
         if (intent != null) return runFastPath(intent, goal)
 
         val session = LoopSession()
+        val startedAtMs = clockMs()
+        val enforceTime = config.limitMode == ExecutionLimitMode.TIME || config.limitMode == ExecutionLimitMode.BOTH
+        val stepCap = if (config.limitMode == ExecutionLimitMode.TIME) {
+            AgentConfig.MAX_STEPS_LIMIT
+        } else {
+            config.maxSteps
+        }
         var actionStep = 1
-        while (actionStep <= config.maxSteps && !stop.isStopped()) {
+        while (actionStep <= stepCap && !stop.isStopped()) {
+            if (enforceTime && clockMs() - startedAtMs >= config.maxDurationMs) {
+                feedback.notify("已达时间上限，任务停止", FeedbackCategory.ERROR)
+                return session.finishWith(STATUS_MAX_TIME, blockedReason = "已达时间上限")
+            }
             when (val resolution = runSingleStep(goal, actionStep, session)) {
                 is StepResolution.Terminate -> return resolution.result
                 StepResolution.RetryTransientTransition -> continue
@@ -104,10 +119,37 @@ internal class LocalAgentRuntime(
             feedback.notify("任务受阻：模型未给出动作", FeedbackCategory.ERROR)
             return StepResolution.Terminate(session.finishWith(STATUS_BLOCKED_DECISION, blockedReason = "模型未给出动作"))
         }
-        if (resolvedActions.first() == AgentAction.Finish) {
+        val firstAction = resolvedActions.first()
+        if (firstAction == AgentAction.Finish) {
             return StepResolution.Terminate(finishTask(decision, session))
         }
+        if (firstAction is AgentAction.ListApps || firstAction is AgentAction.ReadScreen || firstAction is AgentAction.Remember) {
+            return executePureHarnessSkill(firstAction, session)
+        }
+        session.consecutiveToolCalls = 0
+        session.lastToolOutput = null
         return executeActionChain(resolvedActions, decision, frame, after, session)
+    }
+
+    private fun executePureHarnessSkill(action: AgentAction, session: LoopSession): StepResolution {
+        session.consecutiveToolCalls++
+        if (session.consecutiveToolCalls > MAX_CONSECUTIVE_TOOL_CALLS) {
+            session.lastToolOutput = "连续调用查询工具次数过多，请基于已有信息直接执行点击/启动动作或用 finish 回答用户"
+            session.lastActionSummary = "连续查询过多，已提示直接执行下一步"
+            return StepResolution.Continue
+        }
+        val output = when (action) {
+            is AgentAction.ListApps -> toolbox.listApps(action.query)
+            AgentAction.ReadScreen -> toolbox.readScreen()
+            is AgentAction.Remember -> toolbox.remember(action.key, action.value)
+            else -> ""
+        }
+        session.stuck = 0
+        session.lastToolOutput = output.ifBlank { "（无返回内容）" }
+        session.lastActionSummary = "${ActionChaining.formatAction(action)} 已执行并回传结果"
+        session.lastScreenChanged = null
+        feedback.notify(session.lastActionSummary.orEmpty(), FeedbackCategory.STEP_PROGRESS)
+        return StepResolution.Continue
     }
 
     private sealed class ChainStepOutcome {
@@ -273,21 +315,52 @@ internal class LocalAgentRuntime(
             return ChainStepOutcome.ResolveStep(StepResolution.Terminate(finishTask(decision, session)))
         }
 
-        evaluateGuardrails(action, stepSnap, session)?.let { guardResolution ->
+        val effectiveAction = if (action is AgentAction.TapElement) {
+            val resolved = toolbox.resolveElementCenter(action.target)
+            when {
+                resolved != null -> AgentAction.Tap(resolved.first, resolved.second)
+                action.fallbackX != null && action.fallbackY != null -> AgentAction.Tap(action.fallbackX, action.fallbackY)
+                else -> {
+                    session.guardBlocks++
+                    session.lastToolOutput = "未在当前界面控件树找到「${action.target}」，请参考截图用 tap(x,y) 或先滑动查找"
+                    session.lastActionSummary = "tap_element(${action.target}) 未匹配到控件"
+                    session.lastScreenChanged = false
+                    val resolution = if (session.guardBlocks >= config.stuckThreshold) {
+                        feedback.notify("任务受阻：多次未找到目标控件「${action.target}」", FeedbackCategory.ERROR)
+                        StepResolution.Terminate(session.finishWith(STATUS_BLOCKED_EXECUTION, blockedReason = "未找到控件：${action.target}"))
+                    } else {
+                        StepResolution.Continue
+                    }
+                    return handleGuardResolution(resolution, stepIndex, session)
+                }
+            }
+        } else {
+            action
+        }
+
+        evaluateGuardrails(effectiveAction, stepSnap, session)?.let { guardResolution ->
             return handleGuardResolution(guardResolution, stepIndex, session)
         }
 
-        val result = actuator.execute(action)
+        val result = actuator.execute(effectiveAction)
         if (!result.ok) {
+            if (effectiveAction is AgentAction.Launch && !stop.isStopped()) {
+                session.guardBlocks++
+                session.lastActionSummary = "启动应用失败：${result.reason}（请核对本机已安装应用包名，或调用 list_apps 查询，若确实未安装请用 finish 告知用户）"
+                session.lastScreenChanged = false
+                if (session.guardBlocks < config.stuckThreshold) {
+                    return handleGuardResolution(StepResolution.Continue, stepIndex, session)
+                }
+            }
             return ChainStepOutcome.ResolveStep(StepResolution.Terminate(failureResult(result, session)))
         }
 
         session.guardBlocks = 0
         session.pendingGuardBlock = null
-        session.guardrails.recordExecuted(action, result, stepSnap)
-        session.executed += action
-        priorChain += action
-        chainSummaries += ActionChaining.buildExecutedSummary(action, result)
+        session.guardrails.recordExecuted(effectiveAction, result, stepSnap)
+        session.executed += effectiveAction
+        priorChain += effectiveAction
+        chainSummaries += ActionChaining.buildExecutedSummary(effectiveAction, result)
         if (stop.isStopped()) {
             return ChainStepOutcome.ResolveStep(StepResolution.Terminate(session.finishWith(STATUS_STOPPED)))
         }
@@ -348,7 +421,7 @@ internal class LocalAgentRuntime(
         }
         return ObservationView(
             foregroundPackage = before.foregroundPackage,
-            foregroundLabel = before.foregroundPackage,
+            foregroundLabel = toolbox.resolveForegroundAppLabel(before.foregroundPackage).ifBlank { before.foregroundPackage },
             elements = observer.elements(),
             locked = before.locked,
             secureFrame = before.secureFrame,
@@ -359,6 +432,8 @@ internal class LocalAgentRuntime(
             callBannerHint = callBannerHint,
             selfAppForeground = AgentPackages.isSelfPackage(before.foregroundPackage),
             notebook = session.notebook.snapshot(),
+            toolOutput = session.lastToolOutput,
+            currentTime = toolbox.currentTimeSummary(),
         )
     }
 
@@ -415,5 +490,7 @@ internal class LocalAgentRuntime(
         const val STATUS_STOPPED_STUCK = "stopped_stuck"
         const val STATUS_STOPPED = "stopped"
         const val STATUS_MAX_STEPS = "max_steps"
+        const val STATUS_MAX_TIME = "max_time"
+        private const val MAX_CONSECUTIVE_TOOL_CALLS = 4
     }
 }

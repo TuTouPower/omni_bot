@@ -68,6 +68,7 @@ internal object TaskSummaryFormatter {
         LocalAgentRuntime.STATUS_FINISHED -> "已完成"
         LocalAgentRuntime.STATUS_ASK_USER -> "待确认"
         LocalAgentRuntime.STATUS_MAX_STEPS -> "已达步数上限"
+        LocalAgentRuntime.STATUS_MAX_TIME -> "已达时间上限"
         LocalAgentRuntime.STATUS_STOPPED -> "已急停"
         LocalAgentRuntime.STATUS_STOPPED_STUCK -> "无变化中止"
         LocalAgentRuntime.STATUS_BLOCKED_GOAL -> "任务输入受阻"

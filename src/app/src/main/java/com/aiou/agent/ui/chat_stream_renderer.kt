@@ -179,6 +179,18 @@ internal object ChatStreamRenderer {
                         text = record.reply.ifBlank { "请确认下一步操作" },
                     )
                 )
+            } else if (
+                record.status == LocalAgentRuntime.STATUS_FINISHED &&
+                record.steps == 0 &&
+                record.notes.isEmpty()
+            ) {
+                container.addView(
+                    buildBotTextRow(
+                        context = context,
+                        text = record.reply.ifBlank { "好的，有什么需要我帮忙的随时说。" },
+                        onLongClick = { onCopyRecord(record) },
+                    )
+                )
             } else {
                 container.addView(
                     buildBotTaskCardRow(
@@ -394,7 +406,11 @@ internal object ChatStreamRenderer {
         return row
     }
 
-    private fun buildBotTextRow(context: Context, text: String): View {
+    private fun buildBotTextRow(
+        context: Context,
+        text: String,
+        onLongClick: (() -> Unit)? = null,
+    ): View {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.START or Gravity.TOP
@@ -428,6 +444,13 @@ internal object ChatStreamRenderer {
             ).apply {
                 marginStart = dp(context, 8)
                 marginEnd = dp(context, 20)
+            }
+            if (onLongClick != null) {
+                isLongClickable = true
+                setOnLongClickListener {
+                    onLongClick()
+                    true
+                }
             }
         }
         row.addView(bubble)

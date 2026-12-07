@@ -32,6 +32,7 @@ import com.aiou.agent.agent.AgentBackup
 import com.aiou.agent.agent.AgentConfig
 import com.aiou.agent.agent.AgentScopeMode
 import com.aiou.agent.agent.AndroidKeystoreSecretStore
+import com.aiou.agent.agent.ExecutionLimitMode
 import com.aiou.agent.agent.LocalAgentStore
 import com.aiou.agent.agent.PeripheralStatusSnapshot
 import com.aiou.agent.agent.SecretStore
@@ -86,6 +87,7 @@ internal enum class SettingsSheetKind(val title: String) {
     POINTER_MODE("指针与触控策略"),
     OTA("固件无线升级（BLE OTA）"),
     MODEL_KEYS("模型与语音密钥"),
+    EXECUTION_LIMIT("执行上限"),
     RUN_SCOPE("运行模式"),
     STANDBY_CHECKUP("后台待命与四项体检"),
     BACKUP("本机口令加密备份"),
@@ -173,6 +175,10 @@ class AgentSettingsActivity : AppCompatActivity() {
         val vlmModel = findViewById<EditText>(R.id.etVlmModel)
         val maxSteps = findViewById<EditText>(R.id.etMaxSteps)
         val captureShortSide = findViewById<EditText>(R.id.etCaptureShortSide)
+        val limitModeGroup = findViewById<RadioGroup>(R.id.rgExecutionLimitMode)
+        val limitMaxSteps = findViewById<EditText>(R.id.etLimitMaxSteps)
+        val limitMaxMinutes = findViewById<EditText>(R.id.etLimitMaxMinutes)
+        val saveLimitButton = findViewById<Button>(R.id.btnSaveExecutionLimit)
         val hidToken = findViewById<EditText>(R.id.etHidToken)
         val peripheralStatus = findViewById<TextView>(R.id.tvPeripheralStatus)
         val wakeSpinner = findViewById<Spinner>(R.id.spinnerWakeWord)
@@ -244,6 +250,15 @@ class AgentSettingsActivity : AppCompatActivity() {
         vlmModel.setText(currentConfig.vlmModel)
         maxSteps.setText(currentConfig.maxSteps.toString())
         captureShortSide.setText(currentConfig.captureMaxShortSide.toString())
+        limitMaxSteps.setText(currentConfig.maxSteps.toString())
+        limitMaxMinutes.setText((currentConfig.maxDurationSec / 60).coerceAtLeast(1).toString())
+        limitModeGroup.check(
+            when (currentConfig.executionLimitMode) {
+                ExecutionLimitMode.STEPS -> R.id.rbLimitSteps
+                ExecutionLimitMode.TIME -> R.id.rbLimitTime
+                ExecutionLimitMode.BOTH -> R.id.rbLimitBoth
+            }
+        )
         hidToken.setText(currentConfig.hidToken)
         scopeGroup.check(
             when (currentConfig.scopeMode) {
@@ -483,6 +498,7 @@ class AgentSettingsActivity : AppCompatActivity() {
                     try {
                         withContext(Dispatchers.IO) { store.saveConfig(updated) }
                         currentConfig = updated
+                        limitMaxSteps.setText(updated.maxSteps.toString())
                         status.text = "已保存到本机；重启后保持。"
                         renderGroupedSummary()
                         if (activeSheet == SettingsSheetKind.MODEL_KEYS) closeSheet()
@@ -492,6 +508,50 @@ class AgentSettingsActivity : AppCompatActivity() {
                         status.text = "保存失败；请核对本机存储后重试。"
                     } finally {
                         saveButton.isEnabled = true
+                    }
+                }
+            }
+        }
+
+        saveLimitButton.setOnClickListener {
+            val chosenMode = when (limitModeGroup.checkedRadioButtonId) {
+                R.id.rbLimitTime -> ExecutionLimitMode.TIME
+                R.id.rbLimitBoth -> ExecutionLimitMode.BOTH
+                else -> ExecutionLimitMode.STEPS
+            }
+            val parsedSteps = limitMaxSteps.text.toString().trim().toIntOrNull() ?: -1
+            val parsedMinutes = limitMaxMinutes.text.toString().trim().toIntOrNull() ?: -1
+            val parsedDurationSec = if (parsedMinutes > 0) parsedMinutes * 60 else -1
+            val updated = currentConfig.copy(
+                executionLimitMode = chosenMode,
+                maxSteps = parsedSteps,
+                maxDurationSec = parsedDurationSec,
+            )
+            val err = when {
+                parsedSteps !in 1..AgentConfig.MAX_STEPS_LIMIT ->
+                    "步数上限需在 1..${AgentConfig.MAX_STEPS_LIMIT}"
+                parsedDurationSec !in AgentConfig.MIN_DURATION_SEC..AgentConfig.MAX_DURATION_SEC ->
+                    "时间上限需在 1..${AgentConfig.MAX_DURATION_SEC / 60} 分钟"
+                else -> null
+            }
+            if (err != null) {
+                status.text = err
+            } else {
+                saveLimitButton.isEnabled = false
+                lifecycleScope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { store.saveConfig(updated) }
+                        currentConfig = updated
+                        maxSteps.setText(updated.maxSteps.toString())
+                        status.text = "执行上限已保存。"
+                        renderGroupedSummary()
+                        if (activeSheet == SettingsSheetKind.EXECUTION_LIMIT) closeSheet()
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        status.text = "保存执行上限失败，请重试。"
+                    } finally {
+                        saveLimitButton.isEnabled = true
                     }
                 }
             }
@@ -792,6 +852,21 @@ class AgentSettingsActivity : AppCompatActivity() {
             onClick = { openSheet(SettingsSheetKind.MODEL_KEYS) },
         )
 
+        val limitMinutes = (currentConfig.maxDurationSec / 60).coerceAtLeast(1)
+        val limitSummary = when (currentConfig.executionLimitMode) {
+            ExecutionLimitMode.STEPS -> "按步数 · ${currentConfig.maxSteps} 步"
+            ExecutionLimitMode.TIME -> "按时间 · $limitMinutes 分钟"
+            ExecutionLimitMode.BOTH -> "${currentConfig.maxSteps} 步 / $limitMinutes 分钟"
+        }
+        SettingsUiBuilder.addChevronRow(
+            context = this,
+            group = groupModel,
+            tagValue = SettingsUiBuilder.TAG_ROW_EXECUTION_LIMIT,
+            label = "执行上限",
+            valueText = limitSummary,
+            onClick = { openSheet(SettingsSheetKind.EXECUTION_LIMIT) },
+        )
+
         SettingsUiBuilder.addSwitchRow(
             context = this,
             group = groupModel,
@@ -900,6 +975,7 @@ class AgentSettingsActivity : AppCompatActivity() {
             SettingsSheetKind.POINTER_MODE to findViewById<View>(R.id.panelPointerMode),
             SettingsSheetKind.OTA to findViewById<View>(R.id.panelOta),
             SettingsSheetKind.MODEL_KEYS to findViewById<View>(R.id.panelModelKeys),
+            SettingsSheetKind.EXECUTION_LIMIT to findViewById<View>(R.id.panelExecutionLimit),
             SettingsSheetKind.RUN_SCOPE to findViewById<View>(R.id.panelRunScope),
             SettingsSheetKind.STANDBY_CHECKUP to findViewById<View>(R.id.panelStandbyCheckup),
             SettingsSheetKind.BACKUP to findViewById<View>(R.id.panelBackup),

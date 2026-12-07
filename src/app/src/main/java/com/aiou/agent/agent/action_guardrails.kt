@@ -149,9 +149,9 @@ internal class ActionGuardrailState {
     fun recordExecuted(action: AgentAction, result: ExecutionResult, snapshotAtExecution: UiSnapshot) {
         when (action) {
             is AgentAction.Type -> recordTypeExecuted(action, result)
-            is AgentAction.Tap, is AgentAction.LongPress -> recordTapExecuted(action, snapshotAtExecution)
+            is AgentAction.Tap, is AgentAction.TapElement, is AgentAction.LongPress -> recordTapExecuted(action, snapshotAtExecution)
             is AgentAction.Key -> recordKeyExecuted(action.combo)
-            is AgentAction.Wait -> Unit
+            is AgentAction.Wait, is AgentAction.ListApps, AgentAction.ReadScreen, is AgentAction.Remember -> Unit
             is AgentAction.Swipe, is AgentAction.Launch, is AgentAction.Home, is AgentAction.Back, is AgentAction.Finish -> {
                 lastSubmittedTarget = null
                 lastTypeAttempt = null
@@ -271,7 +271,8 @@ internal class ActionGuardrailState {
         private val CONFIRM_EXACT = setOf("确认", "确定", "完成", "搜索", "评论", "回复", "confirm", "done", "search")
 
         internal fun isAllowedOnSelfApp(action: AgentAction): Boolean = when (action) {
-            AgentAction.Home, AgentAction.Finish -> true
+            AgentAction.Home, AgentAction.Finish, AgentAction.ReadScreen -> true
+            is AgentAction.ListApps, is AgentAction.Remember -> true
             is AgentAction.Launch -> !AgentPackages.isSelfLaunchTarget(action.packageName)
             else -> false
         }

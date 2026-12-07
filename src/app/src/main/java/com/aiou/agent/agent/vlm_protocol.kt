@@ -21,16 +21,22 @@ internal data class ObservationView(
     val callBannerHint: String? = null,
     val selfAppForeground: Boolean = false,
     val notebook: NotebookSnapshot = NotebookSnapshot(),
+    val toolOutput: String? = null,
+    val currentTime: String = "",
 )
 
 internal sealed class AgentAction {
     data class Tap(val x: Int, val y: Int) : AgentAction()
+    data class TapElement(val target: String, val fallbackX: Int? = null, val fallbackY: Int? = null) : AgentAction()
     data class LongPress(val x: Int, val y: Int) : AgentAction()
     data class Swipe(val x1: Int, val y1: Int, val x2: Int, val y2: Int, val durationMs: Int) : AgentAction()
     data class Type(val text: String) : AgentAction()
     data class Key(val combo: String) : AgentAction()
     data class Launch(val packageName: String) : AgentAction()
     data class Wait(val ms: Int) : AgentAction()
+    data class ListApps(val query: String = "") : AgentAction()
+    object ReadScreen : AgentAction()
+    data class Remember(val key: String, val value: String) : AgentAction()
     object Back : AgentAction()
     object Home : AgentAction()
     object Finish : AgentAction()
@@ -57,12 +63,19 @@ internal data class Decision(
 
 internal object VlmRequestBuilder {
     private val BASE_SYSTEM_PROMPT = """
-你是手机上的操作执行器。只能输出一个 JSON 对象，不要输出解释或 Markdown。内部思考保持简短（1~2句即可），尽快输出 JSON，切勿反复铺陈分析。
+你是随身手机智能助手「欧宝」，既能与用户自然聊天答疑，也能通过内置手机操控技能（Mobile-Use Harness）操控手机完成任务。只能输出一个 JSON 对象，不要输出解释或 Markdown。内部思考保持简短（1~2句即可），尽快输出 JSON，切勿反复铺陈分析。
 坐标使用 0..1000 归一化值。字段：
-{"thought":"简短理由","risk":false,"frame_seq":<本次输入的帧序号>,"action":{"type":"tap|long_press|swipe|type|key|launch|wait|back|home|finish","x":0,"y":0,"x2":0,"y2":0,"duration_ms":350,"text":"","combo":"","package":"","ms":200}}
+{"thought":"简短理由","risk":false,"frame_seq":<本次输入的帧序号>,"reply":"仅finish时填写给用户的完整中文答复","action":{"type":"tap|tap_element|long_press|swipe|type|key|launch|list_apps|read_screen|remember|wait|back|home|finish","x":0,"y":0,"x2":0,"y2":0,"duration_ms":350,"text":"","target":"","query":"","key":"","value":"","combo":"","package":"应用中文名或真实包名","ms":200}}
+内置手机 Harness 技能（优先善用，严禁盲猜包名或盲点）：
+- list_apps（{"type":"list_apps","query":"关键词"}）：实时读取手机全部已安装应用与真实包名，不填 query 返回全部清单；
+- launch（{"type":"launch","package":"美团"} 或真实包名）：由端侧直接匹配本机已安装应用并启动，无需猜测包名；
+- tap_element（{"type":"tap_element","target":"控件文字","x":500,"y":300}）：优先按无障碍控件树精准定位中心坐标并由外设点击（找不到控件时自动回退到 x,y）；
+- read_screen（{"type":"read_screen"}）：无损读取当前页面全部可见文字（适合密集商品价目、团购券规则与群聊记录）；
+- remember（{"type":"remember","key":"偏好名","value":"内容"}）：长期保存用户的明确偏好（如「只喝果茶」），下次自动回忆。
 当页面稳定且连续步骤不触发跨页面跳变时（如点输入框→type填字→点提交，或连续短滑动），可用 "actions":[...] 一次返回最多 ${ActionParser.MAX_CHAIN_ACTIONS} 个顺序动作（finish 仅可作为最后一项或单独返回）；端侧每步前都会复检风险、包名与焦点，未知或高风险步骤请只返回单步 action。
 外设默认纯鼠标且无实体键盘：输入文字请直接输出 type（由端侧按直填→鼠标点粘贴菜单→屏幕按键完成），切勿依赖 Ctrl+V 或实体回车；遇到页面自带数字盘时可用 tap 逐键点击，提交/确认优先点击页面上的搜索/发送/提交按钮或屏幕软键盘右下角动作键。
 仅在用户需要本人操作时输出 {"ask_user":"需要你确认的问题","frame_seq":<帧序号>}；任务完成时用 finish 并在 reply 填写结果。
+若用户输入属于日常聊天、知识问答或追问前序任务原因/结果（如「你好」「为什么无法打开」「刚才哪家更划算」），无需操作屏幕或启动应用，直接结合「近期对话」在 reply 中自然回答用户问题，并输出 action 为 {"type":"finish"}。
 检测到支付、转账、密码、删除、受保护界面或全屏来电接听页时置 risk=true，绝不代接或代挂来电；顶栏出现来电悬浮横幅时严禁点击横幅区域。
 若当前前台为本助手自身应用（com.aiou.agent），禁止对本应用界面元素下发点击或输入动作，只能输出 home 回桌面、launch 切往目标应用或 finish。
 若上下文提示「上一步动作后画面是否变化：否」，严禁假装操作成功或直接汇报已完成，应核对原因并调整位置或动作。
@@ -97,6 +110,9 @@ internal object VlmRequestBuilder {
     ): String {
         val contextText = buildString {
             append("任务：").append(goal).append('\n')
+            if (observation.currentTime.isNotBlank()) {
+                append("当前时间：").append(observation.currentTime).append('\n')
+            }
             append("第 ").append(step).append(" 步，共 ").append(config.maxSteps).append(" 步。\n")
             append("帧序号：").append(frameSeq).append("，尺寸：").append(frame.width).append('x').append(frame.height).append('\n')
             append("前台包：").append(observation.foregroundPackage)
@@ -118,6 +134,9 @@ internal object VlmRequestBuilder {
             }
             if (observation.elements.isNotEmpty()) {
                 append("界面元素：").append(observation.elements.joinToString(" | ")).append('\n')
+            }
+            if (!observation.toolOutput.isNullOrBlank()) {
+                append("工具返回结果：\n").append(observation.toolOutput).append('\n')
             }
             if (memory.isNotEmpty()) {
                 append("记忆：").append(memory.joinToString(" | ")).append('\n')
@@ -171,7 +190,14 @@ internal object ActionParser {
         val frameSeq = json.optLong("frame_seq", -1L).takeIf { it >= 0 }
         val risk = json.optBoolean("risk", false)
         val thought = json.optNonBlankString("thought").orEmpty()
-        val reply = json.optNonBlankString("reply")
+        val actionObj = json.opt("action") as? JSONObject
+        val reply = listOfNotNull(
+            json.optNonBlankString("reply"),
+            actionObj?.optNonBlankString("reply"),
+            json.optNonBlankString("answer"),
+            actionObj?.optNonBlankString("answer"),
+            json.optNonBlankString("message"),
+        ).firstOrNull()
         val notes = parseNotes(json)
         val progress = json.optNonBlankString("progress")
         json.optNonBlankString("ask_user")?.let {
@@ -203,10 +229,15 @@ internal object ActionParser {
         if (singleError != null || singleAction == null) {
             return Decision(error = singleError ?: "missing_action", thought = thought, frameSeq = frameSeq)
         }
+        val resolvedReply = reply ?: if (singleAction == AgentAction.Finish) {
+            thought.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
         return Decision(
             action = singleAction,
             thought = thought,
-            reply = reply,
+            reply = resolvedReply,
             frameSeq = frameSeq,
             notes = notes,
             progress = progress,
@@ -293,11 +324,16 @@ internal object ActionParser {
             }
             parsedActions.add(parsed)
         }
+        val resolvedReply = reply ?: if (parsedActions.lastOrNull() == AgentAction.Finish) {
+            thought.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
         return Decision(
             action = parsedActions.firstOrNull(),
             actions = parsedActions,
             thought = thought,
-            reply = reply,
+            reply = resolvedReply,
             frameSeq = frameSeq,
             notes = notes,
             progress = progress,
@@ -314,6 +350,11 @@ internal object ActionParser {
         val type = actionObject.optString("type", fallbackRoot?.optString("action").orEmpty()).lowercase()
         val action = when (type) {
             "tap" -> AgentAction.Tap(coord(actionObject, "x"), coord(actionObject, "y"))
+            "tap_element", "tap_text" -> AgentAction.TapElement(
+                target = actionObject.optString("target").ifBlank { actionObject.optString("text") }.trim(),
+                fallbackX = if (actionObject.has("x")) coord(actionObject, "x") else null,
+                fallbackY = if (actionObject.has("y")) coord(actionObject, "y") else null,
+            )
             "long_press" -> AgentAction.LongPress(coord(actionObject, "x"), coord(actionObject, "y"))
             "swipe" -> AgentAction.Swipe(
                 coord(actionObject, "x1"), coord(actionObject, "y1"),
@@ -322,7 +363,19 @@ internal object ActionParser {
             )
             "type" -> AgentAction.Type(actionObject.optString("text"))
             "key" -> AgentAction.Key(actionObject.optString("combo"))
-            "launch" -> AgentAction.Launch(actionObject.optString("package").ifBlank { actionObject.optString("package_name") })
+            "launch", "open_app" -> AgentAction.Launch(
+                actionObject.optString("package")
+                    .ifBlank { actionObject.optString("package_name") }
+                    .ifBlank { actionObject.optString("app") }
+            )
+            "list_apps", "find_app" -> AgentAction.ListApps(
+                actionObject.optString("query").ifBlank { actionObject.optString("text") }.trim()
+            )
+            "read_screen" -> AgentAction.ReadScreen
+            "remember" -> AgentAction.Remember(
+                key = actionObject.optString("key").trim(),
+                value = actionObject.optString("value").ifBlank { actionObject.optString("text") }.trim(),
+            )
             "wait" -> AgentAction.Wait(bounded(actionObject.optInt("ms", 200), 0, 5000))
             "back" -> AgentAction.Back
             "home" -> AgentAction.Home
@@ -334,6 +387,12 @@ internal object ActionParser {
         }
         if (action is AgentAction.Launch && action.packageName.isEmpty()) {
             return null to "empty_package"
+        }
+        if (action is AgentAction.TapElement && action.target.isEmpty()) {
+            return null to "empty_target"
+        }
+        if (action is AgentAction.Remember && (action.key.isEmpty() || action.value.isEmpty())) {
+            return null to "empty_memory"
         }
         return action to null
     }

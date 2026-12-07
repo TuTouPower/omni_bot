@@ -15,6 +15,7 @@ import com.aiou.agent.agent.RunResult
 import com.aiou.agent.agent.StandaloneAgentHost
 import com.aiou.agent.agent.TaskRecord
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -159,6 +160,23 @@ class TaskNotebookUiTest {
         assertTrue("早期历史消息仍保留在对话流中", updatedText.contains("对比三家咖啡价格"))
         assertTrue("中间追问气泡保留在对话流中", updatedText.contains("请确认是否支付 38 元？"))
         assertTrue("最新完成卡片实时追加到底部", updatedText.contains("今日共花费 55 元"))
+
+        store.append(
+            TaskRecord(
+                id = "rec-chat",
+                goal = "为什么无法打开",
+                status = "finished",
+                reply = "因为刚才猜测的包名不对。",
+                steps = 0,
+                createdAtMs = 40_000L,
+            ),
+            nowMs = 40_000L,
+        )
+        controller.pause().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+        val withChatText = collectAllText(stream)
+        assertTrue("零步纯对话应显示答复气泡", withChatText.contains("因为刚才猜测的包名不对。"))
+        assertFalse("零步纯对话不应套用任务步数卡片", withChatText.contains("0 步"))
 
         controller.pause().stop().destroy()
     }

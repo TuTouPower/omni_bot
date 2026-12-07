@@ -349,4 +349,204 @@ class LocalAgentRuntimeTest {
         assertEquals(2, deciderCalls)
         assertTrue(actuator.actions.isEmpty())
     }
+
+    @Test
+    fun `installed app resolver maps aliases, chinese labels, and package tokens to real package names`() {
+        val installed = listOf(
+            "com.sankuai.meituan" to "美团",
+            "com.tencent.mm" to "微信",
+            "com.xingin.xhs" to "小红书",
+        )
+        assertEquals("com.sankuai.meituan", InstalledAppResolver.resolveCandidatePackage("com.meituan.android", installed))
+        assertEquals("com.sankuai.meituan", InstalledAppResolver.resolveCandidatePackage("美团", installed))
+        assertEquals("com.xingin.xhs", InstalledAppResolver.resolveCandidatePackage("小红书", installed))
+        assertEquals(null, InstalledAppResolver.resolveCandidatePackage("com.unknown.app", installed))
+    }
+
+    @Test
+    fun `failed launch recovers on next step while non-launch execution failure terminates immediately`() {
+        var nextSeq = 0L
+        val frames = object : FrameSource {
+            override fun latest(): AgentFrame {
+                nextSeq++
+                return AgentFrame(nextSeq, "b64-$nextSeq", "digest-$nextSeq", nextSeq * 100L)
+            }
+            override fun waitNewerThan(seq: Long, timeoutMs: Long): AgentFrame? = latest()
+        }
+        val observer = FakeObserver(UiSnapshot(AgentPackages.SELF_APP, allowedPackage = true))
+        val observedSummaries = mutableListOf<String?>()
+        val decider = object : Decider {
+            override fun decide(
+                goal: String,
+                frame: AgentFrame,
+                observation: ObservationView,
+                memory: List<String>,
+                step: Int,
+            ): Decision {
+                observedSummaries += observation.lastActionSummary
+                return when (step) {
+                    1 -> Decision(action = AgentAction.Launch("com.meituan.android"), frameSeq = frame.seq)
+                    2 -> Decision(action = AgentAction.Launch("com.sankuai.meituan"), frameSeq = frame.seq)
+                    else -> Decision(action = AgentAction.Finish, reply = "已打开美团", frameSeq = frame.seq)
+                }
+            }
+        }
+        val actuator = object : Actuator {
+            val attempted = mutableListOf<AgentAction>()
+            override fun execute(action: AgentAction): ExecutionResult {
+                attempted += action
+                return if (action is AgentAction.Launch && action.packageName == "com.meituan.android") {
+                    ExecutionResult(false, "无法打开目标应用：com.meituan.android")
+                } else {
+                    ExecutionResult(true)
+                }
+            }
+            override fun releaseAll() = Unit
+        }
+        val runtime = LocalAgentRuntime(
+            config = AgentRunConfig(maxSteps = 5, stuckThreshold = 3, frameTimeoutMs = 10),
+            frames = frames,
+            observer = observer,
+            decider = decider,
+            actuator = actuator,
+            feedback = FakeFeedback(),
+            stop = HardStopController(),
+        )
+        val result = runtime.run("打开美团")
+        assertEquals(LocalAgentRuntime.STATUS_FINISHED, result.status)
+        assertEquals("已打开美团", result.reply)
+        assertTrue(observedSummaries[1]?.contains("启动应用失败") == true)
+
+        val tapFailRuntime = LocalAgentRuntime(
+            config = AgentRunConfig(maxSteps = 5, stuckThreshold = 3, frameTimeoutMs = 10),
+            frames = frames,
+            observer = FakeObserver(UiSnapshot("com.sankuai.meituan", allowedPackage = true)),
+            decider = object : Decider {
+                override fun decide(
+                    goal: String,
+                    frame: AgentFrame,
+                    observation: ObservationView,
+                    memory: List<String>,
+                    step: Int,
+                ): Decision = Decision(action = AgentAction.Tap(500, 500), frameSeq = frame.seq)
+            },
+            actuator = object : Actuator {
+                override fun execute(action: AgentAction): ExecutionResult = ExecutionResult(false, "外设断开")
+                override fun releaseAll() = Unit
+            },
+            feedback = FakeFeedback(),
+            stop = HardStopController(),
+        )
+        val tapFail = tapFailRuntime.run("点击")
+        assertEquals(LocalAgentRuntime.STATUS_BLOCKED_EXECUTION, tapFail.status)
+    }
+
+    @Test
+    fun `harness skills execute list_apps, remember, read_screen and tap_element end to end`() {
+        var nextSeq = 0L
+        val frames = object : FrameSource {
+            override fun latest(): AgentFrame {
+                nextSeq++
+                return AgentFrame(nextSeq, "b64-$nextSeq", "same-digest", nextSeq * 100L)
+            }
+            override fun waitNewerThan(seq: Long, timeoutMs: Long): AgentFrame = latest()
+        }
+        val observer = FakeObserver(UiSnapshot("com.sankuai.meituan", allowedPackage = true))
+        val remembered = mutableMapOf<String, String>()
+        val toolbox = object : HarnessToolbox {
+            override fun listApps(query: String): String = "- 美团：com.sankuai.meituan"
+            override fun readScreen(): String = "[可点] 霸王茶姬果茶 9.9元 @(500,400)"
+            override fun resolveElementCenter(target: String): Pair<Int, Int>? =
+                if (target == "果茶团购") 480 to 360 else null
+            override fun remember(key: String, value: String): String {
+                remembered[key] = value
+                return "已记住：$key=$value"
+            }
+            override fun resolveForegroundAppLabel(packageName: String): String = "美团"
+            override fun currentTimeSummary(): String = "2026-12-07 星期一 19:00"
+        }
+        val seenToolOutputs = mutableListOf<String?>()
+        val decider = object : Decider {
+            override fun decide(
+                goal: String,
+                frame: AgentFrame,
+                observation: ObservationView,
+                memory: List<String>,
+                step: Int,
+            ): Decision {
+                seenToolOutputs += observation.toolOutput
+                return when (step) {
+                    1 -> Decision(action = AgentAction.Remember("饮品偏好", "只喝果茶"), frameSeq = frame.seq)
+                    2 -> Decision(action = AgentAction.ListApps("美团"), frameSeq = frame.seq)
+                    3 -> Decision(action = AgentAction.ReadScreen, frameSeq = frame.seq)
+                    4 -> Decision(action = AgentAction.TapElement("果茶团购"), frameSeq = frame.seq)
+                    else -> Decision(action = AgentAction.Finish, reply = "找到特价果茶 9.9 元", frameSeq = frame.seq)
+                }
+            }
+        }
+        val actuator = FakeActuator()
+        val runtime = LocalAgentRuntime(
+            config = AgentRunConfig(maxSteps = 10, stuckThreshold = 2, frameTimeoutMs = 10),
+            frames = frames,
+            observer = observer,
+            decider = decider,
+            actuator = actuator,
+            feedback = FakeFeedback(),
+            stop = HardStopController(),
+            toolbox = toolbox,
+        )
+
+        val result = runtime.run("美团看看果茶团购")
+        assertEquals(LocalAgentRuntime.STATUS_FINISHED, result.status)
+        assertEquals("找到特价果茶 9.9 元", result.reply)
+        assertEquals("只喝果茶", remembered["饮品偏好"])
+        assertEquals(listOf<AgentAction>(AgentAction.Tap(480, 360)), actuator.actions)
+        assertTrue(seenToolOutputs[1]?.contains("只喝果茶") == true)
+        assertTrue(seenToolOutputs[2]?.contains("com.sankuai.meituan") == true)
+        assertTrue(seenToolOutputs[3]?.contains("9.9元") == true)
+    }
+
+    @Test
+    fun `execution limit mode enforces time budget when set to TIME`() {
+        var nowMs = 0L
+        var nextSeq = 0L
+        val frames = object : FrameSource {
+            override fun latest(): AgentFrame {
+                nextSeq++
+                return AgentFrame(nextSeq, "b64-$nextSeq", "d-$nextSeq", nextSeq * 100L)
+            }
+            override fun waitNewerThan(seq: Long, timeoutMs: Long): AgentFrame = latest()
+        }
+        val runtime = LocalAgentRuntime(
+            config = AgentRunConfig(
+                maxSteps = 2,
+                stuckThreshold = 10,
+                frameTimeoutMs = 10,
+                limitMode = ExecutionLimitMode.TIME,
+                maxDurationMs = 5_000L,
+            ),
+            frames = frames,
+            observer = FakeObserver(UiSnapshot(AgentPackages.TEST_APP, allowedPackage = true)),
+            decider = object : Decider {
+                override fun decide(
+                    goal: String,
+                    frame: AgentFrame,
+                    observation: ObservationView,
+                    memory: List<String>,
+                    step: Int,
+                ): Decision {
+                    nowMs += 2_000L
+                    return Decision(action = AgentAction.Tap(100, 200), frameSeq = frame.seq)
+                }
+            },
+            actuator = FakeActuator(),
+            feedback = FakeFeedback(),
+            stop = HardStopController(),
+            clockMs = { nowMs },
+        )
+
+        val result = runtime.run("长任务测试")
+        assertEquals(LocalAgentRuntime.STATUS_MAX_TIME, result.status)
+        assertEquals(3, result.stepsExecuted)
+    }
 }

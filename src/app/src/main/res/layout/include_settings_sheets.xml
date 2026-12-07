@@ -480,6 +480,139 @@
                     app:cornerRadius="10dp" />
             </LinearLayout>
 
+            <!-- Sheet 4b: 执行上限（步数 / 时间 / 同时生效） -->
+            <LinearLayout
+                android:id="@+id/panelExecutionLimit"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="选择单次任务自动停手的上限策略，防止模型死循环或超时空跑。"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12.5sp" />
+
+                <RadioGroup
+                    android:id="@+id/rgExecutionLimitMode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_sheet_input"
+                    android:orientation="vertical"
+                    android:padding="8dp">
+
+                    <RadioButton
+                        android:id="@+id/rbLimitSteps"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:text="按步数上限（默认 256 步）"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13.5sp" />
+
+                    <RadioButton
+                        android:id="@+id/rbLimitTime"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:text="按时间上限（按总耗时自动截止）"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13.5sp" />
+
+                    <RadioButton
+                        android:id="@+id/rbLimitBoth"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:text="步数与时间同时生效（先到任一即停）"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13.5sp" />
+                </RadioGroup>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="步数上限（1~1024）"
+                            android:textColor="@color/text_muted"
+                            android:textSize="11.5sp" />
+
+                        <EditText
+                            android:id="@+id/etLimitMaxSteps"
+                            android:layout_width="match_parent"
+                            android:layout_height="38dp"
+                            android:layout_marginTop="4dp"
+                            android:background="@drawable/bg_sheet_input"
+                            android:hint="256"
+                            android:importantForAutofill="no"
+                            android:inputType="number"
+                            android:paddingStart="11dp"
+                            android:paddingEnd="11dp"
+                            android:saveEnabled="false"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_muted"
+                            android:textSize="13.5sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="时间上限（分钟，1~180）"
+                            android:textColor="@color/text_muted"
+                            android:textSize="11.5sp" />
+
+                        <EditText
+                            android:id="@+id/etLimitMaxMinutes"
+                            android:layout_width="match_parent"
+                            android:layout_height="38dp"
+                            android:layout_marginTop="4dp"
+                            android:background="@drawable/bg_sheet_input"
+                            android:hint="5"
+                            android:importantForAutofill="no"
+                            android:inputType="number"
+                            android:paddingStart="11dp"
+                            android:paddingEnd="11dp"
+                            android:saveEnabled="false"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_muted"
+                            android:textSize="13.5sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSaveExecutionLimit"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="12dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="保存执行上限"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/brand_primary"
+                    app:cornerRadius="10dp" />
+            </LinearLayout>
+
             <!-- Sheet 5: 运行模式 -->
             <LinearLayout
                 android:id="@+id/panelRunScope"
