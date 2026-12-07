@@ -161,6 +161,7 @@ def dual_touch_probe(tmp_path_factory):
         "dual_ble_abs_touch_gestures_and_bounds",
         "dual_ble_mode_switch_and_usb_hotplug_release",
         "dual_ble_abs_hotplug_and_disconnect_release",
+        "single_tap_and_click_hold_duration_and_interrupts",
     ],
 )
 def test_dual_mode_ble_absolute_touch_runtime(dual_touch_probe, scenario):

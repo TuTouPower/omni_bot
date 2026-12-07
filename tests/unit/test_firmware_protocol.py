@@ -63,6 +63,13 @@ def test_line_limit_matches_client_constant(probe):
     assert hid_client.MAX_REQUEST_BYTES == 512
 
 
+def test_tap_hold_duration_constant_is_within_stabilized_bounds(probe):
+    tap_hold_ms = int(run_probe(probe, "tap_hold_ms"))
+    assert 80 <= tap_hold_ms <= 100
+    assert tap_hold_ms == 90
+    assert tap_hold_ms < 500
+
+
 @pytest.mark.parametrize("identifier", ["1", "123", "123456"])
 def test_line_at_limit_completes_without_overflow(probe, identifier):
     prefix = f"{identifier} type "

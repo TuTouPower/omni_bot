@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cerrno>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <string>
 
@@ -18,6 +19,9 @@ constexpr long kRelativeMax = 656;
 constexpr long kScrollMax = 127;
 constexpr long kStepMin = 1;
 constexpr long kStepMax = 40;
+constexpr std::uint32_t kTapHoldMs = 90;
+static_assert(kTapHoldMs >= 80 && kTapHoldMs <= 100 && kTapHoldMs < 500,
+              "single tap/click hold duration must stay within 80..100ms (<500ms long-press)");
 constexpr long kHoldMsMin = 100;
 constexpr long kHoldMsMax = 5000;
 constexpr long kSwipeMsMin = 100;
