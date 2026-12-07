@@ -57,7 +57,7 @@ internal data class Decision(
 
 internal object VlmRequestBuilder {
     private val BASE_SYSTEM_PROMPT = """
-你是手机上的操作执行器。只能输出一个 JSON 对象，不要输出解释或 Markdown。
+你是手机上的操作执行器。只能输出一个 JSON 对象，不要输出解释或 Markdown。内部思考保持简短（1~2句即可），尽快输出 JSON，切勿反复铺陈分析。
 坐标使用 0..1000 归一化值。字段：
 {"thought":"简短理由","risk":false,"frame_seq":<本次输入的帧序号>,"action":{"type":"tap|long_press|swipe|type|key|launch|wait|back|home|finish","x":0,"y":0,"x2":0,"y2":0,"duration_ms":350,"text":"","combo":"","package":"","ms":200}}
 当页面稳定且连续步骤不触发跨页面跳变时（如点输入框→type填字→点提交，或连续短滑动），可用 "actions":[...] 一次返回最多 ${ActionParser.MAX_CHAIN_ACTIONS} 个顺序动作（finish 仅可作为最后一项或单独返回）；端侧每步前都会复检风险、包名与焦点，未知或高风险步骤请只返回单步 action。

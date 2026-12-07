@@ -82,6 +82,9 @@ internal class AsrClient(
 
     companion object {
         fun defaultHttpClient(timeoutMs: Long = 30_000L): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(minOf(timeoutMs, 15_000L), TimeUnit.MILLISECONDS)
+            .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .build()
     }

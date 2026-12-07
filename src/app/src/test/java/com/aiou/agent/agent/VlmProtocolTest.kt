@@ -373,4 +373,14 @@ class VlmProtocolTest {
         val truncated = ActionParser.parse(response("我先分析一下截图内容，但还没输出动作"))
         assertEquals("invalid_action_json", truncated.error)
     }
+
+    @Test
+    fun `vlm and asr http clients enforce explicit read and call timeouts beyond okio 10s default`() {
+        val vlmClient = VlmClient.defaultHttpClient()
+        assertTrue(vlmClient.readTimeoutMillis >= 60_000)
+        assertTrue(vlmClient.callTimeoutMillis >= vlmClient.readTimeoutMillis)
+
+        val asrClient = com.aiou.agent.voice.AsrClient.defaultHttpClient()
+        assertEquals(30_000, asrClient.readTimeoutMillis)
+    }
 }

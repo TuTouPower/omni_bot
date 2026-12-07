@@ -124,7 +124,12 @@ internal class LocalAgentRuntime(
         if (decision.error != null) {
             session.stuck++
             if (session.stuck >= config.stuckThreshold) {
-                feedback.notify("模型连续解析失败，已停止", FeedbackCategory.ERROR)
+                val message = when {
+                    decision.error == "transport" -> "模型请求超时或网络连接中断，已停止"
+                    decision.error.startsWith("http_") -> "模型服务返回异常（${decision.error}），已停止"
+                    else -> "模型连续解析失败，已停止"
+                }
+                feedback.notify(message, FeedbackCategory.ERROR)
                 return StepResolution.Terminate(session.finishWith(STATUS_STOPPED_STUCK, blockedReason = decision.error))
             }
             return StepResolution.Continue
