@@ -1,6 +1,7 @@
 package com.aiou.agent.service
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -85,6 +86,13 @@ class AiOuAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching {
+                serviceInfo = serviceInfo?.apply {
+                    flags = flags or AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR
+                }
+            }
+        }
         Log.i(TAG, "Screen capture service connected")
         stopSharing()
         instance = this

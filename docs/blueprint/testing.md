@@ -58,9 +58,9 @@ adb get-state
 python3 tests/e2e/test_testapp.py
 ```
 
-多步模型回归使用 `python3 tests/e2e/run_regression.py --mode all`。模型显式结束后，汇总按测试 App 活动窗口的控件 ID 和文本核验结果。多页场景须依次观察到首页、列表页、返回首页和包含精确中文值「你好，测试」的表单页，再复查最终首页。纯视觉场景须观察到首页和列表页，结束后复查首页，并要求 `finish.reply` 精确填写观察到的页面标题。验收使用的控件证据仅在本地比对，纯视觉决策仍只接收截图和既有上下文。缺少证据时场景失败，汇总记录原因。
+多步模型回归使用 `python3 tests/e2e/run_regression.py --mode all`（可选 `--seed <int|random>` 按种子动态生成防背题任务参数，或 `--graph-file <path>` 加载自定义 YAML/JSON 状态验证图）。模型显式结束后，汇总由声明式状态验证图（MobiFlow 式 DAG，支持节点前置 `deps` AND 依赖与后继 `next` OR 分支）基于测试 App 活动窗口包名、控件 ID 与可见文本独立裁决成败，并在 JSON 汇总与控制台摘要中统一输出种子、实例化参数、缺失节点诊断及五项核心操控质量指标（一次点准率、文字一次上屏率、平均完成步数、单步平均耗时、无变化卡死自救率）。省略 `--seed` 时保持默认固定基线（多页场景依次核验首页、列表页、返回首页、含精确中文值「你好，测试」的表单页及最终首页；纯视觉场景核验首页、列表页、最终首页及 `finish.reply` 精确汇报页面标题）。验收使用的控件证据仅在本地比对，纯视觉决策仍只接收截图和既有上下文；真机模式严格锁定在 `com.aiou.testapp` 与许可系统界面围栏内；退出码为全部通过 `0`、未完成/验证图判败/安全拦截 `1`、追问用户（`ask_user`）`3`。
 
-手机锁屏时，`pytest tests/unit/test_e2e_regression.py -q` 可离线验收模型回归判据。测试模拟设备、截图与模型响应，执行真实编排与汇总流程。
+手机锁屏或离线时，`pytest tests/unit/test_e2e_regression.py tests/unit/test_flow_benchmark.py -q` 可离线验收模型回归判据、参数化种子复现性、AND/OR 状态验证图分支、五项操控指标计算与包名安全围栏。
 
 ## 合一固件真机验收
 

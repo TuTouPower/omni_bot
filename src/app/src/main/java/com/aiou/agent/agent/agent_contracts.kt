@@ -1,5 +1,7 @@
 package com.aiou.agent.agent
 
+import com.aiou.agent.input.TextInputReceipt
+
 internal data class AgentFrame(
     val seq: Long,
     val jpegBase64: String,
@@ -18,6 +20,7 @@ internal interface UiObserver {
     fun snapshot(): UiSnapshot
     fun elements(): List<String>
     fun contentSignature(): String? = null
+    fun observeIndexed(): IndexedObservation? = null
 }
 
 internal interface Decider {
@@ -34,6 +37,8 @@ internal data class ExecutionResult(
     val ok: Boolean,
     val reason: String = "",
     val textCommitted: Boolean = ok,
+    val error: ActionError? = null,
+    val textReceipt: TextInputReceipt? = null,
 )
 
 internal interface Actuator {
@@ -58,6 +63,11 @@ internal interface HarnessToolbox {
     fun listApps(query: String): String = ""
     fun readScreen(): String = ""
     fun resolveElementCenter(target: String): Pair<Int, Int>? = null
+    fun resolveTarget(target: String): TargetResolution? =
+        resolveElementCenter(target)?.let { (x, y) ->
+            TargetResolution.Matched(IndexedElement.synthetic(target, x, y), x, y, "legacy")
+        }
+    fun enabledTools(): Set<HarnessTool> = HarnessTool.DEFAULT_ALL
     fun remember(key: String, value: String): String = ""
     fun resolveForegroundAppLabel(packageName: String): String = packageName
     fun currentTimeSummary(): String = ""
@@ -79,4 +89,6 @@ internal data class RunResult(
     val actions: List<AgentAction> = emptyList(),
     val notes: List<String> = emptyList(),
     val noteProgress: String? = null,
+    val finishStatus: FinishStatus? = null,
+    val noteEntries: List<NotebookEntry> = emptyList(),
 )

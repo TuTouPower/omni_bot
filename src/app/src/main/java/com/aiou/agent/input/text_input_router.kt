@@ -1,8 +1,12 @@
 package com.aiou.agent.input
 
+import com.aiou.agent.agent.ActionErrorCode
 import com.aiou.agent.executor.PointerExecutor
 
-class TextInputException(message: String) : Exception(message)
+class TextInputException(
+    message: String,
+    val errorCode: ActionErrorCode = ActionErrorCode.TEXT_INPUT_FAILED,
+) : Exception(message)
 
 /** 0..1000 归一化屏幕坐标。 */
 data class NormalizedPoint(val x: Int, val y: Int) {
@@ -19,10 +23,11 @@ data class TextInputTarget(
     val ensureFocusTap: Boolean = true,
 )
 
-/** 免实体键盘四级输入路由结果。 */
+/** 免实体键盘多级输入路由结果（含 API 33+ 输入法整段提交中间通道）。 */
 enum class InputRoute {
     EMPTY,
     NODE_SET_TEXT,
+    IME_COMMIT_TEXT,
     MOUSE_PASTE_MENU,
     PAGE_KEYPAD_TAP,
     SOFT_KEYBOARD_TAP,
@@ -104,13 +109,11 @@ class MouseMenuClipboardPaster(
         }
         if (postFocusSettleMs > 0) sleeper(postFocusSettleMs)
 
-        // 若调用方指定了目标坐标，优先点目标框切换焦点；否则沿用已聚焦框
         if (target.ensureFocusTap) {
             pointer.tap(preCheckAnchor.x, preCheckAnchor.y)
             if (imeSettleMs > 0) sleeper(imeSettleMs)
         }
 
-        // 软键盘弹出可能顶起输入框，长按前重新读取最新聚焦框位置
         val freshAnchor = inputAnchorProvider() ?: target.point
             ?: return PasteAttemptResult.NotPasted("无法定位目标输入框坐标")
 
@@ -144,49 +147,101 @@ interface SubmitActionLocator {
 }
 
 /**
- * 免实体键盘四级文字输入路由器：
- * 1. 优先无障碍直填（支持中英文与混合文本，零剪贴板污染、零弹窗闪烁）；
- * 2. 其次剪贴板写入 + 交还焦点 + 外设长按唤出「粘贴」菜单并点击；
+ * 免实体键盘多级文字输入路由器（`t058` 升级版）：
+ * 1. 优先无障碍 `ACTION_SET_TEXT` 直填；
+ * 1.5. 直填不可用时，在支持的系统（API 33+）上优先经系统输入法整段直交中间通道（`IME_COMMIT_TEXT`）提交；
+ * 2. 再次剪贴板写入 + 交还焦点 + 外设长按唤出「粘贴」菜单并点击；
  * 3. 再次识别页面自带数字/自定义按键面板由鼠标依次点击；
- * 4. 最后仅对短英文/数字/常用符号点击屏幕软键盘兜底；超长或非短文本安全中止并提示用户。
- * 全链路不向默认纯鼠标外设发送任何 `type` 或 `Ctrl+V` 键盘指令。
+ * 4. 最后仅对短英文/数字/常用符号点击屏幕软键盘兜底；
+ * 每次输入完成后立刻刷新回读输入框并返回诚实回执（实际通道 + 回读匹配 + 非密码框当前文本摘要）；
+ * 密码框严格拒绝明文回读与追加写入；全链路零实体键盘指令。
  */
 class TextInputRouter(
     private val pointer: PointerTapper? = null,
     private val nodeWriter: NodeTextWriter? = null,
+    private val imeCommitter: ImeTextCommitter? = null,
     private val clipboardPaster: ClipboardPaster? = null,
     private val keypadLocator: KeypadLocator? = null,
     private val submitLocator: SubmitActionLocator? = null,
+    private val fieldInspector: NodeFieldInspector? = null,
     private val maxSoftKeyboardLength: Int = DEFAULT_MAX_SOFT_KEYBOARD_LENGTH,
     private val keyTapIntervalMs: Long = 80L,
     private val focusSettleMs: Long = 200L,
     private val softKeyboardSettleMs: Long = 350L,
     private val sleeper: (Long) -> Unit = { Thread.sleep(it) },
 ) {
-    fun dispatch(text: String, target: TextInputTarget = TextInputTarget()): InputRoute {
+    fun dispatch(text: String, target: TextInputTarget = TextInputTarget()): InputRoute =
+        dispatchWithReceipt(text, target, TextInputOptions()).route
+
+    fun dispatchWithReceipt(
+        text: String,
+        target: TextInputTarget = TextInputTarget(),
+        options: TextInputOptions = TextInputOptions(),
+    ): TextInputReceipt {
         if (text.contains('\n') || text.contains('\r')) {
             throw TextInputException("输入文本不支持换行符")
         }
-        if (text.isEmpty()) return InputRoute.EMPTY
+        if (text.isEmpty() && !options.clearFirst) {
+            return TextInputReceipt(route = InputRoute.EMPTY, verified = true)
+        }
 
-        val (directFilled, fallbackTarget) = tryDirectFill(text, target)
-        if (directFilled) return InputRoute.NODE_SET_TEXT
+        val focusedTarget = ensureTargetFocused(target)
+        val preField = fieldInspector?.inspectTargetField(focusedTarget.point)
+        if (preField?.isPassword == true) {
+            if (!options.clearFirst) {
+                throw TextInputException(
+                    "目标输入框为密码框，拒绝追加写入与明文回读，请交由本人手动输入",
+                    errorCode = ActionErrorCode.PASSWORD_FIELD_RESTRICTED,
+                )
+            }
+        }
 
-        val pasteResult = tryMousePaste(text, fallbackTarget)
-        if (pasteResult == null) return InputRoute.MOUSE_PASTE_MENU
+        val clearedByInspector = if (options.clearFirst && preField?.isPassword != true) {
+            fieldInspector?.clearFocusedField() ?: false
+        } else {
+            false
+        }
 
-        if (tryPageKeypad(text)) return InputRoute.PAGE_KEYPAD_TAP
-
-        if (!isShortSoftKeyboardEligible(text)) {
-            throw TextInputException(
-                "直填与粘贴菜单均不可用（$pasteResult），超长或含非短文本字符（长度=${text.length}，上限=$maxSoftKeyboardLength），已安全中止，请用户手动输入"
+        if (text.isEmpty()) {
+            val postClear = fieldInspector?.refreshAndReadback(focusedTarget.point)
+            val emptyVerified = postClear == null || (!postClear.isPassword && postClear.text.isNullOrEmpty())
+            return TextInputReceipt(
+                route = InputRoute.EMPTY,
+                verified = emptyVerified,
+                readbackPreview = postClear?.takeIf { !it.isPassword }?.text,
+                clearedFirst = clearedByInspector,
             )
         }
 
-        if (trySoftKeyboard(text, fallbackTarget)) return InputRoute.SOFT_KEYBOARD_TAP
+        val route = executeRouteCascade(
+            text = text,
+            focusedTarget = focusedTarget,
+            clearViaImeNeeded = options.clearFirst && !clearedByInspector,
+        )
 
-        throw TextInputException(
-            "免键盘文字输入失败：直填不可用；粘贴失败（$pasteResult）；未定位到页面数字盘或软键盘按键，已安全中止，请用户手动输入"
+        val postField = fieldInspector?.refreshAndReadback(focusedTarget.point)
+        val (verified, preview, baseNote) = evaluateReadback(text, options.clearFirst, postField)
+
+        var didSubmit = false
+        var submitRoute: SubmitRoute? = null
+        var finalNote = baseNote
+        if (options.submit) {
+            if (verified) {
+                submitRoute = submit()
+                didSubmit = true
+            } else {
+                finalNote = if (baseNote.isBlank()) "回读未匹配目标文本，未触发提交" else "$baseNote；回读未匹配目标文本，未触发提交"
+            }
+        }
+
+        return TextInputReceipt(
+            route = route,
+            verified = verified,
+            readbackPreview = preview,
+            submitted = didSubmit,
+            submitRoute = submitRoute,
+            clearedFirst = options.clearFirst,
+            diagnosticNote = finalNote,
         )
     }
 
@@ -208,22 +263,79 @@ class TextInputRouter(
         throw TextInputException("未定位到页面提交按钮或屏幕软键盘右下角动作键，拒绝盲点")
     }
 
-    private fun tryDirectFill(text: String, target: TextInputTarget): Pair<Boolean, TextInputTarget> {
-        val writer = nodeWriter ?: return false to target
-        val targetPoint = target.point
-        var didFocusTap = false
-        if (targetPoint != null && target.ensureFocusTap && pointer != null && !isAlreadyFocusedAt(writer, targetPoint)) {
+    private fun ensureTargetFocused(target: TextInputTarget): TextInputTarget {
+        if (nodeWriter == null && imeCommitter == null && fieldInspector == null) return target
+        val targetPoint = target.point ?: return target
+        val writer = nodeWriter
+        if (target.ensureFocusTap && pointer != null && (writer == null || !isAlreadyFocusedAt(writer, targetPoint))) {
             pointer.tap(targetPoint.x, targetPoint.y)
             if (focusSettleMs > 0) sleeper(focusSettleMs)
-            didFocusTap = true
+            val refreshedPoint = writer?.focusedInputCenter() ?: targetPoint
+            return target.copy(point = refreshedPoint, ensureFocusTap = false)
         }
-        if (writer.available() && writer.write(text)) {
-            return true to target
+        return target
+    }
+
+    private fun executeRouteCascade(
+        text: String,
+        focusedTarget: TextInputTarget,
+        clearViaImeNeeded: Boolean,
+    ): InputRoute {
+        val writer = nodeWriter
+        if (writer != null && writer.available() && writer.write(text)) {
+            return InputRoute.NODE_SET_TEXT
         }
-        if (!didFocusTap) return false to target
-        // 已点击目标框聚焦（可能已弹起软键盘并顶起输入框），回退第 2 级时刷新最新锚点且不再重复点击旧坐标
-        val refreshedPoint = writer.focusedInputCenter() ?: targetPoint
-        return false to target.copy(point = refreshedPoint, ensureFocusTap = false)
+
+        val ime = imeCommitter
+        if (ime != null && ime.isSupported() && ime.commitWholeText(text, clearFirst = clearViaImeNeeded)) {
+            return InputRoute.IME_COMMIT_TEXT
+        }
+
+        val pasteFailure = tryMousePaste(text, focusedTarget)
+        if (pasteFailure == null) {
+            return InputRoute.MOUSE_PASTE_MENU
+        }
+
+        if (tryPageKeypad(text)) {
+            return InputRoute.PAGE_KEYPAD_TAP
+        }
+
+        if (!isShortSoftKeyboardEligible(text)) {
+            throw TextInputException(
+                "直填与粘贴菜单均不可用（$pasteFailure），超长或含非短文本字符（长度=${text.length}，上限=$maxSoftKeyboardLength），已安全中止，请用户手动输入",
+            )
+        }
+
+        if (trySoftKeyboard(text, focusedTarget)) {
+            return InputRoute.SOFT_KEYBOARD_TAP
+        }
+
+        throw TextInputException(
+            "免键盘文字输入失败：直填不可用；粘贴失败（$pasteFailure）；未定位到页面数字盘或软键盘按键，已安全中止，请用户手动输入",
+        )
+    }
+
+    private fun evaluateReadback(
+        requestedText: String,
+        clearFirst: Boolean,
+        postField: InputFieldSnapshot?,
+    ): Triple<Boolean, String?, String> {
+        if (postField == null) {
+            return Triple(true, null, "")
+        }
+        if (postField.isPassword) {
+            return Triple(false, null, "密码框已禁止明文回读")
+        }
+        val actual = postField.text.orEmpty()
+        val normWanted = requestedText.replace(Regex("\\s+"), "")
+        val normActual = actual.replace(Regex("\\s+"), "")
+        val matched = when {
+            normWanted.isEmpty() -> true
+            clearFirst -> actual == requestedText || normActual.equals(normWanted, ignoreCase = true)
+            else -> actual == requestedText || actual.contains(requestedText) || normActual.contains(normWanted, ignoreCase = true)
+        }
+        val note = if (matched) "" else "期望包含「${requestedText.take(20)}」，实际框内为「${actual.take(24)}」"
+        return Triple(matched, actual, note)
     }
 
     private fun isAlreadyFocusedAt(writer: NodeTextWriter, targetPoint: NormalizedPoint): Boolean {
@@ -232,7 +344,6 @@ class TextInputRouter(
             kotlin.math.abs(current.y - targetPoint.y) <= FOCUS_MATCH_TOLERANCE
     }
 
-    /** 成功返回 null，否则返回可诊断失败原因。 */
     private fun tryMousePaste(text: String, target: TextInputTarget): String? {
         val paster = clipboardPaster ?: return "未配置鼠标粘贴菜单路径"
         return when (val result = paster.paste(text, target)) {

@@ -7,7 +7,10 @@ import android.view.accessibility.AccessibilityWindowInfo
 import com.aiou.agent.agent.AgentPackages
 import com.aiou.agent.agent.ClickableTarget
 import com.aiou.agent.agent.EditableFieldState
+import com.aiou.agent.agent.ElementTargetResolver
+import com.aiou.agent.agent.IndexedObservation
 import com.aiou.agent.agent.NormalizedRect
+import com.aiou.agent.agent.TargetResolution
 import com.aiou.agent.agent.UiObserver
 import com.aiou.agent.agent.UiSnapshot
 import com.aiou.agent.input.boundsToNormalizedCenter
@@ -16,7 +19,7 @@ import com.aiou.agent.input.isSelfOrParentClickable
 import com.aiou.agent.input.safeRecycle
 import kotlin.math.roundToInt
 
-private const val MAX_SUMMARY_ELEMENTS = 40
+private const val MAX_SUMMARY_ELEMENTS = 48
 private const val DEFAULT_SCREEN_WIDTH = 1080
 private const val DEFAULT_SCREEN_HEIGHT = 2400
 
@@ -30,6 +33,10 @@ internal data class ObservedNode(
     val focused: Boolean = false,
     val enabled: Boolean = true,
     val viewId: String = "",
+    val checked: Boolean = false,
+    val selected: Boolean = false,
+    val scrollable: Boolean = false,
+    val className: String = "",
 )
 
 internal data class ObservedWindow(
@@ -63,8 +70,9 @@ internal fun buildUiSnapshot(
     screenHeight: Int = DEFAULT_SCREEN_HEIGHT,
 ): UiSnapshot {
     val active = activeAppWindow(windows)
+    val appWindows = ObservationIndexer.selectObservableAppWindows(windows).ifEmpty { listOfNotNull(active) }
     val foregroundPackage = active?.packageName.orEmpty()
-    val hasPassword = active?.nodes?.any { it.password } == true
+    val hasPassword = appWindows.any { win -> win.nodes.any { it.password } }
     val allowed = foregroundPackage.isNotEmpty() && packageAllowed(foregroundPackage)
     val incomingCall = CallScreenDetector.isIncomingCallScreen(active)
     val callBanners = if (incomingCall) {
@@ -72,23 +80,23 @@ internal fun buildUiSnapshot(
     } else {
         CallScreenDetector.detectCallBannerRegions(windows, active, screenWidth, screenHeight)
     }
-    val editableFields = active?.nodes
-        ?.filter { it.editable && !it.password }
-        ?.map { node ->
+    val editableFields = appWindows
+        .flatMap { it.nodes }
+        .filter { it.editable && !it.password }
+        .map { node ->
             EditableFieldState(
                 text = node.actualText,
                 focused = node.focused,
                 bounds = boundsToNormalizedRect(node.bounds, screenWidth, screenHeight),
             )
         }
-        .orEmpty()
-    val clickableTargets = active?.nodes
-        ?.filter { it.clickable && it.enabled && !it.editable && (it.label.isNotBlank() || it.viewId.isNotBlank()) }
-        ?.mapNotNull { node ->
+    val clickableTargets = appWindows
+        .flatMap { it.nodes }
+        .filter { it.clickable && it.enabled && !it.editable && (it.label.isNotBlank() || it.viewId.isNotBlank()) }
+        .mapNotNull { node ->
             val rect = boundsToNormalizedRect(node.bounds, screenWidth, screenHeight) ?: return@mapNotNull null
             ClickableTarget(label = node.label, bounds = rect, viewId = node.viewId)
         }
-        .orEmpty()
 
     return UiSnapshot(
         foregroundPackage = foregroundPackage,
@@ -107,30 +115,18 @@ internal fun summarizeWindowElements(
     windows: List<ObservedWindow>,
     screenWidth: Int,
     screenHeight: Int,
-): List<String> {
-    val active = activeAppWindow(windows) ?: return emptyList()
-    val summaries = mutableListOf<String>()
-    for (node in active.nodes) {
-        if (summaries.size >= MAX_SUMMARY_ELEMENTS) break
-        if (node.label.isBlank() && !node.editable) continue
-        val center = boundsToNormalizedCenter(node.bounds, screenWidth, screenHeight) ?: continue
-        val tag = when {
-            node.password -> "密码框"
-            node.editable -> "输入框"
-            node.clickable -> "可点"
-            else -> "文本"
-        }
-        val text = if (node.password) "***" else node.label.take(32)
-        summaries.add("$tag:$text(${center.x},${center.y})")
-    }
-    return summaries
-}
+): List<String> = ObservationIndexer.buildIndexedObservation(
+    windows = windows,
+    screenWidth = screenWidth,
+    screenHeight = screenHeight,
+    maxNodes = MAX_SUMMARY_ELEMENTS,
+).elements.take(MAX_SUMMARY_ELEMENTS).map { it.formatCompactLine() }
 
 private fun activeAppWindow(windows: List<ObservedWindow>): ObservedWindow? =
     windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }
         ?: windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
 
-/** 从无障碍多窗口树实时读取当前活动窗口包名、来电状态、输入框、密码框、锁屏/防截屏标志与精简控件摘要。 */
+/** 从无障碍多窗口树实时读取当前活动窗口与顶层弹窗、滤除输入法/系统栏噪声并输出分区 @编号 视图。 */
 internal class AccessibilityUiObserver(
     private val serviceProvider: () -> AiOuAccessibilityService?,
     private val secureFrameProvider: () -> Boolean = { false },
@@ -139,6 +135,9 @@ internal class AccessibilityUiObserver(
     private val transitionRetryDelayMs: Long = DEFAULT_TRANSITION_RETRY_DELAY_MS,
     private val sleeper: (Long) -> Unit = { Thread.sleep(it) },
 ) : UiObserver {
+    @Volatile
+    private var latestIndexed: IndexedObservation? = null
+
     override fun snapshot(): UiSnapshot {
         val service = serviceProvider()
             ?: return UiSnapshot(foregroundPackage = "", locked = false, allowedPackage = false)
@@ -164,71 +163,85 @@ internal class AccessibilityUiObserver(
         )
     }
 
-    override fun elements(): List<String> {
-        val service = serviceProvider() ?: return emptyList()
-        return summarizeServiceWindow(service).second
-    }
-
-    override fun contentSignature(): String? {
-        val service = serviceProvider() ?: return null
-        val (pkg, summary) = summarizeServiceWindow(service)
-        return "$pkg|${summary.joinToString("\n")}"
-    }
-
-    /** 完整读取当前活动应用窗口可见文本与控件（用于 read_screen 技能，避免 40 条/32 字截断）。 */
-    fun readFullScreenText(maxNodes: Int = 150, maxCharsPerNode: Int = 200): String {
-        val service = serviceProvider() ?: return "无障碍服务未就绪"
-        val metrics = service.resources.displayMetrics
-        val active = activeAppWindow(collectObservedWindows(service)) ?: return "当前无可读应用窗口"
-        val ordered = active.nodes
-            .filter { !it.password && (it.label.isNotBlank() || it.editable) }
-            .sortedWith(compareBy<ObservedNode> { it.bounds.top }.thenBy { it.bounds.left })
-        val lines = mutableListOf<String>()
-        for (node in ordered) {
-            if (lines.size >= maxNodes) break
-            val center = boundsToNormalizedCenter(node.bounds, metrics.widthPixels, metrics.heightPixels) ?: continue
-            val tag = when {
-                node.editable -> "输入框"
-                node.clickable -> "可点"
-                else -> "文本"
-            }
-            val text = node.label.replace('\n', ' ').trim().take(maxCharsPerNode)
-            if (text.isEmpty() && !node.editable) continue
-            lines.add("[$tag] $text @(${center.x},${center.y})")
-        }
-        return if (lines.isEmpty()) "当前画面未读取到文本控件" else lines.joinToString("\n")
-    }
-
-    /** 按控件文本或 viewId 在当前活动窗口查找归一化中心坐标（供 tap_element 精准点击）。 */
-    fun findElementNormalizedCenter(target: String): Pair<Int, Int>? {
-        val query = target.trim()
-        if (query.isEmpty()) return null
+    override fun observeIndexed(): IndexedObservation? {
         val service = serviceProvider() ?: return null
         val metrics = service.resources.displayMetrics
-        val active = activeAppWindow(collectObservedWindows(service)) ?: return null
-        val candidates = active.nodes.filter { !it.password && it.enabled }
-        val interactive = candidates.filter { it.clickable || it.editable }
-        val match = interactive.firstOrNull { it.label.equals(query, ignoreCase = true) }
-            ?: candidates.firstOrNull { it.label.equals(query, ignoreCase = true) }
-            ?: interactive.firstOrNull { it.label.contains(query, ignoreCase = true) }
-            ?: candidates.firstOrNull { it.label.contains(query, ignoreCase = true) }
-            ?: candidates.firstOrNull { it.viewId.endsWith("/$query", ignoreCase = true) || it.viewId.equals(query, ignoreCase = true) }
-            ?: return null
-        val center = boundsToNormalizedCenter(match.bounds, metrics.widthPixels, metrics.heightPixels) ?: return null
-        return center.x to center.y
-    }
-
-    private fun summarizeServiceWindow(service: AiOuAccessibilityService): Pair<String, List<String>> {
-        val metrics = service.resources.displayMetrics
-        val windows = collectObservedWindows(service)
-        val pkg = activeAppWindow(windows)?.packageName.orEmpty()
-        val summary = summarizeWindowElements(
-            windows = windows,
+        val indexed = ObservationIndexer.buildIndexedObservation(
+            windows = collectObservedWindows(service),
             screenWidth = metrics.widthPixels,
             screenHeight = metrics.heightPixels,
         )
-        return pkg to summary
+        latestIndexed = indexed
+        return indexed
     }
+
+    override fun elements(): List<String> {
+        val indexed = observeIndexed() ?: return emptyList()
+        return indexed.elements.take(MAX_SUMMARY_ELEMENTS).map { it.formatCompactLine() }
+    }
+
+    override fun contentSignature(): String? {
+        val indexed = observeIndexed() ?: return null
+        val summary = indexed.elements.take(MAX_SUMMARY_ELEMENTS).joinToString("\n") { it.formatCompactLine() }
+        return "${indexed.foregroundPackage}|$summary"
+    }
+
+    /** 完整读取当前活动应用窗口与顶层弹窗可见文本与控件（用于 read_screen 技能，密码框严格排除）。 */
+    fun readFullScreenText(maxNodes: Int = 150, maxCharsPerNode: Int = 200): String {
+        val service = serviceProvider() ?: return "无障碍服务未就绪"
+        val metrics = service.resources.displayMetrics
+        val indexed = ObservationIndexer.buildIndexedObservation(
+            windows = collectObservedWindows(service),
+            screenWidth = metrics.widthPixels,
+            screenHeight = metrics.heightPixels,
+            maxNodes = maxNodes,
+            maxBytes = maxNodes * (maxCharsPerNode + 48),
+        )
+        latestIndexed = indexed
+        if (indexed.foregroundPackage.isEmpty() && indexed.elements.isEmpty()) {
+            return "当前无可读应用窗口"
+        }
+        val lines = indexed.elements
+            .filter { !it.password && (it.label.isNotBlank() || it.editable) }
+            .take(maxNodes)
+            .map { el ->
+                val text = el.label.take(maxCharsPerNode)
+                "${el.ref} [${el.role}] $text @(${el.centerX},${el.centerY})"
+            }
+        return if (lines.isEmpty()) "当前画面未读取到文本控件" else lines.joinToString("\n")
+    }
+
+    /** 优先按当屏 @编号 精准消歧，其次按文本/viewId 精确与折叠匹配，未命中返回相近候选提示。 */
+    fun resolveTarget(target: String): TargetResolution {
+        val query = target.trim()
+        if (query.isEmpty()) {
+            return TargetResolution.NotFound("", emptyList(), "目标控件标识为空")
+        }
+        val service = serviceProvider()
+            ?: return TargetResolution.NotFound(query, emptyList(), "无障碍服务未就绪")
+        val metrics = service.resources.displayMetrics
+        val live = ObservationIndexer.buildIndexedObservation(
+            windows = collectObservedWindows(service),
+            screenWidth = metrics.widthPixels,
+            screenHeight = metrics.heightPixels,
+        )
+        val cached = latestIndexed
+        val pool = if (query.startsWith("@") &&
+            cached != null &&
+            cached.foregroundPackage == live.foregroundPackage &&
+            cached.elements.isNotEmpty()
+        ) {
+            cached.elements
+        } else {
+            latestIndexed = live
+            live.elements
+        }
+        return ElementTargetResolver.resolve(query, pool)
+    }
+
+    /** 按 @编号、控件文本或 viewId 查找归一化中心坐标（兼容旧接口）。 */
+    fun findElementNormalizedCenter(target: String): Pair<Int, Int>? =
+        (resolveTarget(target) as? TargetResolution.Matched)?.let { it.centerX to it.centerY }
 
     private fun collectObservedWindows(service: AccessibilityService): List<ObservedWindow> {
         (service as? AiOuAccessibilityService)?.observedWindowsHook?.invoke()?.let { return it }
@@ -271,12 +284,14 @@ internal class AccessibilityUiObserver(
     }
 
     private fun extractObservedNode(node: AccessibilityNodeInfo): ObservedNode? {
-        val actualText = if (node.isShowingHintText) "" else node.text?.toString()?.trim().orEmpty()
-        val label = resolveNodeLabel(node, actualText)
-        val editable = node.isEditable || node.className?.toString().orEmpty().endsWith("EditText")
+        val isPwd = node.isPassword
+        val rawActual = if (isPwd || node.isShowingHintText) "" else node.text?.toString()?.trim().orEmpty()
+        val label = if (isPwd) "***" else resolveNodeLabel(node, rawActual)
+        val className = node.className?.toString().orEmpty()
+        val editable = node.isEditable || className.endsWith("EditText")
         val clickable = isSelfOrParentClickable(node)
         val viewId = node.viewIdResourceName.orEmpty()
-        if (label.isEmpty() && !editable && !node.isPassword && !(clickable && viewId.isNotEmpty())) {
+        if (!isPwd && label.isEmpty() && !editable && !(clickable && viewId.isNotEmpty())) {
             return null
         }
         val bounds = Rect()
@@ -286,11 +301,15 @@ internal class AccessibilityUiObserver(
             bounds = bounds,
             clickable = clickable,
             editable = editable,
-            password = node.isPassword,
-            actualText = actualText,
+            password = isPwd,
+            actualText = rawActual,
             focused = node.isFocused,
             enabled = node.isEnabled,
             viewId = viewId,
+            checked = node.isChecked,
+            selected = node.isSelected,
+            scrollable = node.isScrollable,
+            className = className,
         )
     }
 

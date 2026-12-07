@@ -39,7 +39,7 @@ internal class LocalAgentController(
                 source = source,
                 wakeWord = wakeWord,
                 blockedReason = result.blockedReason,
-            )
+            ).withNoteEntries(result.noteEntries)
         )
         return result
     }
@@ -60,7 +60,7 @@ internal class LocalAgentController(
                 observation: ObservationView,
                 memory: List<String>,
                 step: Int,
-            ): Decision = vlmClient.decide(goal, frame, observation, memory, step, frame.seq)
+            ): Decision = vlmClient.decide(goal, frame, observation, memory, step, frame.seq, toolbox.enabledTools())
         },
         actuator = actuator,
         feedback = feedback,

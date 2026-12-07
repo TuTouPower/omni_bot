@@ -1,11 +1,25 @@
 package com.aiou.agent.agent
 
-/** 当前任务小账本的不可变只读快照。 */
+/** 小账本单条带步号与来源应用/页面元数据的摘录（t059）。 */
+internal data class NotebookEntry(
+    val text: String,
+    val step: Int = 0,
+    val source: String = "",
+)
+
+/** 当前任务小账本的不可变只读快照（entries 承载步号与来源，保持主构造相等性向后兼容）。 */
 internal data class NotebookSnapshot(
     val notes: List<String> = emptyList(),
     val progress: String? = null,
     val truncated: Boolean = false,
-)
+) {
+    var entries: List<NotebookEntry> = emptyList()
+        internal set
+
+    fun withEntries(entries: List<NotebookEntry>): NotebookSnapshot = also {
+        it.entries = entries
+    }
+}
 
 /**
  * 单任务工作草稿本（随身小账本）：
@@ -24,28 +38,37 @@ internal class TaskNotebook(
         require(maxProgressLength > 1) { "maxProgressLength must be > 1" }
     }
 
-    private val entries = LinkedHashSet<String>()
+    private val entryMap = LinkedHashMap<String, NotebookEntry>()
     private var latestProgress: String? = null
     private var overflowTruncated = false
 
-    fun record(notes: List<String>, progress: String?) {
+    fun record(
+        notes: List<String>,
+        progress: String?,
+        step: Int = 0,
+        source: String = "",
+    ): List<String> {
         normalize(progress, maxProgressLength)?.let { latestProgress = it }
+        val cleanSource = normalize(source, MAX_PROGRESS_LENGTH).orEmpty()
+        val newlyAdded = mutableListOf<String>()
         for (raw in notes) {
             val normalized = normalize(raw, maxEntryLength) ?: continue
-            if (entries.contains(normalized)) continue
-            if (entries.size >= maxEntries) {
+            if (entryMap.containsKey(normalized)) continue
+            if (entryMap.size >= maxEntries) {
                 overflowTruncated = true
                 continue
             }
-            entries.add(normalized)
+            entryMap[normalized] = NotebookEntry(text = normalized, step = step, source = cleanSource)
+            newlyAdded += normalized
         }
+        return newlyAdded
     }
 
     fun snapshot(): NotebookSnapshot = NotebookSnapshot(
-        notes = entries.toList(),
+        notes = entryMap.keys.toList(),
         progress = latestProgress,
         truncated = overflowTruncated,
-    )
+    ).withEntries(entryMap.values.toList())
 
     private fun normalize(raw: String?, limit: Int): String? {
         val collapsed = raw?.trim()?.replace(WHITESPACE_REGEX, " ").orEmpty()
@@ -66,6 +89,8 @@ internal class TaskNotebook(
 internal object TaskSummaryFormatter {
     fun statusLabel(status: String): String = when (status) {
         LocalAgentRuntime.STATUS_FINISHED -> "已完成"
+        LocalAgentRuntime.STATUS_FINISHED_PARTIAL -> "部分完成"
+        LocalAgentRuntime.STATUS_FINISHED_BLOCKED -> "受阻结束"
         LocalAgentRuntime.STATUS_ASK_USER -> "待确认"
         LocalAgentRuntime.STATUS_MAX_STEPS -> "已达步数上限"
         LocalAgentRuntime.STATUS_MAX_TIME -> "已达时间上限"

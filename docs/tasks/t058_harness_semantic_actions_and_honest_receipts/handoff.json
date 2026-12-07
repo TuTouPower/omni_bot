@@ -1,0 +1,15 @@
+{
+  "tid": "t058",
+  "attempt": 1,
+  "execution_id": "caaf03d2c465498a80664ef371c815c1",
+  "status": "done",
+  "branch": "t058_harness_semantic_actions_and_honest_receipts",
+  "base_sha": "e72884d9f3e8e5e41636f89ebcd4d0043ddb3931",
+  "spec_source_sha": "a9a2e48fe316db0fbf1324d8f692e5352c2cf687",
+  "tests": "`./src/gradlew -p src :app:testDebugUnitTest :testapp:testDebugUnitTest :testapp:processReleaseMainManifest assembleDebug lintDebug --console=plain` 全绿（含新增 `HarnessSemanticActionsTest` 与 `HarnessTextInputReceiptTest`）；`python3.15 -m py_compile scripts/*.py tests/e2e/*.py` 退出 0；`pytest .repo_template/tests -q -m contract` 通过。",
+  "blackbox": "当前真机未连接 ADB，按 `docs/blueprint/testing.md` 设备不可用策略以 Robolectric SDK 32 多窗口无障碍节点树、`LocalAgentRuntime` 全循环与 `TextInputRouter` 全级回退链单测替代。",
+  "review": "Round 1（`full` 独立 `code` + `test` review）均 PASS，零 finding，AC-001..AC-003 全部 `TICK-VALID（re_verified）`",
+  "review_scope": "04ad9b4ad36ec928",
+  "pending": [],
+  "findings": []
+}

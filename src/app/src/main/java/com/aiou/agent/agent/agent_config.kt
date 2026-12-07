@@ -92,6 +92,13 @@ internal data class TaskRecord(
     val wakeWord: String = "",
     val blockedReason: String = "",
 ) {
+    var noteEntries: List<NotebookEntry> = emptyList()
+        internal set
+
+    fun withNoteEntries(entries: List<NotebookEntry>): TaskRecord = also {
+        it.noteEntries = entries
+    }
+
     companion object {
         const val SOURCE_TYPED = "typed"
         const val SOURCE_VOICE = "voice"

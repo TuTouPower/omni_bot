@@ -171,15 +171,19 @@ class OnDemandCaptureTest {
         }
     }
 
+    // Retired in t057 (AC-001): `runtime with real on-demand source blocks as risk on FLAG_SECURE and stops capturing after finish`
+    // asserted the pre-t057 double-capture-per-step count (`3L` captures for 1 Tap + Finish).
+    // Replaced below by `runtime with on-demand source reuses readback frame, blocks on FLAG_SECURE, and stops cleanly`
+    // and `HarnessObservationTriageTest`.
+
     @Test
-    fun `runtime with real on-demand source blocks as risk on FLAG_SECURE and stops capturing after finish`() {
+    fun `runtime with on-demand source reuses readback frame, blocks on FLAG_SECURE, and stops cleanly`() {
         val clock = AtomicLong(1_000L)
         val stop = HardStopController { clock.get() }
         val shots = ArrayDeque(
             listOf(
                 CaptureShotResult.Success("f1", "d1", 1_000L),
                 CaptureShotResult.Success("f2", "d2", 1_500L),
-                CaptureShotResult.Success("f3", "d3", 2_000L),
             )
         )
         val source = OnDemandFrameSource(
@@ -227,10 +231,10 @@ class OnDemandCaptureTest {
         assertEquals(0L, source.captureCount)
         val result = runtime.run("完成测试任务")
         assertEquals(LocalAgentRuntime.STATUS_FINISHED, result.status)
-        assertEquals(3L, source.captureCount)
+        assertEquals(2L, source.captureCount)
         // 任务结束后不再发生截图
         clock.addAndGet(60_000L)
-        assertEquals(3L, source.captureCount)
+        assertEquals(2L, source.captureCount)
 
         // FLAG_SECURE 场景：必须以 STATUS_BLOCKED_RISK 停止并播报提醒，而非静默 stale
         val secureSource = OnDemandFrameSource(

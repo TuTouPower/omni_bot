@@ -1,0 +1,224 @@
+package com.aiou.agent.service
+
+import android.view.accessibility.AccessibilityWindowInfo
+import com.aiou.agent.agent.AgentPackages
+import com.aiou.agent.agent.IndexedElement
+import com.aiou.agent.agent.IndexedObservation
+import com.aiou.agent.agent.ScreenZone
+import com.aiou.agent.input.boundsToNormalizedCenter
+
+internal object ObservationIndexer {
+    const val DEFAULT_MAX_NODES = 48
+    const val DEFAULT_MAX_BYTES = 2_400
+    private const val TOP_ZONE_MAX_Y = 140
+    private const val BOTTOM_ZONE_MIN_Y = 860
+    private const val MIN_LABELED_FOR_TEXT_DENSE = 3
+
+    private data class CandidateNode(
+        val node: ObservedNode,
+        val fromOverlay: Boolean,
+        val zone: ScreenZone,
+        val centerX: Int,
+        val centerY: Int,
+        val normBounds: com.aiou.agent.agent.NormalizedRect,
+    )
+
+    fun selectObservableAppWindows(windows: List<ObservedWindow>): List<ObservedWindow> {
+        val active = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }
+            ?: windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            ?: return emptyList()
+        val result = mutableListOf<ObservedWindow>()
+        for (win in windows) {
+            if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            if (win !== active && isSystemBarNoisePackage(win.packageName, active.packageName)) continue
+            if (win !== active && AgentPackages.isSelfPackage(win.packageName) && !AgentPackages.isSelfPackage(active.packageName)) {
+                continue
+            }
+            result.add(win)
+        }
+        if (active !in result) {
+            result.add(0, active)
+        }
+        return result
+    }
+
+    fun buildIndexedObservation(
+        windows: List<ObservedWindow>,
+        screenWidth: Int,
+        screenHeight: Int,
+        maxNodes: Int = DEFAULT_MAX_NODES,
+        maxBytes: Int = DEFAULT_MAX_BYTES,
+    ): IndexedObservation {
+        val imeVisible = windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        val active = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }
+            ?: windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        val appWindows = selectObservableAppWindows(windows)
+        if (active == null || appWindows.isEmpty()) {
+            return IndexedObservation(
+                foregroundPackage = "",
+                windowCount = 0,
+                overlayWindowPresent = false,
+                imeVisible = imeVisible,
+                elements = emptyList(),
+                formattedText = "",
+                shownCount = 0,
+                omittedCount = 0,
+                imageOrCanvasHeavy = true,
+            )
+        }
+
+        val overlayPresent = appWindows.any { it !== active }
+        val candidates = mutableListOf<CandidateNode>()
+        var unlabeledInteractiveCount = 0
+
+        for (win in appWindows) {
+            val isOverlay = win !== active
+            for (node in win.nodes) {
+                val safeLabel = if (node.password) "***" else node.label.trim()
+                val hasIdentity = safeLabel.isNotEmpty() || node.editable || node.password ||
+                    (node.clickable && node.viewId.isNotBlank())
+                if (!hasIdentity) {
+                    if (node.clickable) unlabeledInteractiveCount++
+                    continue
+                }
+                val center = boundsToNormalizedCenter(node.bounds, screenWidth, screenHeight) ?: continue
+                val normBounds = boundsToNormalizedRect(node.bounds, screenWidth, screenHeight) ?: continue
+                if (!node.password && safeLabel.isEmpty() && node.clickable) {
+                    unlabeledInteractiveCount++
+                }
+                val zone = classifyZone(center.y)
+                candidates.add(
+                    CandidateNode(
+                        node = if (node.password) node.copy(label = "***", actualText = "") else node,
+                        fromOverlay = isOverlay,
+                        zone = zone,
+                        centerX = center.x,
+                        centerY = center.y,
+                        normBounds = normBounds,
+                    )
+                )
+            }
+        }
+
+        val ordered = candidates.sortedWith(
+            compareBy<CandidateNode> { it.zone.ordinal }
+                .thenBy { if (it.fromOverlay) 0 else 1 }
+                .thenBy { it.node.bounds.top }
+                .thenBy { it.node.bounds.left }
+        )
+
+        val indexedElements = ordered.mapIndexed { idx, item ->
+            val number = idx + 1
+            val role = when {
+                item.node.password -> "密码框"
+                item.node.editable -> "输入框"
+                item.node.clickable -> "可点"
+                else -> "文本"
+            }
+            IndexedElement(
+                ref = "@$number",
+                index = number,
+                zone = item.zone,
+                role = role,
+                label = if (item.node.password) "***" else item.node.label.replace('\n', ' ').trim(),
+                viewId = item.node.viewId,
+                centerX = item.centerX,
+                centerY = item.centerY,
+                bounds = item.normBounds,
+                clickable = item.node.clickable,
+                editable = item.node.editable,
+                password = item.node.password,
+                enabled = item.node.enabled,
+                focused = item.node.focused,
+                checked = item.node.checked,
+                selected = item.node.selected,
+                fromOverlayWindow = item.fromOverlay,
+            )
+        }
+
+        val (formatted, shownCount) = renderBudgetedView(
+            elements = indexedElements,
+            maxNodes = maxNodes.coerceAtLeast(0),
+            maxBytes = maxBytes.coerceAtLeast(64),
+        )
+        val omittedCount = (indexedElements.size - shownCount).coerceAtLeast(0)
+        val labeledCount = indexedElements.count { !it.password && it.label.isNotBlank() }
+        val visualHeavy = indexedElements.isEmpty() ||
+            labeledCount < MIN_LABELED_FOR_TEXT_DENSE ||
+            unlabeledInteractiveCount > labeledCount
+
+        return IndexedObservation(
+            foregroundPackage = active.packageName,
+            windowCount = appWindows.size,
+            overlayWindowPresent = overlayPresent,
+            imeVisible = imeVisible,
+            elements = indexedElements,
+            formattedText = formatted,
+            shownCount = shownCount,
+            omittedCount = omittedCount,
+            imageOrCanvasHeavy = visualHeavy,
+        )
+    }
+
+    private fun renderBudgetedView(
+        elements: List<IndexedElement>,
+        maxNodes: Int,
+        maxBytes: Int,
+    ): Pair<String, Int> {
+        if (elements.isEmpty() || maxNodes == 0) {
+            if (elements.isEmpty()) return "" to 0
+            return buildTruncationNotice(elements.size) to 0
+        }
+        val shownByZone = linkedMapOf<ScreenZone, MutableList<String>>()
+        var usedBytes = 0
+        var shown = 0
+
+        for (el in elements) {
+            if (shown >= maxNodes) break
+            val line = el.formatCompactLine()
+            val headerCost = if (shownByZone.containsKey(el.zone)) {
+                0
+            } else {
+                "[${el.zone.title}]\n".toByteArray(Charsets.UTF_8).size
+            }
+            val lineCost = line.toByteArray(Charsets.UTF_8).size + 1
+            if (shown > 0 && usedBytes + headerCost + lineCost > maxBytes) {
+                break
+            }
+            shownByZone.getOrPut(el.zone) { mutableListOf() }.add(line)
+            usedBytes += headerCost + lineCost
+            shown++
+        }
+
+        val omitted = elements.size - shown
+        val text = buildString {
+            for ((zone, lines) in shownByZone) {
+                if (isNotEmpty()) append('\n')
+                append('[').append(zone.title).append(']')
+                for (line in lines) {
+                    append('\n').append(line)
+                }
+            }
+            if (omitted > 0) {
+                if (isNotEmpty()) append('\n')
+                append(buildTruncationNotice(omitted))
+            }
+        }
+        return text to shown
+    }
+
+    fun buildTruncationNotice(omittedCount: Int): String =
+        "（已省略 $omittedCount 项，当前为部分视图，未出现不代表页面中不存在）"
+
+    private fun classifyZone(centerY: Int): ScreenZone = when {
+        centerY < TOP_ZONE_MAX_Y -> ScreenZone.TOP_BAR
+        centerY > BOTTOM_ZONE_MIN_Y -> ScreenZone.BOTTOM_BAR
+        else -> ScreenZone.CONTENT
+    }
+
+    private fun isSystemBarNoisePackage(pkg: String, activePkg: String): Boolean {
+        if (pkg.isBlank()) return false
+        if (pkg == activePkg) return false
+        return pkg == "com.android.systemui" || pkg.contains("inputmethod", ignoreCase = true)
+    }
+}
