@@ -7,7 +7,33 @@ internal data class VoiceCapture(
     val sampleRate: Int = 16_000,
     val channelCount: Int = 1,
     val bitsPerSample: Int = 16
-)
+) {
+    /** 检测外设麦克风硬件未接通、静音或全零采样导致的近似无声帧。 */
+    fun isEffectivelySilent(
+        peakAbsThreshold: Int = 64,
+        dynamicRangeThreshold: Int = 32,
+    ): Boolean {
+        if (pcm16le.size < 2) return true
+        var maxSample = Int.MIN_VALUE
+        var minSample = Int.MAX_VALUE
+        var maxAbs = 0
+        var i = 0
+        while (i + 1 < pcm16le.size) {
+            val lo = pcm16le[i].toInt() and 0xFF
+            val hi = pcm16le[i + 1].toInt()
+            val sample = (hi shl 8) or lo
+            if (sample > maxSample) maxSample = sample
+            if (sample < minSample) minSample = sample
+            val absVal = if (sample == Int.MIN_VALUE) Int.MAX_VALUE else kotlin.math.abs(sample)
+            if (absVal > maxAbs) maxAbs = absVal
+            if (maxAbs >= peakAbsThreshold && maxSample - minSample >= dynamicRangeThreshold) {
+                return false
+            }
+            i += 2
+        }
+        return true
+    }
+}
 
 internal enum class FrameAcceptance {
     ACCEPTED,

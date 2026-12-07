@@ -84,7 +84,7 @@ internal object StandaloneAgentHost {
     @Volatile private var pointerExecutor: PointerExecutor? = null
     @Volatile private var textRouter: TextInputRouter? = null
     @Volatile private var voiceRuntime: StandaloneVoiceRuntime? = null
-    @Volatile private var voiceStatusListener: ((String) -> Unit)? = null
+    @Volatile private var uiVoiceStatusObserver: ((String) -> Unit)? = null
     @Volatile internal var testVlmHttpClient: OkHttpClient? = null
     @Volatile private var connectedHidToken: String = ""
 
@@ -202,14 +202,14 @@ internal object StandaloneAgentHost {
         onStatus: (String) -> Unit = {},
     ): Boolean {
         if (!peripheralFlow.value.connected) return false
-        val runtime = ensureVoiceRuntime(context.applicationContext, store, onStatus)
+        val runtime = ensureVoiceRuntime(context.applicationContext, store, uiObserver = onStatus)
         val snap = sessionFlow.value
         val question = snap.pendingQuestion
         return if (snap.phase == CapsulePhase.ASKING && !question.isNullOrBlank()) {
             val baseGoal = snap.activeGoal.ifBlank { snap.displayGoal }
             runCatching { runtime.reopenFollowUpListen(baseGoal, question) }.getOrDefault(false)
         } else {
-            runCatching { runtime.voiceControl.openFollowUpListen() }.getOrDefault(false)
+            runCatching { runtime.openManualVoiceListen() }.getOrDefault(false)
         }
     }
 
@@ -680,7 +680,7 @@ internal object StandaloneAgentHost {
         synchronized(lock) {
             voiceRuntime?.shutdown()
             voiceRuntime = null
-            voiceStatusListener = null
+            uiVoiceStatusObserver = null
             connectedHidToken = ""
             closeSessionLocked()
             taskRunning.set(false)
@@ -701,9 +701,9 @@ internal object StandaloneAgentHost {
     internal fun ensureVoiceRuntime(
         appContext: Context,
         store: LocalAgentStore,
-        onStatus: ((String) -> Unit)? = null,
+        uiObserver: ((String) -> Unit)? = null,
     ): StandaloneVoiceRuntime = synchronized(lock) {
-        if (onStatus != null) voiceStatusListener = onStatus
+        if (uiObserver != null) uiVoiceStatusObserver = uiObserver
         voiceRuntime ?: StandaloneVoiceRuntime(
             context = appContext,
             transportProvider = { transport },
@@ -716,7 +716,7 @@ internal object StandaloneAgentHost {
                         if (cur.phase == CapsulePhase.ASKING) cur.copy(voiceListening = true) else cur
                     }
                 }
-                voiceStatusListener?.invoke(msg)
+                uiVoiceStatusObserver?.invoke(msg)
             },
             onFollowUpListeningChanged = { listening ->
                 sessionFlow.update { cur ->
@@ -726,8 +726,9 @@ internal object StandaloneAgentHost {
         ).also { voiceRuntime = it }
     }
 
-    private fun runSpokenGoal(appContext: Context, spokenGoal: String, store: LocalAgentStore): RunResult {
-        val statusCb: (String) -> Unit = { msg -> voiceStatusListener?.invoke(msg) }
+    internal fun runSpokenGoal(appContext: Context, spokenGoal: String, store: LocalAgentStore): RunResult {
+        val observerSnapshot = uiVoiceStatusObserver
+        val statusCb: (String) -> Unit = { msg -> observerSnapshot?.invoke(msg) }
         val activeWake = peripheralFlow.value.activeWakeWord
         val cleanDisplay = extractLatestSpokenDisplay(spokenGoal)
         return runManagedGoal(
@@ -905,7 +906,8 @@ internal object StandaloneAgentHost {
         onStatus: (String) -> Unit,
         notifyVoiceFollowUp: Boolean,
     ): RunResult {
-        val voice = ensureVoiceRuntime(appContext, store, onStatus)
+        // 绝不把内部任务状态闭包覆写进全局 UI 语音观察者，杜绝 runSpokenGoal 状态回调自递归崩溃
+        val voice = ensureVoiceRuntime(appContext, store)
         val frameSource = OnDemandFrameSource(
             captureOneShot = {
                 AiOuAccessibilityService.instance?.captureOnDemandShot(

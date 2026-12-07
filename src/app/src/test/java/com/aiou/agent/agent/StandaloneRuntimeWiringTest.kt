@@ -685,4 +685,40 @@ class StandaloneRuntimeWiringTest {
         assertEquals("", errSnap.activeWakeWord)
         assertTrue(errSnap.wakeCatalogError?.contains("读取板载唤醒词失败") == true)
     }
+
+    @Test
+    fun `runSpokenGoal after triggerManualVoiceListen never causes recursive status callback StackOverflowError`() {
+        val app = RuntimeEnvironment.getApplication()
+        val store = LocalAgentStore(app, InMemorySecretStore())
+        store.saveConfig(
+            AgentConfig(
+                asrBaseUrl = "https://asr.example.com",
+                asrApiKey = "asr-key",
+                asrModel = "whisper-1",
+                vlmBaseUrl = "https://vlm.example.com",
+                vlmApiKey = "vlm-secret",
+                vlmModel = "vlm-1",
+                hidToken = "tok",
+            )
+        )
+        val transport = RecordingTransport()
+        val client = BleHidClient(transport, "tok").apply { connect() }
+        StandaloneAgentHost.installTestPeripheral(
+            client = client,
+            snapshot = PeripheralStatusSnapshot(
+                connected = true,
+                linkSummary = "外设已连接（模式：ble_abs）",
+                mode = HidMode.BLE_ABS,
+                activeWakeWord = "嗨小欧",
+            ),
+        )
+        val uiStatuses = CopyOnWriteArrayList<String>()
+        // 先注册外部 UI 语音监听（复现原魅族 20 点击语音按钮后的监听挂载现场）
+        StandaloneAgentHost.ensureVoiceRuntime(app, store, uiObserver = { msg -> uiStatuses += msg })
+
+        // 再经 runSpokenGoal 执行语音任务并触发内部 executeConfiguredGoal 状态回调，绝不可发生自递归 StackOverflowError
+        val result = StandaloneAgentHost.runSpokenGoal(app, "打开设置", store)
+        assertTrue("语音任务在无屏幕帧时应安全返回阻断结果而非崩溃: ${result.status}", result.status.isNotBlank())
+        assertTrue("外部 UI 监听应正常收到状态通知: $uiStatuses", uiStatuses.any { it.contains("执行中：打开设置") })
+    }
 }

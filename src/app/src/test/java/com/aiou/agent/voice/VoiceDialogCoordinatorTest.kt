@@ -832,4 +832,52 @@ class VoiceDialogCoordinatorTest {
         assertTrue(launchedGoals.single().contains("选哪家分店？"))
         assertTrue(launchedGoals.single().contains("南区店"))
     }
+
+    @Test
+    fun `manual voice listen and silent or empty peripheral mic frames emit clear user feedback without crashing`() {
+        val tts = FakeTts()
+        val voiceControl = FakeVoiceControl()
+        val followUpScheduler = ManualScheduler()
+        val speech = SpeechCoordinator(
+            engine = tts,
+            mute = voiceControl,
+            feedback = object : VoiceFeedback { override fun notify(message: String) = Unit },
+        )
+        val statuses = CopyOnWriteArrayList<String>()
+        var asrCalls = 0
+        val coordinator = VoiceDialogCoordinator(
+            speech = speech,
+            voiceControl = voiceControl,
+            transcribeWav = { _, _ ->
+                asrCalls++
+                AsrResult.Success("不应触发")
+            },
+            runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
+            onHardStop = {},
+            onStatus = { statuses += it },
+            scheduleFollowUpTimeout = followUpScheduler::schedule,
+            asrExecutor = { it.run() },
+            taskExecutor = { it.run() },
+        )
+
+        // 1) 点击手动收音后外设麦克风无任何数据包到达，超时给出明确故障/检查提示
+        assertTrue(coordinator.openManualVoiceListen())
+        followUpScheduler.runAll()
+        assertTrue("手动收音无音频超时应提示检查麦克风: $statuses", statuses.any { it.contains("未收到外设麦克风语音") })
+
+        // 2) 外设麦克风未接好或硬件故障上传全零静音 ADPCM 帧：直接提示无有效声音且不浪费 ASR 请求
+        statuses.clear()
+        val silentZeroChunk = ByteArray(20) { 0x00 }
+        coordinator.onBleAudioPacket(buildPacket(BleVoiceGatt.FLAG_START, 0))
+        coordinator.onBleAudioPacket(buildPacket(BleVoiceGatt.FLAG_DATA, 1, silentZeroChunk))
+        coordinator.onBleAudioPacket(buildPacket(BleVoiceGatt.FLAG_END, 2))
+        assertEquals(0, asrCalls)
+        assertTrue("全零静音帧应提示未检测到有效声音: $statuses", statuses.any { it.contains("未检测到外设麦克风有效声音") })
+
+        // 3) 主语音触发仅收到 FLAG_START + FLAG_END 空包：同样给出明确无有效声音提示
+        statuses.clear()
+        coordinator.onBleAudioPacket(buildPacket(BleVoiceGatt.FLAG_START, 0))
+        coordinator.onBleAudioPacket(buildPacket(BleVoiceGatt.FLAG_END, 1))
+        assertTrue("空音频段应提示未检测到有效声音: $statuses", statuses.any { it.contains("未检测到外设麦克风有效声音") })
+    }
 }

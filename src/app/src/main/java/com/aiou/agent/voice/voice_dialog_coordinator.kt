@@ -87,6 +87,7 @@ internal class VoiceDialogCoordinator(
         private set
 
     private var pendingFollowUp: PendingFollowUp? = null
+    private var manualListenRequested = false
     private var cancelFollowUpTimer: (() -> Unit)? = null
     private var activeAsrStop: HardStopController? = null
     private var followUpToken = 0L
@@ -97,8 +98,8 @@ internal class VoiceDialogCoordinator(
         when (packet.flags) {
             BleVoiceGatt.FLAG_START -> synchronized(lock) {
                 assembler.start()
-                // 若当前处于续听窗，收到 FLAG_START 后重置为有界采音看门狗，防止丢 FLAG_END/断连永久滞留
-                if (state == VoiceDialogState.AWAITING_FOLLOW_UP) {
+                // 若当前处于续听或手动收音等待窗，收到 FLAG_START 后重置为有界采音看门狗，防止丢 FLAG_END/断连永久滞留
+                if (state == VoiceDialogState.AWAITING_FOLLOW_UP || manualListenRequested) {
                     val token = followUpToken
                     cancelFollowUpTimerLocked()
                     cancelFollowUpTimer = scheduleFollowUpTimeout(captureWatchdogMs) {
@@ -111,7 +112,14 @@ internal class VoiceDialogCoordinator(
             }
             BleVoiceGatt.FLAG_END -> {
                 val (capture, captureToken) = synchronized(lock) { assembler.finish() to followUpToken }
-                asrExecutor.execute { handleCapturedSpeech(capture, captureToken) }
+                asrExecutor.execute {
+                    try {
+                        handleCapturedSpeech(capture, captureToken)
+                    } catch (err: Throwable) {
+                        resetToIdleIfTokenMatches(captureToken)
+                        runCatching { onStatus("语音处理异常：${err.message ?: err.javaClass.simpleName}") }
+                    }
+                }
             }
         }
     }
@@ -178,6 +186,28 @@ internal class VoiceDialogCoordinator(
         }
     }
 
+    /** 用户在 App 内主动点击语音输入按钮开启一轮有超时保护的外设免唤醒收音。 */
+    fun openManualVoiceListen(): Boolean {
+        val token = synchronized(lock) {
+            if (state == VoiceDialogState.RUNNING_TASK) return false
+            cancelFollowUpTimerLocked()
+            pendingFollowUp = null
+            manualListenRequested = true
+            followUpToken += 1
+            val targetToken = followUpToken
+            cancelFollowUpTimer = scheduleFollowUpTimeout(followUpTimeoutMs) {
+                onFollowUpTimeout(targetToken)
+            }
+            targetToken
+        }
+        val opened = runCatching { voiceControl.openFollowUpListen() }.getOrDefault(false)
+        if (!opened) {
+            clearIfTokenMatches(token)
+            return false
+        }
+        return true
+    }
+
     /** 追问收音超时后手动原位重开一轮免唤醒续听窗口，保留原有追问上下文。 */
     fun reopenFollowUpListen(accumulatedGoal: String, question: String): Boolean {
         val cleanQuestion = question.trim().ifEmpty { "请确认下一步操作" }
@@ -190,6 +220,7 @@ internal class VoiceDialogCoordinator(
                 question = cleanQuestion,
                 turnCount = turn,
             )
+            manualListenRequested = true
             followUpToken += 1
             val targetToken = followUpToken
             state = VoiceDialogState.AWAITING_FOLLOW_UP
@@ -214,6 +245,7 @@ internal class VoiceDialogCoordinator(
             followUpToken += 1
             cancelFollowUpTimerLocked()
             pendingFollowUp = null
+            manualListenRequested = false
             assembler.discard()
             state = VoiceDialogState.IDLE
             activeAsrStop.also { activeAsrStop = null }
@@ -224,20 +256,30 @@ internal class VoiceDialogCoordinator(
     }
 
     private fun handleCapturedSpeech(capture: VoiceCapture?, captureToken: Long) {
+        var wasManualListen = false
         val (followUpContext, asrStop) = synchronized(lock) {
             if (followUpToken != captureToken) return
+            wasManualListen = manualListenRequested
+            manualListenRequested = false
             val ctx = if (state == VoiceDialogState.AWAITING_FOLLOW_UP) pendingFollowUp else null
-            if (ctx != null) cancelFollowUpTimerLocked()
+            if (ctx != null || wasManualListen) cancelFollowUpTimerLocked()
             val stop = HardStopController().also { activeAsrStop = it }
             ctx to stop
         }
         if (followUpContext != null) {
             onFollowUpListeningChanged(false)
         }
-        if (capture == null) {
+        if (capture == null || capture.isEffectivelySilent()) {
             clearActiveAsrStop(asrStop)
-            // 续听窗无有效声音或静音超时：安静退回待命，不误报错误
-            if (followUpContext != null) resetToIdleIfTokenMatches(captureToken)
+            if (followUpContext != null) {
+                resetToIdleIfTokenMatches(captureToken)
+                if (wasManualListen) {
+                    onStatus("未检测到外设麦克风有效声音，请检查麦克风连接或改用打字回复")
+                }
+            } else {
+                resetToIdleIfTokenMatches(captureToken)
+                onStatus("未检测到外设麦克风有效声音，请检查麦克风连接或改用打字输入")
+            }
             return
         }
         val asr = try {
@@ -292,23 +334,33 @@ internal class VoiceDialogCoordinator(
         }
         val taskToken = dispatchResult
         taskExecutor.execute {
-            if (synchronized(lock) { followUpToken != taskToken }) return@execute
-            val result = runCatching { runGoal(effectiveGoal) }.getOrElse { err ->
-                onStatus("语音任务执行异常：${err.message ?: err.javaClass.simpleName}")
+            try {
+                if (synchronized(lock) { followUpToken != taskToken }) return@execute
+                val result = try {
+                    runGoal(effectiveGoal)
+                } catch (err: Throwable) {
+                    onStatus("语音任务执行异常：${err.message ?: err.javaClass.simpleName}")
+                    resetToIdleIfTokenMatches(taskToken)
+                    return@execute
+                }
+                if (synchronized(lock) { followUpToken != taskToken }) return@execute
+                // 多轮追问保留完整累计上下文，避免第 2–3 轮丢弃首轮回答
+                onGoalFinished(effectiveGoal, result)
+            } catch (err: Throwable) {
                 resetToIdleIfTokenMatches(taskToken)
-                return@execute
+                runCatching { onStatus("语音任务执行异常：${err.message ?: err.javaClass.simpleName}") }
             }
-            if (synchronized(lock) { followUpToken != taskToken }) return@execute
-            // 多轮追问保留完整累计上下文，避免第 2–3 轮丢弃首轮回答
-            onGoalFinished(effectiveGoal, result)
         }
     }
 
     private fun onFollowUpTimeout(expectedToken: Long) {
+        var notifyManualTimeout = false
         val expired = synchronized(lock) {
-            if (followUpToken != expectedToken || state != VoiceDialogState.AWAITING_FOLLOW_UP) {
+            if (followUpToken != expectedToken || (state != VoiceDialogState.AWAITING_FOLLOW_UP && !manualListenRequested)) {
                 false
             } else {
+                notifyManualTimeout = manualListenRequested
+                manualListenRequested = false
                 followUpToken += 1
                 cancelFollowUpTimerLocked()
                 pendingFollowUp = null
@@ -317,7 +369,12 @@ internal class VoiceDialogCoordinator(
                 true
             }
         }
-        if (expired) onFollowUpListeningChanged(false)
+        if (expired) {
+            onFollowUpListeningChanged(false)
+            if (notifyManualTimeout) {
+                onStatus("未收到外设麦克风语音，请检查麦克风是否接好或改用打字输入")
+            }
+        }
     }
 
     private fun clearIfTokenMatches(expectedToken: Long) {
@@ -327,6 +384,7 @@ internal class VoiceDialogCoordinator(
             } else {
                 cancelFollowUpTimerLocked()
                 pendingFollowUp = null
+                manualListenRequested = false
                 state = VoiceDialogState.IDLE
                 true
             }
@@ -342,6 +400,7 @@ internal class VoiceDialogCoordinator(
                 followUpToken += 1
                 cancelFollowUpTimerLocked()
                 pendingFollowUp = null
+                manualListenRequested = false
                 state = VoiceDialogState.IDLE
                 true
             }

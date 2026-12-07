@@ -98,6 +98,9 @@ internal class StandaloneVoiceRuntime(
 
     fun onGoalFinished(goal: String, result: RunResult) = coordinator.onGoalFinished(goal, result)
 
+    fun openManualVoiceListen(): Boolean =
+        coordinator.openManualVoiceListen()
+
     fun reopenFollowUpListen(accumulatedGoal: String, question: String): Boolean =
         coordinator.reopenFollowUpListen(accumulatedGoal, question)
 
