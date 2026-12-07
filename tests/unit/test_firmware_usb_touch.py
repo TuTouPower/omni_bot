@@ -228,6 +228,7 @@ def test_usb_hid_descriptor_uses_digitizer_touchscreen_with_separated_wheel_and_
     wheel_axes_item = next(it for it in wheel_items if (0x01, 0x38) in it["usages"])
     assert wheel_axes_item["flags"] == 0x06  # Data, Var, Rel
     assert wheel_axes_item["logical"] == (-127, 127)
+    assert all(it["physical"] == (0, 0) for it in wheel_items)
 
     # No Keyboard (0x01/0x06 or Usage Page 0x07) anywhere
     all_usages = [c["usage"] for c in cols] + touch_usages + wheel_usages

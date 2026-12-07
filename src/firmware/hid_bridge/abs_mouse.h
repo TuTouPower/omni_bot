@@ -146,6 +146,8 @@ class AbsMouse : public USBHIDDevice {
     0x09, 0x01,                    // Usage (Consumer Control)
     0xA1, 0x01,                    // Collection (Application)
     0x85, REPORT_ID_WHEEL,         //   Report ID (Wheel)
+    0x35, 0x00,                    //   Physical Minimum (0)
+    0x45, 0x00,                    //   Physical Maximum (0)
     0x05, 0x01,                    //   Usage Page (Generic Desktop)
     0x09, 0x02,                    //   Usage (Mouse)
     0xA1, 0x00,                    //   Collection (Physical)
