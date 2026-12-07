@@ -221,6 +221,15 @@ int main(int argc, char **argv) {
     const std::string overflowMsg(firmware_ble_stub::gatt_notifications.back().second.begin(),
                                   firmware_ble_stub::gatt_notifications.back().second.end());
 
+    // Verify endOta failure on incomplete / bad-SHA image closes hardware handle & frees ring.
+    const int abortBeforeVerifyFail = firmware_ota_stub::abort_calls;
+    svc.beginOta(512, sha, 512, 1, 1);
+    const bool openDuringRx = firmware_ota_stub::ota_open;
+    const String incompleteEnd = svc.endOta(1);
+    const bool closedAfterVerifyFail = !firmware_ota_stub::ota_open && !svc.active();
+    const int abortDeltaVerifyFail = firmware_ota_stub::abort_calls - abortBeforeVerifyFail;
+    firmware_ble_stub::gattWrite(BleOtaService::kDataUuid, {0, 0, 0, 0, 0x5a});
+
     // esp_ota_end failure preserves boot_slot=0.
     firmware_ota_stub::force_end_fail = true;
     svc.beginOta(512, sha, 512, 1, 1);
@@ -249,9 +258,10 @@ int main(int argc, char **argv) {
     const bool tapBlocked = svc.blocksCommand(aiou::Kind::kTap);
     firmware_test::clock_ms += 300;
     const bool restarted = svc.pollReboot(nullptr);
-    std::printf("unauth=%s malformed=%s overflow=%s end_fail=%s fail_slot=%d end_ok=%s rebooting=%d end_reboot=%s still_rebooting=%d tap_blocked=%d restarted=%d\n",
-                unauth.c_str(), malformedMsg.c_str(), overflowMsg.c_str(), endFail.c_str(),
-                failSlot, endOk.c_str(), duringReboot ? 1 : 0, endReboot.c_str(),
+    std::printf("unauth=%s malformed=%s overflow=%s open_rx=%d incomplete_end=%s verify_cleanup=%d abort_delta=%d end_fail=%s fail_slot=%d end_ok=%s rebooting=%d end_reboot=%s still_rebooting=%d tap_blocked=%d restarted=%d\n",
+                unauth.c_str(), malformedMsg.c_str(), overflowMsg.c_str(), openDuringRx ? 1 : 0,
+                incompleteEnd.c_str(), closedAfterVerifyFail ? 1 : 0, abortDeltaVerifyFail,
+                endFail.c_str(), failSlot, endOk.c_str(), duringReboot ? 1 : 0, endReboot.c_str(),
                 stillRebooting ? 1 : 0, tapBlocked ? 1 : 0, restarted ? 1 : 0);
     return 0;
   }

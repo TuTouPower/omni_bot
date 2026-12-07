@@ -167,11 +167,31 @@ def test_ota_service_boot_confirm_and_rollback_triggers(probe):
     assert "c3_early=0 c3_val=1 pending=0" in out
 
 
+def test_ota_session_rejects_duplicate_begin_and_incomplete_end(probe):
+    good = make_esp32s3_image(600)
+    good_sha = hashlib.sha256(good).hexdigest()
+    lines = [
+        f"begin 600 {good_sha} 3145728 480 0 4",
+        f"begin 600 {good_sha} 3145728 480 0 4",
+        f"chunk 0 4 {good[:300].hex()}",
+        "end",
+    ]
+    out = run_probe(probe, "session", payload=("\n".join(lines) + "\n").encode("ascii")).splitlines()
+    assert out[0] == "begin=ok active=1"
+    assert "err ota already active" in out[1] and "active=1" in out[1]
+    assert "chunk=ok" in out[2] and "rx=300" in out[2]
+    assert "err ota incomplete" in out[3] and "active=0" in out[3]
+
+
 def test_ota_service_edges_permissions_ring_and_rebooting_guard(probe):
     line = run_probe(probe, "service_edges").strip()
     assert "unauth=err auth" in line
     assert "malformed=err ota invalid chunk size" in line
     assert "overflow=err ota buffer overflow" in line
+    assert "open_rx=1" in line
+    assert "incomplete_end=err ota incomplete" in line
+    assert "verify_cleanup=1" in line
+    assert "abort_delta=1" in line
     assert "end_fail=err ota invalid image" in line
     assert "fail_slot=0" in line
     assert "rebooting=1" in line
