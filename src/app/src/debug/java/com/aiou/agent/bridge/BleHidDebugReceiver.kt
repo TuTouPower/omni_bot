@@ -11,9 +11,11 @@ import com.aiou.agent.agent.AgentPackages
 import com.aiou.agent.agent.AgentRunConfig
 import com.aiou.agent.agent.AgentScopeMode
 import com.aiou.agent.agent.AgentStopHub
+import com.aiou.agent.agent.AndroidKeystoreSecretStore
 import com.aiou.agent.agent.Decider
 import com.aiou.agent.agent.Decision
 import com.aiou.agent.agent.LocalAgentRuntime
+import com.aiou.agent.agent.LocalAgentStore
 import com.aiou.agent.agent.ObservationView
 import com.aiou.agent.agent.PeripheralActuator
 import com.aiou.agent.agent.StandaloneAgentHost
@@ -42,6 +44,7 @@ import com.aiou.agent.service.OnDemandFrameSource
 import java.io.File
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 
 /**
  * 只存在于 debug 变体：把 GATT 控制通道暴露给 ADB 广播，便于真机验收。
@@ -363,6 +366,38 @@ class BleHidDebugReceiver : BroadcastReceiver() {
                     }.onFailure { Log.w(TAG, "voice-scope-probe failed: ${it.message}") }
                     StandaloneAgentHost.disconnectPeripheral()
                 }.apply { isDaemon = true }.start()
+                return true
+            }
+            "exec:apply_config" -> {
+                val cfgFile = File(appContext.filesDir, "debug_agent_config.json")
+                runCatching {
+                    val raw = try { cfgFile.readText() } finally { cfgFile.delete() }
+                    val json = JSONObject(raw)
+                    val store = LocalAgentStore(appContext, AndroidKeystoreSecretStore(appContext))
+                    val base = store.loadConfig()
+                    val scope = json.optString("scopeMode", base.scopeMode.name)
+                        .let { runCatching { AgentScopeMode.valueOf(it) }.getOrDefault(AgentScopeMode.DAILY) }
+                    val updated = base.copy(
+                        vlmBaseUrl = json.optString("vlmBaseUrl", base.vlmBaseUrl),
+                        vlmApiKey = json.optString("vlmApiKey", base.vlmApiKey),
+                        vlmModel = json.optString("vlmModel", base.vlmModel),
+                        asrBaseUrl = json.optString("asrBaseUrl", base.asrBaseUrl),
+                        asrApiKey = json.optString("asrApiKey", base.asrApiKey),
+                        asrModel = json.optString("asrModel", base.asrModel),
+                        hidToken = json.optString("hidToken", base.hidToken),
+                        scopeMode = scope,
+                    )
+                    val err = updated.validationError()
+                    check(err == null) { "validation_failed:$err" }
+                    store.saveConfig(updated)
+                    val verify = store.loadConfig()
+                    Log.i(
+                        TAG,
+                        "config-applied ok=true vlmReady=${verify.isStandaloneReady()} " +
+                            "asrReady=${verify.asrBaseUrl.isNotBlank() && verify.asrApiKey.isNotBlank() && verify.asrModel.isNotBlank()} " +
+                            "hidReady=${verify.hidToken.isNotBlank()} scope=${verify.scopeMode}"
+                    )
+                }.onFailure { Log.e(TAG, "config-applied ok=false err=${it.message}") }
                 return true
             }
             else -> return false
