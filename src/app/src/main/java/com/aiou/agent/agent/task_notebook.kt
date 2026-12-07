@@ -66,6 +66,8 @@ internal class TaskNotebook(
 internal object TaskSummaryFormatter {
     fun statusLabel(status: String): String = when (status) {
         LocalAgentRuntime.STATUS_FINISHED -> "已完成"
+        LocalAgentRuntime.STATUS_FINISHED_PARTIAL -> "部分完成"
+        LocalAgentRuntime.STATUS_FINISHED_BLOCKED -> "受阻结束"
         LocalAgentRuntime.STATUS_ASK_USER -> "待确认"
         LocalAgentRuntime.STATUS_MAX_STEPS -> "已达步数上限"
         LocalAgentRuntime.STATUS_MAX_TIME -> "已达时间上限"

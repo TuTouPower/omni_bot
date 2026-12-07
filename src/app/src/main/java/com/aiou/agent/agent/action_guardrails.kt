@@ -271,7 +271,7 @@ internal class ActionGuardrailState {
         private val CONFIRM_EXACT = setOf("确认", "确定", "完成", "搜索", "评论", "回复", "confirm", "done", "search")
 
         internal fun isAllowedOnSelfApp(action: AgentAction): Boolean = when (action) {
-            AgentAction.Home, AgentAction.Finish, AgentAction.ReadScreen, AgentAction.RequestImage -> true
+            AgentAction.Home, is AgentAction.Finish, AgentAction.ReadScreen, AgentAction.RequestImage -> true
             is AgentAction.ListApps, is AgentAction.Remember -> true
             is AgentAction.Launch -> !AgentPackages.isSelfLaunchTarget(action.packageName)
             else -> false

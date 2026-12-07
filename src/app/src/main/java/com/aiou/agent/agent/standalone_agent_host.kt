@@ -1071,7 +1071,7 @@ internal object StandaloneAgentHost {
             }
             if (reportTerminalOnStatus) {
                 when {
-                    result.status == LocalAgentRuntime.STATUS_FINISHED || result.status == LocalAgentRuntime.STATUS_ASK_USER -> Unit
+                    result.status == LocalAgentRuntime.STATUS_FINISHED || result.status == LocalAgentRuntime.STATUS_FINISHED_PARTIAL || result.status == LocalAgentRuntime.STATUS_ASK_USER -> Unit
                     result.status == LocalAgentRuntime.STATUS_STOPPED -> onStatus("任务已急停中止")
                     result.blockedReason.isNotBlank() -> onStatus("任务中止（${result.status}）：${result.blockedReason}")
                     else -> onStatus("任务中止（${result.status}）")

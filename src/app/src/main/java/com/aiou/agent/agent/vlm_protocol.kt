@@ -17,6 +17,7 @@ internal data class ObservationView(
     val passwordField: Boolean = false,
     val lastActionSummary: String? = null,
     val screenChangedSinceLastAction: Boolean? = null,
+    val lastReceiptSummary: String? = null,
     val callBannerPresent: Boolean = false,
     val callBannerHint: String? = null,
     val selfAppForeground: Boolean = false,
@@ -32,10 +33,73 @@ internal data class ObservationView(
 
 internal sealed class AgentAction {
     data class Tap(val x: Int, val y: Int) : AgentAction()
-    data class TapElement(val target: String, val fallbackX: Int? = null, val fallbackY: Int? = null) : AgentAction()
-    data class LongPress(val x: Int, val y: Int) : AgentAction()
-    data class Swipe(val x1: Int, val y1: Int, val x2: Int, val y2: Int, val durationMs: Int) : AgentAction()
-    data class Type(val text: String) : AgentAction()
+
+    data class TapElement(
+        val target: String,
+        val fallbackX: Int? = null,
+        val fallbackY: Int? = null,
+    ) : AgentAction()
+
+    data class LongPress(
+        val x: Int,
+        val y: Int,
+        val durationMs: Int = DEFAULT_LONG_PRESS_MS,
+        val target: String? = null,
+        val fallbackX: Int? = null,
+        val fallbackY: Int? = null,
+    ) : AgentAction() {
+        constructor(x: Int, y: Int) : this(x, y, DEFAULT_LONG_PRESS_MS, null, null, null)
+        constructor(x: Int, y: Int, durationMs: Int) : this(x, y, durationMs, null, null, null)
+
+        companion object {
+            const val DEFAULT_LONG_PRESS_MS = 650
+        }
+    }
+
+    data class Swipe(
+        val x1: Int,
+        val y1: Int,
+        val x2: Int,
+        val y2: Int,
+        val durationMs: Int,
+    ) : AgentAction() {
+        var containerTarget: String? = null
+            internal set
+        var semanticDirection: SwipeDirection? = null
+            internal set
+        var semanticMagnitude: SwipeMagnitude? = null
+            internal set
+
+        fun withSemantic(
+            direction: SwipeDirection?,
+            magnitude: SwipeMagnitude?,
+            containerTarget: String?,
+        ): Swipe = also {
+            it.semanticDirection = direction
+            it.semanticMagnitude = magnitude
+            it.containerTarget = containerTarget
+        }
+    }
+
+    data class Type(
+        val text: String,
+        val target: String? = null,
+        val clearFirst: Boolean = false,
+        val submit: Boolean = false,
+    ) : AgentAction() {
+        constructor(text: String) : this(text, null, false, false)
+
+        var resolvedTargetX: Int? = null
+            internal set
+        var resolvedTargetY: Int? = null
+            internal set
+
+        fun withResolvedPoint(x: Int, y: Int): Type = copy().also {
+            it.resolvedTargetX = x
+            it.resolvedTargetY = y
+        }
+    }
+
     data class Key(val combo: String) : AgentAction()
     data class Launch(val packageName: String) : AgentAction()
     data class Wait(val ms: Int) : AgentAction()
@@ -45,7 +109,26 @@ internal sealed class AgentAction {
     data class Remember(val key: String, val value: String) : AgentAction()
     object Back : AgentAction()
     object Home : AgentAction()
-    object Finish : AgentAction()
+
+    open class Finish(
+        val finishStatus: FinishStatus = FinishStatus.SUCCESS,
+        val summary: String? = null,
+    ) : AgentAction() {
+        companion object : Finish(FinishStatus.SUCCESS, null)
+
+        override fun equals(other: Any?): Boolean =
+            other is Finish && finishStatus == other.finishStatus
+
+        override fun hashCode(): Int =
+            finishStatus.hashCode()
+
+        override fun toString(): String =
+            if (finishStatus == FinishStatus.SUCCESS && summary == null) {
+                "Finish"
+            } else {
+                "Finish(status=${finishStatus.wireValue}, summary=${summary.orEmpty()})"
+            }
+    }
 }
 
 internal data class Decision(
@@ -57,6 +140,7 @@ internal data class Decision(
     val askUser: String? = null,
     val frameSeq: Long? = null,
     val error: String? = null,
+    val actionError: ActionError? = null,
     val notes: List<String> = emptyList(),
     val progress: String? = null,
     val requestImage: Boolean = false,
@@ -104,8 +188,11 @@ internal object VlmRequestBuilder {
             append("上一步动作：").append(observation.lastActionSummary ?: "无（首步）").append('\n')
             when (observation.screenChangedSinceLastAction) {
                 true -> append("上一步动作后画面是否变化：是\n")
-                false -> append("上一步动作后画面是否变化：否（画面未变化，严禁假装操作成功或虚构已完成，请核对位置或改用其他操作）\n")
+                false -> append("上一步动作后画面是否变化：否（结构或内容未推进，严禁假装操作成功或虚构已完成，请核对位置或改用其他操作）\n")
                 null -> append("上一步动作后画面是否变化：无（首步）\n")
+            }
+            if (!observation.lastReceiptSummary.isNullOrBlank()) {
+                append("结构变化回执：").append(observation.lastReceiptSummary).append('\n')
             }
             if (observation.selfAppForeground || AgentPackages.isSelfPackage(observation.foregroundPackage)) {
                 append("安全提示：当前前台为本助手自身界面，禁止点击或输入自身界面元素，请改用 home 或 launch 切往目标应用。\n")
@@ -170,9 +257,22 @@ internal object VlmRequestBuilder {
 internal object ActionParser {
     const val MAX_CHAIN_ACTIONS = 4
 
+    private data class ParsedActionOutcome(
+        val action: AgentAction? = null,
+        val wireError: String? = null,
+        val typedError: ActionError? = null,
+    )
+
     fun parse(response: String): Decision {
-        val (json, extractError) = extractDecisionJson(response)
-        if (json == null) return Decision(error = extractError ?: "invalid_action_json")
+        val (json, extractWireErr) = extractDecisionJson(response)
+        if (json == null) {
+            val code = if (extractWireErr == "invalid_action_json") ActionErrorCode.INVALID_ACTION_JSON else ActionErrorCode.INVALID_RESPONSE
+            val wire = extractWireErr ?: "invalid_action_json"
+            return Decision(
+                error = wire,
+                actionError = ActionError(code, "模型响应无法解析为有效动作 JSON（$wire）", hint = "请严格输出单个动作 JSON 对象", retryable = true),
+            )
+        }
 
         val frameSeq = json.optLong("frame_seq", -1L).takeIf { it >= 0 }
         val risk = json.optBoolean("risk", false)
@@ -181,6 +281,7 @@ internal object ActionParser {
         val reply = listOfNotNull(
             json.optNonBlankString("reply"),
             actionObj?.optNonBlankString("reply"),
+            actionObj?.optNonBlankString("summary"),
             json.optNonBlankString("answer"),
             actionObj?.optNonBlankString("answer"),
             json.optNonBlankString("message"),
@@ -213,17 +314,23 @@ internal object ActionParser {
             return parseChainActions(rawActions, thought, reply, frameSeq, notes, progress, requestImage)
         }
 
-        val (singleAction, singleError) = parseSingleAction(json.opt("action"), fallbackRoot = json)
-        if (singleError != null || singleAction == null) {
-            return Decision(error = singleError ?: "missing_action", thought = thought, frameSeq = frameSeq)
+        val single = parseSingleAction(json.opt("action"), fallbackRoot = json, defaultReply = reply)
+        if (single.wireError != null || single.action == null) {
+            val wire = single.wireError ?: "missing_action"
+            return Decision(
+                error = wire,
+                actionError = single.typedError ?: ActionError(ActionErrorCode.MISSING_ACTION, "缺少有效动作（$wire）", retryable = true),
+                thought = thought,
+                frameSeq = frameSeq,
+            )
         }
-        val resolvedReply = reply ?: if (singleAction == AgentAction.Finish) {
-            thought.takeIf { it.isNotBlank() }
+        val resolvedReply = reply ?: if (single.action is AgentAction.Finish) {
+            single.action.summary ?: thought.takeIf { it.isNotBlank() }
         } else {
             null
         }
         return Decision(
-            action = singleAction,
+            action = single.action,
             thought = thought,
             reply = resolvedReply,
             frameSeq = frameSeq,
@@ -297,25 +404,44 @@ internal object ActionParser {
         requestImage: Boolean = false,
     ): Decision {
         if (rawActions.length() > MAX_CHAIN_ACTIONS) {
+            val wire = "too_many_actions:${rawActions.length()}"
             return Decision(
-                error = "too_many_actions:${rawActions.length()}",
+                error = wire,
+                actionError = ActionError(
+                    code = ActionErrorCode.TOO_MANY_ACTIONS,
+                    message = "单步连发动作超出上限 $MAX_CHAIN_ACTIONS（当前 ${rawActions.length()}）",
+                    hint = "请将连发动作控制在 $MAX_CHAIN_ACTIONS 步以内",
+                    retryable = true,
+                ),
                 thought = thought,
                 frameSeq = frameSeq,
             )
         }
         val parsedActions = mutableListOf<AgentAction>()
         for (i in 0 until rawActions.length()) {
-            val (parsed, error) = parseSingleAction(rawActions.opt(i), fallbackRoot = null)
-            if (error != null || parsed == null) {
-                return Decision(error = error ?: "missing_action", thought = thought, frameSeq = frameSeq)
+            val outcome = parseSingleAction(rawActions.opt(i), fallbackRoot = null, defaultReply = reply)
+            if (outcome.wireError != null || outcome.action == null) {
+                val wire = outcome.wireError ?: "missing_action"
+                return Decision(
+                    error = wire,
+                    actionError = outcome.typedError ?: ActionError(ActionErrorCode.MISSING_ACTION, "缺少动作（$wire）", retryable = true),
+                    thought = thought,
+                    frameSeq = frameSeq,
+                )
             }
-            if (parsed == AgentAction.Finish && i != rawActions.length() - 1) {
-                return Decision(error = "finish_not_last", thought = thought, frameSeq = frameSeq)
+            if (outcome.action is AgentAction.Finish && i != rawActions.length() - 1) {
+                return Decision(
+                    error = "finish_not_last",
+                    actionError = ActionError(ActionErrorCode.FINISH_NOT_LAST, "finish 必须位于动作序列末尾", retryable = true),
+                    thought = thought,
+                    frameSeq = frameSeq,
+                )
             }
-            parsedActions.add(parsed)
+            parsedActions.add(outcome.action)
         }
-        val resolvedReply = reply ?: if (parsedActions.lastOrNull() == AgentAction.Finish) {
-            thought.takeIf { it.isNotBlank() }
+        val last = parsedActions.lastOrNull()
+        val resolvedReply = reply ?: if (last is AgentAction.Finish) {
+            last.summary ?: thought.takeIf { it.isNotBlank() }
         } else {
             null
         }
@@ -331,115 +457,267 @@ internal object ActionParser {
         )
     }
 
-    private fun parseSingleAction(rawAction: Any?, fallbackRoot: JSONObject?): Pair<AgentAction?, String?> {
+    private fun extractSemanticTarget(actionObject: JSONObject): String =
+        listOf("target", "ref", "text", "element", "label")
+            .firstNotNullOfOrNull { actionObject.optNonBlankString(it) }
+            .orEmpty()
+
+    private fun parseSingleAction(
+        rawAction: Any?,
+        fallbackRoot: JSONObject?,
+        defaultReply: String?,
+    ): ParsedActionOutcome {
         val actionObject = when (rawAction) {
             is JSONObject -> rawAction
             is String -> runCatching { JSONObject(rawAction) }.getOrNull()
             else -> null
-        } ?: return null to "missing_action"
+        } ?: return ParsedActionOutcome(
+            wireError = "missing_action",
+            typedError = ActionError(ActionErrorCode.MISSING_ACTION, "未提供 action 对象", hint = "请在 action 字段提供动作 JSON", retryable = true),
+        )
 
         val type = actionObject.optString("type", fallbackRoot?.optString("action").orEmpty()).lowercase()
-        val action = when (type) {
-            "tap" -> {
+        return when (type) {
+            "click", "tap" -> {
+                val target = extractSemanticTarget(actionObject)
                 val x = optCoord(actionObject, "x", "x1")
                 val y = optCoord(actionObject, "y", "y1")
-                if (x == null || y == null) return null to "missing_coordinates"
-                AgentAction.Tap(x, y)
+                when {
+                    target.isNotEmpty() -> ParsedActionOutcome(action = AgentAction.TapElement(target, x, y))
+                    x != null && y != null -> ParsedActionOutcome(action = AgentAction.Tap(x, y))
+                    else -> ParsedActionOutcome(
+                        wireError = "missing_coordinates",
+                        typedError = ActionError(
+                            code = ActionErrorCode.MISSING_TARGET_OR_COORDS,
+                            message = "点击动作缺少 target/@编号 或 x,y 坐标",
+                            hint = "请优先提供 target:\"@编号\" 或元素文本，或提供 x,y 坐标",
+                            retryable = true,
+                        ),
+                    )
+                }
             }
-            "tap_element", "tap_text" -> AgentAction.TapElement(
-                target = actionObject.optString("target").ifBlank { actionObject.optString("text") }.trim(),
-                fallbackX = optCoord(actionObject, "x", "x1"),
-                fallbackY = optCoord(actionObject, "y", "y1"),
-            )
+            "tap_element", "tap_text" -> {
+                val target = extractSemanticTarget(actionObject)
+                if (target.isEmpty()) {
+                    ParsedActionOutcome(
+                        wireError = "empty_target",
+                        typedError = ActionError(
+                            code = ActionErrorCode.MISSING_TARGET_OR_COORDS,
+                            message = "语义点击缺少 target",
+                            hint = "请填入分区视图中的 @编号 或按钮文本",
+                            retryable = true,
+                        ),
+                    )
+                } else {
+                    ParsedActionOutcome(
+                        action = AgentAction.TapElement(
+                            target = target,
+                            fallbackX = optCoord(actionObject, "x", "x1"),
+                            fallbackY = optCoord(actionObject, "y", "y1"),
+                        ),
+                    )
+                }
+            }
             "long_press" -> {
+                val target = extractSemanticTarget(actionObject)
                 val x = optCoord(actionObject, "x", "x1")
                 val y = optCoord(actionObject, "y", "y1")
-                if (x == null || y == null) return null to "missing_coordinates"
-                AgentAction.LongPress(x, y)
+                val duration = bounded(
+                    actionObject.optInt("duration_ms", actionObject.optInt("duration", AgentAction.LongPress.DEFAULT_LONG_PRESS_MS)),
+                    300,
+                    3000,
+                )
+                when {
+                    target.isNotEmpty() -> ParsedActionOutcome(
+                        action = AgentAction.LongPress(
+                            x = x ?: 500,
+                            y = y ?: 500,
+                            durationMs = duration,
+                            target = target,
+                            fallbackX = x,
+                            fallbackY = y,
+                        ),
+                    )
+                    x != null && y != null -> ParsedActionOutcome(action = AgentAction.LongPress(x, y, duration))
+                    else -> ParsedActionOutcome(
+                        wireError = "missing_coordinates",
+                        typedError = ActionError(
+                            code = ActionErrorCode.MISSING_TARGET_OR_COORDS,
+                            message = "长按动作缺少 target/@编号 或 x,y 坐标",
+                            hint = "请优先提供 target:\"@编号\" 或元素文本，或提供 x,y 坐标",
+                            retryable = true,
+                        ),
+                    )
+                }
             }
-            "swipe", "scroll" -> {
-                val (swipeAction, swipeError) = parseSwipeOrScroll(type, actionObject)
-                if (swipeError != null || swipeAction == null) return null to (swipeError ?: "missing_swipe_coordinates")
-                swipeAction
+            "swipe", "scroll" -> parseSwipeOrScroll(type, actionObject)
+            "type", "type_text", "input_text" -> {
+                val text = actionObject.optString("text")
+                val clearFirst = actionObject.optBoolean("clear_first", actionObject.optBoolean("clearFirst", false))
+                val submit = actionObject.optBoolean("submit", false)
+                val fieldTarget = listOf("target", "ref", "field")
+                    .firstNotNullOfOrNull { actionObject.optNonBlankString(it) }
+                if (text.isEmpty() && !clearFirst) {
+                    ParsedActionOutcome(
+                        wireError = "empty_text",
+                        typedError = ActionError(ActionErrorCode.EMPTY_TEXT, "输入文本为空", hint = "请提供非空 text 或设置 clear_first:true", retryable = true),
+                    )
+                } else {
+                    val typed = if (fieldTarget == null && !clearFirst && !submit) {
+                        AgentAction.Type(text)
+                    } else {
+                        AgentAction.Type(text = text, target = fieldTarget, clearFirst = clearFirst, submit = submit)
+                    }
+                    val x = optCoord(actionObject, "x", "x1")
+                    val y = optCoord(actionObject, "y", "y1")
+                    ParsedActionOutcome(action = if (x != null && y != null) typed.withResolvedPoint(x, y) else typed)
+                }
             }
-            "type" -> AgentAction.Type(actionObject.optString("text"))
-            "key" -> AgentAction.Key(actionObject.optString("combo"))
-            "launch", "open_app" -> AgentAction.Launch(
-                actionObject.optString("package")
+            "key", "press_key" -> ParsedActionOutcome(
+                action = AgentAction.Key(actionObject.optString("combo").ifBlank { actionObject.optString("key") }),
+            )
+            "launch", "open_app" -> {
+                val pkg = actionObject.optString("package")
                     .ifBlank { actionObject.optString("package_name") }
                     .ifBlank { actionObject.optString("app") }
+                if (pkg.isEmpty()) {
+                    ParsedActionOutcome(
+                        wireError = "empty_package",
+                        typedError = ActionError(ActionErrorCode.EMPTY_PACKAGE, "启动应用缺少包名或应用名", hint = "请提供 package 或调用 list_apps 查询", retryable = true),
+                    )
+                } else {
+                    ParsedActionOutcome(action = AgentAction.Launch(pkg))
+                }
+            }
+            "list_apps", "find_app" -> ParsedActionOutcome(
+                action = AgentAction.ListApps(actionObject.optString("query").ifBlank { actionObject.optString("text") }.trim()),
             )
-            "list_apps", "find_app" -> AgentAction.ListApps(
-                actionObject.optString("query").ifBlank { actionObject.optString("text") }.trim()
+            "read_screen" -> ParsedActionOutcome(action = AgentAction.ReadScreen)
+            "request_image", "inspect_image", "view_image" -> ParsedActionOutcome(action = AgentAction.RequestImage)
+            "remember" -> {
+                val k = actionObject.optString("key").trim()
+                val v = actionObject.optString("value").ifBlank { actionObject.optString("text") }.trim()
+                if (k.isEmpty() || v.isEmpty()) {
+                    ParsedActionOutcome(
+                        wireError = "empty_memory",
+                        typedError = ActionError(ActionErrorCode.EMPTY_MEMORY, "remember 缺少 key 或 value", retryable = true),
+                    )
+                } else {
+                    ParsedActionOutcome(action = AgentAction.Remember(k, v))
+                }
+            }
+            "wait" -> ParsedActionOutcome(action = AgentAction.Wait(bounded(actionObject.optInt("ms", 200), 0, 5000)))
+            "back" -> ParsedActionOutcome(action = AgentAction.Back)
+            "home" -> ParsedActionOutcome(action = AgentAction.Home)
+            "finish" -> parseFinishAction(actionObject, defaultReply)
+            else -> ParsedActionOutcome(
+                wireError = "unknown_action:$type",
+                typedError = ActionError(ActionErrorCode.UNKNOWN_ACTION, "未知动作类型：$type", hint = "请仅使用系统提示词列出的动作类型", retryable = true),
             )
-            "read_screen" -> AgentAction.ReadScreen
-            "request_image", "inspect_image", "view_image" -> AgentAction.RequestImage
-            "remember" -> AgentAction.Remember(
-                key = actionObject.optString("key").trim(),
-                value = actionObject.optString("value").ifBlank { actionObject.optString("text") }.trim(),
+        }
+    }
+
+    private fun parseFinishAction(
+        actionObject: JSONObject,
+        defaultReply: String?,
+    ): ParsedActionOutcome {
+        val rawStatus = listOf("status", "finish_status", "outcome", "state")
+            .firstNotNullOfOrNull { actionObject.optNonBlankString(it) }
+        val status = FinishStatus.fromWire(rawStatus)
+            ?: return ParsedActionOutcome(
+                wireError = "invalid_finish_status:$rawStatus",
+                typedError = ActionError(
+                    code = ActionErrorCode.INVALID_FINISH_STATUS,
+                    message = "无效的 finish 状态：$rawStatus",
+                    hint = "finish.status 仅支持 success、partial 或 blocked",
+                    retryable = true,
+                ),
             )
-            "wait" -> AgentAction.Wait(bounded(actionObject.optInt("ms", 200), 0, 5000))
-            "back" -> AgentAction.Back
-            "home" -> AgentAction.Home
-            "finish" -> AgentAction.Finish
-            else -> return null to "unknown_action:$type"
+        val summary = listOfNotNull(
+            actionObject.optNonBlankString("reply"),
+            actionObject.optNonBlankString("summary"),
+            actionObject.optNonBlankString("answer"),
+            actionObject.optNonBlankString("reason"),
+            defaultReply,
+        ).firstOrNull()
+        val finishAction = if (status == FinishStatus.SUCCESS && rawStatus == null && summary == null) {
+            AgentAction.Finish
+        } else {
+            AgentAction.Finish(finishStatus = status, summary = summary)
         }
-        if (action is AgentAction.Type && action.text.isEmpty()) {
-            return null to "empty_text"
-        }
-        if (action is AgentAction.Launch && action.packageName.isEmpty()) {
-            return null to "empty_package"
-        }
-        if (action is AgentAction.TapElement && action.target.isEmpty()) {
-            return null to "empty_target"
-        }
-        if (action is AgentAction.Remember && (action.key.isEmpty() || action.value.isEmpty())) {
-            return null to "empty_memory"
-        }
-        return action to null
+        return ParsedActionOutcome(action = finishAction)
     }
 
     private fun parseSwipeOrScroll(
         type: String,
         actionObject: JSONObject,
-    ): Pair<AgentAction.Swipe?, String?> {
-        val duration = bounded(actionObject.optInt("duration_ms", 350), 100, 2000)
+    ): ParsedActionOutcome {
+        val rawMagnitude = listOf("magnitude", "distance", "span")
+            .firstNotNullOfOrNull { actionObject.optNonBlankString(it) }
+        if (rawMagnitude != null && SwipeMagnitude.fromWire(rawMagnitude) == null) {
+            return ParsedActionOutcome(
+                wireError = "invalid_swipe_magnitude:$rawMagnitude",
+                typedError = ActionError(
+                    code = ActionErrorCode.INVALID_SWIPE_MAGNITUDE,
+                    message = "无效的滑动幅度档位：$rawMagnitude",
+                    hint = "magnitude 仅支持 short（短滑浏览）或 long（长滑翻页）",
+                    retryable = true,
+                ),
+            )
+        }
+        val magnitude = SwipeMagnitude.fromWire(rawMagnitude) ?: SwipeMagnitude.SHORT
+        val defaultDuration = if (magnitude == SwipeMagnitude.LONG) 450 else 350
+        val duration = bounded(actionObject.optInt("duration_ms", defaultDuration), 100, 2000)
+
         val rawX1 = optCoord(actionObject, "x1", "x", "start_x", "from_x")
         val rawY1 = optCoord(actionObject, "y1", "y", "start_y", "from_y")
         val rawX2 = optCoord(actionObject, "x2", "end_x", "to_x")
         val rawY2 = optCoord(actionObject, "y2", "end_y", "to_y")
         if (rawX1 != null && rawY1 != null && rawX2 != null && rawY2 != null) {
-            // 防护顶部状态栏下拉误触：起手落入 y < 80 的向下滑动统一夹紧到内容区安全起点
             val safeY1 = if (rawY1 < MIN_SAFE_SWIPE_START_Y && rawY2 > rawY1) SAFE_SWIPE_DOWN_START_Y else rawY1
             val safeY2 = if (rawY1 < MIN_SAFE_SWIPE_START_Y && rawY2 > rawY1) {
                 max(rawY2, min(850, safeY1 + 240))
             } else {
                 rawY2
             }
-            return AgentAction.Swipe(rawX1, safeY1, rawX2, safeY2, duration) to null
+            return ParsedActionOutcome(action = AgentAction.Swipe(rawX1, safeY1, rawX2, safeY2, duration))
         }
-        val direction = actionObject.optNonBlankString("direction")?.lowercase()
-        if (direction != null) {
-            val coords = if (type == "scroll") {
-                when (direction) {
-                    "down" -> intArrayOf(500, 720, 500, 360)
-                    "up" -> intArrayOf(500, 320, 500, 680)
-                    "right" -> intArrayOf(780, 500, 220, 500)
-                    "left" -> intArrayOf(220, 500, 780, 500)
-                    else -> null
-                }
-            } else {
-                when (direction) {
-                    "up" -> intArrayOf(500, 720, 500, 360)
-                    "down" -> intArrayOf(500, 320, 500, 680)
-                    "left" -> intArrayOf(780, 500, 220, 500)
-                    "right" -> intArrayOf(220, 500, 780, 500)
-                    else -> null
-                }
-            } ?: return null to "invalid_swipe_direction:$direction"
-            return AgentAction.Swipe(coords[0], coords[1], coords[2], coords[3], duration) to null
+
+        val rawDirection = actionObject.optNonBlankString("direction")
+        if (rawDirection != null) {
+            val direction = SwipeDirection.fromWire(rawDirection)
+                ?: return ParsedActionOutcome(
+                    wireError = "invalid_swipe_direction:${rawDirection.lowercase()}",
+                    typedError = ActionError(
+                        code = ActionErrorCode.INVALID_SWIPE_DIRECTION,
+                        message = "无效的滑动方向：$rawDirection",
+                        hint = "direction 仅支持 up、down、left 或 right",
+                        retryable = true,
+                    ),
+                )
+            val containerTarget = listOf("target", "container", "region", "at")
+                .firstNotNullOfOrNull { actionObject.optNonBlankString(it) }
+            val traj = SemanticSwipePlanner.plan(
+                direction = direction,
+                magnitude = magnitude,
+                containerBounds = null,
+                isScrollVerb = type == "scroll",
+                preserveLegacyHorizontalDefault = rawMagnitude == null && containerTarget == null,
+            )
+            val swipe = AgentAction.Swipe(traj.x1, traj.y1, traj.x2, traj.y2, duration)
+                .withSemantic(direction = direction, magnitude = magnitude, containerTarget = containerTarget)
+            return ParsedActionOutcome(action = swipe)
         }
-        return null to "missing_swipe_coordinates"
+
+        return ParsedActionOutcome(
+            wireError = "missing_swipe_coordinates",
+            typedError = ActionError(
+                code = ActionErrorCode.MISSING_SWIPE_PARAMS,
+                message = "滑动动作缺少 direction 或起止坐标 x1,y1,x2,y2",
+                hint = "请提供 direction(\"up\"|\"down\"|\"left\"|\"right\") + 可选 magnitude(\"short\"|\"long\")，或提供 x1,y1,x2,y2",
+                retryable = true,
+            ),
+        )
     }
 
     private fun stripFence(raw: String): String {

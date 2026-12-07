@@ -1,5 +1,7 @@
 package com.aiou.agent.agent
 
+import com.aiou.agent.input.TextInputReceipt
+
 internal data class AgentFrame(
     val seq: Long,
     val jpegBase64: String,
@@ -35,6 +37,8 @@ internal data class ExecutionResult(
     val ok: Boolean,
     val reason: String = "",
     val textCommitted: Boolean = ok,
+    val error: ActionError? = null,
+    val textReceipt: TextInputReceipt? = null,
 )
 
 internal interface Actuator {
@@ -85,4 +89,5 @@ internal data class RunResult(
     val actions: List<AgentAction> = emptyList(),
     val notes: List<String> = emptyList(),
     val noteProgress: String? = null,
+    val finishStatus: FinishStatus? = null,
 )

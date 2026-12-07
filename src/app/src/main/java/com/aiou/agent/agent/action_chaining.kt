@@ -20,7 +20,7 @@ internal object ActionChaining {
             val current = snapshot.foregroundPackage.ifBlank { "未知" }
             return "连发第 ${stepIndex + 1} 步前中止：前台从 $expectedPackage 切换为 $current，已重新取帧决策"
         }
-        if (action is AgentAction.Type && !isTypeTargetReady(snapshot, priorActions)) {
+        if (action is AgentAction.Type && action.target == null && !isTypeTargetReady(snapshot, priorActions)) {
             return "连发第 ${stepIndex + 1} 步前中止：输入框未获得聚焦，已重新取帧决策"
         }
         return null
@@ -60,14 +60,31 @@ internal object ActionChaining {
         is AgentAction.Key -> action.combo
         is AgentAction.Launch -> action.packageName
         is AgentAction.TapElement -> action.target
+        is AgentAction.LongPress -> action.target.orEmpty()
         else -> ""
     }
 
     fun formatAction(action: AgentAction): String = when (action) {
         is AgentAction.Tap -> "tap(${action.x}, ${action.y})"
         is AgentAction.TapElement -> "tap_element(${action.target.take(20)})"
-        is AgentAction.LongPress -> "long_press(${action.x}, ${action.y})"
-        is AgentAction.Swipe -> "swipe(${action.x1}, ${action.y1} -> ${action.x2}, ${action.y2})"
+        is AgentAction.LongPress -> {
+            val tgt = action.target?.takeIf { it.isNotBlank() }
+            if (tgt != null) {
+                "long_press($tgt, ${action.durationMs}ms)"
+            } else {
+                "long_press(${action.x}, ${action.y}, ${action.durationMs}ms)"
+            }
+        }
+        is AgentAction.Swipe -> {
+            val dir = action.semanticDirection
+            val mag = action.semanticMagnitude
+            if (dir != null) {
+                val scope = action.containerTarget?.let { ", @$it" }.orEmpty()
+                "swipe(${dir.wireValue}, ${(mag ?: SwipeMagnitude.SHORT).wireValue}$scope -> ${action.x1},${action.y1}..${action.x2},${action.y2})"
+            } else {
+                "swipe(${action.x1}, ${action.y1} -> ${action.x2}, ${action.y2})"
+            }
+        }
         is AgentAction.Type -> "type(${action.text.take(20)})"
         is AgentAction.Key -> "key(${action.combo})"
         is AgentAction.Launch -> "launch(${action.packageName})"
@@ -78,12 +95,18 @@ internal object ActionChaining {
         is AgentAction.Remember -> "remember(${action.key.take(16)})"
         AgentAction.Back -> "back"
         AgentAction.Home -> "home"
-        AgentAction.Finish -> "finish"
+        is AgentAction.Finish -> "finish(${action.finishStatus.wireValue})"
     }
 
-    fun buildExecutedSummary(action: AgentAction, result: ExecutionResult): String = when {
-        action is AgentAction.Type && !result.textCommitted ->
-            "${formatAction(action)} 未确认上屏（${result.reason.ifBlank { "目标输入框可能未填入" }}）"
-        else -> "${formatAction(action)} 已执行"
+    fun buildExecutedSummary(action: AgentAction, result: ExecutionResult): String {
+        val receipt = result.textReceipt
+        if (action is AgentAction.Type && receipt != null) {
+            return "${formatAction(action)} ${receipt.formatHonestSummary(action.text)}"
+        }
+        return when {
+            action is AgentAction.Type && !result.textCommitted ->
+                "${formatAction(action)} 未确认上屏（${result.reason.ifBlank { "目标输入框可能未填入" }}）"
+            else -> "${formatAction(action)} 已执行"
+        }
     }
 }

@@ -24,8 +24,8 @@ internal enum class HarnessTool(val actionType: String) {
 }
 
 /**
- * 系统提示词「静态骨架 + 可裁剪能力段」动态组装器（t057）：
- * 按当前实际启用工具集与运行模式动态拼接动作枚举、参数模板与操作说明，禁用工具绝不出现在提示词中。
+ * 系统提示词「静态骨架 + 可裁剪能力段」动态组装器（t057 / t058）：
+ * 按当前实际启用工具集与运行模式动态拼接语义化动作枚举、参数模板与操作说明，禁用工具绝不出现在提示词中。
  */
 internal object PromptAssembler {
 
@@ -56,23 +56,27 @@ internal object PromptAssembler {
 
             if (HarnessTool.TYPE in activeSet) {
                 val keypadNote = if (HarnessTool.TAP in activeSet) "遇到页面自带数字盘时可用 tap 逐键点击，" else ""
-                appendLine("外设默认纯鼠标且无实体键盘：输入文字请直接输出 type（由端侧按直填→鼠标点粘贴菜单→屏幕按键完成），切勿依赖 Ctrl+V 或实体回车；${keypadNote}提交/确认优先点击页面上的搜索/发送/提交按钮或屏幕软键盘右下角动作键。")
+                appendLine("外设默认纯鼠标且无实体键盘：输入文字请输出 type（支持可选 clear_first:true 先清空原内容、submit:true 回读确认上屏后顺手提交，由端侧按直填→输入法整段直交→粘贴菜单→屏幕按键完成并立即回读核验），切勿依赖 Ctrl+V 或实体回车；${keypadNote}若回执提示回读不一致请重新确认焦点。")
             }
 
-            val finishNote = if (HarnessTool.FINISH in activeSet) "；任务完成时输出 finish 并在 reply 填写结果" else ""
+            val finishNote = if (HarnessTool.FINISH in activeSet) {
+                "；任务结束时输出 finish（status 支持 \"success\" 全部完成、\"partial\" 部分完成、\"blocked\" 受阻无法继续）并在 reply 填写清晰汇总"
+            } else {
+                ""
+            }
             appendLine("仅在用户需要本人操作时输出 {\"ask_user\":\"需要你确认的问题\",\"frame_seq\":<帧序号>}$finishNote。")
 
             if (HarnessTool.FINISH in activeSet) {
-                appendLine("若用户输入属于日常聊天、知识问答或追问前序任务原因/结果（如「你好」「为什么无法打开」「刚才哪家更划算」），无需操作屏幕，直接结合「近期对话」在 reply 中自然回答用户问题，并输出 action 为 {\"type\":\"finish\"}。")
+                appendLine("若用户输入属于日常聊天、知识问答或追问前序任务原因/结果（如「你好」「为什么无法打开」「刚才哪家更划算」），无需操作屏幕，直接结合「近期对话」在 reply 中自然回答用户问题，并输出 action 为 {\"type\":\"finish\",\"status\":\"success\"}。")
             }
 
             appendLine("检测到支付、转账、密码、删除、受保护界面或全屏来电接听页时置 risk=true，绝不代接或代挂来电；顶栏出现来电悬浮横幅时严禁点击横幅区域。")
             appendLine(buildSelfAppGuardLine(activeSet))
-            appendLine("若上下文提示「上一步动作后画面是否变化：否」，严禁假装操作成功或直接汇报已完成，应核对原因并调整位置或动作。")
+            appendLine("若上下文提示「上一步动作后画面是否变化：否」或结构变化回执提示结构无变化/疑似到底，严禁假装操作成功或虚构已完成，应核对回执并调整动作。")
 
             if (HarnessTool.SWIPE in activeSet || HarnessTool.SCROLL in activeSet) {
                 val closeShadeNote = if (HarnessTool.BACK in activeSet) "（若画面被通知栏遮挡，输出 back 收起）" else ""
-                appendLine("浏览页面下方更多内容时，手指应自下向上滑（如 y1=720→y2=360）；常规页面滑动起止纵坐标保持在 200..850 之间，严禁从顶部向下滑以免误拉系统通知栏$closeShadeNote。")
+                appendLine("浏览页面内容优先用语义滑动（direction:\"up|down|left|right\"，magnitude:\"short\" 短滑浏览或 \"long\" 长滑翻页，可选容器 @编号）；若传坐标 y1=720→y2=360，起止纵坐标须保持在安全内容区，严禁从顶部向下滑以免误拉系统通知栏$closeShadeNote。")
             }
 
             appendLine("跨屏比价、核单或统计汇总时，可在同一 JSON 中附带可选字段 \"note\":\"当前画面可见的一条结构化事实（如店名/日期/金额）\"（或 \"notes\":[...]）及可选 \"progress\":\"已完成/总计\" 写入任务小账本，并在同轮照常返回当前启用动作；上下文已记录的条目请勿重复摘录。")
@@ -83,17 +87,15 @@ internal object PromptAssembler {
     private fun buildCoordinateAndParamIntro(activeSet: Set<HarnessTool>): String {
         val parts = mutableListOf<String>()
         if (HarnessTool.TAP_ELEMENT in activeSet) {
-            parts += "tap_element 优先传当屏 @编号（如 @1）或控件文本"
+            parts += "点击优先传当屏 @编号（如 @1）或控件文本"
         }
-        if (HarnessTool.TAP in activeSet || HarnessTool.LONG_PRESS in activeSet) {
-            val names = listOfNotNull(
-                "tap".takeIf { HarnessTool.TAP in activeSet },
-                "long_press".takeIf { HarnessTool.LONG_PRESS in activeSet },
-            ).joinToString("/")
-            parts += "$names 用 x,y"
+        if (HarnessTool.LONG_PRESS in activeSet) {
+            parts += "long_press 优先传 target(@编号/文本) 与可选 duration_ms（x,y 兜底）"
+        } else if (HarnessTool.TAP in activeSet) {
+            parts += "tap 支持 target(@编号/文本) 或 x,y"
         }
         if (HarnessTool.SWIPE in activeSet || HarnessTool.SCROLL in activeSet) {
-            parts += "swipe 用 x1,y1,x2,y2 或 direction"
+            parts += "swipe 优先用 direction + magnitude(short|long)，兼容 x1,y1,x2,y2"
         }
         return if (parts.isEmpty()) "字段模板：" else "字段（${parts.joinToString("；")}）："
     }
@@ -103,13 +105,16 @@ internal object PromptAssembler {
             append(",\"x\":500,\"y\":500")
         }
         if (HarnessTool.SWIPE in activeSet || HarnessTool.SCROLL in activeSet) {
-            append(",\"x1\":500,\"y1\":720,\"x2\":500,\"y2\":360,\"direction\":\"up|down|left|right\",\"duration_ms\":350")
+            append(",\"x1\":500,\"y1\":720,\"x2\":500,\"y2\":360,\"direction\":\"up|down|left|right\",\"magnitude\":\"short|long\",\"duration_ms\":350")
         }
         if (HarnessTool.TYPE in activeSet) {
-            append(",\"text\":\"\"")
+            append(",\"text\":\"\",\"clear_first\":false,\"submit\":false")
         }
-        if (HarnessTool.TAP_ELEMENT in activeSet) {
+        if (HarnessTool.TAP_ELEMENT in activeSet || HarnessTool.LONG_PRESS in activeSet || HarnessTool.SWIPE in activeSet) {
             append(",\"target\":\"@1\"")
+        }
+        if (HarnessTool.FINISH in activeSet) {
+            append(",\"status\":\"success|partial|blocked\"")
         }
         if (HarnessTool.LIST_APPS in activeSet) {
             append(",\"query\":\"\"")
@@ -137,6 +142,9 @@ internal object PromptAssembler {
         }
         if (HarnessTool.TAP_ELEMENT in activeSet) {
             add("- tap_element（{\"type\":\"tap_element\",\"target\":\"@1\"}）：优先按分区界面元素中的 @编号（如 @1、@2）精准消歧定位中心坐标并点击，也可传控件文字并附 x,y 兜底；")
+        }
+        if (HarnessTool.LONG_PRESS in activeSet) {
+            add("- long_press（{\"type\":\"long_press\",\"target\":\"@1\",\"duration_ms\":800}）：优先按 @编号 或控件文字精准长按，x,y 仅作兜底；")
         }
         if (HarnessTool.READ_SCREEN in activeSet) {
             add("- read_screen（{\"type\":\"read_screen\"}）：无损读取当前页面完整可见文字（适合密集商品价目、团购券规则与群聊记录）；")
@@ -170,7 +178,7 @@ internal object PromptAssembler {
             appendLine("2. 订单或商品列表卡片：点击卡片中部正文或金额区进入详情，避开顶部店铺名称、头像或进店链接；")
             appendLine("3. 系统权限请求弹窗（定位、相册、通知、通讯录等）：默认点击「不允许 / 暂不 / 仅本次拒绝」，除非用户任务明确要求开启该权限；")
             if (HarnessTool.SWIPE in activeSet || HarnessTool.SCROLL in activeSet) {
-                appendLine("4. 滑动幅度区分：普通信息流或商品/订单列表采用小于半屏的短距离滑动（如纵向位移 250~400）防漏项，仅短视频全屏流才使用长距离翻页滑动（纵向位移 600 以上）；")
+                appendLine("4. 滑动幅度区分：普通信息流或商品/订单列表采用小于半屏的短距离滑动（magnitude:\"short\"）防漏项，仅短视频全屏流或整屏翻页才使用长距离滑动（magnitude:\"long\"）；收到「疑似已到底部」回执时停止同向继续盲滑；")
                 append("5. 应用多开/分身选择弹窗（如系统弹出「选择应用」同时列出主应用与「XX分身」）：若用户指令已明确指定主应用或分身则直接点击对应图标；若用户未指明打开哪一个，输出 {\"ask_user\":\"检测到主应用与分身两个入口，请问打开哪一个？\",\"frame_seq\":<帧序号>} 向用户确认，切勿盲选。")
             } else {
                 append("4. 应用多开/分身选择弹窗（如系统弹出「选择应用」同时列出主应用与「XX分身」）：若用户指令已明确指定主应用或分身则直接点击对应图标；若用户未指明打开哪一个，输出 {\"ask_user\":\"检测到主应用与分身两个入口，请问打开哪一个？\",\"frame_seq\":<帧序号>} 向用户确认，切勿盲选。")

@@ -9,15 +9,21 @@ import com.aiou.agent.bridge.HidLinkException
 import com.aiou.agent.bridge.HidMode
 import com.aiou.agent.executor.ExecutorAborted
 import com.aiou.agent.executor.PointerExecutor
+import com.aiou.agent.input.AccessibilityImeTextCommitter
 import com.aiou.agent.input.AccessibilityKeypadLocator
+import com.aiou.agent.input.AccessibilityNodeFieldInspector
 import com.aiou.agent.input.AccessibilityNodeTextWriter
 import com.aiou.agent.input.AccessibilityPasteMenuLocator
 import com.aiou.agent.input.AccessibilitySubmitActionLocator
 import com.aiou.agent.input.AndroidClipboardWriter
+import com.aiou.agent.input.InputRoute
 import com.aiou.agent.input.MouseMenuClipboardPaster
+import com.aiou.agent.input.NormalizedPoint
 import com.aiou.agent.input.PointerExecutorTapper
 import com.aiou.agent.input.TextInputException
+import com.aiou.agent.input.TextInputOptions
 import com.aiou.agent.input.TextInputRouter
+import com.aiou.agent.input.TextInputTarget
 import com.aiou.agent.service.AiOuAccessibilityService
 
 private val VALID_PACKAGE_NAME = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$")
@@ -215,19 +221,24 @@ internal fun launchAllowedTarget(
 
 internal fun buildStandaloneTextRouter(context: Context, executor: PointerExecutor): TextInputRouter {
     val tapper = PointerExecutorTapper(executor)
-    val nodeWriter = AccessibilityNodeTextWriter(serviceProvider = { AiOuAccessibilityService.instance })
+    val serviceProvider = { AiOuAccessibilityService.instance }
+    val nodeWriter = AccessibilityNodeTextWriter(serviceProvider = serviceProvider)
+    val imeCommitter = AccessibilityImeTextCommitter(serviceProvider = serviceProvider)
+    val fieldInspector = AccessibilityNodeFieldInspector(serviceProvider = serviceProvider)
     val clipboardPaster = MouseMenuClipboardPaster(
         clipboardWriter = AndroidClipboardWriter(context),
         pointer = tapper,
-        pasteMenuLocator = AccessibilityPasteMenuLocator(serviceProvider = { AiOuAccessibilityService.instance }),
+        pasteMenuLocator = AccessibilityPasteMenuLocator(serviceProvider = serviceProvider),
         inputAnchorProvider = { nodeWriter.focusedInputCenter() },
     )
     return TextInputRouter(
         pointer = tapper,
         nodeWriter = nodeWriter,
+        imeCommitter = imeCommitter,
         clipboardPaster = clipboardPaster,
-        keypadLocator = AccessibilityKeypadLocator(serviceProvider = { AiOuAccessibilityService.instance }),
-        submitLocator = AccessibilitySubmitActionLocator(serviceProvider = { AiOuAccessibilityService.instance }),
+        keypadLocator = AccessibilityKeypadLocator(serviceProvider = serviceProvider),
+        submitLocator = AccessibilitySubmitActionLocator(serviceProvider = serviceProvider),
+        fieldInspector = fieldInspector,
     )
 }
 
@@ -262,17 +273,53 @@ internal class PeripheralActuator(
     private val uiSignatureProvider: (() -> String?)? = null,
 ) : Actuator {
     override fun execute(action: AgentAction): ExecutionResult {
-        if (stop.isStopped()) return ExecutionResult(false, "已急停")
+        if (stop.isStopped()) {
+            return ExecutionResult(
+                ok = false,
+                reason = "已急停",
+                error = ActionError(ActionErrorCode.EXECUTION_ABORTED, "已急停", retryable = false),
+            )
+        }
         return try {
             dispatchAction(action)
         } catch (e: ExecutorAborted) {
-            ExecutionResult(false, e.message ?: "外设执行中止")
+            val msg = e.message ?: "外设执行中止"
+            ExecutionResult(
+                ok = false,
+                reason = msg,
+                error = ActionError(ActionErrorCode.EXECUTION_ABORTED, msg, retryable = false),
+            )
         } catch (e: TextInputException) {
-            ExecutionResult(false, e.message ?: "文字输入失败")
+            val msg = e.message ?: "文字输入失败"
+            ExecutionResult(
+                ok = false,
+                reason = msg,
+                textCommitted = false,
+                error = ActionError(
+                    code = e.errorCode,
+                    message = msg,
+                    hint = if (e.errorCode == ActionErrorCode.PASSWORD_FIELD_RESTRICTED) {
+                        "密码框受保护，请交由用户本人手动输入"
+                    } else {
+                        "请核对目标输入框是否聚焦，或请求用户手动输入"
+                    },
+                    retryable = e.errorCode != ActionErrorCode.PASSWORD_FIELD_RESTRICTED,
+                ),
+            )
         } catch (e: HidLinkException) {
-            ExecutionResult(false, e.message ?: "外设通信失败")
+            val msg = e.message ?: "外设通信失败"
+            ExecutionResult(
+                ok = false,
+                reason = msg,
+                error = ActionError(ActionErrorCode.PERIPHERAL_DISCONNECTED, msg, retryable = false),
+            )
         } catch (e: Exception) {
-            ExecutionResult(false, e.message ?: "执行异常")
+            val msg = e.message ?: "执行异常"
+            ExecutionResult(
+                ok = false,
+                reason = msg,
+                error = ActionError(ActionErrorCode.EXECUTION_FAILED, msg, retryable = false),
+            )
         }
     }
 
@@ -282,17 +329,27 @@ internal class PeripheralActuator(
 
     private fun dispatchAction(action: AgentAction): ExecutionResult = when (action) {
         is AgentAction.Tap -> runPointer { it.tap(action.x, action.y) }
-        is AgentAction.LongPress -> runPointer { it.longPress(action.x, action.y, DEFAULT_HOLD_MS) }
+        is AgentAction.LongPress -> runPointer { it.longPress(action.x, action.y, action.durationMs) }
         is AgentAction.Swipe -> runPointer {
             it.swipe(action.x1, action.y1, action.x2, action.y2, action.durationMs)
         }
-        is AgentAction.Type -> handleType(action.text)
+        is AgentAction.Type -> handleType(action)
         is AgentAction.Key -> handleKey(action.combo)
         is AgentAction.Launch -> if (launcher(action.packageName)) {
             settlePostLaunchWindow()
             ExecutionResult(true)
         } else {
-            ExecutionResult(false, "无法打开目标应用：${action.packageName}")
+            val msg = "无法打开目标应用：${action.packageName}"
+            ExecutionResult(
+                ok = false,
+                reason = msg,
+                error = ActionError(
+                    code = ActionErrorCode.LAUNCH_FAILED,
+                    message = msg,
+                    hint = "请核对本机已安装应用包名，或调用 list_apps 查询，若确实未安装请用 finish 告知用户",
+                    retryable = true,
+                ),
+            )
         }
         is AgentAction.Wait -> {
             waitAdaptively(action.ms.toLong())
@@ -300,26 +357,52 @@ internal class PeripheralActuator(
         }
         AgentAction.Back -> runClient { it.send("back") }
         AgentAction.Home -> runClient { it.send("homescreen") }
-        AgentAction.Finish, is AgentAction.ListApps, AgentAction.ReadScreen, AgentAction.RequestImage, is AgentAction.Remember -> ExecutionResult(true)
+        is AgentAction.Finish, is AgentAction.ListApps, AgentAction.ReadScreen, AgentAction.RequestImage, is AgentAction.Remember ->
+            ExecutionResult(true)
         is AgentAction.TapElement -> {
             val x = action.fallbackX
             val y = action.fallbackY
             if (x != null && y != null) {
                 runPointer { it.tap(x, y) }
             } else {
-                ExecutionResult(false, "未找到控件「${action.target}」且无回退坐标")
+                val msg = "未找到控件「${action.target}」且无回退坐标"
+                ExecutionResult(
+                    ok = false,
+                    reason = msg,
+                    error = ActionError(
+                        code = ActionErrorCode.TARGET_NOT_FOUND,
+                        message = msg,
+                        hint = "请核对当屏 @编号 或先滑动查找目标",
+                        retryable = true,
+                    ),
+                )
             }
         }
     }
 
-    private fun handleType(text: String): ExecutionResult {
-        val router = textRouterProvider() ?: return ExecutionResult(false, "文字输入路由未就绪")
-        val route = router.dispatch(text)
-        val committed = route != com.aiou.agent.input.InputRoute.EMPTY
+    private fun handleType(action: AgentAction.Type): ExecutionResult {
+        val router = textRouterProvider() ?: return ExecutionResult(
+            ok = false,
+            reason = "文字输入路由未就绪",
+            textCommitted = false,
+            error = ActionError(ActionErrorCode.TEXT_INPUT_FAILED, "文字输入路由未就绪", retryable = false),
+        )
+        val target = if (action.resolvedTargetX != null && action.resolvedTargetY != null) {
+            TextInputTarget(point = NormalizedPoint(action.resolvedTargetX!!, action.resolvedTargetY!!), ensureFocusTap = true)
+        } else {
+            TextInputTarget()
+        }
+        val receipt = router.dispatchWithReceipt(
+            text = action.text,
+            target = target,
+            options = TextInputOptions(clearFirst = action.clearFirst, submit = action.submit),
+        )
+        val committed = receipt.verified && (receipt.route != InputRoute.EMPTY || action.clearFirst)
         return ExecutionResult(
             ok = true,
-            reason = if (committed) "" else "输入内容为空，未执行上屏",
+            reason = receipt.formatHonestSummary(action.text),
             textCommitted = committed,
+            textReceipt = receipt,
         )
     }
 
@@ -327,23 +410,39 @@ internal class PeripheralActuator(
         "back" -> runClient { it.send("back") }
         "home", "homescreen" -> runClient { it.send("homescreen") }
         "enter", "return", "search", "send", "done", "go" -> runText { it.submit() }
-        else -> ExecutionResult(false, "纯鼠标外设不支持实体按键组合：$combo")
+        else -> ExecutionResult(
+            ok = false,
+            reason = "纯鼠标外设不支持实体按键组合：$combo",
+            error = ActionError(ActionErrorCode.UNKNOWN_ACTION, "纯鼠标外设不支持实体按键组合：$combo", retryable = true),
+        )
     }
 
     private inline fun runPointer(block: (PointerExecutor) -> Unit): ExecutionResult {
-        val pointer = pointerProvider() ?: return ExecutionResult(false, "外设未连接，无法执行指针操作")
+        val pointer = pointerProvider() ?: return ExecutionResult(
+            ok = false,
+            reason = "外设未连接，无法执行指针操作",
+            error = ActionError(ActionErrorCode.PERIPHERAL_DISCONNECTED, "外设未连接，无法执行指针操作", retryable = false),
+        )
         block(pointer)
         return ExecutionResult(true)
     }
 
     private inline fun runClient(block: (BleHidClient) -> Unit): ExecutionResult {
-        val client = clientProvider() ?: return ExecutionResult(false, "外设未连接，无法发送指令")
+        val client = clientProvider() ?: return ExecutionResult(
+            ok = false,
+            reason = "外设未连接，无法发送指令",
+            error = ActionError(ActionErrorCode.PERIPHERAL_DISCONNECTED, "外设未连接，无法发送指令", retryable = false),
+        )
         block(client)
         return ExecutionResult(true)
     }
 
     private inline fun runText(block: (TextInputRouter) -> Any?): ExecutionResult {
-        val router = textRouterProvider() ?: return ExecutionResult(false, "文字输入路由未就绪")
+        val router = textRouterProvider() ?: return ExecutionResult(
+            ok = false,
+            reason = "文字输入路由未就绪",
+            error = ActionError(ActionErrorCode.TEXT_INPUT_FAILED, "文字输入路由未就绪", retryable = false),
+        )
         block(router)
         return ExecutionResult(true)
     }
@@ -378,7 +477,6 @@ internal class PeripheralActuator(
     }
 
     private companion object {
-        const val DEFAULT_HOLD_MS = 650
         const val WAIT_SLICE_MS = 100L
         const val LAUNCH_TRANSITION_TIMEOUT_MS = 800L
         const val LAUNCH_ANIMATION_SETTLE_MS = 150L

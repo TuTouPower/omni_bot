@@ -1,7 +1,7 @@
 package com.aiou.agent.agent
 
 /**
- * On-device observation → decision → safety re-check → execution → fresh-frame readback loop.
+ * On-device observation → decision → safety re-check → execution → fresh-frame & structural-diff readback loop.
  * Pure Kotlin so JVM tests drive the exact loop the App wires to frames, VLM and HID.
  */
 internal class LocalAgentRuntime(
@@ -25,6 +25,9 @@ internal class LocalAgentRuntime(
         var cachedFrame: AgentFrame? = null
         var cachedPackage: String? = null
         var cachedSignature: String? = null
+        var preActionIndexed: IndexedObservation? = null
+        var preActionPackage: String = ""
+        var lastChainTailAction: AgentAction? = null
         var forceFreshCapture = false
         var lastStepWasPureQueryTool = false
         var explicitImageRequested = false
@@ -35,6 +38,7 @@ internal class LocalAgentRuntime(
         var consecutiveToolCalls = 0
         var pendingGuardBlock: GuardOutcome.BlockRecoverable? = null
         var lastActionSummary: String? = null
+        var lastReceiptSummary: String? = null
         var lastToolOutput: String? = null
         var lastScreenChanged: Boolean? = null
 
@@ -56,6 +60,7 @@ internal class LocalAgentRuntime(
             status: String,
             reply: String = "",
             blockedReason: String = "",
+            finishStatus: FinishStatus? = null,
         ): RunResult {
             val snap = notebook.snapshot()
             return RunResult(
@@ -66,6 +71,7 @@ internal class LocalAgentRuntime(
                 actions = executed,
                 notes = snap.notes,
                 noteProgress = snap.progress,
+                finishStatus = finishStatus,
             )
         }
     }
@@ -177,8 +183,8 @@ internal class LocalAgentRuntime(
             return StepResolution.Terminate(session.finishWith(STATUS_BLOCKED_DECISION, blockedReason = "模型未给出动作"))
         }
         val firstAction = resolvedActions.first()
-        if (firstAction == AgentAction.Finish) {
-            return StepResolution.Terminate(finishTask(decision, session))
+        if (firstAction is AgentAction.Finish) {
+            return StepResolution.Terminate(finishTask(firstAction, decision, session))
         }
         if (firstAction == AgentAction.RequestImage) {
             return executeRequestImageSkill(session)
@@ -227,6 +233,7 @@ internal class LocalAgentRuntime(
         session.lastStepWasPureQueryTool = true
         session.lastToolOutput = output.ifBlank { "（无返回内容）" }
         session.lastActionSummary = "${ActionChaining.formatAction(action)} 已执行并回传结果"
+        session.lastReceiptSummary = null
         session.lastScreenChanged = null
         feedback.notify(session.lastActionSummary.orEmpty(), FeedbackCategory.STEP_PROGRESS)
         return StepResolution.Continue
@@ -245,6 +252,9 @@ internal class LocalAgentRuntime(
     ): StepResolution? {
         if (decision.error != null) {
             session.stuck++
+            decision.actionError?.hint?.takeIf { it.isNotBlank() }?.let { hint ->
+                session.lastToolOutput = hint
+            }
             if (session.stuck >= config.stuckThreshold) {
                 val message = when {
                     decision.error == "transport" -> "模型请求超时或网络连接中断，已停止"
@@ -288,6 +298,7 @@ internal class LocalAgentRuntime(
             val fromPkg = before.foregroundPackage.ifBlank { "未知" }
             val toPkg = after.foregroundPackage.ifBlank { "未知" }
             session.lastActionSummary = "前台已从 $fromPkg 切换至 $toPkg，已丢弃旧画面决策并重新取帧"
+            session.lastReceiptSummary = "已切换应用：$fromPkg -> $toPkg"
             session.lastScreenChanged = true
             return StepResolution.RetryTransientTransition
         }
@@ -295,10 +306,32 @@ internal class LocalAgentRuntime(
         return null
     }
 
-    private fun finishTask(decision: Decision, session: LoopSession): RunResult {
-        val reply = decision.reply.orEmpty()
-        feedback.notify(reply.ifBlank { "任务完成" }, FeedbackCategory.FINAL_RESULT)
-        return session.finishWith(STATUS_FINISHED, reply = reply)
+    private fun finishTask(
+        finishAction: AgentAction.Finish,
+        decision: Decision,
+        session: LoopSession,
+    ): RunResult {
+        val summary = finishAction.summary ?: decision.reply.orEmpty()
+        return when (finishAction.finishStatus) {
+            FinishStatus.SUCCESS -> {
+                feedback.notify(summary.ifBlank { "任务完成" }, FeedbackCategory.FINAL_RESULT)
+                session.finishWith(STATUS_FINISHED, reply = summary, finishStatus = FinishStatus.SUCCESS)
+            }
+            FinishStatus.PARTIAL -> {
+                feedback.notify(summary.ifBlank { "任务部分完成" }, FeedbackCategory.FINAL_RESULT)
+                session.finishWith(STATUS_FINISHED_PARTIAL, reply = summary, finishStatus = FinishStatus.PARTIAL)
+            }
+            FinishStatus.BLOCKED -> {
+                val reason = summary.ifBlank { "任务受阻无法继续" }
+                feedback.notify(reason, FeedbackCategory.ERROR)
+                session.finishWith(
+                    status = STATUS_FINISHED_BLOCKED,
+                    reply = summary,
+                    blockedReason = reason,
+                    finishStatus = FinishStatus.BLOCKED,
+                )
+            }
+        }
     }
 
     private fun evaluateGuardrails(
@@ -340,6 +373,7 @@ internal class LocalAgentRuntime(
         val priorChain = mutableListOf<AgentAction>()
         val chainSummaries = mutableListOf<String>()
         var abortReason: String? = null
+        session.lastChainTailAction = null
 
         for ((index, action) in boundedActions.withIndex()) {
             when (
@@ -391,36 +425,13 @@ internal class LocalAgentRuntime(
         ActionChaining.checkMidChainTransition(stepIndex, action, expectedPackage, stepSnap, priorChain)?.let {
             return ChainStepOutcome.AbortAndReadback(it)
         }
-        if (action == AgentAction.Finish) {
-            return ChainStepOutcome.ResolveStep(StepResolution.Terminate(finishTask(decision, session)))
+        if (action is AgentAction.Finish) {
+            return ChainStepOutcome.ResolveStep(StepResolution.Terminate(finishTask(action, decision, session)))
         }
 
-        val effectiveAction = if (action is AgentAction.TapElement) {
-            val resolution = toolbox.resolveTarget(action.target)
-            val isExplicitRef = action.target.trim().startsWith("@")
-            when {
-                resolution is TargetResolution.Matched -> AgentAction.Tap(resolution.centerX, resolution.centerY)
-                !isExplicitRef && action.fallbackX != null && action.fallbackY != null ->
-                    AgentAction.Tap(action.fallbackX, action.fallbackY)
-                else -> {
-                    session.guardBlocks++
-                    session.explicitImageRequested = true
-                    val hint = (resolution as? TargetResolution.NotFound)?.diagnosticHint
-                        ?: "未在当前界面控件树找到「${action.target}」，请参考截图用 tap(x,y) 或先滑动查找"
-                    session.lastToolOutput = hint
-                    session.lastActionSummary = "tap_element(${action.target}) 未匹配到控件"
-                    session.lastScreenChanged = false
-                    val stepRes = if (session.guardBlocks >= config.stuckThreshold) {
-                        feedback.notify("任务受阻：多次未找到目标控件「${action.target}」", FeedbackCategory.ERROR)
-                        StepResolution.Terminate(session.finishWith(STATUS_BLOCKED_EXECUTION, blockedReason = "未找到控件：${action.target}"))
-                    } else {
-                        StepResolution.Continue
-                    }
-                    return handleGuardResolution(stepRes, stepIndex, session)
-                }
-            }
-        } else {
-            action
+        val effectiveAction = when (val resolved = SemanticActionResolver.resolve(action, toolbox)) {
+            is SemanticResolution.Resolved -> resolved.action
+            is SemanticResolution.Failed -> return handleRecoverableActionError(resolved.error, stepIndex, session)
         }
 
         evaluateGuardrails(effectiveAction, stepSnap, session)?.let { guardResolution ->
@@ -429,13 +440,15 @@ internal class LocalAgentRuntime(
 
         val result = actuator.execute(effectiveAction)
         if (!result.ok) {
-            if (effectiveAction is AgentAction.Launch && !stop.isStopped()) {
-                session.guardBlocks++
-                session.lastActionSummary = "启动应用失败：${result.reason}（请核对本机已安装应用包名，或调用 list_apps 查询，若确实未安装请用 finish 告知用户）"
-                session.lastScreenChanged = false
-                if (session.guardBlocks < config.stuckThreshold) {
-                    return handleGuardResolution(StepResolution.Continue, stepIndex, session)
-                }
+            val typedError = result.error
+            if (!stop.isStopped() && (typedError?.retryable == true || (typedError == null && effectiveAction is AgentAction.Launch))) {
+                val errObj = typedError ?: ActionError(
+                    code = ActionErrorCode.LAUNCH_FAILED,
+                    message = "启动应用失败：${result.reason}",
+                    hint = "请核对本机已安装应用包名，或调用 list_apps 查询，若确实未安装请用 finish 告知用户",
+                    retryable = true,
+                )
+                return handleRecoverableActionError(errObj, stepIndex, session)
             }
             return ChainStepOutcome.ResolveStep(StepResolution.Terminate(failureResult(result, session)))
         }
@@ -444,12 +457,40 @@ internal class LocalAgentRuntime(
         session.pendingGuardBlock = null
         session.guardrails.recordExecuted(effectiveAction, result, stepSnap)
         session.executed += effectiveAction
+        session.lastChainTailAction = effectiveAction
         priorChain += effectiveAction
         chainSummaries += ActionChaining.buildExecutedSummary(effectiveAction, result)
         if (stop.isStopped()) {
             return ChainStepOutcome.ResolveStep(StepResolution.Terminate(session.finishWith(STATUS_STOPPED)))
         }
         return ChainStepOutcome.Executed
+    }
+
+    private fun handleRecoverableActionError(
+        error: ActionError,
+        stepIndex: Int,
+        session: LoopSession,
+    ): ChainStepOutcome {
+        session.guardBlocks++
+        if (error.code == ActionErrorCode.TARGET_NOT_FOUND) {
+            session.explicitImageRequested = true
+        }
+        if (error.hint.isNotBlank()) {
+            session.lastToolOutput = error.hint
+        }
+        session.lastActionSummary = if (error.hint.isNotBlank()) {
+            "${error.message}（${error.hint}）"
+        } else {
+            error.message
+        }
+        session.lastScreenChanged = false
+        val stepRes = if (session.guardBlocks >= config.stuckThreshold) {
+            feedback.notify("任务受阻：${error.message}", FeedbackCategory.ERROR)
+            StepResolution.Terminate(session.finishWith(STATUS_BLOCKED_EXECUTION, blockedReason = error.message))
+        } else {
+            StepResolution.Continue
+        }
+        return handleGuardResolution(stepRes, stepIndex, session)
     }
 
     private fun handleGuardResolution(
@@ -474,9 +515,21 @@ internal class LocalAgentRuntime(
             ?: return StepResolution.Terminate(terminateMissingFrame(session, "执行后无新帧回读"))
         val postSnap = observer.snapshot()
         val postSig = observer.contentSignature()
+        val postIndexed = observer.observeIndexed()
         session.cacheFrame(newer, postSnap.foregroundPackage, postSig)
-        session.lastScreenChanged = newer.digest != frame.digest
-        if (newer.digest == session.lastDigest) session.stuck++ else session.stuck = 0
+
+        val diff = ObservationDiffer.compute(
+            action = session.lastChainTailAction,
+            beforePkg = session.preActionPackage,
+            before = session.preActionIndexed,
+            beforeDigest = frame.digest,
+            afterPkg = postSnap.foregroundPackage,
+            after = postIndexed,
+            afterDigest = newer.digest,
+        )
+        session.lastReceiptSummary = diff.summaryText.takeIf { diff.kind != StructuralChangeKind.LEGACY_DIGEST_ONLY }
+        session.lastScreenChanged = diff.effectiveChanged
+        if (!diff.effectiveChanged) session.stuck++ else session.stuck = 0
         session.lastDigest = newer.digest
         if (session.stuck >= config.stuckThreshold) {
             feedback.notify("连续无变化，已停止", FeedbackCategory.ERROR)
@@ -497,7 +550,7 @@ internal class LocalAgentRuntime(
 
     private fun buildObservation(before: UiSnapshot, session: LoopSession): ObservationView {
         val typeWarning = session.guardrails.describeTypeWarningIfUnlanded(before)
-        val effectiveSummary = if (typeWarning != null && session.lastActionSummary != null) {
+        val effectiveSummary = if (typeWarning != null && session.lastActionSummary != null && !session.lastActionSummary!!.contains(typeWarning)) {
             "${session.lastActionSummary}（$typeWarning）"
         } else {
             session.lastActionSummary
@@ -508,6 +561,9 @@ internal class LocalAgentRuntime(
             null
         }
         val indexed = observer.observeIndexed()
+        session.preActionIndexed = indexed
+        session.preActionPackage = before.foregroundPackage
+
         val rawElements = indexed?.elements?.map { it.formatCompactLine() } ?: observer.elements()
         val elemCount = indexed?.elements?.size ?: rawElements.size
         val labeledCount = indexed?.elements?.count { !it.password && it.label.isNotBlank() } ?: rawElements.count { it.isNotBlank() }
@@ -539,6 +595,7 @@ internal class LocalAgentRuntime(
             passwordField = before.passwordField,
             lastActionSummary = effectiveSummary,
             screenChangedSinceLastAction = session.lastScreenChanged,
+            lastReceiptSummary = session.lastReceiptSummary,
             callBannerPresent = before.callBannerRegions.isNotEmpty(),
             callBannerHint = callBannerHint,
             selfAppForeground = selfForeground,
@@ -586,7 +643,14 @@ internal class LocalAgentRuntime(
             if (result.ok) "已直达目标界面" else "直达失败：${result.reason}",
             if (result.ok) FeedbackCategory.FINAL_RESULT else FeedbackCategory.ERROR,
         )
-        return RunResult(status, 1, reply = goal, blockedReason = result.reason, actions = listOf(action))
+        return RunResult(
+            status = status,
+            stepsExecuted = 1,
+            reply = goal,
+            blockedReason = result.reason,
+            actions = listOf(action),
+            finishStatus = if (result.ok) FinishStatus.SUCCESS else null,
+        )
     }
 
     private fun riskPrompt(snapshot: UiSnapshot, reason: String): String = if (snapshot.incomingCall) {
@@ -597,6 +661,8 @@ internal class LocalAgentRuntime(
 
     companion object {
         const val STATUS_FINISHED = "finished"
+        const val STATUS_FINISHED_PARTIAL = "finished_partial"
+        const val STATUS_FINISHED_BLOCKED = "finished_blocked"
         const val STATUS_ASK_USER = "ask_user"
         const val STATUS_BLOCKED_GOAL = "blocked_goal"
         const val STATUS_BLOCKED_RISK = "blocked_risk"

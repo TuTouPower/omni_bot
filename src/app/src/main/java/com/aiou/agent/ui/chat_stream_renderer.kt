@@ -934,7 +934,7 @@ internal object ChatStreamRenderer {
 
     private fun classifyVariant(status: String): CardVariant = when (status) {
         LocalAgentRuntime.STATUS_FINISHED -> CardVariant.READY
-        LocalAgentRuntime.STATUS_BLOCKED_RISK, LocalAgentRuntime.STATUS_ASK_USER -> CardVariant.AMBER
+        LocalAgentRuntime.STATUS_BLOCKED_RISK, LocalAgentRuntime.STATUS_ASK_USER, LocalAgentRuntime.STATUS_FINISHED_PARTIAL -> CardVariant.AMBER
         else -> CardVariant.RED
     }
 
