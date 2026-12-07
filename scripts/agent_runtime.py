@@ -49,6 +49,7 @@ class StepRecord:
     reply: str = ""
     recovery_triggered: bool = False
     blocked_reason: str = ""
+    duration_ms: int = 0
 
 
 @dataclass
@@ -383,9 +384,10 @@ class AgentRuntime:
         stuck_recoveries = 0
 
         for step_index in range(self.config.max_steps):
-            record, frame, terminal_status, terminal_detail = self.step(
-                goal, step_index, history_lines, frame
-            )
+            step_started = time.monotonic()
+            record, frame, terminal_status, terminal_detail = self.step(goal, step_index, history_lines, frame)
+            if record.duration_ms <= 0:
+                record.duration_ms = max(0, round((time.monotonic() - step_started) * 1000))
             records.append(record)
             if self.on_step is not None:
                 self.on_step(record, self.config.max_steps)
