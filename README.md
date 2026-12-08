@@ -137,7 +137,7 @@ arduino-cli core install esp32:esp32@4.0.0
 ./src/firmware/build.sh
 ```
 
-首次下载模型后可离线构建。Mac 局域网调试可通过 `ENABLE_WIFI_DEBUG=1` 在同一合一镜像上开启 TCP 通道，所有客户端统一校验 `status.mode`（`usb_abs` / `ble_abs` / `ble_rel`）、`path_guard=true` 与 `keyboard=false`，并在每次手势前按当前模式以 `in_mode` 保护下发；切至 `ble_rel` 时使用固件 `home` 归零与有界相对移动。N16R8 已验证 13 词合一镜像烧录、魅族 20 蓝牙直驱触控与相对回退、唤醒词切换与重启保留及同连接输入控制，接麦后的声学唤醒、收音清晰度和录音并发待 INMP441 到货后补验（见 `docs/pending/p034_t034_device_audio_verify.md`）。未烧录或需升级的控制板须先按 [固件说明](src/firmware/hid_bridge/README.md) 通过 `scripts/firmware_flash.py` 完成全盘备份与校验。
+首次下载模型后可离线构建。Mac 局域网调试可通过 `ENABLE_WIFI_DEBUG=1` 在同一合一镜像上开启 TCP 通道，所有客户端统一校验 `status.mode`（`usb_abs` / `ble_abs` / `ble_rel`）、`path_guard=true` 与 `keyboard=false`，并在每次手势前按当前模式以 `in_mode` 保护下发；切至 `ble_rel` 时使用固件 `home` 归零与有界相对移动。N16R8 已验证 13 词合一镜像烧录、魅族 20 蓝牙直驱触控与相对回退、唤醒词切换与重启保留及同连接输入控制，接麦后的声学唤醒、收音清晰度和录音并发待 INMP441 到货后补验（见 `docs/tasks/t0095_t034_device_audio_verify/task.md`）。未烧录或需升级的控制板须先按 [固件说明](src/firmware/hid_bridge/README.md) 通过 `scripts/firmware_flash.py` 完成全盘备份与校验。
 
 ## 接收接口
 

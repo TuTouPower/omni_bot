@@ -1,0 +1,12 @@
+{
+  "tid": "t0088",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "a328486c429dd7a110bafb4d5814fa2c15bf06f0",
+  "tests": "在 test_runtime_blocks_when_observer_observation_fails 增加底层错误文本断言，验证 blocked_reason 保留 ui_state() 异常详情（历史 pending resolved 迁移）",
+  "blackbox": "历史直修迁移，无独立黑盒重跑",
+  "review": "无（delivery_mode=direct，历史 pending resolved 迁移）",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "a328486c429dd7a110bafb4d5814fa2c15bf06f0"
+}

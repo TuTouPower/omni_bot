@@ -1,0 +1,12 @@
+{
+  "tid": "t0104",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "a328486c429dd7a110bafb4d5814fa2c15bf06f0",
+  "tests": "将 tcp_unpair_clears_owner_and_reports_clear_failure 移至独立 BLE 前置块（先置 usb_mounted=false、setup() 与 pairPhone(1) 后再 openAuthenticatedSession()），并在失败与成功 unpair 后均校验 releaseAll()（历史 pending resolved 迁移）",
+  "blackbox": "历史直修迁移，无独立黑盒重跑",
+  "review": "无（delivery_mode=direct，历史 pending resolved 迁移）",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "a328486c429dd7a110bafb4d5814fa2c15bf06f0"
+}

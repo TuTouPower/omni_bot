@@ -1,0 +1,12 @@
+{
+  "tid": "t0107",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "a328486c429dd7a110bafb4d5814fa2c15bf06f0",
+  "tests": "将终态语音播报延后至 TaskRecord 落盘与 recordVersion 刷新之后执行，新增 SPEAKING 会话阶段并在跨应用边缘悬浮胶囊与欧宝主页提供随时可点击的停止播报入口及自动化回归单测。（历史 pending resolved 迁移）",
+  "blackbox": "历史直修迁移，无独立黑盒重跑",
+  "review": "无（delivery_mode=direct，历史 pending resolved 迁移）",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "a328486c429dd7a110bafb4d5814fa2c15bf06f0"
+}

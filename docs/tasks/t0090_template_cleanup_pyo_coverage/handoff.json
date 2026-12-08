@@ -1,0 +1,12 @@
+{
+  "tid": "t0090",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "a328486c429dd7a110bafb4d5814fa2c15bf06f0",
+  "tests": "同步上游 1f786e5，补齐 .pyo 字节码分类和清理扫描回归断言。模板契约检查与清理测试 31/31 通过，同步事务已验收。（历史 pending resolved 迁移）",
+  "blackbox": "历史直修迁移，无独立黑盒重跑",
+  "review": "无（delivery_mode=direct，历史 pending resolved 迁移）",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "a328486c429dd7a110bafb4d5814fa2c15bf06f0"
+}

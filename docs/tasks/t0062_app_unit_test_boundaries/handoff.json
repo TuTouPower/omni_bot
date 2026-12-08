@@ -1,0 +1,12 @@
+{
+  "tid": "t0062",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "a328486c429dd7a110bafb4d5814fa2c15bf06f0",
+  "tests": "补充 FrameThrottlePolicyTest 的 forceSend 与 channelTolerance 6/7 边界用例，SharingStatusFormatterTest 改为精确 detail 断言并补 lastSuccessTime=null 用例（历史 pending resolved 迁移）",
+  "blackbox": "历史直修迁移，无独立黑盒重跑",
+  "review": "无（delivery_mode=direct，历史 pending resolved 迁移）",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "a328486c429dd7a110bafb4d5814fa2c15bf06f0"
+}

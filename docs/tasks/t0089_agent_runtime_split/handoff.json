@@ -1,0 +1,12 @@
+{
+  "tid": "t0089",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "a328486c429dd7a110bafb4d5814fa2c15bf06f0",
+  "tests": "将 979 行 agent_runtime.py 拆为 common（常量与异常）、observation（观察复核）、model（WorkBuddy 客户端与协议解析）、action（动作执行与回读）四个模块，编排循环保留并在入口重导出全部公开名称（历史 pending resolved 迁移）",
+  "blackbox": "历史直修迁移，无独立黑盒重跑",
+  "review": "无（delivery_mode=direct，历史 pending resolved 迁移）",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "a328486c429dd7a110bafb4d5814fa2c15bf06f0"
+}

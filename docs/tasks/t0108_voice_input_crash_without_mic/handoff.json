@@ -1,0 +1,12 @@
+{
+  "tid": "t0108",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "a328486c429dd7a110bafb4d5814fa2c15bf06f0",
+  "tests": "隔离外部 UI 语音监听与内部任务状态回调根治 runSpokenGoal 自递归闪退，补充外设麦克风静音全零帧检测、手动收音超时提示与线程异常兜底（历史 pending resolved 迁移）",
+  "blackbox": "历史直修迁移，无独立黑盒重跑",
+  "review": "无（delivery_mode=direct，历史 pending resolved 迁移）",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "a328486c429dd7a110bafb4d5814fa2c15bf06f0"
+}

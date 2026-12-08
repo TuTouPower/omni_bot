@@ -42,7 +42,7 @@
 
 17. **架构边界以少数单模产物描述默认 BLE 身份。** 文档先写 BLE 构建模拟相对鼠标和键盘，同文默认合一构建不注册键盘并提供 BLE 绝对触控。默认身份、旧单模产物与调试模式缺少明确的适用范围。 [BLE 边界旧表述](../../blueprint/architecture.md#L39)、[合一固件默认契约](../../blueprint/architecture.md#L46)、[构建默认](../../../src/firmware/build.sh#L34)。 【处置：已修复（t047，提交 `71076f5`）：更新 `docs/blueprint/architecture.md`、`src/firmware/build.sh` 与固件 README，统一默认合一纯指针三路径 BLE 身份，移除旧单模产物描述。】
 
-18. **架构坐标可用性描述仍停在待验证。** 现行边界称绝对 HID 坐标能否被 Android 接受仍需真机验证，但 t040 已记录目标魅族 20 BLE 直驱坐标真机结果，目标机型的已验证结果仍被描述为未知。 [现行边界](../../blueprint/architecture.md#L40)、[设备验证记录](../../findings/d003_meizu_ble_mt_touch_and_rel_mouse_coexist.md#L5)。 【处置：已修复（t047，提交 `71076f5`）：更新 `docs/blueprint/architecture.md` 坐标可用性描述，同步引用魅族 20 BLE 直驱绝对触控已验证结论（`d003`）。】
+18. **架构坐标可用性描述仍停在待验证。** 现行边界称绝对 HID 坐标能否被 Android 接受仍需真机验证，但 t040 已记录目标魅族 20 BLE 直驱坐标真机结果，目标机型的已验证结果仍被描述为未知。 [现行边界](../../blueprint/architecture.md#L40)、[设备验证记录](../../findings/d0003_meizu_ble_mt_touch_and_rel_mouse_coexist.md#L5)。 【处置：已修复（t047，提交 `71076f5`）：更新 `docs/blueprint/architecture.md` 坐标可用性描述，同步引用魅族 20 BLE 直驱绝对触控已验证结论（`d003`）。】
 
 19. **语音急停没有纳入实际 ASR 请求生命周期。** `cancelAll` 更新会话代次，迟到结果会丢弃。生产听写仍发起阻塞 HTTP 请求，`AsrClient` 没有把请求交给全局取消源，取消后网络操作可持续到超时。VLM 已经接入同一急停控制器。 [语音取消与听写](../../../src/app/src/main/java/com/aifei/agent/voice/voice_dialog_coordinator.kt#L173)、[ASR 请求执行](../../../src/app/src/main/java/com/aifei/agent/voice/asr_client.kt#L62)、[VLM 请求注册](../../../src/app/src/main/java/com/aifei/agent/agent/vlm_client.kt#L34)。 【处置：已修复（t046，提交 `07dc72e`）：`AsrClient`、`VoiceDialogCoordinator` 与 `AgentStopHub` 接入全局急停取消在途 ASR HTTP 请求。】
 
@@ -168,17 +168,17 @@
 
 ## 拒绝妥协
 
-77. **Mac 端留着已修复固件缺陷的规避。** `RelativePointer.home` 注释明确把两次大步 `move` 作为旧 `home` BLE 队列溢出的规避。固件已改为 `STEP_MS` 节流，pending 已记录连续 10 次 `home` 真机通过，客户端手工序列仍保留。 [Mac 客户端 workaround](../../../scripts/hid_client.py#L229)、[固件根因修复](../../../src/firmware/hid_bridge/hid_bridge.ino#L494)、[真机证据](../../pending/p031_ble_home_notify_overflow.md#L16)。 【处置：已修复（t047，提交 `71076f5`）：Mac `RelativePointer.home` 移除两次大步 `move` 旧规避，改为调用固件 `in_mode ble_rel home`。】
+77. **Mac 端留着已修复固件缺陷的规避。** `RelativePointer.home` 注释明确把两次大步 `move` 作为旧 `home` BLE 队列溢出的规避。固件已改为 `STEP_MS` 节流，pending 已记录连续 10 次 `home` 真机通过，客户端手工序列仍保留。 [Mac 客户端 workaround](../../../scripts/hid_client.py#L229)、[固件根因修复](../../../src/firmware/hid_bridge/hid_bridge.ino#L494)、[真机证据](../../tasks/t0092_ble_home_notify_overflow/task.md#L16)。 【处置：已修复（t047，提交 `71076f5`）：Mac `RelativePointer.home` 移除两次大步 `move` 旧规避，改为调用固件 `in_mode ble_rel home`。】
 
-78. **Android 端另有一份相对归零规避。** 执行器同样发送两次大步 `move` 并插入固定等待，再直接设软件坐标为零。根因已在固件修复，App 仍维护固件归零命令的平行实现。 [Android 归零](../../../src/app/src/main/java/com/aifei/agent/executor/pointer_executor.kt#L188)、[已修复及实测](../../pending/p031_ble_home_notify_overflow.md#L16)。 【处置：已修复（t047，提交 `71076f5`）：Android `PointerExecutor` 移除两次大步 `move` 旧规避，改为调用固件 `in_mode ble_rel home`。】
+78. **Android 端另有一份相对归零规避。** 执行器同样发送两次大步 `move` 并插入固定等待，再直接设软件坐标为零。根因已在固件修复，App 仍维护固件归零命令的平行实现。 [Android 归零](../../../src/app/src/main/java/com/aifei/agent/executor/pointer_executor.kt#L188)、[已修复及实测](../../tasks/t0092_ble_home_notify_overflow/task.md#L16)。 【处置：已修复（t047，提交 `71076f5`）：Android `PointerExecutor` 移除两次大步 `move` 旧规避，改为调用固件 `in_mode ble_rel home`。】
 
 79. **纯视觉回归为单一场景给通用运行时开特例。** `finish_reply_only` 由场景英文名决定，穿透 E2E 到运行时并跳过通用 `finish` 细节检查。场景判据由评估层掌握，生产编排却为该回归契约保留一条隐含分支。 [特例的场景来源](../../../tests/e2e/run_regression.py#L225)、[向运行时传播](../../../tests/e2e/e2e_agent.py#L674)、[通用动作门槛特例](../../../scripts/agent_runtime.py#L395)。 【处置：已修复（t048，提交 `260ccfa`）：移除 `RuntimeConfig.finish_reply_only` 与 `AgentRuntime` 纯视觉特例分支，回归判定收敛至 `tests/e2e/run_regression.py` 评估层。】
 
 80. **语音静音只保证排队，未保证开始播放前完成。** `SpeechCoordinator` 先请求静音再立即启动 TTS，生产 `setMuted` 只是异步排队，真正写入失败也不回传。220 ms 尾音窗和续听 FIFO 处理的是播报后的回声，播报起点仍可能抢在外设静音前。 [播报先后](../../../src/app/src/main/java/com/aifei/agent/voice/tts_controller.kt#L51)、[异步半双工队列](../../../src/app/src/main/java/com/aifei/agent/voice/standalone_voice_runtime.kt#L35)、[固件静音语义](../../../src/firmware/hid_bridge/README.md#L56)。 【处置：已修复（t046，提交 `07dc72e`）：`MuteControl.setMuted` 改为同步返回确认结果，`SpeechCoordinator` 以 `muteLock` 串行化静音确认后再播报 TTS。】
 
-81. **生产固件默认模式仍依赖构建脚本纠偏。** sketch 缺宏时默认单模，随之默认编译实体键盘。仓库 build.sh 另设默认双模并关闭键盘。两处对「默认产物」给出相反身份，任何直接编译 sketch 的开发或验收路径都可能重新引入已确认会压制软键盘的行为。 [sketch 默认值](../../../src/firmware/hid_bridge/hid_bridge.ino#L19)、[构建脚本默认值](../../../src/firmware/build.sh#L20)、[已确认的键盘影响](../../tasks/t043_esp32_mouse_only_default_hid/task.md#L5)。 【处置：已修复（t047，提交 `71076f5`）：`hid_bridge.ino` 与 `src/firmware/build.sh` 默认值统一为纯指针三路径合一构建（`ENABLE_WIFI_DEBUG=0`、`ENABLE_VOICE=1`），消除直接编译与脚本偏差。】
+81. **生产固件默认模式仍依赖构建脚本纠偏。** sketch 缺宏时默认单模，随之默认编译实体键盘。仓库 build.sh 另设默认双模并关闭键盘。两处对「默认产物」给出相反身份，任何直接编译 sketch 的开发或验收路径都可能重新引入已确认会压制软键盘的行为。 [sketch 默认值](../../../src/firmware/hid_bridge/hid_bridge.ino#L19)、[构建脚本默认值](../../../src/firmware/build.sh#L20)、[已确认的键盘影响](../../tasks/t0043_esp32_mouse_only_default_hid/task.md#L5)。 【处置：已修复（t047，提交 `71076f5`）：`hid_bridge.ino` 与 `src/firmware/build.sh` 默认值统一为纯指针三路径合一构建（`ENABLE_WIFI_DEBUG=0`、`ENABLE_VOICE=1`），消除直接编译与脚本偏差。】
 
-82. **相对归零单测锁定过时规避。** E2E 测试硬性要求先发两个固定 `move`，在已经验证固件 `home` 可用后仍把补丁序列当作契约，阻止回到单个固件动作。 [测试固定两次 move](../../../tests/unit/test_e2e_agent.py#L970)、[固件 home 已验证](../../pending/p031_ble_home_notify_overflow.md#L16)。 【处置：已修复（t047，提交 `71076f5`）：整体删除锁定旧两次 `move` 归零规避的过时单测，新增验证固件 `in_mode ble_rel home` 契约的新单测。】
+82. **相对归零单测锁定过时规避。** E2E 测试硬性要求先发两个固定 `move`，在已经验证固件 `home` 可用后仍把补丁序列当作契约，阻止回到单个固件动作。 [测试固定两次 move](../../../tests/unit/test_e2e_agent.py#L970)、[固件 home 已验证](../../tasks/t0092_ble_home_notify_overflow/task.md#L16)。 【处置：已修复（t047，提交 `71076f5`）：整体删除锁定旧两次 `move` 归零规避的过时单测，新增验证固件 `in_mode ble_rel home` 契约的新单测。】
 
 83. **清理 skill 把数量检查写成对未确认文件的保护。** 同数替换场景会通过脚本门禁，文档用表面计数替代实际批准范围与删除对象的一致性。 [流程承诺](../../../.repo_template/skills/repo-cleanup/SKILL.md#L22)、[实际检查](../../../.repo_template/scripts/repo_cleanup.py#L534)。 【处置：范围排除（模板仓上游问题，已另报上游，不在本仓修改；`.repo_template/` 零变更）】
 

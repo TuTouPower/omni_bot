@@ -1,0 +1,12 @@
+{
+  "tid": "t0100",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "a328486c429dd7a110bafb4d5814fa2c15bf06f0",
+  "tests": "将 Adb.input_text 在 com.aifei.testapp 上的输入策略统一收敛为 testapp_broadcast（直接经 TestTextReceiver 广播注入，不再走易被第三方中文输入法拦截的 adb shell input text），按 TDD 规矩整体移除旧契约单测并新增双语广播单测（历史 pending resolved 迁移）",
+  "blackbox": "历史直修迁移，无独立黑盒重跑",
+  "review": "无（delivery_mode=direct，历史 pending resolved 迁移）",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "a328486c429dd7a110bafb4d5814fa2c15bf06f0"
+}

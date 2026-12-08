@@ -1,0 +1,12 @@
+{
+  "tid": "t0109",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "a328486c429dd7a110bafb4d5814fa2c15bf06f0",
+  "tests": "持久化用户独立待命与外设自动重连意图，实现 WRITE_SECURE_SETTINGS 下无障碍静默自愈重绑、onServiceConnected 与亮屏自动恢复独立待命、ESP32 断线后低功耗指数退避自动重连及设置页电池无限制保活引导，并补齐自动化回归单测。（历史 pending resolved 迁移）",
+  "blackbox": "历史直修迁移，无独立黑盒重跑",
+  "review": "无（delivery_mode=direct，历史 pending resolved 迁移）",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "a328486c429dd7a110bafb4d5814fa2c15bf06f0"
+}
