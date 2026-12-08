@@ -40,6 +40,11 @@ internal class LocalAgentRuntime(
         var lastStepWasBlocked = false
         var lastStepSwipeBoundary = false
         var lastStepDigestChanged = false
+        var lastStepVisualProgressed = false
+        var executedSwipes = 0
+        var hasSortedOrFiltered = false
+        var hasUnconfirmedScroll = false
+        var lastExecutedAction: AgentAction? = null
         var pendingPrematureFinishReason: String? = null
         var forceFreshCapture = false
         var lastStepWasPureQueryTool = false
@@ -202,10 +207,15 @@ internal class LocalAgentRuntime(
             lastStepOutcome = if (inChainAfterProgress) StepOutcomeTier.PROGRESSED else session.lastOutcomeTier,
             lastStepWasBlocked = if (inChainAfterProgress) false else session.lastStepWasBlocked,
             wasDuplicateSendGuard = session.pendingGuardBlock?.reason?.contains("重复点击同一发送") == true,
-            lastStepSwipeBoundary = session.lastStepSwipeBoundary,
-            lastStepDigestChanged = session.lastStepDigestChanged,
+            lastStepSwipeBoundary = if (inChainAfterProgress) false else session.lastStepSwipeBoundary,
+            lastStepDigestChanged = if (inChainAfterProgress) false else session.lastStepDigestChanged,
             currentIndexed = currentIndexed,
             currentElements = observer.elements(),
+            executedSwipes = session.executedSwipes,
+            hasSortedOrFiltered = session.hasSortedOrFiltered,
+            lastExecutedAction = session.lastExecutedAction,
+            lastStepVisualProgressed = if (inChainAfterProgress) false else session.lastStepVisualProgressed,
+            hasUnconfirmedScroll = if (inChainAfterProgress) false else session.hasUnconfirmedScroll,
         )
         if (check is FinishVerification.RejectPremature) {
             session.pendingPrematureFinishReason = check.reason
@@ -253,6 +263,9 @@ internal class LocalAgentRuntime(
         }
         session.stuck = 0
         session.lastStepWasPureQueryTool = true
+        if (action is AgentAction.ReadScreen && session.preActionIndexed?.imageOrCanvasHeavy == true) {
+            session.explicitImageRequested = true
+        }
         session.lastToolOutput = output.ifBlank { "（无返回内容）" }
         session.lastActionSummary = "${ActionChaining.formatAction(action)} 已执行并回传结果"
         session.lastReceiptSummary = null
@@ -432,7 +445,8 @@ internal class LocalAgentRuntime(
             return ChainStepOutcome.ResolveStep(verifyAndFinishOrContinue(goal, action, decision, session, inChainAfterProgress = stepIndex > 0))
         }
 
-        val effectiveAction = when (val resolved = SemanticActionResolver.resolve(action, toolbox)) {
+        val resolved = SemanticActionResolver.resolve(action, toolbox)
+        val effectiveAction = when (resolved) {
             is SemanticResolution.Resolved -> resolved.action
             is SemanticResolution.Failed -> return handleRecoverableActionError(action, resolved.error, stepIndex, session)
         }
@@ -464,6 +478,9 @@ internal class LocalAgentRuntime(
         session.lastStepWasBlocked = false
         session.pendingGuardBlock = null
         session.pendingPrematureFinishReason = null
+        if (effectiveAction is AgentAction.Swipe) session.executedSwipes++
+        if (FinishConsistencyVerifier.isSortOrFilterAction(action, resolved, stepSnap)) session.hasSortedOrFiltered = true
+        if (effectiveAction !is AgentAction.Wait) session.lastExecutedAction = effectiveAction
         updateTextVerificationState(effectiveAction, result, session)
         session.guardrails.recordExecuted(effectiveAction, result, stepSnap)
         session.executed += effectiveAction
@@ -561,13 +578,34 @@ internal class LocalAgentRuntime(
         val postIndexed = observer.observeIndexed()
         session.cacheFrame(newer, postSnap.foregroundPackage, postSig)
 
-        val diff = ObservationDiffer.compute(session.lastChainTailAction, session.preActionPackage, session.preActionIndexed, frame.digest, postSnap.foregroundPackage, postIndexed, newer.digest)
+        val diff = ObservationDiffer.compute(
+            action = session.lastChainTailAction,
+            beforePkg = session.preActionPackage,
+            before = session.preActionIndexed,
+            beforeDigest = frame.digest,
+            afterPkg = postSnap.foregroundPackage,
+            after = postIndexed,
+            afterDigest = newer.digest,
+            beforeSample = frame.contentSample,
+            afterSample = newer.contentSample,
+        )
         val outcomeTier = StepOutcomeClassifier.classify(session.lastChainTailAction, session.preActionPackage, postSnap.foregroundPackage, postIndexed, diff, session.lastChainTextUnverified)
         session.lastOutcomeTier = outcomeTier
         session.lastStepSwipeBoundary = diff.swipeBoundarySuspected
+        val visualProgressed = diff.kind == StructuralChangeKind.VISUAL_CONTENT_CHANGED ||
+            (diff.kind == StructuralChangeKind.EMPTY_TREE_VISUAL_FALLBACK && diff.effectiveChanged)
+        session.lastStepVisualProgressed = visualProgressed
         session.lastStepDigestChanged = newer.digest != frame.digest
 
         val tail = session.lastChainTailAction
+        when {
+            tail is AgentAction.Swipe ->
+                session.hasUnconfirmedScroll = outcomeTier == StepOutcomeTier.PROGRESSED && !diff.swipeBoundarySuspected
+            session.hasSortedOrFiltered ||
+                diff.kind == StructuralChangeKind.APP_OR_PAGE_SWITCH ||
+                diff.kind == StructuralChangeKind.NEW_OVERLAY_OR_DIALOG ->
+                session.hasUnconfirmedScroll = false
+        }
         val rawTail = session.lastChainRawTailAction ?: tail
         if (tail != null && rawTail != null && (postIndexed != null || tail is AgentAction.Wait)) {
             session.avoidGuard.recordStepOutcome(rawTail, tail, postSnap.foregroundPackage, outcomeTier)

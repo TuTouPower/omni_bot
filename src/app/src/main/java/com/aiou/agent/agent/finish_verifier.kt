@@ -29,6 +29,33 @@ internal object FinishConsistencyVerifier {
     )
     private val DRAFT_ONLY_GOAL_HINTS = listOf("不发送", "不要发送", "不提交", "不要提交", "仅输入", "只填")
     private val READ_ONLY_GOAL_HINTS = listOf("浏览", "查看", "看看", "查询", "是什么", "多少", "有没有", "对比", "比价")
+    private val EXTREMUM_OR_ALL_GOAL_HINTS = listOf(
+        "最便宜", "最低价", "最划算", "最实惠", "最贵", "最高价",
+        "所有商品", "全部商品", "全部菜品", "所有菜品", "所有套餐", "全部套餐",
+    )
+    private val SORT_APPLY_KEYWORDS = listOf("价格", "低价", "从低到高", "从高到低", "升序", "降序", "销量")
+
+    fun isSortOrFilterAction(
+        rawAction: AgentAction,
+        resolved: SemanticResolution.Resolved,
+        snapshot: UiSnapshot,
+    ): Boolean {
+        val rawLabel = when (rawAction) {
+            is AgentAction.TapElement -> rawAction.target
+            is AgentAction.LongPress -> rawAction.target.orEmpty()
+            else -> ""
+        }
+        val matchedLabel = resolved.matchedLabel.orEmpty()
+        val hitTargetLabel = when (val act = resolved.action) {
+            is AgentAction.Tap -> snapshot.clickableTargets
+                .filter { it.bounds.contains(act.x, act.y, margin = 4) }
+                .minByOrNull { it.bounds.area }
+                ?.label.orEmpty()
+            else -> ""
+        }
+        val combined = "$rawLabel $matchedLabel $hitTargetLabel"
+        return SORT_APPLY_KEYWORDS.any { kw -> combined.contains(kw, ignoreCase = true) }
+    }
 
     fun verify(
         goal: String,
@@ -43,6 +70,11 @@ internal object FinishConsistencyVerifier {
         lastStepDigestChanged: Boolean = false,
         currentIndexed: IndexedObservation?,
         currentElements: List<String>,
+        executedSwipes: Int = 0,
+        hasSortedOrFiltered: Boolean = false,
+        lastExecutedAction: AgentAction? = null,
+        lastStepVisualProgressed: Boolean = false,
+        hasUnconfirmedScroll: Boolean = false,
     ): FinishVerification {
         if (finishAction.finishStatus != FinishStatus.SUCCESS || wasDuplicateSendGuard) {
             return FinishVerification.Allow
@@ -78,7 +110,8 @@ internal object FinishConsistencyVerifier {
         }
 
         val actionableBlock = lastStepWasBlocked && !wasDuplicateSendGuard
-        val sparseVisualProgressed = lastStepDigestChanged && (currentIndexed == null || currentIndexed.elements.size <= 2)
+        val sparseVisualProgressed = lastStepVisualProgressed ||
+            (lastStepDigestChanged && (currentIndexed == null || currentIndexed.elements.size <= 2))
         val actionableNoChange = lastStepOutcome == StepOutcomeTier.NO_CHANGE &&
             currentIndexed != null &&
             currentIndexed.elements.isNotEmpty() &&
@@ -93,7 +126,46 @@ internal object FinishConsistencyVerifier {
             )
         }
 
+        if (executedScreenActions > 0 && isExtremumOrAllGoal(goal) && !hasSortedOrFiltered) {
+            checkExtremumPrematureFinish(
+                currentIndexed = currentIndexed,
+                executedSwipes = executedSwipes,
+                lastExecutedAction = lastExecutedAction,
+                lastStepOutcome = lastStepOutcome,
+                lastStepSwipeBoundary = lastStepSwipeBoundary,
+                hasUnconfirmedScroll = hasUnconfirmedScroll,
+            )?.let { return it }
+        }
+
         return FinishVerification.Allow
+    }
+
+    private fun checkExtremumPrematureFinish(
+        currentIndexed: IndexedObservation?,
+        executedSwipes: Int,
+        lastExecutedAction: AgentAction?,
+        lastStepOutcome: StepOutcomeTier?,
+        lastStepSwipeBoundary: Boolean,
+        hasUnconfirmedScroll: Boolean,
+    ): FinishVerification.RejectPremature? {
+        val scrollableOrVisualList = currentIndexed?.let { it.hasScrollableArea() || it.imageOrCanvasHeavy } == true
+        if (scrollableOrVisualList && executedSwipes == 0) {
+            val msg = "当前属于极值/全量检索任务，尚未尝试价格排序或向下滑动确认后续页面内容"
+            return FinishVerification.RejectPremature(
+                reason = msg,
+                feedbackHint = "终态复核未通过：$msg；请先尝试切换价格排序或向下滑动浏览全部条目，若仅需部分结果请改用 finish(status=\"partial\")",
+            )
+        }
+        val midScrollUnconfirmed = hasUnconfirmedScroll ||
+            (lastExecutedAction is AgentAction.Swipe && lastStepOutcome == StepOutcomeTier.PROGRESSED && !lastStepSwipeBoundary)
+        if (midScrollUnconfirmed) {
+            val msg = "上一次滑动仍有新内容推进，列表尚未确认到达真实底部"
+            return FinishVerification.RejectPremature(
+                reason = msg,
+                feedbackHint = "终态复核未通过：$msg；请继续向下滑动直至确认到达底部（或改用价格排序）后再汇总结案",
+            )
+        }
+        return null
     }
 
     private fun isDraftOnlyGoal(goal: String): Boolean =
@@ -101,6 +173,9 @@ internal object FinishConsistencyVerifier {
 
     private fun isReadOnlyGoal(goal: String): Boolean =
         READ_ONLY_GOAL_HINTS.any { hint -> goal.contains(hint) }
+
+    private fun isExtremumOrAllGoal(goal: String): Boolean =
+        EXTREMUM_OR_ALL_GOAL_HINTS.any { hint -> goal.contains(hint) }
 
     private fun hasActiveEditableAndSubmitOnScreen(indexed: IndexedObservation?): Boolean {
         if (indexed == null || indexed.elements.isEmpty()) return false

@@ -75,8 +75,9 @@ internal object ObservationIndexer {
             val isOverlay = win !== active
             for (node in win.nodes) {
                 val safeLabel = if (node.password) "***" else node.label.trim()
+                val isScrollableContainer = node.scrollable && !node.password
                 val hasIdentity = safeLabel.isNotEmpty() || node.editable || node.password ||
-                    (node.clickable && node.viewId.isNotBlank())
+                    (node.clickable && node.viewId.isNotBlank()) || isScrollableContainer
                 if (!hasIdentity) {
                     if (node.clickable) unlabeledInteractiveCount++
                     continue
@@ -113,6 +114,7 @@ internal object ObservationIndexer {
                 item.node.password -> "密码框"
                 item.node.editable -> "输入框"
                 item.node.clickable -> "可点"
+                item.node.scrollable -> "列表"
                 else -> "文本"
             }
             IndexedElement(
@@ -133,6 +135,7 @@ internal object ObservationIndexer {
                 checked = item.node.checked,
                 selected = item.node.selected,
                 fromOverlayWindow = item.fromOverlay,
+                scrollable = item.node.scrollable,
             )
         }
 
@@ -157,6 +160,8 @@ internal object ObservationIndexer {
             shownCount = shownCount,
             omittedCount = omittedCount,
             imageOrCanvasHeavy = visualHeavy,
+            unlabeledInteractiveCount = unlabeledInteractiveCount,
+            hasScrollableContainer = indexedElements.any { it.scrollable },
         )
     }
 

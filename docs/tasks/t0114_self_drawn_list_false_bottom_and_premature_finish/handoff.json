@@ -1,0 +1,18 @@
+{
+  "tid": "t0114",
+  "attempt": 1,
+  "execution_id": "483835367f4c4b628b394351330bb9f6",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0114_self_drawn_list_false_bottom_and_premature_finish",
+  "base_sha": "31047e2400ff1c13b9aef9fc1d88d232e36029df",
+  "spec_source_sha": "31047e2400ff1c13b9aef9fc1d88d232e36029df",
+  "tests": "`test_cmd` 全部通过（`py_compile` 0；`pytest tests/unit -q` 542 passed；`./src/gradlew -p src :app:testDebugUnitTest :testapp:testDebugUnitTest :testapp:processReleaseMainManifest assembleDebug lintDebug --console=plain` PASS，其中 `:app:testDebugUnitTest` 307 passed / 0 failed、`:testapp:testDebugUnitTest` 19 passed / 0 failed；`pytest .repo_template/tests -q -m contract` 408 passed, 1 skipped）",
+  "blackbox": "设备处于锁屏状态（`adb get-state=device`，`mDreamingLockscreen=true`），按 `docs/blueprint/testing.md` 执行离线回归门禁 `pytest tests/unit/test_e2e_regression.py tests/unit/test_flow_benchmark.py -q`（36 passed）",
+  "review": "Round 3 双路评审全部 PASS（`review_code.md` `verdict: PASS`，`reviewed_scope: 57fdfb52266b97e5`；`review_test.md` `verdict: PASS`，`reviewed_scope: 57fdfb52266b97e5`；`coverage = 4/4` 全部 `TICK-VALID`；Round 1..2 全部 blocking finding 已修，遗留 3 条非阻断 minor `t0114_code_f0005/f0006/f0007` 统一挂账 `t0115`）",
+  "review_scope": "57fdfb52266b97e5",
+  "follow_up_tasks": [
+    "t0115"
+  ],
+  "findings": []
+}

@@ -274,6 +274,7 @@ class AiOuAccessibilityService : AccessibilityService() {
                 capturedAtMs = SystemClock.elapsedRealtime(),
                 width = encoded.screenWidth,
                 height = encoded.screenHeight,
+                contentSample = encoded.contentSample,
             )
         } finally {
             if (!bitmap.isRecycled) bitmap.recycle()
