@@ -75,6 +75,91 @@ class HarnessAntiRepeatAndFinishTest {
     }
 
     @Test
+    fun `rejected finish settles the preceding swipe before deciding again`() {
+        assertRejectedChainedFinishReadsBack(AgentAction.Swipe(500, 750, 500, 350, 300))
+    }
+
+    @Test
+    fun `rejected finish settles the preceding tap before deciding again`() {
+        assertRejectedChainedFinishReadsBack(AgentAction.Tap(500, 700))
+    }
+
+    @Test
+    fun `rejected finish delivers readback even when the preceding tap reaches the stall threshold`() {
+        assertRejectedChainedFinishReadsBack(AgentAction.Tap(500, 700), screenChanged = false)
+    }
+
+    private fun assertRejectedChainedFinishReadsBack(action: AgentAction, screenChanged: Boolean = true) {
+        val first = AgentFrame(1L, "original", "before", 100L)
+        val newer = if (screenChanged) AgentFrame(2L, "updated", "after", 200L) else first.copy(seq = 2L)
+        val validationError = buildObs(topTitle = "地址编辑", labels = listOf("保存地址", "手机号格式错误"))
+        var current = if (screenChanged) buildObs(topTitle = "地址编辑", labels = listOf("保存地址")) else validationError
+        val requests = mutableListOf<Pair<AgentFrame, ObservationView>>()
+        val waits = mutableListOf<Long>()
+        var captures = 0
+        val runtime = LocalAgentRuntime(
+            config = AgentRunConfig(maxSteps = 2, stuckThreshold = if (screenChanged) 3 else 1),
+            frames = object : FrameSource {
+                override fun latest(): AgentFrame {
+                    captures++
+                    return first
+                }
+
+                override fun waitNewerThan(seq: Long, timeoutMs: Long): AgentFrame {
+                    waits += seq
+                    return newer
+                }
+            },
+            observer = object : UiObserver {
+                override fun snapshot(): UiSnapshot = UiSnapshot(foregroundPackage = current.foregroundPackage, allowedPackage = true)
+                override fun elements(): List<String> = current.elements.map { it.label }
+                override fun observeIndexed(): IndexedObservation = current
+            },
+            decider = object : Decider {
+                override fun decide(goal: String, frame: AgentFrame, observation: ObservationView, memory: List<String>, step: Int): Decision {
+                    requests += frame to observation
+                    return if (step == 1) {
+                        Decision(actions = listOf(action, AgentAction.Finish(FinishStatus.SUCCESS, "地址已保存")), frameSeq = frame.seq)
+                    } else {
+                        Decision(action = AgentAction.Finish(FinishStatus.BLOCKED, "需要修正手机号"), frameSeq = frame.seq)
+                    }
+                }
+            },
+            actuator = object : Actuator {
+                override fun execute(action: AgentAction): ExecutionResult {
+                    current = validationError
+                    return ExecutionResult(true)
+                }
+
+                override fun releaseAll() = Unit
+            },
+            feedback = object : AgentFeedback {
+                override fun notify(message: String) = Unit
+            },
+            stop = HardStopController(),
+        )
+
+        val result = runtime.run("保存新收货地址")
+        assertEquals(LocalAgentRuntime.STATUS_FINISHED_BLOCKED, result.status)
+        assertEquals(listOf(action), result.actions)
+        assertEquals(listOf(first.seq), waits)
+        assertEquals(1, captures)
+        assertEquals(listOf(first, newer), requests.map { it.first })
+        val readback = requests.last().second
+        val expectedReceipt = if (screenChanged) "手机号格式错误" else "无变化"
+        val expectedTier = if (screenChanged) StepOutcomeTier.PROGRESSED else StepOutcomeTier.NO_CHANGE
+        assertEquals(screenChanged, readback.screenChangedSinceLastAction)
+        assertTrue(readback.lastReceiptSummary.orEmpty().contains(expectedReceipt))
+        assertTrue(readback.toolOutput.orEmpty().contains("终态复核未通过"))
+        assertEquals(expectedTier, readback.lastOutcomeTier)
+        assertEquals(!screenChanged, readback.avoidActions.any { it.contains("tap(500,700)") })
+        val recorded = readback.recentSteps.single()
+        assertEquals(readback.lastOutcomeTier, recorded.outcomeTier)
+        assertEquals(readback.lastReceiptSummary, recorded.receiptSummary)
+        assertTrue(recorded.actionSummary.contains(ActionChaining.formatAction(action)))
+    }
+
+    @Test
     fun `AC-002 4-tier outcome and code avoid guard`() {
         val base = buildObs(labels = listOf("提交领券", "外层卡片容器", "返回"))
         val adObs = buildObs(pkg = "com.android.browser", topTitle = "广告落地页", labels = listOf("立即下载游戏"))
@@ -285,6 +370,7 @@ class HarnessAntiRepeatAndFinishTest {
 
         // 3) 表单校验报错页持续抢答 finish(success) 直至达步数上限：必须转为受阻/部分完成，绝不谎报 STATUS_FINISHED
         var errSeq = 0L
+        var errReadbacks = 0
         val errorFormObs = buildObs(topTitle = "地址编辑", labels = listOf("手机号格式不正确，请重新输入", "保存地址"), editableText = "123")
         val errorFormRuntime = LocalAgentRuntime(
             config = AgentRunConfig(maxSteps = 3, stuckThreshold = 3),
@@ -294,7 +380,10 @@ class HarnessAntiRepeatAndFinishTest {
                     return AgentFrame(errSeq, "Q", "e-$errSeq", errSeq * 300L)
                 }
 
-                override fun waitNewerThan(seq: Long, timeoutMs: Long): AgentFrame = latest()
+                override fun waitNewerThan(seq: Long, timeoutMs: Long): AgentFrame {
+                    errReadbacks++
+                    return latest()
+                }
             },
             observer = object : UiObserver {
                 override fun snapshot(): UiSnapshot = UiSnapshot(foregroundPackage = "com.sankuai.meituan", allowedPackage = true)
@@ -319,6 +408,7 @@ class HarnessAntiRepeatAndFinishTest {
             stop = HardStopController(),
         )
         val errRes = errorFormRuntime.run("保存新收货地址")
+        assertEquals("只有点击需要回读，单步 Finish 被拒不等待新帧", 1, errReadbacks)
         assertFalse("存在表单报错且上一步无变化时绝不得误报 STATUS_FINISHED: ${errRes.status}", errRes.status == LocalAgentRuntime.STATUS_FINISHED)
         assertTrue(
             "达到步数上限时应转为明确受阻或部分完成: ${errRes.status}",

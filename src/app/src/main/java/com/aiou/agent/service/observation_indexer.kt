@@ -78,11 +78,12 @@ internal object ObservationIndexer {
                 val isScrollableContainer = node.scrollable && !node.password
                 val hasIdentity = safeLabel.isNotEmpty() || node.editable || node.password ||
                     (node.clickable && node.viewId.isNotBlank()) || isScrollableContainer
+                if (!hasIdentity && !node.clickable) continue
+                val center = boundsToNormalizedCenter(node.bounds, screenWidth, screenHeight) ?: continue
                 if (!hasIdentity) {
-                    if (node.clickable) unlabeledInteractiveCount++
+                    unlabeledInteractiveCount++
                     continue
                 }
-                val center = boundsToNormalizedCenter(node.bounds, screenWidth, screenHeight) ?: continue
                 val normBounds = boundsToNormalizedRect(node.bounds, screenWidth, screenHeight) ?: continue
                 if (!node.password && safeLabel.isEmpty() && node.clickable) {
                     unlabeledInteractiveCount++

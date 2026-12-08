@@ -1,0 +1,16 @@
+{
+  "tid": "t0115",
+  "attempt": 2,
+  "execution_id": "3b4db33df2f5443097315adf5402e209",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0115_split_local_agent_runtime_and_chain_finish_readback",
+  "base_sha": "01d3370d5ca3c11264387b4f5c19e75c659c7b62",
+  "spec_source_sha": "01d3370d5ca3c11264387b4f5c19e75c659c7b62",
+  "tests": "Python 项目单测 552 项、Android JVM 341 项、模板契约 408 项通过，模板契约跳过 1 项。Debug 构建、lint、Python 语法及测试 App release 清单合并通过。",
+  "blackbox": "魅族 20 靶场 11 项通过。",
+  "review": "第二轮代码与测试独立评审均通过，首轮停滞阈值问题已复核修复，三条 AC 均有效。",
+  "review_scope": "41910ef10703af68",
+  "follow_up_tasks": [],
+  "findings": []
+}
