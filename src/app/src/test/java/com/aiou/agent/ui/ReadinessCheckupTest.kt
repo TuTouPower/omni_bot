@@ -1,5 +1,6 @@
 package com.aiou.agent.ui
 
+import com.aiou.agent.agent.testAgentConfig
 import android.Manifest
 import android.app.NotificationManager
 import android.bluetooth.BluetoothManager
@@ -135,6 +136,24 @@ class ReadinessCheckupTest {
     }
 
     @Test
+    fun `no saved vision profile yields an unconfigured guide and blocks launch`() {
+        val report = ReadinessDiagnostics.evaluate(
+            fullReadyInput().copy(
+                vlmProfileCount = 0,
+                vlmBaseUrlConfigured = false,
+                vlmApiKeyConfigured = false,
+                vlmModelConfigured = false,
+                vlmValidationError = "尚未添加多模态大模型配置",
+            ),
+        )
+        val item = report.item("vlm_config")!!
+        assertFalse(item.ready)
+        assertTrue(item.reason, item.reason.contains("尚未添加多模态大模型"))
+        assertEquals("去添加模型", item.fixLabel)
+        assertEquals("vlm_config", report.firstBlockerForLaunch()?.id)
+    }
+
+    @Test
     fun `evaluate pins abnormal items ahead of ready items and maps t050 pairing window and fixes`() {
         val report = ReadinessDiagnostics.evaluate(
             fullReadyInput().copy(
@@ -225,7 +244,7 @@ class ReadinessCheckupTest {
         shadowOf(bondedDevice).setName("AI Fei HID")
         shadowOf(adapter).setBondedDevices(setOf(bondedDevice))
         LocalAgentStore(app, secrets).saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "vlm-key",
                 vlmModel = "gpt-4o-mini",
@@ -353,7 +372,7 @@ class ReadinessCheckupTest {
     @Test
     fun `offline asr asset failure isolates into voice check and preserves model light readiness`() {
         val app = RuntimeEnvironment.getApplication()
-        val config = AgentConfig(
+        val config = testAgentConfig(
             vlmBaseUrl = "https://vlm.example.com",
             vlmApiKey = "vlm-k",
             vlmModel = "gpt-4o",
@@ -375,6 +394,25 @@ class ReadinessCheckupTest {
         assertEquals(ReadinessLightId.VOICE_WAKE_AND_TTS, voiceItem.light)
         assertTrue(voiceItem.reason.contains("内置离线语音模型"))
         assertFalse(report.light(ReadinessLightId.VOICE_WAKE_AND_TTS).ready)
+    }
+
+    @Test
+    fun `collector binds an empty profile list to the unconfigured model guide`() {
+        val input = ReadinessCollector.collect(
+            context = RuntimeEnvironment.getApplication(),
+            serviceState = AiOuAccessibilityService.state.value,
+            peripheral = StandaloneAgentHost.peripheralState.value,
+            config = AgentConfig(),
+            localDataError = null,
+            ttsProbe = FakeTtsProbe(engineReady = true, chineseOffline = true),
+            offlineAsrStatus = com.aiou.agent.voice.AsrAssetStatus(true),
+        )
+        val report = ReadinessDiagnostics.evaluate(input)
+
+        assertFalse(report.light(ReadinessLightId.MODEL_API).ready)
+        val item = report.item("vlm_config")!!
+        assertFalse(item.ready)
+        assertTrue(item.reason.contains("尚未添加多模态大模型"))
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.aiou.agent.service
 
+import com.aiou.agent.agent.testAgentConfig
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -323,7 +324,7 @@ class SuperappObserverTest {
     fun `end-to-end LocalAgentController with real AccessibilityUiObserver, TextInputRouter and VLM HTTP catches unlanded input, allows refill, and prevents duplicate send`() {
         val app = RuntimeEnvironment.getApplication()
         val store = LocalAgentStore(app, InMemorySecretStore())
-        val config = AgentConfig(
+        val config = testAgentConfig(
             vlmBaseUrl = "https://vlm.example.com",
             vlmApiKey = "key",
             vlmModel = "vlm-1",

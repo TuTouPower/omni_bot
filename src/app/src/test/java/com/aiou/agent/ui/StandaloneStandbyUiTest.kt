@@ -1,5 +1,6 @@
 package com.aiou.agent.ui
 
+import com.aiou.agent.agent.testAgentConfig
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -105,7 +106,7 @@ class StandaloneStandbyUiTest {
         val cm = app.getSystemService(ConnectivityManager::class.java)
         shadowOf(cm).setDefaultNetworkActive(false)
         LocalAgentStore(app, secrets).saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "test-key",
                 vlmModel = "vlm-1",
@@ -145,7 +146,7 @@ class StandaloneStandbyUiTest {
 
         app.getSharedPreferences("screen_receiver", Context.MODE_PRIVATE).edit().clear().commit()
         LocalAgentStore(app, secrets).saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "test-key",
                 vlmModel = "vlm-1",
@@ -189,7 +190,7 @@ class StandaloneStandbyUiTest {
         val secrets = InMemorySecrets()
         AgentSettingsActivity.secretStoreFactory = { secrets }
         val store = LocalAgentStore(RuntimeEnvironment.getApplication(), secrets)
-        val settings = AgentConfig(vlmModel = "model", hidToken = "tok")
+        val settings = testAgentConfig(vlmModel = "model", hidToken = "tok")
         store.saveConfig(settings)
         val released = CountDownLatch(1)
         val transport = StubTransport { released.countDown() }

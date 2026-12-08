@@ -1,5 +1,6 @@
 package com.aiou.agent.bridge
 
+import com.aiou.agent.agent.testAgentConfig
 import android.content.Intent
 import android.provider.Settings
 import android.widget.Button
@@ -152,7 +153,7 @@ class BleHogpReadinessAndReconnectTest {
         val secrets = InMemorySecretStore()
         val store = LocalAgentStore(app, secrets)
         store.saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "vlm-k",
                 vlmModel = "vlm-1",

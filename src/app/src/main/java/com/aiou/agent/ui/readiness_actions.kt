@@ -124,6 +124,7 @@ internal object ReadinessCollector {
         }
         val effectiveConfig = config ?: AgentConfig()
         val offlineAsr = offlineAsrStatus ?: offlineAsrStatusOverride ?: ApkAsrAssetProvider(context).status()
+        val activeProfile = effectiveConfig.activeVlmProfile()
         return ReadinessInput(
             accessibilityBound = serviceState.connected,
             accessibilityRegistered = a11yRegistered,
@@ -149,9 +150,10 @@ internal object ReadinessCollector {
             wakeCatalogError = peripheral.wakeCatalogError,
             localStoreHealthy = localDataError == null && config != null,
             localDataError = localDataError,
-            vlmBaseUrlConfigured = effectiveConfig.vlmBaseUrl.isNotBlank(),
-            vlmApiKeyConfigured = effectiveConfig.vlmApiKey.isNotBlank(),
-            vlmModelConfigured = effectiveConfig.vlmModel.isNotBlank(),
+            vlmBaseUrlConfigured = activeProfile?.baseUrl?.isNotBlank() == true,
+            vlmApiKeyConfigured = activeProfile?.apiKey?.isNotBlank() == true,
+            vlmModelConfigured = activeProfile?.model?.isNotBlank() == true,
+            vlmProfileCount = effectiveConfig.vlmProfiles.size,
             vlmValidationError = config?.vlmValidationError(),
         )
     }

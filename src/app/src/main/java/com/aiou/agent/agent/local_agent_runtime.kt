@@ -158,6 +158,12 @@ internal class LocalAgentRuntime(
 
     private fun checkDecisionValidity(decision: Decision, frame: AgentFrame, session: AgentLoopSession): AgentStepResolution? {
         if (decision.error != null) {
+            if (decision.error == VlmClient.ERROR_NON_MULTIMODAL) {
+                feedback.notify(VlmClient.NON_MULTIMODAL_MESSAGE, FeedbackCategory.ERROR)
+                return AgentStepResolution.Terminate(
+                    session.finishWith(LocalAgentRuntime.STATUS_BLOCKED_NON_MULTIMODAL, blockedReason = VlmClient.NON_MULTIMODAL_MESSAGE),
+                )
+            }
             session.stuck++
             decision.actionError?.hint?.takeIf { it.isNotBlank() }?.let { session.lastToolOutput = it }
             if (session.stuck >= config.stuckThreshold) {
@@ -261,6 +267,7 @@ internal class LocalAgentRuntime(
         const val STATUS_BLOCKED_DECISION = "blocked_decision"
         const val STATUS_BLOCKED_EXECUTION = "blocked_execution"
         const val STATUS_STOPPED_STUCK = "stopped_stuck"
+        const val STATUS_BLOCKED_NON_MULTIMODAL = "blocked_non_multimodal"
         const val STATUS_STOPPED = "stopped"
         const val STATUS_MAX_STEPS = "max_steps"
         const val STATUS_MAX_TIME = "max_time"

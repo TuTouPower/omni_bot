@@ -12,9 +12,18 @@ internal data class AgentState(
     fun encode(): String = JSONObject()
         .put("version", VERSION)
         .put("config", JSONObject()
-            .put("vlm_base_url", config.vlmBaseUrl)
-            .put("vlm_api_key", config.vlmApiKey)
-            .put("vlm_model", config.vlmModel)
+            .put("vlm_profiles", JSONArray().apply {
+                config.vlmProfiles.forEach { profile ->
+                    put(JSONObject()
+                        .put("id", profile.id)
+                        .put("display_name", profile.displayName)
+                        .put("template", profile.template.name)
+                        .put("base_url", profile.baseUrl)
+                        .put("api_key", profile.apiKey)
+                        .put("model", profile.model))
+                }
+            })
+            .put("active_vlm_profile_id", config.activeVlmProfileId ?: JSONObject.NULL)
             .put("hid_token", config.hidToken)
             .put("scope_mode", config.scopeMode.name)
             .put("announce_steps", config.announceSteps)
@@ -51,7 +60,7 @@ internal data class AgentState(
         .toString()
 
     companion object {
-        private const val VERSION = 1
+        private const val VERSION = 2
 
         fun decode(raw: String): AgentState {
             val root = JSONObject(raw)
@@ -59,9 +68,12 @@ internal data class AgentState(
             val config = root.getJSONObject("config")
             return AgentState(
                 config = AgentConfig(
-                    vlmBaseUrl = config.string("vlm_base_url"),
-                    vlmApiKey = config.string("vlm_api_key"),
-                    vlmModel = config.string("vlm_model"),
+                    vlmProfiles = readProfiles(config.getJSONArray("vlm_profiles")),
+                    activeVlmProfileId = if (config.isNull("active_vlm_profile_id")) {
+                        null
+                    } else {
+                        config.string("active_vlm_profile_id")
+                    },
                     hidToken = config.string("hid_token"),
                     scopeMode = AgentScopeMode.valueOf(config.string("scope_mode")),
                     announceSteps = config.get("announce_steps") as Boolean,
@@ -148,6 +160,18 @@ internal data class AgentState(
 
         fun readMemory(memory: JSONObject): Map<String, String> =
             memory.keys().asSequence().associateWith { memory.string(it) }
+
+        fun readProfiles(array: JSONArray): List<VlmProfile> = (0 until array.length()).map { index ->
+            val profile = array.getJSONObject(index)
+            VlmProfile(
+                id = profile.string("id"),
+                displayName = profile.string("display_name"),
+                template = VlmTemplate.valueOf(profile.string("template")),
+                baseUrl = profile.string("base_url"),
+                apiKey = profile.string("api_key"),
+                model = profile.string("model"),
+            )
+        }
 
         private fun JSONObject.string(key: String): String = get(key) as String
 

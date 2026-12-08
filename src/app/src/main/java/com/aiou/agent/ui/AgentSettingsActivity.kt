@@ -37,6 +37,11 @@ import com.aiou.agent.agent.LocalAgentStore
 import com.aiou.agent.agent.PeripheralStatusSnapshot
 import com.aiou.agent.agent.SecretStore
 import com.aiou.agent.agent.StandaloneAgentHost
+import com.aiou.agent.agent.VlmMultimodalProbe
+import com.aiou.agent.agent.VlmMultimodalTester
+import com.aiou.agent.agent.VlmProbeOutcome
+import com.aiou.agent.agent.VlmProfile
+import com.aiou.agent.agent.VlmTemplate
 import com.aiou.agent.bridge.HidMode
 import com.aiou.agent.executor.BlePointerPolicy
 import com.aiou.agent.executor.BlePointerPreferenceStore
@@ -111,6 +116,11 @@ class AgentSettingsActivity : AppCompatActivity() {
     private var inWakeWordsSubpage = false
     private var ttsProbe: TtsHealthProbe? = null
     private var pendingConnectAction: (() -> Unit)? = null
+    private var editingVlmProfileId: String? = null
+    private var vlmEditorGeneration = 0
+    private val vlmTester: VlmMultimodalTester by lazy {
+        vlmTesterFactory?.invoke(this) ?: VlmMultimodalProbe()
+    }
 
     private val exportBackup = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream")
@@ -170,8 +180,6 @@ class AgentSettingsActivity : AppCompatActivity() {
         val btnCloseSheet = findViewById<Button>(R.id.btnCloseSheet)
 
         val vlmBase = findViewById<EditText>(R.id.etVlmBase)
-        val vlmKey = findViewById<EditText>(R.id.etVlmKey)
-        val vlmModel = findViewById<EditText>(R.id.etVlmModel)
         val maxSteps = findViewById<EditText>(R.id.etMaxSteps)
         val captureShortSide = findViewById<EditText>(R.id.etCaptureShortSide)
         val limitModeGroup = findViewById<RadioGroup>(R.id.rgExecutionLimitMode)
@@ -195,6 +203,20 @@ class AgentSettingsActivity : AppCompatActivity() {
         val announceStepsCheck = findViewById<CheckBox>(R.id.cbAnnounceSteps)
         val status = findViewById<TextView>(R.id.tvConfigStatus)
         val saveButton = findViewById<Button>(R.id.btnSaveConfig)
+        val vlmTemplate = findViewById<Spinner>(R.id.spinnerVlmTemplate)
+        val testVlmButton = findViewById<Button>(R.id.btnTestVlm)
+        val saveVlmButton = findViewById<Button>(R.id.btnSaveVlmProfile)
+        val deleteVlmButton = findViewById<Button>(R.id.btnDeleteVlmProfile)
+        val addVlmButton = findViewById<Button>(R.id.btnAddVlmProfile)
+
+        vlmTemplate.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            VlmTemplate.entries.map { it.label },
+        ).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        vlmTemplate.setSelection(0)
 
         SettingsUiBuilder.bindThemeSegment(this, activeTheme, btnThemeSystem, btnThemeLight, btnThemeDark)
         val onPickTheme: (ThemeMode) -> Unit = { chosen ->
@@ -241,9 +263,21 @@ class AgentSettingsActivity : AppCompatActivity() {
             pairing = runCatching { snap.pairing?.let(ReceiverPairing::fromJson) }.getOrNull()
         }
 
-        vlmBase.setText(currentConfig.vlmBaseUrl)
-        vlmKey.setText(currentConfig.vlmApiKey)
-        vlmModel.setText(currentConfig.vlmModel)
+        renderVlmProfiles()
+        addVlmButton.setOnClickListener { openVlmEditor(null) }
+        testVlmButton.setOnClickListener { probeEditorProfile(saveOnPass = false) }
+        saveVlmButton.setOnClickListener { probeEditorProfile(saveOnPass = true) }
+        deleteVlmButton.setOnClickListener { deleteEditingProfile() }
+        vlmTemplate.setOnItemSelectedListener(object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val template = VlmTemplate.entries.getOrNull(position) ?: return
+                if (editingVlmProfileId == null && vlmBase.text.isNullOrBlank() && template.defaultBaseUrl.isNotBlank()) {
+                    vlmBase.setText(template.defaultBaseUrl)
+                }
+            }
+
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        })
         maxSteps.setText(currentConfig.maxSteps.toString())
         captureShortSide.setText(currentConfig.captureMaxShortSide.toString())
         limitMaxSteps.setText(currentConfig.maxSteps.toString())
@@ -473,9 +507,6 @@ class AgentSettingsActivity : AppCompatActivity() {
                 AgentScopeMode.DAILY
             }
             val updated = currentConfig.copy(
-                vlmBaseUrl = vlmBase.text.toString(),
-                vlmApiKey = vlmKey.text.toString(),
-                vlmModel = vlmModel.text.toString(),
                 hidToken = hidToken.text.toString().trim(),
                 scopeMode = selectedScope,
                 announceSteps = announceStepsCheck.isChecked,
@@ -843,10 +874,11 @@ class AgentSettingsActivity : AppCompatActivity() {
         )
 
         // 3. 模型与执行分组
-        val vlmReady = currentConfig.vlmValidationError() == null
+        val activeVlm = currentConfig.activeVlmProfile()
         val (keyLabel, keyColorRes) = when {
-            !vlmReady -> "未配置" to R.color.amber_accent
-            else -> "已配置 · ${currentConfig.vlmModel}" to R.color.text_muted
+            activeVlm == null -> "未配置 · 请添加模型" to R.color.amber_accent
+            currentConfig.vlmValidationError() != null -> "配置异常" to R.color.amber_accent
+            else -> "${currentConfig.vlmProfiles.size} 个模型 · 当前 ${activeVlm.displayName}" to R.color.text_muted
         }
         SettingsUiBuilder.addChevronRow(
             context = this,
@@ -934,6 +966,150 @@ class AgentSettingsActivity : AppCompatActivity() {
         )
     }
 
+    private fun renderVlmProfiles() {
+        SettingsUiBuilder.renderVlmProfiles(
+            context = this,
+            group = findViewById(R.id.llVlmProfileList),
+            profiles = currentConfig.vlmProfiles,
+            activeId = currentConfig.activeVlmProfile()?.id,
+            onActivate = { profile -> activateVlmProfile(profile) },
+            onEdit = { profile -> openVlmEditor(profile) },
+        )
+    }
+
+    private fun activateVlmProfile(profile: VlmProfile) {
+        if (!storeReadable) return
+        val previous = currentConfig
+        val updated = previous.activateVlmProfile(profile.id)
+        if (updated == previous) return
+        currentConfig = updated
+        renderVlmProfiles()
+        renderGroupedSummary()
+        findViewById<TextView>(R.id.tvConfigStatus).text = "已切换当前模型：${profile.displayName}"
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { store.saveConfig(updated) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                currentConfig = previous
+                renderVlmProfiles()
+                renderGroupedSummary()
+                findViewById<TextView>(R.id.tvConfigStatus).text = "切换模型保存失败，已恢复原模型。"
+            }
+        }
+    }
+
+    private fun openVlmEditor(profile: VlmProfile?) {
+        val spinner = findViewById<Spinner>(R.id.spinnerVlmTemplate)
+        val base = findViewById<EditText>(R.id.etVlmBase)
+        editingVlmProfileId = profile?.id
+        vlmEditorGeneration++
+        spinner.setSelection(VlmTemplate.entries.indexOf(profile?.template ?: VlmTemplate.DEEPSEEK_OFFICIAL))
+        findViewById<EditText>(R.id.etVlmDisplayName).setText(profile?.displayName.orEmpty())
+        base.setText(profile?.baseUrl ?: profile?.template?.defaultBaseUrl ?: VlmTemplate.DEEPSEEK_OFFICIAL.defaultBaseUrl)
+        findViewById<EditText>(R.id.etVlmKey).setText(profile?.apiKey.orEmpty())
+        findViewById<EditText>(R.id.etVlmModel).setText(profile?.model.orEmpty())
+        findViewById<TextView>(R.id.tvVlmProbeStatus).text = ""
+        findViewById<View>(R.id.llVlmEditor).visibility = View.VISIBLE
+        findViewById<View>(R.id.btnDeleteVlmProfile).visibility = if (profile == null) View.GONE else View.VISIBLE
+    }
+
+    private fun closeVlmEditor() {
+        editingVlmProfileId = null
+        vlmEditorGeneration++
+        findViewById<View>(R.id.llVlmEditor).visibility = View.GONE
+        findViewById<TextView>(R.id.tvVlmProbeStatus).text = ""
+    }
+
+    private fun readEditorProfile(): VlmProfile = VlmProfile(
+        id = editingVlmProfileId ?: java.util.UUID.randomUUID().toString(),
+        displayName = findViewById<EditText>(R.id.etVlmDisplayName).text.toString().trim(),
+        template = VlmTemplate.entries.getOrElse(
+            findViewById<Spinner>(R.id.spinnerVlmTemplate).selectedItemPosition,
+        ) { VlmTemplate.CUSTOM_OPENAI_COMPATIBLE },
+        baseUrl = findViewById<EditText>(R.id.etVlmBase).text.toString().trim(),
+        apiKey = findViewById<EditText>(R.id.etVlmKey).text.toString(),
+        model = findViewById<EditText>(R.id.etVlmModel).text.toString().trim(),
+    )
+
+    private fun probeEditorProfile(saveOnPass: Boolean) {
+        val profile = readEditorProfile()
+        val probeStatus = findViewById<TextView>(R.id.tvVlmProbeStatus)
+        profile.validationError()?.let {
+            probeStatus.text = it
+            return
+        }
+        val testButton = findViewById<Button>(R.id.btnTestVlm)
+        val saveButton = findViewById<Button>(R.id.btnSaveVlmProfile)
+        testButton.isEnabled = false
+        saveButton.isEnabled = false
+        probeStatus.text = "正在测试连接与多模态看图能力…"
+        val generation = vlmEditorGeneration
+        lifecycleScope.launch {
+            val outcome = withContext(Dispatchers.IO) { vlmTester.probe(profile) }
+            if (generation != vlmEditorGeneration) {
+                testButton.isEnabled = true
+                saveButton.isEnabled = true
+                return@launch
+            }
+            probeStatus.text = outcome.message
+            if (outcome.passed && saveOnPass) {
+                persistVlmProfile(profile, outcome)
+            }
+            testButton.isEnabled = true
+            saveButton.isEnabled = true
+        }
+    }
+
+    private suspend fun persistVlmProfile(profile: VlmProfile, outcome: VlmProbeOutcome) {
+        val updated = currentConfig.upsertVlmProfile(profile)
+        try {
+            withContext(Dispatchers.IO) { store.saveConfig(updated) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            findViewById<TextView>(R.id.tvVlmProbeStatus).text = "模型测试通过，但保存失败；请核对本机存储后重试。"
+            return
+        }
+        currentConfig = updated
+        renderVlmProfiles()
+        renderGroupedSummary()
+        findViewById<TextView>(R.id.tvVlmProbeStatus).text = outcome.message + "，已保存。"
+        closeVlmEditor()
+        findViewById<TextView>(R.id.tvConfigStatus).text =
+            "已保存模型：${profile.displayName}（当前激活：${currentConfig.activeVlmProfile()?.displayName ?: "无"}）"
+    }
+
+    private fun deleteEditingProfile() {
+        val id = editingVlmProfileId ?: return
+        if (!storeReadable) return
+        val updated = currentConfig.removeVlmProfile(id)
+        val deleteButton = findViewById<Button>(R.id.btnDeleteVlmProfile)
+        deleteButton.isEnabled = false
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { store.saveConfig(updated) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                findViewById<TextView>(R.id.tvVlmProbeStatus).text = "删除失败，请重试。"
+                deleteButton.isEnabled = true
+                return@launch
+            }
+            currentConfig = updated
+            closeVlmEditor()
+            renderVlmProfiles()
+            renderGroupedSummary()
+            findViewById<TextView>(R.id.tvConfigStatus).text = if (updated.vlmProfiles.isEmpty()) {
+                "已删除模型；请添加多模态视觉大模型后再执行任务。"
+            } else {
+                "已删除模型，当前激活：${updated.activeVlmProfile()?.displayName.orEmpty()}"
+            }
+            deleteButton.isEnabled = true
+        }
+    }
+
     private fun confirmAndClearHistory(status: TextView) {
         if (!storeReadable) {
             status.text = "本机存储未就绪，请先恢复加密备份。"
@@ -988,6 +1164,10 @@ class AgentSettingsActivity : AppCompatActivity() {
             SettingsSheetKind.DEBUG to findViewById<View>(R.id.panelDebug),
         )
         panels.forEach { (k, v) -> v.visibility = if (k == kind) View.VISIBLE else View.GONE }
+        if (kind == SettingsSheetKind.MODEL_KEYS) {
+            renderVlmProfiles()
+            if (currentConfig.vlmProfiles.isEmpty()) openVlmEditor(null)
+        }
         if (kind == SettingsSheetKind.STANDBY_CHECKUP) renderStandbyCheckupSheet()
         if (kind == SettingsSheetKind.DEBUG) renderDebugSheet()
         findViewById<View>(R.id.flSheetBackdrop).visibility = View.VISIBLE
@@ -1291,5 +1471,6 @@ class AgentSettingsActivity : AppCompatActivity() {
     companion object {
         internal const val EXTRA_FOCUS_SECTION = "aiou.extra.FOCUS_SECTION"
         internal var secretStoreFactory: ((Context) -> SecretStore)? = null
+        internal var vlmTesterFactory: ((Context) -> VlmMultimodalTester)? = null
     }
 }

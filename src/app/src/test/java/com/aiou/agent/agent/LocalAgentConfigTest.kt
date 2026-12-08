@@ -18,12 +18,14 @@ class LocalAgentConfigTest {
     // 端侧 Mobile-Use Harness 规格升级为默认 256 步（上限 1024）并支持按时间/双上限策略，故整体替换为新规格校验测试。
     @Test
     fun `validation enforces 256-step default, step and duration bounds, and state round-trip`() {
-        val base = AgentConfig(vlmBaseUrl = "https://api.example.com", vlmApiKey = "k", vlmModel = "m")
+        val base = testAgentConfig(vlmBaseUrl = "https://api.example.com", vlmApiKey = "k", vlmModel = "m")
         assertEquals(256, base.maxSteps)
         assertEquals(ExecutionLimitMode.STEPS, base.executionLimitMode)
         assertEquals(300, base.maxDurationSec)
         assertEquals(null, base.validationError())
-        assertEquals("缺少多模态模型配置", base.copy(vlmApiKey = "").validationError())
+        assertEquals("请填写 API Key", base.copy(
+            vlmProfiles = listOf(base.activeVlmProfile()!!.copy(apiKey = "")),
+        ).validationError())
         assertEquals("步数上限需在 1..1024", base.copy(maxSteps = 0).validationError())
         assertEquals("步数上限需在 1..1024", base.copy(maxSteps = 1025).validationError())
         assertTrue(base.copy(maxDurationSec = 10).validationError()?.contains("时间上限") == true)

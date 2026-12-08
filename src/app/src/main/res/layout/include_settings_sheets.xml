@@ -304,58 +304,183 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="多模态看屏决策模型（VLM）"
+                    android:text="已保存的视觉大模型（点击切换当前激活模型）"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
-                <EditText
-                    android:id="@+id/etVlmBase"
+                <LinearLayout
+                    android:id="@+id/llVlmProfileList"
                     android:layout_width="match_parent"
-                    android:layout_height="38dp"
-                    android:layout_marginTop="5dp"
-                    android:background="@drawable/bg_sheet_input"
-                    android:hint="接口地址（https://...）"
-                    android:importantForAutofill="no"
-                    android:inputType="textUri"
-                    android:paddingStart="11dp"
-                    android:paddingEnd="11dp"
-                    android:saveEnabled="false"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="@color/text_muted"
-                    android:textSize="13.5sp" />
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:orientation="vertical" />
 
-                <EditText
-                    android:id="@+id/etVlmKey"
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAddVlmProfile"
                     android:layout_width="match_parent"
                     android:layout_height="38dp"
                     android:layout_marginTop="6dp"
-                    android:background="@drawable/bg_sheet_input"
-                    android:hint="API Key（加密存储）"
-                    android:importantForAutofill="no"
-                    android:inputType="textPassword"
-                    android:paddingStart="11dp"
-                    android:paddingEnd="11dp"
-                    android:saveEnabled="false"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="@color/text_muted"
-                    android:textSize="13.5sp" />
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="+ 新增模型配置"
+                    android:textColor="@color/brand_primary"
+                    android:textSize="13.5sp"
+                    app:backgroundTint="@color/app_sheet"
+                    app:cornerRadius="9dp"
+                    app:strokeColor="@color/brand_primary"
+                    app:strokeWidth="1dp" />
 
-                <EditText
-                    android:id="@+id/etVlmModel"
+                <LinearLayout
+                    android:id="@+id/llVlmEditor"
                     android:layout_width="match_parent"
-                    android:layout_height="38dp"
-                    android:layout_marginTop="6dp"
-                    android:background="@drawable/bg_sheet_input"
-                    android:hint="模型名（如 gpt-4o / qwen-vl-max）"
-                    android:importantForAutofill="no"
-                    android:inputType="text"
-                    android:paddingStart="11dp"
-                    android:paddingEnd="11dp"
-                    android:saveEnabled="false"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="@color/text_muted"
-                    android:textSize="13.5sp" />
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="接口模板（仅通用公开接口）"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <Spinner
+                        android:id="@+id/spinnerVlmTemplate"
+                        android:layout_width="match_parent"
+                        android:layout_height="40dp"
+                        android:layout_marginTop="4dp"
+                        android:background="@drawable/bg_sheet_input"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="8dp" />
+
+                    <EditText
+                        android:id="@+id/etVlmDisplayName"
+                        android:layout_width="match_parent"
+                        android:layout_height="38dp"
+                        android:layout_marginTop="6dp"
+                        android:background="@drawable/bg_sheet_input"
+                        android:hint="显示名称（如 DeepSeek Flash）"
+                        android:importantForAutofill="no"
+                        android:inputType="text"
+                        android:paddingStart="11dp"
+                        android:paddingEnd="11dp"
+                        android:saveEnabled="false"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_muted"
+                        android:textSize="13.5sp" />
+
+                    <EditText
+                        android:id="@+id/etVlmBase"
+                        android:layout_width="match_parent"
+                        android:layout_height="38dp"
+                        android:layout_marginTop="6dp"
+                        android:background="@drawable/bg_sheet_input"
+                        android:hint="接口地址（https://...）"
+                        android:importantForAutofill="no"
+                        android:inputType="textUri"
+                        android:paddingStart="11dp"
+                        android:paddingEnd="11dp"
+                        android:saveEnabled="false"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_muted"
+                        android:textSize="13.5sp" />
+
+                    <EditText
+                        android:id="@+id/etVlmKey"
+                        android:layout_width="match_parent"
+                        android:layout_height="38dp"
+                        android:layout_marginTop="6dp"
+                        android:background="@drawable/bg_sheet_input"
+                        android:hint="API Key（加密存储）"
+                        android:importantForAutofill="no"
+                        android:inputType="textPassword"
+                        android:paddingStart="11dp"
+                        android:paddingEnd="11dp"
+                        android:saveEnabled="false"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_muted"
+                        android:textSize="13.5sp" />
+
+                    <EditText
+                        android:id="@+id/etVlmModel"
+                        android:layout_width="match_parent"
+                        android:layout_height="38dp"
+                        android:layout_marginTop="6dp"
+                        android:background="@drawable/bg_sheet_input"
+                        android:hint="多模态模型名（如 deepseek-flash）"
+                        android:importantForAutofill="no"
+                        android:inputType="text"
+                        android:paddingStart="11dp"
+                        android:paddingEnd="11dp"
+                        android:saveEnabled="false"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_muted"
+                        android:textSize="13.5sp" />
+
+                    <TextView
+                        android:id="@+id/tvVlmProbeStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text=""
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnTestVlm"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="测试连接与多模态"
+                            android:textColor="@color/brand_primary"
+                            android:textSize="12.5sp"
+                            app:backgroundTint="@color/app_sheet"
+                            app:cornerRadius="9dp"
+                            app:strokeColor="@color/brand_primary"
+                            app:strokeWidth="1dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnSaveVlmProfile"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="保存模型"
+                            android:textColor="#FFFFFF"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="@color/brand_primary"
+                            app:cornerRadius="9dp" />
+                    </LinearLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnDeleteVlmProfile"
+                        android:layout_width="match_parent"
+                        android:layout_height="36dp"
+                        android:layout_marginTop="6dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="删除此模型"
+                        android:textColor="@color/danger_accent"
+                        android:textSize="12.5sp"
+                        android:visibility="gone"
+                        app:backgroundTint="@color/app_sheet"
+                        app:cornerRadius="9dp"
+                        app:strokeColor="@color/danger_accent"
+                        app:strokeWidth="1dp" />
+                </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"

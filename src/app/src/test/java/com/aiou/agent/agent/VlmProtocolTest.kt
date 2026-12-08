@@ -19,7 +19,7 @@ class VlmProtocolTest {
         )
     ).toString()
 
-    private fun config() = AgentConfig(
+    private fun config() = testAgentConfig(
         vlmBaseUrl = "https://api.example.com",
         vlmApiKey = "key",
         vlmModel = "vlm-1",

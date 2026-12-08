@@ -96,6 +96,7 @@ internal object TaskSummaryFormatter {
         LocalAgentRuntime.STATUS_MAX_TIME -> "已达时间上限"
         LocalAgentRuntime.STATUS_STOPPED -> "已急停"
         LocalAgentRuntime.STATUS_STOPPED_STUCK -> "无变化中止"
+        LocalAgentRuntime.STATUS_BLOCKED_NON_MULTIMODAL -> "多模态不兼容中止"
         LocalAgentRuntime.STATUS_BLOCKED_GOAL -> "任务输入受阻"
         LocalAgentRuntime.STATUS_BLOCKED_DECISION -> "决策无效中止"
         LocalAgentRuntime.STATUS_BLOCKED_EXECUTION -> "执行失败中止"

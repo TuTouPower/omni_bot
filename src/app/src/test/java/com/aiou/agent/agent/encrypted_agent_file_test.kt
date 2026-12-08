@@ -26,7 +26,7 @@ class EncryptedAgentFileTest {
         val keyGenerator = KeyGenerator.getInstance("AES").apply { init(256) }
         val key = keyGenerator.generateKey()
         val state = AgentState(
-            config = AgentConfig(vlmModel = "private-model", vlmApiKey = "private-key"),
+            config = testAgentConfig(vlmModel = "private-model", vlmApiKey = "private-key"),
             records = listOf(TaskRecord("id", "private goal", "finished", createdAtMs = 1)),
             memory = mapOf("profile" to "private memory"),
         )

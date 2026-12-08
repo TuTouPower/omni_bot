@@ -162,7 +162,7 @@ class StandaloneRuntimeWiringTest {
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecretStore()
         val store = LocalAgentStore(app, secrets)
-        val config = AgentConfig(vlmModel = "model", hidToken = "tok")
+        val config = testAgentConfig(vlmModel = "model", hidToken = "tok")
         store.saveConfig(config)
         val stateBefore = secrets.values.toMap()
         val transport = RecordingTransport()
@@ -188,7 +188,7 @@ class StandaloneRuntimeWiringTest {
     fun `starting a goal without capture reports the stopped result`() {
         val app = RuntimeEnvironment.getApplication()
         val store = LocalAgentStore(app, InMemorySecretStore())
-        store.saveConfig(AgentConfig(
+        store.saveConfig(testAgentConfig(
             vlmBaseUrl = "https://vlm.example.com",
             vlmApiKey = "vlm-secret",
             vlmModel = "vlm-1",
@@ -319,7 +319,7 @@ class StandaloneRuntimeWiringTest {
         val app = RuntimeEnvironment.getApplication()
         val store = LocalAgentStore(app, InMemorySecretStore())
         store.saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "vlm-secret",
                 vlmModel = "vlm-1",
@@ -393,7 +393,7 @@ class StandaloneRuntimeWiringTest {
     fun `LocalAgentController reuses a single OkHttpClient across multiple model steps`() {
         val app = RuntimeEnvironment.getApplication()
         val store = LocalAgentStore(app, InMemorySecretStore())
-        val config = AgentConfig(
+        val config = testAgentConfig(
             vlmBaseUrl = "https://vlm.example.com",
             vlmApiKey = "key",
             vlmModel = "vlm-1",
@@ -465,7 +465,7 @@ class StandaloneRuntimeWiringTest {
         val app = RuntimeEnvironment.getApplication()
         val store = LocalAgentStore(app, InMemorySecretStore())
         store.saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "vlm-secret",
                 vlmModel = "vlm-1",
@@ -540,7 +540,7 @@ class StandaloneRuntimeWiringTest {
         }
         assertTrue(errLatch.await(2, TimeUnit.SECONDS))
         Thread.sleep(50)
-        assertEquals(listOf("缺少多模态模型配置"), configErrors.toList())
+        assertEquals(listOf("尚未添加多模态大模型配置"), configErrors.toList())
     }
 
     @Test
@@ -572,7 +572,7 @@ class StandaloneRuntimeWiringTest {
         val app = RuntimeEnvironment.getApplication()
         val store = LocalAgentStore(app, InMemorySecretStore())
         store.saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "vlm-secret",
                 vlmModel = "vlm-1",

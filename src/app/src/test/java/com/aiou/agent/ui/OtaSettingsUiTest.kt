@@ -1,5 +1,6 @@
 package com.aiou.agent.ui
 
+import com.aiou.agent.agent.testAgentConfig
 import android.net.Uri
 import android.os.Looper
 import android.widget.Button
@@ -209,7 +210,7 @@ class OtaSettingsUiTest {
         val secrets = MemorySecrets()
         val store = LocalAgentStore(app, secrets)
         store.saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "k",
                 vlmModel = "m",

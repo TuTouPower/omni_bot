@@ -1,5 +1,6 @@
 package com.aiou.agent.ui
 
+import com.aiou.agent.agent.testAgentConfig
 import android.Manifest
 import android.bluetooth.BluetoothManager
 import android.content.ClipboardManager
@@ -153,7 +154,7 @@ class OmniVisualAndEndToEndTest {
         shadowOf(adapter).setBondedDevices(setOf(dev))
 
         LocalAgentStore(app, secrets).saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "vlm-secret",
                 vlmModel = "gpt-4o",
@@ -478,7 +479,7 @@ class OmniVisualAndEndToEndTest {
         connectReadyEnvironment(app, secrets, hid)
         val store = LocalAgentStore(app, secrets)
         store.saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://api.example.com/v1",
                 vlmApiKey = "shared-secret-key",
                 vlmModel = "gpt-4o",
@@ -513,7 +514,7 @@ class OmniVisualAndEndToEndTest {
             val act = ctrl.get()
             val modelRow = act.findViewById<View>(R.id.llGroupModel)
                 .findViewWithTag<View>(SettingsUiBuilder.TAG_ROW_MODEL_KEYS)
-            assertTrue("VLM 已配置时应展示当前模型", collectTexts(modelRow).contains("已配置 · gpt-4o"))
+            assertTrue("VLM 已配置时应展示当前模型", collectTexts(modelRow).contains("1 个模型 · 当前 gpt-4o"))
 
             modelRow.performClick()
             shadowOf(Looper.getMainLooper()).idle()
@@ -534,7 +535,7 @@ class OmniVisualAndEndToEndTest {
             }
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue("清空对话记录后列表应为空", store.loadRecords().isEmpty())
-            assertEquals("shared-secret-key", store.loadConfig().vlmApiKey)
+            assertEquals("shared-secret-key", store.loadConfig().activeVlmProfile()!!.apiKey)
             assertFalse(collectTexts(act.findViewById(R.id.llGroupDataRows)).contains("1 条"))
         }
     }

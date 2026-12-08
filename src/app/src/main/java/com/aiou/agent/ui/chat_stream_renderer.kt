@@ -988,7 +988,7 @@ internal object ChatStreamRenderer {
                 item.reason.contains("HID Token") -> "ESP32 外设鉴权口令未填写"
                 else -> "ESP32 外设未连接"
             }
-            "vlm_config" -> "多模态大模型密钥未配置"
+            "vlm_config" -> "多模态大模型未配置"
             "storage" -> "本机加密存储异常，请恢复备份"
             "asr_and_wake" -> if (item.reason.contains("离线语音模型")) "离线语音模型未就绪" else item.title
             "offline_tts" -> "系统离线中文语音包待就绪"

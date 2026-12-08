@@ -5,6 +5,7 @@ import java.util.Base64
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,7 +30,7 @@ class EncryptedAgentStateTest {
             .commit()
 
         val store = LocalAgentStore(context, secrets)
-        assertEquals("private-model", store.loadConfig().vlmModel)
+        assertNull("单模型扁平字段不再迁移", store.loadConfig().activeVlmProfile())
         assertEquals("private goal", store.loadRecords().single().goal)
         assertEquals("private memory", store.loadMemory()["profile"])
         assertFalse(legacy.contains("vlm_model"))
@@ -61,7 +62,7 @@ class EncryptedAgentStateTest {
     @Test
     fun `configuration task history and memory never reappear in ordinary preferences`() {
         val store = LocalAgentStore(context, InMemorySecretStore())
-        store.saveConfig(AgentConfig(vlmModel = "private-model"))
+        store.saveConfig(testAgentConfig(vlmModel = "private-model"))
         store.append(TaskRecord("id", "private goal", "finished", createdAtMs = 1000), 1000)
         store.putMemory("profile", "private memory")
         assertTrue(legacy.all.isEmpty())
@@ -70,7 +71,7 @@ class EncryptedAgentStateTest {
     fun `one snapshot includes complete config secrets and retained data`() {
         val secrets = InMemorySecretStore()
         val store = LocalAgentStore(context, secrets)
-        val config = AgentConfig(
+        val config = testAgentConfig(
             vlmBaseUrl = "https://vlm.example.com",
             vlmApiKey = "vlm-secret",
             hidToken = "hid-secret",
@@ -97,7 +98,7 @@ class EncryptedAgentStateTest {
             LocalAgentStore(context, broken).loadConfig()
         }
         assertEquals("before", legacy.getString("vlm_model", null))
-        assertEquals("before", LocalAgentStore(context, InMemorySecretStore()).loadConfig().vlmModel)
+        assertNull(LocalAgentStore(context, InMemorySecretStore()).loadConfig().activeVlmProfile())
     }
 
 
@@ -142,18 +143,18 @@ class EncryptedAgentStateTest {
     @Test
     fun `portable backup verifies before replacing present data`() {
         val source = LocalAgentStore(context, InMemorySecretStore())
-        source.saveConfig(AgentConfig(vlmModel = "old model", hidToken = "private token"))
+        source.saveConfig(testAgentConfig(vlmModel = "old model", hidToken = "private token"))
         source.append(TaskRecord("test", "private task", "finished", createdAtMs = 50), 50)
         source.putMemory("profile", "private memory")
         val passphrase = "fixture backup passphrase".toCharArray()
         val backup = source.exportBackup(passphrase)
         assertFalse(backup.contains("private"))
         val target = LocalAgentStore(context, InMemorySecretStore())
-        target.saveConfig(AgentConfig(vlmModel = "current model"))
+        target.saveConfig(testAgentConfig(vlmModel = "current model"))
         assertThrows(IllegalArgumentException::class.java) {
             target.restoreBackup(backup, "wrong backup passphrase".toCharArray())
         }
-        assertEquals("current model", target.loadConfig().vlmModel)
+        assertEquals("current model", target.loadConfig().activeVlmProfile()!!.model)
         val tampered = JSONObject(backup)
         val cryptogram = Base64.getDecoder().decode(tampered.getString("payload"))
         cryptogram[cryptogram.lastIndex] = (cryptogram.last().toInt() xor 1).toByte()
@@ -161,7 +162,7 @@ class EncryptedAgentStateTest {
         assertThrows(IllegalArgumentException::class.java) {
             target.restoreBackup(tampered.toString(), passphrase)
         }
-        assertEquals("current model", target.loadConfig().vlmModel)
+        assertEquals("current model", target.loadConfig().activeVlmProfile()!!.model)
         source.verifyBackup(backup, passphrase)
         target.restoreBackup(backup, passphrase)
         assertEquals(source.loadConfig(), target.loadConfig())

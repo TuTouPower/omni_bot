@@ -79,9 +79,6 @@ internal class LocalAgentStore(
         }
 
         val legacyConfig = AgentConfig(
-            vlmBaseUrl = prefs.getString("vlm_base_url", "").orEmpty(),
-            vlmApiKey = secrets.read("vlm_api_key").orEmpty(),
-            vlmModel = prefs.getString("vlm_model", "").orEmpty(),
             hidToken = secrets.read("hid_token").orEmpty(),
             scopeMode = prefs.getString("scope_mode", null)?.let(AgentScopeMode::valueOf) ?: AgentScopeMode.DAILY,
             announceSteps = prefs.getBoolean("announce_steps", false),

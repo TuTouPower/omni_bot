@@ -22,9 +22,17 @@ import org.robolectric.annotation.Config
 @Config(sdk = [32])
 class VlmClientTest {
     private fun config() = AgentConfig(
-        vlmBaseUrl = "https://api.example.com",
-        vlmApiKey = "key",
-        vlmModel = "vlm-1",
+        vlmProfiles = listOf(
+            VlmProfile(
+                id = "p1",
+                displayName = "测试视觉模型",
+                template = VlmTemplate.CUSTOM_OPENAI_COMPATIBLE,
+                baseUrl = "https://api.example.com",
+                apiKey = "key",
+                model = "vlm-1",
+            ),
+        ),
+        activeVlmProfileId = "p1",
     )
 
     private fun response(request: okhttp3.Request, content: String, code: Int = 200): Response = Response.Builder()
@@ -76,6 +84,34 @@ class VlmClientTest {
             "x", AgentFrame(1, "b", "d", 1), ObservationView("com.aiou.testapp"), emptyList(), 1, 1L
         )
         assertEquals("http_503", decision.error)
+    }
+
+    @Test
+    fun `requests carry the app user agent and a stable session header`() {
+        val seen = mutableListOf<Pair<String?, String?>>()
+        val client = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            seen += chain.request().header("User-Agent") to chain.request().header("x-opencode-session")
+            response(chain.request(), tapResponse)
+        }).build()
+        val vlm = VlmClient(config(), client, sessionId = "session-stable-1")
+        repeat(2) {
+            vlm.decide(
+                "点击", AgentFrame(1, "QUJD", "d", 1), ObservationView("com.aiou.testapp"), emptyList(), 1, 1L,
+            )
+        }
+        assertTrue(seen.first().first!!.startsWith("AiOuAgent/"))
+        assertEquals(listOf("session-stable-1", "session-stable-1"), seen.map { it.second })
+    }
+
+    @Test
+    fun `upstream rejection of image input is typed as non multimodal`() {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            response(chain.request(), """{"error":{"message":"image_url is not supported by this model"}}""", 400)
+        }.build()
+        val decision = VlmClient(config(), client).decide(
+            "x", AgentFrame(1, "b", "d", 1), ObservationView("com.aiou.testapp"), emptyList(), 1, 1L
+        )
+        assertEquals(VlmClient.ERROR_NON_MULTIMODAL, decision.error)
     }
 
     @Test

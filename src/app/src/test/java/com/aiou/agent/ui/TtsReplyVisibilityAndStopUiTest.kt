@@ -1,5 +1,6 @@
 package com.aiou.agent.ui
 
+import com.aiou.agent.agent.testAgentConfig
 import android.graphics.Rect
 import android.os.Looper
 import android.view.Gravity
@@ -121,7 +122,7 @@ class TtsReplyVisibilityAndStopUiTest {
 
         val store = LocalAgentStore(app, secrets)
         store.saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "vlm-secret",
                 vlmModel = "gpt-4o",

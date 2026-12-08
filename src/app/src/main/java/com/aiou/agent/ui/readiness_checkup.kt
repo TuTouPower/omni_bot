@@ -56,6 +56,7 @@ internal data class ReadinessInput(
     val vlmBaseUrlConfigured: Boolean = false,
     val vlmApiKeyConfigured: Boolean = false,
     val vlmModelConfigured: Boolean = false,
+    val vlmProfileCount: Int = 1,
     val vlmValidationError: String? = null,
 )
 
@@ -181,6 +182,17 @@ internal object ReadinessDiagnostics {
                 fixLabel = "去恢复加密备份",
                 fixAction = QuickFixAction.RESTORE_BACKUP_IN_SETTINGS,
                 focusSection = SECTION_BACKUP,
+            )
+            input.vlmProfileCount == 0 -> CheckupItem(
+                id = "vlm_config",
+                light = ReadinessLightId.MODEL_API,
+                title = "多模态大模型接口",
+                ready = false,
+                severity = ReadinessSeverity.ERROR,
+                reason = "尚未添加多模态大模型，请前往设置添加并测试视觉看图能力",
+                fixLabel = "去添加模型",
+                fixAction = QuickFixAction.OPEN_AGENT_SETTINGS,
+                focusSection = SECTION_VLM,
             )
             !input.vlmBaseUrlConfigured || !input.vlmApiKeyConfigured || !input.vlmModelConfigured -> CheckupItem(
                 id = "vlm_config",

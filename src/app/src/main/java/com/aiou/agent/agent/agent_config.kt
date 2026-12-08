@@ -13,9 +13,8 @@ internal enum class ExecutionLimitMode {
 
 /** Local, on-device configuration. API keys are never kept in plain values here. */
 internal data class AgentConfig(
-    val vlmBaseUrl: String = "",
-    val vlmApiKey: String = "",
-    val vlmModel: String = "",
+    val vlmProfiles: List<VlmProfile> = emptyList(),
+    val activeVlmProfileId: String? = null,
     val hidToken: String = "",
     val scopeMode: AgentScopeMode = AgentScopeMode.DAILY,
     val announceSteps: Boolean = false,
@@ -29,10 +28,39 @@ internal data class AgentConfig(
 ) {
     fun isStandaloneReady(): Boolean = validationError() == null
 
-    fun vlmValidationError(): String? = when {
-        vlmBaseUrl.isBlank() || vlmApiKey.isBlank() || vlmModel.isBlank() -> "缺少多模态模型配置"
-        !isHttpUrl(vlmBaseUrl) -> "多模态接口地址须以 http:// 或 https:// 开头"
-        else -> null
+    /** 当前激活模型；激活 ID 失效时回退到首个已保存模型。 */
+    fun activeVlmProfile(): VlmProfile? =
+        vlmProfiles.firstOrNull { it.id == activeVlmProfileId } ?: vlmProfiles.firstOrNull()
+
+    fun upsertVlmProfile(profile: VlmProfile): AgentConfig {
+        val replaced = vlmProfiles.any { it.id == profile.id }
+        val next = if (replaced) {
+            vlmProfiles.map { if (it.id == profile.id) profile else it }
+        } else {
+            vlmProfiles + profile
+        }
+        val nextActive = activeVlmProfileId?.takeIf { id -> next.any { it.id == id } }
+            ?: next.firstOrNull()?.id
+        return copy(vlmProfiles = next, activeVlmProfileId = nextActive)
+    }
+
+    fun activateVlmProfile(id: String): AgentConfig =
+        if (vlmProfiles.any { it.id == id }) copy(activeVlmProfileId = id) else this
+
+    fun removeVlmProfile(id: String): AgentConfig {
+        val next = vlmProfiles.filterNot { it.id == id }
+        val nextActive = when {
+            next.isEmpty() -> null
+            activeVlmProfileId == id || next.none { it.id == activeVlmProfileId } -> next.first().id
+            else -> activeVlmProfileId
+        }
+        return copy(vlmProfiles = next, activeVlmProfileId = nextActive)
+    }
+
+    fun vlmValidationError(): String? {
+        if (vlmProfiles.isEmpty()) return "尚未添加多模态大模型配置"
+        val profile = activeVlmProfile() ?: return "尚未添加多模态大模型配置"
+        return profile.validationError()
     }
 
     fun validationError(): String? = vlmValidationError() ?: when {
@@ -46,13 +74,6 @@ internal data class AgentConfig(
         historyMaxAgeDays < 1 -> "清理天数须为正数"
         else -> null
     }
-
-    private fun isHttpUrl(raw: String): Boolean {
-        val trimmed = raw.trim().lowercase()
-        return trimmed.startsWith("http://") || trimmed.startsWith("https://")
-    }
-
-    fun vlmEndpoint(): String = endpoint(vlmBaseUrl, "/v1/chat/completions")
 
     companion object {
         const val DEFAULT_MAX_STEPS = 256

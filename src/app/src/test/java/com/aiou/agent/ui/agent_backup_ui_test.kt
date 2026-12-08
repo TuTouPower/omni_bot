@@ -1,5 +1,6 @@
 package com.aiou.agent.ui
 
+import com.aiou.agent.agent.testAgentConfig
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
@@ -43,8 +44,8 @@ class AgentBackupUiTest {
         val secrets = InMemorySecretStore()
         AgentSettingsActivity.secretStoreFactory = { secrets }
         val store = LocalAgentStore(RuntimeEnvironment.getApplication(), secrets)
-        val original = AgentConfig(vlmModel = "private model", hidToken = "private token")
-        val replacement = AgentConfig(vlmModel = "current model")
+        val original = testAgentConfig(vlmModel = "private model", hidToken = "private token")
+        val replacement = testAgentConfig(vlmModel = "current model")
         store.saveConfig(original)
         val uri = Uri.parse("content://fixture/backup")
         val output = ByteArrayOutputStream()

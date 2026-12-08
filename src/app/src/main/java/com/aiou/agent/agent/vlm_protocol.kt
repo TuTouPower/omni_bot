@@ -249,8 +249,9 @@ internal object VlmRequestBuilder {
                 )
             }
         }
+        val profile = config.activeVlmProfile()
         return JSONObject()
-            .put("model", config.vlmModel)
+            .put("model", profile?.model.orEmpty())
             .put(
                 "messages", JSONArray()
                     .put(JSONObject().put("role", "system").put("content", systemPrompt(config.scopeMode, enabledTools)))

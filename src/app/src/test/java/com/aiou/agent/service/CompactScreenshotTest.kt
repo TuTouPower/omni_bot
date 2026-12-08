@@ -1,5 +1,6 @@
 package com.aiou.agent.service
 
+import com.aiou.agent.agent.testAgentConfig
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -116,7 +117,7 @@ class CompactScreenshotTest {
         val app = RuntimeEnvironment.getApplication()
         val store = LocalAgentStore(app, InMemorySecretStore())
         store.saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "k",
                 vlmModel = "vlm-1",

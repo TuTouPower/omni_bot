@@ -1,5 +1,6 @@
 package com.aiou.agent.ui
 
+import com.aiou.agent.agent.testAgentConfig
 import android.os.Looper
 import android.widget.Button
 import android.widget.CheckBox
@@ -82,6 +83,7 @@ class VoiceScopeSettingsUiTest {
     fun `settings exposes daily defaults and reloads the committed dev-test and speech preferences`() {
         val secrets = MemorySecrets()
         AgentSettingsActivity.secretStoreFactory = { secrets }
+        LocalAgentStore(RuntimeEnvironment.getApplication(), secrets).saveConfig(testAgentConfig())
 
         val first = Robolectric.buildActivity(AgentSettingsActivity::class.java).setup()
         val act1 = first.get()
@@ -98,9 +100,6 @@ class VoiceScopeSettingsUiTest {
         act1.findViewById<RadioButton>(R.id.rbScopeDevTest).performClick()
         cbSteps.performClick()
         etCaptureShortSide.setText("540")
-        act1.findViewById<EditText>(R.id.etVlmBase).setText("https://vlm.example.com")
-        act1.findViewById<EditText>(R.id.etVlmKey).setText("vlm-secret")
-        act1.findViewById<EditText>(R.id.etVlmModel).setText("vlm-1")
         val save = act1.findViewById<Button>(R.id.btnSaveConfig)
         save.performClick()
         val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3)
@@ -151,7 +150,7 @@ class VoiceScopeSettingsUiTest {
         val secrets = MemorySecrets()
         val store = LocalAgentStore(app, secrets)
         store.saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "k",
                 vlmModel = "m",
