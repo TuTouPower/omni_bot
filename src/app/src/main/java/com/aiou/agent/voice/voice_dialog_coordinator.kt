@@ -1,5 +1,6 @@
 package com.aiou.agent.voice
 
+import android.util.Log
 import com.aiou.agent.agent.AgentFeedback
 import com.aiou.agent.agent.FeedbackCategory
 import com.aiou.agent.agent.HardStopController
@@ -304,8 +305,10 @@ internal class VoiceDialogCoordinator(
         val text = when (asr) {
             is AsrResult.Success -> asr.text.trim()
             is AsrResult.Failure -> {
+                val reason = asr.detail?.trim()?.takeIf { it.isNotEmpty() }?.let { "${asr.error}: $it" } ?: asr.error.name
+                runCatching { Log.w(TAG, "ASR failed (followUp=${followUpContext != null}): $reason") }
                 if (followUpContext == null) {
-                    onStatus("语音识别失败（${asr.error}）")
+                    onStatus("语音识别失败（$reason）")
                     speech.speak("语音识别失败，请重试")
                 } else {
                     resetToIdleIfTokenMatches(captureToken)
@@ -431,6 +434,7 @@ internal class VoiceDialogCoordinator(
     }
 
     companion object {
+        private const val TAG = "AiOuVoiceDialog"
         const val DEFAULT_FOLLOW_UP_TIMEOUT_MS = 8_000L
         const val DEFAULT_CAPTURE_WATCHDOG_MS = 20_000L
         const val DEFAULT_MAX_FOLLOW_UP_TURNS = 3

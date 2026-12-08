@@ -140,6 +140,31 @@ class AsrClientTest {
         assertEquals(AsrError.HTTP_ERROR, (broken as AsrResult.Failure).error)
     }
 
+    @Test
+    fun `malformed json response captures sanitized body snippet in detail`() {
+        val broken = AsrClient(config, client { jsonResponse("<html>blocked sk-abc12345</html>") }).transcribe(wav)
+        val failure = broken as AsrResult.Failure
+        assertEquals(AsrError.HTTP_ERROR, failure.error)
+        assertTrue(failure.detail.orEmpty().contains("响应不是合法 JSON"))
+        assertTrue(failure.detail.orEmpty().contains("blocked"))
+        assertTrue(!failure.detail.orEmpty().contains("sk-abc12345"))
+    }
+
+    @Test
+    fun `http error extracts server message snippet without exposing api key`() {
+        val client = client {
+            jsonResponse(
+                body = "{\"error\":{\"message\":\"Invalid API key sk-secret123456\"}}",
+                code = 403,
+            )
+        }
+        val result = AsrClient(config, client).transcribe(wav) as AsrResult.Failure
+        assertEquals(AsrError.HTTP_ERROR, result.error)
+        assertTrue(result.detail.orEmpty().startsWith("403 "))
+        assertTrue(result.detail.orEmpty().contains("Invalid API key"))
+        assertTrue(!result.detail.orEmpty().contains("sk-secret123456"))
+    }
+
     private fun client(handler: (okhttp3.Request) -> Response = { jsonResponse("{\"text\":\"ok\"}") }) =
         OkHttpClient.Builder()
             .addInterceptor(Interceptor { chain -> handler(chain.request()) })

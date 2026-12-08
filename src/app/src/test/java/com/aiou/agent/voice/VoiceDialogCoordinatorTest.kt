@@ -880,4 +880,35 @@ class VoiceDialogCoordinatorTest {
         coordinator.onBleAudioPacket(buildPacket(BleVoiceGatt.FLAG_END, 1))
         assertTrue("空音频段应提示未检测到有效声音: $statuses", statuses.any { it.contains("未检测到外设麦克风有效声音") })
     }
+
+    @Test
+    fun `asr failure status includes http code or failure detail for diagnosis`() {
+        val tts = FakeTts()
+        val voiceControl = FakeVoiceControl()
+        val speech = SpeechCoordinator(
+            engine = tts,
+            mute = voiceControl,
+            feedback = object : VoiceFeedback { override fun notify(message: String) = Unit },
+        )
+        val statuses = CopyOnWriteArrayList<String>()
+        val coordinator = VoiceDialogCoordinator(
+            speech = speech,
+            voiceControl = voiceControl,
+            transcribeWav = { _, _ -> AsrResult.Failure(AsrError.HTTP_ERROR, "403 Cloudflare block") },
+            runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
+            onHardStop = {},
+            onStatus = { statuses += it },
+            asrExecutor = { it.run() },
+            taskExecutor = { it.run() },
+        )
+        val nonZeroAdpcm = ByteArray(10) { 0x11 }
+        coordinator.onBleAudioPacket(buildPacket(BleVoiceGatt.FLAG_START, 0))
+        coordinator.onBleAudioPacket(buildPacket(BleVoiceGatt.FLAG_DATA, 1, nonZeroAdpcm))
+        coordinator.onBleAudioPacket(buildPacket(BleVoiceGatt.FLAG_END, 2))
+        assertTrue(
+            "失败状态应透出具体 detail 以便定位根因: $statuses",
+            statuses.any { it.contains("HTTP_ERROR") && it.contains("403 Cloudflare block") },
+        )
+        assertTrue(tts.spoken.contains("语音识别失败，请重试"))
+    }
 }

@@ -1,5 +1,6 @@
 package com.aiou.agent.voice
 
+import android.util.Log
 import com.aiou.agent.agent.AgentConfig
 import com.aiou.agent.agent.HardStopController
 import java.io.IOException
@@ -61,26 +62,70 @@ internal class AsrClient(
         val call = client.newCall(request)
         val cancel = { call.cancel() }
         stop?.register(cancel)
+        var rawBody = ""
+        var statusCode = 0
+        val host = request.url.host
         return try {
             call.execute().use { response ->
+                statusCode = response.code
+                rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    return AsrResult.Failure(AsrError.HTTP_ERROR, response.code.toString())
+                    val summary = extractHttpErrorSummary(rawBody)
+                    val detail = if (summary.isBlank()) statusCode.toString() else "$statusCode $summary"
+                    logWarn("ASR HTTP failed: code=$statusCode host=$host wavBytes=${wav.size} msg=$summary")
+                    return AsrResult.Failure(AsrError.HTTP_ERROR, detail)
                 }
-                val text = JSONObject(response.body?.string().orEmpty()).optString("text").trim()
+                val text = JSONObject(rawBody).optString("text").trim()
                 if (text.isEmpty()) AsrResult.Failure(AsrError.EMPTY_TEXT) else AsrResult.Success(text)
             }
-        } catch (_: SocketTimeoutException) {
+        } catch (e: SocketTimeoutException) {
+            logWarn("ASR timeout: host=$host wavBytes=${wav.size} msg=${sanitizeErrorText(e.message.orEmpty())}")
             AsrResult.Failure(AsrError.TIMEOUT)
         } catch (e: IOException) {
+            logWarn("ASR IO error: host=$host wavBytes=${wav.size} msg=${sanitizeErrorText(e.message.orEmpty())}")
             AsrResult.Failure(AsrError.TRANSPORT_ERROR, e.message)
         } catch (_: JSONException) {
-            AsrResult.Failure(AsrError.HTTP_ERROR, "响应不是合法 JSON")
+            val snippet = sanitizeErrorText(rawBody)
+            logWarn("ASR invalid JSON: code=$statusCode host=$host wavBytes=${wav.size} body=$snippet")
+            val detail = if (snippet.isBlank()) "响应不是合法 JSON" else "响应不是合法 JSON：$snippet"
+            AsrResult.Failure(AsrError.HTTP_ERROR, detail)
         } finally {
             stop?.unregister(cancel)
         }
     }
 
+    private fun logWarn(message: String) {
+        runCatching { Log.w(TAG, message) }
+    }
+
+    private fun extractHttpErrorSummary(rawBody: String): String {
+        val trimmed = rawBody.trim()
+        if (trimmed.isEmpty() || trimmed == "{}") return ""
+        val extracted = runCatching {
+            val obj = JSONObject(trimmed)
+            val nested = obj.optJSONObject("error")?.optString("message").orEmpty().trim()
+            nested.ifEmpty { obj.optString("message").trim() }
+                .ifEmpty { obj.optString("error").trim() }
+        }.getOrDefault("")
+        return sanitizeErrorText(extracted.ifEmpty { trimmed })
+    }
+
+    private fun sanitizeErrorText(raw: String): String {
+        val singleLine = raw.replace(Regex("\\s+"), " ").trim()
+        if (singleLine.isEmpty()) return ""
+        val redacted = SECRET_TOKEN_REGEX.replace(singleLine, "[REDACTED]")
+        return if (redacted.length > MAX_ERROR_SNIPPET_CHARS) {
+            redacted.take(MAX_ERROR_SNIPPET_CHARS) + "…"
+        } else {
+            redacted
+        }
+    }
+
     companion object {
+        private const val TAG = "AiOuAsrClient"
+        private const val MAX_ERROR_SNIPPET_CHARS = 120
+        private val SECRET_TOKEN_REGEX = Regex("(?i)\\b(?:Bearer\\s+)?(?:(?:sk|rk|pk)-[A-Za-z0-9_\\-]{4,}|gsk_[A-Za-z0-9_\\-]{4,})")
+
         fun defaultHttpClient(timeoutMs: Long = 30_000L): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(minOf(timeoutMs, 15_000L), TimeUnit.MILLISECONDS)
             .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)

@@ -1,0 +1,11 @@
+{
+  "tid": "t0117",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "bef69100313f02aeba5b7de96d741776799e8397",
+  "tests": "`./src/gradlew -p src :app:testDebugUnitTest :testapp:testDebugUnitTest :testapp:processReleaseMainManifest assembleDebug lintDebug --console=plain`（BUILD SUCCESSFUL）；`python3 -m py_compile scripts/*.py tests/e2e/*.py`、`pytest tests/unit -q`（542 passed）与 `pytest .repo_template/tests -q -m contract`（408 passed, 1 skipped）均通过",
+  "blackbox": "待随同 `t0116` 统一装包魅族 20 后触发真机 ASR 诊断复测；离线单元测试已完整覆盖非 2xx、非 JSON 响应与 `VoiceDialogCoordinator` 状态透出",
+  "review": "无（delivery_mode=direct，跳过独立审阅）",
+  "follow_up_tasks": [],
+  "findings": []
+}
