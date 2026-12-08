@@ -4,12 +4,17 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.hardware.input.InputManager
+import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.aiou.agent.bridge.BleBridgeSession
 import com.aiou.agent.bridge.BleDeviceDiscovery
 import com.aiou.agent.bridge.BleGattTransport
 import com.aiou.agent.bridge.BleHidClient
+import com.aiou.agent.bridge.BleHogpCoordinator
+import com.aiou.agent.bridge.BleHogpPolicy
+import com.aiou.agent.bridge.HidProtocol
 import com.aiou.agent.bridge.BleOtaClient
 import com.aiou.agent.bridge.BleOtaGatt
 import com.aiou.agent.bridge.HidLinkException
@@ -112,6 +117,12 @@ internal object StandaloneAgentHost {
     @Volatile internal var autoReconnectScheduler: ((Long, () -> Unit) -> () -> Unit)? = null
     @Volatile internal var bondedPeripheralChecker: ((Context) -> Boolean)? = null
     @Volatile internal var savedTokenResolver: ((Context) -> String)? = null
+    @Volatile internal var hogpPolicy: BleHogpPolicy = BleHogpPolicy.DEFAULT
+    @Volatile internal var hidInputMountedChecker: (() -> Boolean)? = null
+    @Volatile private var lastFirmwareHidReady: Boolean = false
+    @Volatile private var lastFirmwareBleHidReady: Boolean = false
+    @Volatile private var registeredInputManager: InputManager? = null
+    @Volatile private var registeredInputListener: InputManager.InputDeviceListener? = null
     @Volatile private var connectedHidToken: String = ""
 
     internal fun activeHidToken(): String = connectedHidToken
@@ -219,45 +230,94 @@ internal object StandaloneAgentHost {
                 )
             }
         }
-        return synchronized(lock) {
-            closeSessionLocked()
-            val newTransport = BleGattTransport(appContext)
-            newTransport.onAudioPacket = { packet ->
-                voiceRuntime?.onBleAudioPacket(packet)
-            }
-            val discovery = BleDeviceDiscovery(appContext)
-            var created: BleBridgeSession? = null
-            val newSession = BleBridgeSession(newTransport, discovery, trimmed) { state ->
-                created?.let { handleLinkTransition(it, state) }
-            }
-            created = newSession
-            val connectOutcome = try {
-                if (newSession.connect()) null else "请先在系统蓝牙中配对 AI Fei Bluetooth HID 并确保外设上电"
-            } catch (e: SecurityException) {
-                Log.w(TAG, "connectPeripheral missing bluetooth permission: ${e.message}")
-                "缺少蓝牙连接权限，请在系统设置授予附近设备权限"
-            } catch (e: HidLinkException) {
-                Log.w(TAG, "connectPeripheral link error: ${e.message}")
-                "外设鉴权或通信失败：${e.message}"
-            } catch (e: Exception) {
-                Log.w(TAG, "connectPeripheral failed: ${e.message}")
-                "外设连接失败：${e.message}"
-            }
-            if (connectOutcome != null) {
-                newSession.close()
-                return@synchronized updatePeripheral {
-                    it.copy(
-                        connected = false,
-                        linkSummary = "未连接到外设",
-                        lastError = connectOutcome,
-                    )
-                }
-            }
-            cancelBackgroundReconnectLocked()
-            connectedHidToken = trimmed
-            AutoRecoveryPreferences.markPeripheralConnected(appContext)
-            bindConnectedSessionLocked(appContext, newSession, newTransport)
+        val coordinator = BleHogpCoordinator(
+            policy = hogpPolicy,
+            isHidInputMounted = { hidInputMountedChecker?.invoke() ?: BleHogpCoordinator.isPeripheralInputDeviceMounted() },
+            nudgeHidHost = {
+                val dev = runCatching {
+                    val disc = BleDeviceDiscovery(appContext)
+                    disc.resolveLastDevice() ?: disc.bondedCandidates().firstOrNull()
+                }.getOrNull()
+                BleHogpCoordinator.bestEffortNudgeHidHost(appContext, dev)
+            },
+        )
+        if (checkHasBondedPeripheral(appContext)) coordinator.yieldForSystemHogpBeforeGatt()
+        val initial = openSingleGattSession(appContext, trimmed, coordinator)
+        if (!initial.connected || initial.hidReady || initial.mode == HidMode.USB_ABS) {
+            return initial
         }
+        val recovered = coordinator.recoverSplitBrainIfNeeded(
+            initial = initial,
+            pollCurrentSnapshot = {
+                val liveClient = synchronized(lock) { activeClient() }
+                if (liveClient?.connected == true) {
+                    updatePeripheral { buildConnectedPeripheralSnapshot(liveClient) }
+                } else {
+                    peripheralFlow.value
+                }
+            },
+            releaseGattSession = { synchronized(lock) { closeSessionLocked() } },
+            reconnectGattSession = { openSingleGattSession(appContext, trimmed, coordinator) },
+        )
+        return updatePeripheral { recovered }
+    }
+
+    private fun openSingleGattSession(
+        appContext: Context,
+        trimmed: String,
+        coordinator: BleHogpCoordinator,
+    ): PeripheralStatusSnapshot = synchronized(lock) {
+        closeSessionLocked()
+        val newTransport = BleGattTransport(appContext)
+        newTransport.smpSettleDelayProvider = { coordinator.smpSettleDelayMs() }
+        newTransport.onAudioPacket = { packet -> voiceRuntime?.onBleAudioPacket(packet) }
+        newTransport.onStatusJson = { rawJson ->
+            if (transport === newTransport) applyLiveStatusJson(rawJson)
+        }
+        val discovery = BleDeviceDiscovery(appContext)
+        var created: BleBridgeSession? = null
+        val newSession = BleBridgeSession(
+            transport = newTransport,
+            discovery = discovery,
+            token = trimmed,
+            reconnectDelayMs = com.aiou.agent.bridge.BleControlGatt.RECONNECT_DELAY_MS,
+            resolveReconnectDevice = { discovery.resolveLastDevice() },
+            connectTransport = { newTransport.connect(it) },
+            beforeReconnectAttempt = { dev ->
+                BleHogpCoordinator.bestEffortNudgeHidHost(appContext, dev)
+                coordinator.yieldForSystemHogpBeforeGatt()
+            },
+            onStateChanged = { state -> created?.let { handleLinkTransition(it, state) } },
+        )
+        created = newSession
+        val connectOutcome = try {
+            if (newSession.connect()) null else "请先在系统蓝牙中配对 AI Fei Bluetooth HID 并确保外设上电"
+        } catch (e: SecurityException) {
+            Log.w(TAG, "connectPeripheral missing bluetooth permission: ${e.message}")
+            "缺少蓝牙连接权限，请在系统设置授予附近设备权限"
+        } catch (e: HidLinkException) {
+            Log.w(TAG, "connectPeripheral link error: ${e.message}")
+            "外设鉴权或通信失败：${e.message}"
+        } catch (e: Exception) {
+            Log.w(TAG, "connectPeripheral failed: ${e.message}")
+            "外设连接失败：${e.message}"
+        }
+        if (connectOutcome != null) {
+            newSession.close()
+            return@synchronized updatePeripheral {
+                it.copy(
+                    connected = false,
+                    hidReady = false,
+                    bleHidReady = false,
+                    linkSummary = "未连接到外设",
+                    lastError = connectOutcome,
+                )
+            }
+        }
+        cancelBackgroundReconnectLocked()
+        connectedHidToken = trimmed
+        AutoRecoveryPreferences.markPeripheralConnected(appContext)
+        bindConnectedSessionLocked(appContext, newSession, newTransport)
     }
 
     fun selectWakeWord(wordId: String): Boolean {
@@ -746,7 +806,7 @@ internal object StandaloneAgentHost {
         if (!hasBluetoothConnectPerm(appContext)) return
         synchronized(lock) {
             if (clientOverride != null) return
-            if (peripheralFlow.value.connected && activeClient()?.connected == true) return
+            if (peripheralFlow.value.connected && peripheralFlow.value.hidReady && activeClient()?.connected == true) return
         }
         val token = explicitToken?.trim()?.takeIf { it.isNotEmpty() }
             ?: connectedHidToken.takeIf { it.isNotEmpty() }
@@ -770,7 +830,7 @@ internal object StandaloneAgentHost {
         val expectedGen: Long
         synchronized(lock) {
             if (otaRunning.get() || clientOverride != null) return
-            if (peripheralFlow.value.connected && activeClient()?.connected == true) return
+            if (peripheralFlow.value.connected && peripheralFlow.value.hidReady && activeClient()?.connected == true) return
             pendingReconnectCancel?.invoke()
             reconnectGeneration += 1
             expectedGen = reconnectGeneration
@@ -791,7 +851,7 @@ internal object StandaloneAgentHost {
             reconnectGeneration == expectedGen &&
                 !otaRunning.get() &&
                 clientOverride == null &&
-                !(peripheralFlow.value.connected && activeClient()?.connected == true)
+                !(peripheralFlow.value.connected && peripheralFlow.value.hidReady && activeClient()?.connected == true)
         }
         if (!stillValid) return
         if (!hasBluetoothConnectPerm(appContext)) return
@@ -874,6 +934,8 @@ internal object StandaloneAgentHost {
             pointerExecutor = pointer
             textRouter = router
             if (snapshot != null) {
+                lastFirmwareHidReady = snapshot.hidReady
+                lastFirmwareBleHidReady = snapshot.bleHidReady
                 peripheralFlow.value = snapshot
             }
         }
@@ -898,6 +960,10 @@ internal object StandaloneAgentHost {
             autoReconnectScheduler = null
             bondedPeripheralChecker = null
             savedTokenResolver = null
+            hogpPolicy = BleHogpPolicy.DEFAULT
+            hidInputMountedChecker = null
+            lastFirmwareHidReady = false
+            lastFirmwareBleHidReady = false
             voiceRuntime?.speech?.hostSpeakingObserver = null
             voiceRuntime?.shutdown()
             voiceRuntime = null
@@ -1027,6 +1093,13 @@ internal object StandaloneAgentHost {
                 }
                 if (reportTerminalOnStatus) onStatus("任务已急停中止")
                 return RunResult(LocalAgentRuntime.STATUS_STOPPED, 0)
+            }
+            val liveSnap = peripheralFlow.value
+            if (liveSnap.connected && !liveSnap.hidReady) {
+                val reason = "外设控制通道已连接，但系统蓝牙输入通道未就绪；请恢复输入或在系统蓝牙中开启「输入设备」"
+                sessionFlow.value = LiveSessionState()
+                onStatus(reason)
+                return RunResult(LocalAgentRuntime.STATUS_BLOCKED_EXECUTION, 0, blockedReason = reason)
             }
             val result = if (runner != null) {
                 runner(appContext, goal, store, config, stop, onStatus, notifyVoiceFollowUp)
@@ -1341,9 +1414,9 @@ internal object StandaloneAgentHost {
             when (state) {
                 "disconnected", "reconnect_failed" -> {
                     shouldCancelVoice = true
-                    updatePeripheral {
-                        it.copy(connected = false, linkSummary = "外设已断开（$state）")
-                    }
+                    lastFirmwareHidReady = false
+                    lastFirmwareBleHidReady = false
+                    updatePeripheral { disconnectedPeripheralSnapshot(it, state) }
                     if (state == "reconnect_failed" && !otaRunning.get()) {
                         val ctx = lastAppContext
                         val tok = connectedHidToken
@@ -1354,8 +1427,31 @@ internal object StandaloneAgentHost {
                 }
                 "reconnected" -> {
                     cancelBackgroundReconnectLocked()
-                    updatePeripheral {
-                        it.copy(connected = true, linkSummary = "外设已自动重连", lastError = null)
+                    // 鉴权成功不等于 HID 报告面恢复：先发布显式“校验中”态，待 status/wake_list/ota_info
+                    // 串行刷新落盘后再发布真实就绪位与清除告警，避免形成绿色假就绪窗口。
+                    lastFirmwareHidReady = false
+                    lastFirmwareBleHidReady = false
+                    updatePeripheral { reconnectedPendingSnapshot(it) }
+                    scope.launch {
+                        val refreshed = runCatching { buildConnectedPeripheralSnapshot(origin.client) }.getOrNull()
+                        if (refreshed == null) return@launch
+                        val applied = synchronized(lock) {
+                            // 复核窗口内可能再次断链；只有会话仍是当前会话且链路仍在线时才允许回写，
+                            // 否则旧连接的 status 会把 pending 态覆盖成 connected=true 的假绿。
+                            if (!canApplyReconnectedRefresh(session === origin, origin.client.connected)) {
+                                false
+                            } else {
+                                updatePeripheral { refreshed }
+                                true
+                            }
+                        }
+                        if (applied && !refreshed.hidReady && refreshed.mode != HidMode.USB_ABS && !otaRunning.get()) {
+                            val ctx = lastAppContext
+                            val tok = connectedHidToken
+                            if (ctx != null && tok.isNotBlank()) {
+                                connectPeripheral(ctx, tok)
+                            }
+                        }
                     }
                 }
                 else -> Unit
@@ -1382,6 +1478,7 @@ internal object StandaloneAgentHost {
     ): PeripheralStatusSnapshot {
         session = newSession
         transport = newTransport
+        registerInputDeviceMonitorLocked(appContext)
         ensureVoiceRuntime(appContext, LocalAgentStore(appContext, AndroidKeystoreSecretStore(appContext)))
         val prefs = SharedPrefsBlePointerPreferenceStore(appContext)
         val deviceKey = SharedPrefsBlePointerPreferenceStore.currentDeviceKey(
@@ -1392,6 +1489,7 @@ internal object StandaloneAgentHost {
             preferenceStore = prefs,
             deviceKey = deviceKey,
             bleAbsProbe = AndroidBleAbsProbe(),
+            systemBleHidReadyProvider = ::isSystemBleHidMounted,
             screenSizeProvider = {
                 val metrics = appContext.resources.displayMetrics
                 metrics.widthPixels to metrics.heightPixels
@@ -1429,14 +1527,28 @@ internal object StandaloneAgentHost {
         val rollbackWarning = if (otaInfo?.rollbackDetected == true) {
             "检测到最近一次升级已回滚（无效槽位：${otaInfo.lastInvalidSlot ?: "未知"}）"
         } else null
+        lastFirmwareHidReady = status?.hidReady == true
+        lastFirmwareBleHidReady = status?.bleHidReady == true
+        val sysOk = status?.mode == HidMode.USB_ABS || isSystemBleHidMounted()
+        val hidOk = lastFirmwareHidReady && sysOk
+        val bleHidOk = lastFirmwareBleHidReady && sysOk
+        val hidWarning = if (status != null && !hidOk) {
+            "系统蓝牙输入通道未就绪，请在蓝牙设置中确认已开启「输入设备」"
+        } else null
         return PeripheralStatusSnapshot(
             connected = true,
-            linkSummary = "外设已连接（模式：${status?.mode?.name?.lowercase() ?: "unknown"}）",
+            hidReady = hidOk,
+            bleHidReady = bleHidOk,
+            linkSummary = if (hidOk) {
+                "外设已连接（模式：${status?.mode?.name?.lowercase() ?: "unknown"}）"
+            } else {
+                "控制已连接 · 蓝牙输入未就绪"
+            },
             mode = status?.mode ?: HidMode.UNKNOWN,
             wakeWords = words,
             activeWakeWord = active,
             wakeCatalogError = wakeError,
-            lastError = statusError ?: wakeError ?: rollbackWarning,
+            lastError = statusError ?: hidWarning ?: wakeError ?: rollbackWarning,
             blePaired = status?.blePaired,
             pairingWindowOpen = status?.pairingWindowOpen,
             pairingWindowRemainingSec = status?.pairingWindowRemainingSec,
@@ -1462,8 +1574,89 @@ internal object StandaloneAgentHost {
         }
     }
 
+    internal fun applyLiveStatusJson(rawJson: String) {
+        val parsed = runCatching { HidProtocol.parseStatus(rawJson) }
+            .onFailure { Log.w(TAG, "applyLiveStatusJson parse failed: ${it.message}; raw=${rawJson.take(160)}") }
+            .getOrNull() ?: return
+        updatePeripheral { cur ->
+            if (!cur.connected) cur else {
+                lastFirmwareHidReady = parsed.hidReady
+                lastFirmwareBleHidReady = parsed.bleHidReady
+                val sysOk = parsed.mode == HidMode.USB_ABS || isSystemBleHidMounted()
+                val hidOk = parsed.hidReady && sysOk
+                val bleHidOk = parsed.bleHidReady && sysOk
+                val clearedErr = if (hidOk && cur.lastError?.contains("输入通道未就绪") == true) {
+                    null
+                } else if (!hidOk && cur.lastError == null) {
+                    "系统蓝牙输入通道未就绪，请在蓝牙设置中确认已开启「输入设备」"
+                } else {
+                    cur.lastError
+                }
+                cur.copy(
+                    hidReady = hidOk,
+                    bleHidReady = bleHidOk,
+                    mode = parsed.mode,
+                    linkSummary = if (hidOk) {
+                        "外设已连接（模式：${parsed.mode.name.lowercase()}）"
+                    } else {
+                        "控制已连接 · 蓝牙输入未就绪"
+                    },
+                    blePaired = parsed.blePaired ?: cur.blePaired,
+                    pairingWindowOpen = parsed.pairingWindowOpen ?: cur.pairingWindowOpen,
+                    pairingWindowRemainingSec = parsed.pairingWindowRemainingSec ?: cur.pairingWindowRemainingSec,
+                    lastError = clearedErr,
+                )
+            }
+        }
+    }
+
+    private fun isSystemBleHidMounted(): Boolean {
+        hidInputMountedChecker?.let { return it() }
+        return if (transport != null) BleHogpCoordinator.isPeripheralInputDeviceMounted() else true
+    }
+
+    internal fun refreshSystemHidReadiness() {
+        updatePeripheral { cur ->
+            if (!cur.connected || cur.mode == HidMode.USB_ABS) cur else {
+                val sysOk = isSystemBleHidMounted()
+                val hidOk = lastFirmwareHidReady && sysOk
+                val bleOk = lastFirmwareBleHidReady && sysOk
+                val err = if (hidOk && cur.lastError?.contains("输入通道未就绪") == true) null
+                else if (!hidOk && cur.lastError == null) "系统蓝牙输入通道未就绪，请在蓝牙设置中确认已开启「输入设备」"
+                else cur.lastError
+                cur.copy(
+                    hidReady = hidOk,
+                    bleHidReady = bleOk,
+                    linkSummary = if (hidOk) "外设已连接（模式：${cur.mode.name.lowercase()}）" else "控制已连接 · 蓝牙输入未就绪",
+                    lastError = err,
+                )
+            }
+        }
+    }
+
+    private fun registerInputDeviceMonitorLocked(appContext: Context) {
+        unregisterInputDeviceMonitorLocked()
+        val im = runCatching { appContext.getSystemService(Context.INPUT_SERVICE) as? InputManager }.getOrNull() ?: return
+        val l = object : InputManager.InputDeviceListener {
+            override fun onInputDeviceAdded(id: Int) = refreshSystemHidReadiness()
+            override fun onInputDeviceRemoved(id: Int) = refreshSystemHidReadiness()
+            override fun onInputDeviceChanged(id: Int) = refreshSystemHidReadiness()
+        }
+        runCatching { im.registerInputDeviceListener(l, Handler(Looper.getMainLooper())); registeredInputManager = im; registeredInputListener = l }
+    }
+
+    private fun unregisterInputDeviceMonitorLocked() {
+        val im = registeredInputManager; val l = registeredInputListener
+        registeredInputManager = null; registeredInputListener = null
+        if (im != null && l != null) runCatching { im.unregisterInputDeviceListener(l) }
+    }
+
     private fun closeSessionLocked() {
+        unregisterInputDeviceMonitorLocked()
+        lastFirmwareHidReady = false
+        lastFirmwareBleHidReady = false
         transport?.onAudioPacket = null
+        transport?.onStatusJson = null
         session?.close()
         session = null
         transport = null
@@ -1479,3 +1672,29 @@ internal object StandaloneAgentHost {
         return peripheralFlow.value
     }
 }
+
+/** 断链/重连失败时立即撤销就绪位，避免旧 hidReady 在离线快照上继续生效。 */
+internal fun disconnectedPeripheralSnapshot(
+    current: PeripheralStatusSnapshot,
+    state: String,
+): PeripheralStatusSnapshot = current.copy(
+    connected = false,
+    hidReady = false,
+    bleHidReady = false,
+    linkSummary = "外设已断开（$state）",
+)
+
+/** 重连鉴权成功但 HID 报告面尚未复核前发布显式校验中态，禁止沿用断链前的绿色就绪。 */
+internal fun reconnectedPendingSnapshot(
+    current: PeripheralStatusSnapshot,
+): PeripheralStatusSnapshot = current.copy(
+    connected = true,
+    hidReady = false,
+    bleHidReady = false,
+    linkSummary = "外设已自动重连，正在校验输入通道",
+    lastError = "正在校验外设输入通道…",
+)
+
+/** 重连异步刷新只有在会话仍是当前会话且链路仍在线时才允许回写。 */
+internal fun canApplyReconnectedRefresh(sessionMatches: Boolean, linkConnected: Boolean): Boolean =
+    sessionMatches && linkConnected

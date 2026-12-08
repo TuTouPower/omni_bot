@@ -214,6 +214,7 @@ public:
 
     auto advertising = BLE.getAdvertising();
     advertising.setAppearance(BLE_APPEARANCE_HID_MOUSE);
+    advertising.addServiceUUID(BLEUUID("1812"));
     advertising.setScanResponse(true);
     // Drive restarts from service() outside GAP callbacks so NimBLE disconnect
     // cleanup cannot collide with inline or expired-window re-advertising.

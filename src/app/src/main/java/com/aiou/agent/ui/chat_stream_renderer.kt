@@ -982,6 +982,7 @@ internal object ChatStreamRenderer {
             "notifications" -> "待命与急停通知未开启"
             "bluetooth_permission" -> "蓝牙附近设备权限未开启"
             "peripheral_link" -> when {
+                item.reason.contains("输入通道未就绪") -> "ESP32 蓝牙输入通道未就绪"
                 !item.reason.contains("口令") && item.reason.contains("配对窗开放中") -> item.reason
                 item.reason.contains("3 分钟配对窗口已关闭") -> "ESP32 未绑定（长按按键 8 秒重配）"
                 item.reason.contains("HID Token") -> "ESP32 外设鉴权口令未填写"
@@ -1001,7 +1002,7 @@ internal object ChatStreamRenderer {
         QuickFixAction.REQUEST_NOTIFICATION_PERMISSION -> "允许通知"
         QuickFixAction.OPEN_NOTIFICATION_SETTINGS -> "去开启"
         QuickFixAction.REQUEST_BLUETOOTH_PERMISSION -> "去授权"
-        QuickFixAction.RECONNECT_PERIPHERAL -> "重连"
+        QuickFixAction.RECONNECT_PERIPHERAL -> if (item.reason.contains("输入通道未就绪")) "恢复输入" else "重连"
         QuickFixAction.OPEN_BLUETOOTH_SETTINGS -> "去配对"
         QuickFixAction.TEST_OFFLINE_TTS -> "试播"
         QuickFixAction.OPEN_TTS_SETTINGS -> "去设置"

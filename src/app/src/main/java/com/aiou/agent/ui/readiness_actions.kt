@@ -131,6 +131,7 @@ internal object ReadinessCollector {
             hasBondedPeripheral = hasBondedPeripheral,
             hidTokenConfigured = effectiveConfig.hidToken.isNotBlank(),
             peripheralConnected = peripheral.connected,
+            peripheralHidReady = !peripheral.connected || peripheral.hidReady,
             peripheralSummary = peripheral.linkSummary,
             peripheralError = peripheral.lastError,
             blePaired = peripheral.blePaired,

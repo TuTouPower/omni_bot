@@ -247,6 +247,8 @@ internal data class PeripheralStatusSnapshot(
     val connected: Boolean = false,
     val linkSummary: String = "外设未连接",
     val mode: HidMode = HidMode.UNKNOWN,
+    val hidReady: Boolean = false,
+    val bleHidReady: Boolean = false,
     val wakeWords: List<String> = emptyList(),
     val activeWakeWord: String = "",
     val wakeCatalogError: String? = null,

@@ -42,6 +42,18 @@ interface BlePointerPreferenceStore {
 class SharedPrefsBlePointerPreferenceStore(context: Context) : BlePointerPreferenceStore {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    init {
+        // t0118: 旧版本会在 HID 未就绪时误写 UNSUPPORTED，升级后必须一次性失效全部存量探测缓存，
+        // 待 HID 真正就绪后由 AUTO 策略重新探测，避免永久锁死 ble_rel。
+        if (prefs.getInt(KEY_PROBE_SCHEMA, 0) < PROBE_SCHEMA_VERSION) {
+            val editor = prefs.edit()
+            for (key in prefs.all.keys) {
+                if (key.startsWith(PROBE_PREFIX)) editor.remove(key)
+            }
+            editor.putInt(KEY_PROBE_SCHEMA, PROBE_SCHEMA_VERSION).apply()
+        }
+    }
+
     override fun loadPolicy(): BlePointerPolicy =
         BlePointerPolicy.fromStorage(prefs.getString(KEY_POLICY, null))
 
@@ -73,6 +85,8 @@ class SharedPrefsBlePointerPreferenceStore(context: Context) : BlePointerPrefere
     companion object {
         private const val PREFS_NAME = "ble_pointer_prefs"
         private const val KEY_POLICY = "ble_pointer_policy"
+        private const val KEY_PROBE_SCHEMA = "probe_schema_version"
+        private const val PROBE_SCHEMA_VERSION = 2
         private const val PROBE_PREFIX = "probe_"
         const val DEFAULT_DEVICE_KEY = "default"
 

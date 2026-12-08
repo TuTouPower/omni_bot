@@ -37,17 +37,25 @@ object HidProtocol {
         if (mode == HidMode.UNKNOWN) {
             throw HidProtocolException("未知或过期的 HID 模式: ${json.opt("mode")}")
         }
+        val usbState = requireEnumString(json, "usb", setOf("ok", "asleep"))
+        val bleState = requireEnumString(json, "ble", setOf("ok", "unavailable"))
         val bleAbs = requireBoolean(json, "ble_abs")
         val pathGuard = requireBoolean(json, "path_guard")
         val keyboard = requireBoolean(json, "keyboard")
         val blePaired = optionalBoolean(json, "ble_paired")
         val pairingWindowOpen = optionalBoolean(json, "pairing_window_open")
         val pairingWindowRemainingSec = optionalNonNegativeInt(json, "pairing_window_remaining_sec")
+        val bleHidReady = bleState == "ok"
+        val hidReady = if (mode == HidMode.USB_ABS) usbState == "ok" else bleHidReady
         return HidStatus(
             mode = mode,
             bleAbsCapable = bleAbs,
             pathGuard = pathGuard,
             keyboardEnabled = keyboard,
+            usbState = usbState,
+            bleState = bleState,
+            bleHidReady = bleHidReady,
+            hidReady = hidReady,
             blePaired = blePaired,
             pairingWindowOpen = pairingWindowOpen,
             pairingWindowRemainingSec = pairingWindowRemainingSec,
@@ -89,6 +97,18 @@ object HidProtocol {
         JSONObject(raw)
     } catch (error: JSONException) {
         throw HidProtocolException("$errorMessage: ${error.message}")
+    }
+
+    private fun requireEnumString(json: JSONObject, key: String, allowed: Set<String>): String {
+        if (!json.has(key) || json.isNull(key)) {
+            throw HidProtocolException("状态缺少必需字段: $key")
+        }
+        val raw = json.opt(key) as? String
+            ?: throw HidProtocolException("状态字段 $key 必须为字符串")
+        if (raw !in allowed) {
+            throw HidProtocolException("状态字段 $key 取值非法: $raw")
+        }
+        return raw
     }
 
     private fun requireBoolean(json: JSONObject, key: String): Boolean {

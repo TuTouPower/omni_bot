@@ -11,9 +11,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Retired legacy tests removed in t047 (replaced by unified structured JSON contract tests below):
- * - `parseMode accepts both firmware and bridge mode names`: retired legacy `abs`/`rel` aliases & regex parse.
- * - `parseMode and parseBleAbsCapable recognize ble_abs status`: retired implicit `ble_abs` inference.
+ * Retired legacy tests:
+ * - t047: `parseMode accepts both firmware and bridge mode names` & implicit `ble_abs` inference.
+ * - t0118: `parseStatus enforces unified three-path structured JSON contract with all required booleans`
+ *   & `parseStatus parses and validates optional ble pairing window fields` (omitted `usb`/`ble` fields)
+ *   retired because t0118 splits GATT control link from USB/BLE HID readiness and requires `usb` & `ble`.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32])
@@ -44,68 +46,85 @@ class HidProtocolTest {
     }
 
     @Test
-    fun `parseStatus enforces unified three-path structured JSON contract with all required booleans`() {
-        val usb = HidProtocol.parseStatus("{\"mode\":\"usb_abs\",\"ble_abs\":true,\"path_guard\":true,\"keyboard\":false}")
+    fun `parseStatus requires usb and ble states and computes hidReady and bleHidReady`() {
+        val usb = HidProtocol.parseStatus(
+            """{"mode":"usb_abs","usb":"ok","ble":"unavailable","ble_abs":true,"path_guard":true,"keyboard":false}"""
+        )
         assertEquals(HidMode.USB_ABS, usb.mode)
+        assertEquals("ok", usb.usbState)
+        assertEquals("unavailable", usb.bleState)
         assertTrue(usb.bleAbsCapable)
         assertTrue(usb.pathGuard)
         assertFalse(usb.keyboardEnabled)
+        assertTrue(usb.hidReady)
+        assertFalse(usb.bleHidReady)
 
-        val bleAbs = HidProtocol.parseStatus("{\"mode\":\"ble_abs\",\"ble_abs\":true,\"path_guard\":true,\"keyboard\":false}")
-        assertEquals(HidMode.BLE_ABS, bleAbs.mode)
-        assertTrue(bleAbs.bleAbsCapable)
-        assertTrue(bleAbs.pathGuard)
-        assertFalse(bleAbs.keyboardEnabled)
+        val bleOk = HidProtocol.parseStatus(
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false}"""
+        )
+        assertEquals(HidMode.BLE_ABS, bleOk.mode)
+        assertTrue(bleOk.bleAbsCapable)
+        assertTrue(bleOk.pathGuard)
+        assertFalse(bleOk.keyboardEnabled)
+        assertTrue(bleOk.hidReady)
+        assertTrue(bleOk.bleHidReady)
 
-        val bleRel = HidProtocol.parseStatus("{\"mode\":\"ble_rel\",\"ble_abs\":false,\"path_guard\":true,\"keyboard\":true}")
-        assertEquals(HidMode.BLE_REL, bleRel.mode)
-        assertFalse(bleRel.bleAbsCapable)
-        assertTrue(bleRel.pathGuard)
-        assertTrue(bleRel.keyboardEnabled)
+        val splitBrain = HidProtocol.parseStatus(
+            """{"mode":"ble_rel","usb":"asleep","ble":"unavailable","ble_abs":false,"path_guard":true,"keyboard":true}"""
+        )
+        assertEquals(HidMode.BLE_REL, splitBrain.mode)
+        assertFalse(splitBrain.bleAbsCapable)
+        assertTrue(splitBrain.pathGuard)
+        assertTrue(splitBrain.keyboardEnabled)
+        assertFalse(splitBrain.hidReady)
+        assertFalse(splitBrain.bleHidReady)
 
-        val rejectedPayloads = listOf(
-            "{\"mode\":\"abs\",\"ble_abs\":true,\"path_guard\":true,\"keyboard\":false}",
-            "{\"mode\":\"rel\",\"ble_abs\":false,\"path_guard\":true,\"keyboard\":false}",
-            "{\"mode\":\"ble_abs\",\"path_guard\":true,\"keyboard\":false}",
-            "{\"mode\":\"ble_abs\",\"ble_abs\":true,\"keyboard\":false}",
-            "{\"mode\":\"ble_abs\",\"ble_abs\":true,\"path_guard\":true}",
-            "{\"mode\":\"ble_abs\",\"ble_abs\":\"true\",\"path_guard\":true,\"keyboard\":false}",
-            "{\"mode\":\"ble_abs\",\"ble_abs\":true,\"path_guard\":\"true\",\"keyboard\":false}",
-            "{\"mode\":\"ble_abs\",\"ble_abs\":true,\"path_guard\":true,\"keyboard\":\"false\"}",
-            "{\"mode\":\"usb_abs\",\"ble_abs\":true,\"path_guard\":true,\"keyboard\":false",
+        val rejected = listOf(
+            """{"mode":"ble_abs","ble_abs":true,"path_guard":true,"keyboard":false}""",
+            """{"mode":"ble_abs","usb":"asleep","ble_abs":true,"path_guard":true,"keyboard":false}""",
+            """{"mode":"ble_abs","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false}""",
+            """{"mode":"ble_abs","usb":"bad","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false}""",
+            """{"mode":"ble_abs","usb":"asleep","ble":"ready","ble_abs":true,"path_guard":true,"keyboard":false}""",
+            """{"mode":"abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false}""",
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","path_guard":true,"keyboard":false}""",
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"keyboard":false}""",
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true}""",
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":"true","path_guard":true,"keyboard":false}""",
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":"true","keyboard":false}""",
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":"false"}""",
+            """{"mode":"rel","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false}""",
             "not json",
         )
-        for (raw in rejectedPayloads) {
+        for (raw in rejected) {
             try {
                 HidProtocol.parseStatus(raw)
-                fail("非法或旧版 status 载荷应被拒绝: $raw")
+                fail("缺少或非法的 status 载荷应被拒绝: $raw")
             } catch (_: HidProtocolException) {
             }
         }
     }
 
     @Test
-    fun `parseStatus parses and validates optional ble pairing window fields`() {
+    fun `parseStatus validates optional ble pairing window fields under full usb and ble contract`() {
         val status = HidProtocol.parseStatus(
-            "{\"mode\":\"ble_abs\",\"ble_abs\":true,\"path_guard\":true,\"keyboard\":false," +
-                "\"ble_paired\":false,\"pairing_window_open\":true,\"pairing_window_remaining_sec\":120}"
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"ble_paired":false,"pairing_window_open":true,"pairing_window_remaining_sec":120}"""
         )
         assertEquals(false, status.blePaired)
         assertEquals(true, status.pairingWindowOpen)
         assertEquals(120, status.pairingWindowRemainingSec)
 
         val omitted = HidProtocol.parseStatus(
-            "{\"mode\":\"ble_abs\",\"ble_abs\":true,\"path_guard\":true,\"keyboard\":false}"
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false}"""
         )
         assertNull(omitted.blePaired)
         assertNull(omitted.pairingWindowOpen)
         assertNull(omitted.pairingWindowRemainingSec)
 
         for (bad in listOf(
-            "{\"mode\":\"ble_abs\",\"ble_abs\":true,\"path_guard\":true,\"keyboard\":false,\"ble_paired\":\"true\"}",
-            "{\"mode\":\"ble_abs\",\"ble_abs\":true,\"path_guard\":true,\"keyboard\":false,\"pairing_window_open\":1}",
-            "{\"mode\":\"ble_abs\",\"ble_abs\":true,\"path_guard\":true,\"keyboard\":false,\"pairing_window_remaining_sec\":-1}",
-            "{\"mode\":\"ble_abs\",\"ble_abs\":true,\"path_guard\":true,\"keyboard\":false,\"pairing_window_remaining_sec\":true}",
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"ble_paired":"true"}""",
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"pairing_window_open":1}""",
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"pairing_window_remaining_sec":-1}""",
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"pairing_window_remaining_sec":true}""",
         )) {
             try {
                 HidProtocol.parseStatus(bad)
@@ -117,17 +136,14 @@ class HidProtocolTest {
 
     @Test
     fun `parseWakeList uses structured JSON and supports empty catalog or escaped strings`() {
-        val parsed = HidProtocol.parseWakeList(
-            "{\"active\":\"nihao \\\"xiaozhi\\\"\",\"words\":[\"nihao \\\"xiaozhi\\\"\",\"sophia\"]}"
-        )
+        val parsed = HidProtocol.parseWakeList("""{"active":"nihao \"xiaozhi\"","words":["nihao \"xiaozhi\"","sophia"]}""")
         assertEquals("nihao \"xiaozhi\"", parsed.active)
         assertEquals(listOf("nihao \"xiaozhi\"", "sophia"), parsed.words)
-
-        val empty = HidProtocol.parseWakeList("{\"active\":\"\",\"words\":[]}")
+        val empty = HidProtocol.parseWakeList("""{"active":"","words":[]}""")
         assertNull(empty.active)
         assertTrue(empty.words.isEmpty())
 
-        for (bad in listOf("not json", "{\"active\":\"\",\"words\":\"bad\"}", "{\"active\":\"\",\"words\":[123]}")) {
+        for (bad in listOf("not json", """{"active":"","words":"bad"}""", """{"active":"","words":[123]}""")) {
             try {
                 HidProtocol.parseWakeList(bad)
                 fail("非法 wake_list 载荷应被拒绝: $bad")
@@ -139,7 +155,7 @@ class HidProtocolTest {
     @Test
     fun `replyPayload separates ok err and unrelated lines`() {
         assertEquals("ok", HidProtocol.replyPayload("3 ok", 3))
-        assertEquals("{\"mode\":\"rel\"}", HidProtocol.replyPayload("3 ok {\"mode\":\"rel\"}", 3))
+        assertEquals("""{"mode":"rel"}""", HidProtocol.replyPayload("""3 ok {"mode":"rel"}""", 3))
         assertNull(HidProtocol.replyPayload("2 ok", 3))
         try {
             HidProtocol.replyPayload("3 err unknown command", 3)

@@ -380,7 +380,7 @@ class SuperappObserverTest {
                 val id = line.substringBefore(' ')
                 val cmd = line.substringAfter(' ')
                 val payload = if (cmd == "status") {
-                    "ok {\"mode\":\"ble_abs\",\"ble_abs\":true,\"keyboard\":false,\"path_guard\":true}"
+                    "ok {\"mode\":\"ble_abs\",\"usb\":\"asleep\",\"ble\":\"ok\",\"ble_abs\":true,\"keyboard\":false,\"path_guard\":true}"
                 } else {
                     "ok"
                 }

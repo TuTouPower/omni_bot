@@ -123,6 +123,9 @@ class BleGattTransport(
 
     var onDisconnected: (() -> Unit)? = null
     var onAudioPacket: ((ByteArray) -> Unit)? = null
+    var onStatusJson: ((String) -> Unit)? = null
+    var smpSettleDelayProvider: () -> Long = { 0L }
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private class ReplySlot(request: String) {
         val requestId = request.substringBefore(' ').toIntOrNull()
@@ -130,7 +133,11 @@ class BleGattTransport(
     }
 
     private fun offerReply(line: String) {
-        if (line.startsWith("status ") || line.startsWith("warn ")) return
+        if (line.startsWith("status ")) {
+            onStatusJson?.invoke(line.removePrefix("status ").trim())
+            return
+        }
+        if (line.startsWith("warn ")) return
         val id = line.substringBefore(' ').toIntOrNull()
         val urgent = emergencyReply
         val normal = commandReply
@@ -152,7 +159,16 @@ class BleGattTransport(
         override fun onConnectionStateChange(gatt: BluetoothGatt?, status: Int, newState: Int) {
             if (gatt == null || gatt !== this@BleGattTransport.gatt) return
             if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
-                if (!gatt.requestMtu(BleControlGatt.REQUESTED_MTU)) ready.countDown()
+                val delayMs = smpSettleDelayProvider().coerceAtLeast(0L)
+                if (delayMs == 0L) {
+                    if (!gatt.requestMtu(BleControlGatt.REQUESTED_MTU)) ready.countDown()
+                } else {
+                    mainHandler.postDelayed({
+                        if (gatt === this@BleGattTransport.gatt && !gatt.requestMtu(BleControlGatt.REQUESTED_MTU)) {
+                            ready.countDown()
+                        }
+                    }, delayMs)
+                }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 val wasConnected = connected.getAndSet(false)
                 interruptWaiters()
@@ -211,6 +227,15 @@ class BleGattTransport(
                         return
                     }
                     writeCharacteristic = descriptor.characteristic
+                    if (!subscribeStatusIfPresent(gatt) && !subscribeVoiceIfPresent(gatt) && !subscribeOtaIfPresent(gatt)) {
+                        connected.set(true)
+                        ready.countDown()
+                    }
+                }
+                BleControlGatt.NOTIFY_UUID -> {
+                    if (status != BluetoothGatt.GATT_SUCCESS) {
+                        android.util.Log.w("BleGattTransport", "status notify CCCD write failed status=$status")
+                    }
                     if (!subscribeVoiceIfPresent(gatt) && !subscribeOtaIfPresent(gatt)) {
                         connected.set(true)
                         ready.countDown()
@@ -236,6 +261,16 @@ class BleGattTransport(
                     ready.countDown()
                 }
             }
+        }
+
+        private fun subscribeStatusIfPresent(gatt: BluetoothGatt): Boolean {
+            val statusChar = gatt.getService(BleControlGatt.SERVICE_UUID)
+                ?.getCharacteristic(BleControlGatt.NOTIFY_UUID) ?: return false
+            val cccd = statusChar.getDescriptor(BleControlGatt.CCCD_UUID) ?: return false
+            if (!gatt.setCharacteristicNotification(statusChar, true)) return false
+            return BleVoiceGatt.writeDescriptorCompat(
+                gatt, cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            )
         }
 
         private fun subscribeVoiceIfPresent(gatt: BluetoothGatt): Boolean {
@@ -306,6 +341,7 @@ class BleGattTransport(
             if (Build.VERSION.SDK_INT >= 33 || gatt !== this@BleGattTransport.gatt) return
             when (characteristic.uuid) {
                 BleControlGatt.WRITE_UUID -> characteristic.value?.let { offerReply(String(it, StandardCharsets.UTF_8).trim()) }
+                BleControlGatt.NOTIFY_UUID -> characteristic.value?.let { onStatusJson?.invoke(String(it, StandardCharsets.UTF_8).trim()) }
                 BleVoiceGatt.AUDIO_UUID -> characteristic.value?.let { onAudioPacket?.invoke(it) }
                 BleOtaGatt.NOTIFY_UUID -> characteristic.value?.let { otaNotifyQueue.offer(String(it, StandardCharsets.UTF_8).trim()) }
             }
@@ -319,6 +355,7 @@ class BleGattTransport(
             if (gatt !== this@BleGattTransport.gatt) return
             when (characteristic.uuid) {
                 BleControlGatt.WRITE_UUID -> offerReply(String(value, StandardCharsets.UTF_8).trim())
+                BleControlGatt.NOTIFY_UUID -> onStatusJson?.invoke(String(value, StandardCharsets.UTF_8).trim())
                 BleVoiceGatt.AUDIO_UUID -> onAudioPacket?.invoke(value)
                 BleOtaGatt.NOTIFY_UUID -> otaNotifyQueue.offer(String(value, StandardCharsets.UTF_8).trim())
             }
@@ -496,6 +533,7 @@ class BleGattTransport(
         if (connected.get() && writeCharacteristic != null) LinkState.CONNECTED else LinkState.DISCONNECTED
 
     override fun close() {
+        mainHandler.removeCallbacksAndMessages(null)
         connected.set(false)
         val current = gatt
         gatt = null

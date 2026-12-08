@@ -38,6 +38,7 @@ internal data class ReadinessInput(
     val hasBondedPeripheral: Boolean = false,
     val hidTokenConfigured: Boolean = false,
     val peripheralConnected: Boolean = false,
+    val peripheralHidReady: Boolean = false,
     val peripheralSummary: String = "外设未连接",
     val peripheralError: String? = null,
     val blePaired: Boolean? = null,
@@ -334,6 +335,16 @@ internal object ReadinessDiagnostics {
                 fixLabel = "去填外设口令",
                 fixAction = QuickFixAction.OPEN_AGENT_SETTINGS,
                 focusSection = SECTION_PERIPHERAL,
+            )
+            input.peripheralConnected && input.blePaired != false && !input.peripheralHidReady -> CheckupItem(
+                id = "peripheral_link",
+                light = ReadinessLightId.BLUETOOTH_PERIPHERAL,
+                title = "外设连接与配对窗",
+                ready = false,
+                severity = ReadinessSeverity.WARNING,
+                reason = "控制通道已连，但系统蓝牙输入通道未就绪（请点击恢复输入，或在系统蓝牙设置确认已开启「输入设备」）",
+                fixLabel = "恢复蓝牙输入",
+                fixAction = QuickFixAction.RECONNECT_PERIPHERAL,
             )
             input.peripheralConnected && input.blePaired != false -> CheckupItem(
                 id = "peripheral_link",

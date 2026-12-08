@@ -398,7 +398,7 @@ class OtaSettingsUiTest {
                 val id = line.substringBefore(' ')
                 return when {
                     line.startsWith("hello ") -> "ok hello"
-                    line.endsWith(" status") -> """$id ok {"mode":"ble_abs","ble_abs":true,"path_guard":true,"keyboard":false}"""
+                    line.endsWith(" status") -> """$id ok {"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false}"""
                     line.endsWith(" wake_list") -> """$id ok {"active":"nihaoxiaozhi","words":["nihaoxiaozhi"]}"""
                     line.endsWith(" ota_info") -> """$id ok {"version":"0.4.0","slot":"app0","next_slot":"app1","state":"valid","max_bytes":3145728,"rollback_possible":false,"rollback_detected":true,"last_invalid":"app1","running_sha256":"abc"}"""
                     else -> "$id ok"

@@ -1,5 +1,6 @@
 package com.aiou.agent.executor
 
+import android.content.Context
 import android.view.LayoutInflater
 import android.widget.RadioGroup
 import com.aiou.agent.R
@@ -35,6 +36,25 @@ class BlePointerPreferenceStoreTest {
         reloaded.clearDeviceProbe("dev-a")
         assertEquals(BleAbsProbeOutcome.UNKNOWN, reloaded.loadDeviceProbe("dev-a"))
         assertEquals(BleAbsProbeOutcome.SUPPORTED, reloaded.loadDeviceProbe("dev-b"))
+    }
+
+    @Test
+    fun `legacy probe cache is invalidated once on upgrade`() {
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("ble_pointer_prefs", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString("probe_legacy-a", "unsupported")
+            .putString("probe_legacy-b", "supported")
+            .remove("probe_schema_version")
+            .commit()
+
+        val store = SharedPrefsBlePointerPreferenceStore(context)
+        assertEquals(BleAbsProbeOutcome.UNKNOWN, store.loadDeviceProbe("legacy-a"))
+        assertEquals(BleAbsProbeOutcome.UNKNOWN, store.loadDeviceProbe("legacy-b"))
+
+        store.saveDeviceProbe("legacy-a", BleAbsProbeOutcome.SUPPORTED)
+        val reopened = SharedPrefsBlePointerPreferenceStore(context)
+        assertEquals(BleAbsProbeOutcome.SUPPORTED, reopened.loadDeviceProbe("legacy-a"))
     }
 
     @Test

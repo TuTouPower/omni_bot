@@ -14,6 +14,7 @@ class BleBridgeSession internal constructor(
     private val reconnectDelayMs: Long,
     private val resolveReconnectDevice: () -> BluetoothDevice?,
     private val connectTransport: (BluetoothDevice) -> Boolean,
+    private val beforeReconnectAttempt: (BluetoothDevice) -> Unit = {},
     private val onStateChanged: (String) -> Unit = {},
 ) {
     constructor(
@@ -88,6 +89,7 @@ class BleBridgeSession internal constructor(
                     }
                     if (closed.get()) return@Thread
                     val device = resolveReconnectDevice() ?: return@repeat
+                    runCatching { beforeReconnectAttempt(device) }
                     val reconnected = try {
                         if (!connectTransport(device)) {
                             false
