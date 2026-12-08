@@ -48,10 +48,10 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：在包含顶栏/吸顶筛选栏等静态原生控件且主体为无标签自绘卡片（`imageOrCanvasHeavy = true`）的混合页面上，当 `swipe`（覆盖 `up/down/left/right`）或自绘区点按导致内容主区画面发生实质变化时，`ObservationDiffer` 判定为有效视觉推进（`effectiveChanged = true`、`swipeBoundarySuspected = false`），`StepOutcomeClassifier` 判定为 `PROGRESSED` 且不报「疑似已到底部」；当仅顶栏/滚动条微变或滑至真实底部且内容主区未实质推进时，准确判定 `NO_STRUCTURAL_CHANGE`（`swipe` 标记 `swipeBoundarySuspected = true`）。
-- [ ] AC-0002：在 `ObservationIndexer` / `AccessibilityUiObserver` 中保留有效 `scrollable` 容器标识并在自绘重绘页执行 `read_screen` 时显式提示主体无文本且下一轮不丢失截图；`AvoidGuard` 区分滑动方向、幅度与容器作用域，单次滑动无变化不直接封死后续同向或换幅滑动，仅在连续无推进达到滑动阈值后才触发硬拦截并给出切换指引。
-- [ ] AC-0003：`PromptAssembler` 包含极值/全量检索优先排序或滑至真底再结案的操作规范；`FinishConsistencyVerifier` 对 `imageOrCanvasHeavy` 混合页正确适用视觉推进放行，并在开放式极值/全量检索任务尚未排序且未对可滚动列表滑动探测或刚滑出新内容尚未确认到底时拦截首屏/中途 `finish(success)`，真实滑至底部、切换排序或零操作纯问答正常放行。
-- [ ] AC-0004：端侧 `LocalAgentRuntime` 驱动多页自绘商品列表（固定顶栏/吸顶筛选栏 + 多页连续变化的自绘内容摘要直至真实底部）执行「找蜜雪冰城最便宜的商品」时，可连续下翻遍历多页直至真实触底后汇总结案，不再在第 1 次滑动后误停为 `stopped_stuck` 或首屏早停。
+- [x] AC-0001：在包含顶栏/吸顶筛选栏等静态原生控件且主体为无标签自绘卡片（`imageOrCanvasHeavy = true`）的混合页面上，当 `swipe`（覆盖 `up/down/left/right`）或自绘区点按导致内容主区画面发生实质变化时，`ObservationDiffer` 判定为有效视觉推进（`effectiveChanged = true`、`swipeBoundarySuspected = false`），`StepOutcomeClassifier` 判定为 `PROGRESSED` 且不报「疑似已到底部」；当仅顶栏/滚动条微变或滑至真实底部且内容主区未实质推进时，准确判定 `NO_STRUCTURAL_CHANGE`（`swipe` 标记 `swipeBoundarySuspected = true`）。
+- [x] AC-0002：在 `ObservationIndexer` / `AccessibilityUiObserver` 中保留有效 `scrollable` 容器标识并在自绘重绘页执行 `read_screen` 时显式提示主体无文本且下一轮不丢失截图；`AvoidGuard` 区分滑动方向、幅度与容器作用域，单次滑动无变化不直接封死后续同向或换幅滑动，仅在连续无推进达到滑动阈值后才触发硬拦截并给出切换指引。
+- [x] AC-0003：`PromptAssembler` 包含极值/全量检索优先排序或滑至真底再结案的操作规范；`FinishConsistencyVerifier` 对 `imageOrCanvasHeavy` 混合页正确适用视觉推进放行，并在开放式极值/全量检索任务尚未排序且未对可滚动列表滑动探测或刚滑出新内容尚未确认到底时拦截首屏/中途 `finish(success)`，真实滑至底部、切换排序或零操作纯问答正常放行。
+- [x] AC-0004：端侧 `LocalAgentRuntime` 驱动多页自绘商品列表（固定顶栏/吸顶筛选栏 + 多页连续变化的自绘内容摘要直至真实底部）执行「找蜜雪冰城最便宜的商品」时，可连续下翻遍历多页直至真实触底后汇总结案，不再在第 1 次滑动后误停为 `stopped_stuck` 或首屏早停。
 
 ### 可测试性声明
 

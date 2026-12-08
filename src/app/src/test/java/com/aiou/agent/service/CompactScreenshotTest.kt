@@ -16,6 +16,7 @@ import com.aiou.agent.agent.InMemorySecretStore
 import com.aiou.agent.agent.LocalAgentRuntime
 import com.aiou.agent.agent.LocalAgentStore
 import com.aiou.agent.agent.StandaloneAgentHost
+import com.aiou.agent.agent.VisualContentDelta
 import com.aiou.agent.bridge.BleHidClient
 import com.aiou.agent.bridge.HidTransport
 import com.aiou.agent.bridge.LinkState
@@ -30,6 +31,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -39,10 +42,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.CopyOnWriteArrayList
 
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [32], qualifiers = "w1080dp-h1920dp-mdpi")
 class CompactScreenshotTest {
 
@@ -198,6 +203,32 @@ class CompactScreenshotTest {
 
             val bitmap = drawTestBitmap(1080, 1920)
             val defaultOnDemand = service.encodeBitmapForOnDemand(bitmap, AgentConfig.DEFAULT_CAPTURE_SHORT_SIDE)!!
+            val sample = defaultOnDemand.contentSample!!
+            assertEquals(96, sample.size)
+            assertTrue("内容主区采样应反映真实亮度差异而非恒定值", sample.distinct().size > 1)
+
+            val chromeJitterBitmap = drawTestBitmap(1080, 1920).apply {
+                val c = Canvas(this)
+                c.drawRect(40f, 10f, 500f, 180f, Paint().apply { color = Color.BLACK })
+                c.drawRect(40f, 1720f, 1040f, 1900f, Paint().apply { color = Color.DKGRAY })
+            }
+            val chromeJitterShot = service.encodeBitmapForOnDemand(chromeJitterBitmap, AgentConfig.DEFAULT_CAPTURE_SHORT_SIDE)!!
+            assertFalse(
+                "仅顶栏和底栏变化时 contentSample 不应误判实质变化",
+                VisualContentDelta.hasSubstantiveChange(sample, chromeJitterShot.contentSample, "d1", "d2"),
+            )
+            chromeJitterBitmap.recycle()
+
+            val scrolledContentBitmap = drawTestBitmap(1080, 1920).apply {
+                val c = Canvas(this)
+                c.drawRect(120f, 480f, 960f, 1480f, Paint().apply { color = Color.BLACK })
+            }
+            val scrolledContentShot = service.encodeBitmapForOnDemand(scrolledContentBitmap, AgentConfig.DEFAULT_CAPTURE_SHORT_SIDE)!!
+            assertTrue(
+                "内容主区实际变化时 VisualContentDelta 必须检出实质推进",
+                VisualContentDelta.hasSubstantiveChange(sample, scrolledContentShot.contentSample, "d1", "d2"),
+            )
+            scrolledContentBitmap.recycle()
             val decodedDefault = BitmapFactory.decodeByteArray(defaultOnDemand.jpeg, 0, defaultOnDemand.jpeg.size)
             assertEquals(720, decodedDefault.width)
             assertEquals(1280, decodedDefault.height)

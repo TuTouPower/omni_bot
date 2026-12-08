@@ -151,7 +151,14 @@ internal class AvoidGuard(
         while (recentAttempts.size > windowSize) recentAttempts.removeFirst()
 
         val guidance = buildSwitchGuidance(family, rawAction)
-        if (outcome == StepOutcomeTier.NO_CHANGE && family != "type") {
+        val activateForNoChange = when {
+            outcome != StepOutcomeTier.NO_CHANGE || family == "type" -> false
+            family == "swipe" -> recentAttempts.count {
+                it.family == "swipe" && it.signatureKey == primaryKey && it.outcome == StepOutcomeTier.NO_CHANGE
+            } >= SWIPE_NO_CHANGE_THRESHOLD
+            else -> true
+        }
+        if (activateForNoChange) {
             for ((k, disp) in keys) {
                 activeRules[k] = ActiveAvoidEntry(k, family, disp, currentPkg, false, guidance)
             }
@@ -195,9 +202,11 @@ internal class AvoidGuard(
                 result += "hold:coord:${resolved.x / COORD_BUCKET_SIZE},${resolved.y / COORD_BUCKET_SIZE}" to disp
             }
             is AgentAction.Swipe -> {
-                val dir = (raw as? AgentAction.Swipe)?.semanticDirection?.wireValue ?: inferDirection(resolved)
-                val scope = (raw as? AgentAction.Swipe)?.containerTarget?.let { ":$it" }.orEmpty()
-                result += "swipe:$dir$scope" to "swipe($dir${scope.replace(':', ' ')})"
+                val rawSwipe = raw as? AgentAction.Swipe
+                val dir = rawSwipe?.semanticDirection?.wireValue ?: inferDirection(resolved)
+                val mag = rawSwipe?.semanticMagnitude?.wireValue ?: inferMagnitude(resolved)
+                val scope = normalizeSwipeContainer(rawSwipe?.containerTarget)?.let { ":$it" }.orEmpty()
+                result += "swipe:$dir:$mag$scope" to "swipe($dir,$mag${scope.replace(':', ' ')})"
             }
             AgentAction.Back -> result += "nav:back" to "back(系统返回)"
             is AgentAction.Type -> {
@@ -220,10 +229,23 @@ internal class AvoidGuard(
         }
     }
 
+    private fun inferMagnitude(swipe: AgentAction.Swipe): String {
+        val span = maxOf(kotlin.math.abs(swipe.x2 - swipe.x1), kotlin.math.abs(swipe.y2 - swipe.y1))
+        return if (span >= SWIPE_LONG_SPAN_THRESHOLD) SwipeMagnitude.LONG.wireValue else SwipeMagnitude.SHORT.wireValue
+    }
+
+    private fun normalizeSwipeContainer(target: String?): String? {
+        val trimmed = target?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (trimmed.equals("full", ignoreCase = true) || trimmed.equals("content", ignoreCase = true)) {
+            return null
+        }
+        return ElementTargetResolver.foldText(trimmed)
+    }
+
     private fun buildSwitchGuidance(family: String, raw: AgentAction): String = when (family) {
         "tap", "long_press" -> "请切换动作族：勿再点同一文字/坐标，改点外层卡片容器中部、先短滑调整视口或检查遮挡弹窗"
         "back" -> "系统返回键未生效，请切换动作族：改点界面顶栏左上角「返回 / × / 关闭」控件，或用 home/launch 切换"
-        "swipe" -> "同向滑动未推进列表，请停止同向盲滑：改用反向滑动、指定可滚动容器 @编号 或直接点击可见条目"
+        "swipe" -> "同向滑动未推进列表，请停止同向盲滑：改切换滑动幅度（short/long）、指定可滚动容器 @编号、反向滑动或直接点击可见条目"
         "type" -> "文字输入未生效，请先点击输入框确认聚焦或启用 clear_first:true 重填"
         else -> "该动作未产生推进，请更换目标控件或切换动作类型(${ActionChaining.formatAction(raw)})"
     }
@@ -231,7 +253,9 @@ internal class AvoidGuard(
     companion object {
         const val REPEAT_WINDOW_SIZE = 4
         const val REPEAT_THRESHOLD = 3
+        const val SWIPE_NO_CHANGE_THRESHOLD = 2
         const val MAX_CONSECUTIVE_WAITS = 2
         private const val COORD_BUCKET_SIZE = 45
+        private const val SWIPE_LONG_SPAN_THRESHOLD = 500
     }
 }

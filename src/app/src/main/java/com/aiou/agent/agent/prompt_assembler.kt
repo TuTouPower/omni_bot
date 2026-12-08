@@ -80,6 +80,9 @@ internal object PromptAssembler {
             }
 
             appendLine("跨屏比价、核单或统计汇总时，可在同一 JSON 中附带可选字段 \"note\":\"当前画面可见的一条结构化事实（如店名/日期/金额）\"（或 \"notes\":[...]）及可选 \"progress\":\"已完成/总计\" 写入任务小账本，并在同轮照常返回当前启用动作；上下文已记录的条目请勿重复摘录。")
+            if (HarnessTool.FINISH in activeSet) {
+                appendLine("遇到寻找「最便宜 / 最低价 / 最贵 / 最高 / 全部商品」等极值或全量检索任务时：优先查找「排序/价格」控件切换低价优先或高价优先；若无可用排序，严禁仅看首屏结果就输出 finish(success)，须逐屏用 notes 摘录候选并持续滑动直至确认到达真实底部、画面不再出现新条目后再汇总对比；遇到主体为自绘或无文本卡片的列表页，直接根据截图画面变化判断翻页推进。")
+            }
             append(buildScopeSection(scopeMode, activeSet))
         }.trimEnd()
     }

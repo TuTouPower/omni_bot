@@ -13,7 +13,29 @@ internal sealed class CaptureShotResult {
         val capturedAtMs: Long,
         val width: Int = 1080,
         val height: Int = 2400,
-    ) : CaptureShotResult()
+        val contentSample: ByteArray? = null,
+    ) : CaptureShotResult() {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is Success) return false
+            return jpegBase64 == other.jpegBase64 &&
+                digest == other.digest &&
+                capturedAtMs == other.capturedAtMs &&
+                width == other.width &&
+                height == other.height &&
+                contentSample.contentEquals(other.contentSample)
+        }
+
+        override fun hashCode(): Int {
+            var result = jpegBase64.hashCode()
+            result = 31 * result + digest.hashCode()
+            result = 31 * result + capturedAtMs.hashCode()
+            result = 31 * result + width
+            result = 31 * result + height
+            result = 31 * result + (contentSample?.contentHashCode() ?: 0)
+            return result
+        }
+    }
 
     object RateLimited : CaptureShotResult()
     object SecureBlocked : CaptureShotResult()
@@ -78,6 +100,7 @@ internal class OnDemandFrameSource(
                         capturedAtMs = result.capturedAtMs,
                         width = result.width,
                         height = result.height,
+                        contentSample = result.contentSample,
                     )
                 }
                 CaptureShotResult.SecureBlocked -> {

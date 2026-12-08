@@ -9,7 +9,31 @@ internal data class AgentFrame(
     val capturedAtMs: Long,
     val width: Int = 1080,
     val height: Int = 2400,
-)
+    val contentSample: ByteArray? = null,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is AgentFrame) return false
+        return seq == other.seq &&
+            jpegBase64 == other.jpegBase64 &&
+            digest == other.digest &&
+            capturedAtMs == other.capturedAtMs &&
+            width == other.width &&
+            height == other.height &&
+            contentSample.contentEquals(other.contentSample)
+    }
+
+    override fun hashCode(): Int {
+        var result = seq.hashCode()
+        result = 31 * result + jpegBase64.hashCode()
+        result = 31 * result + digest.hashCode()
+        result = 31 * result + capturedAtMs.hashCode()
+        result = 31 * result + width
+        result = 31 * result + height
+        result = 31 * result + (contentSample?.contentHashCode() ?: 0)
+        return result
+    }
+}
 
 internal interface FrameSource {
     fun latest(): AgentFrame?

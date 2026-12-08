@@ -26,9 +26,11 @@ internal data class IndexedElement(
     val checked: Boolean = false,
     val selected: Boolean = false,
     val fromOverlayWindow: Boolean = false,
+    val scrollable: Boolean = false,
 ) {
     fun nonDefaultStates(): List<String> = buildList {
         if (fromOverlayWindow) add("弹窗")
+        if (scrollable) add("可滚")
         if (!enabled) add("禁用")
         if (focused) add("已聚焦")
         if (checked) add("已勾选")
@@ -85,7 +87,10 @@ internal data class IndexedObservation(
     val shownCount: Int = elements.size,
     val omittedCount: Int = 0,
     val imageOrCanvasHeavy: Boolean = false,
+    val unlabeledInteractiveCount: Int = 0,
+    val hasScrollableContainer: Boolean = false,
 ) {
+    fun hasScrollableArea(): Boolean = hasScrollableContainer || elements.any { it.scrollable }
     fun windowSummary(): String = buildString {
         append("活动应用窗")
         if (overlayWindowPresent) {

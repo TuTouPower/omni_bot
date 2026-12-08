@@ -208,7 +208,12 @@ internal class AccessibilityUiObserver(
                 val text = el.label.take(maxCharsPerNode)
                 "${el.ref} [${el.role}] $text @(${el.centerX},${el.centerY})"
             }
-        return if (lines.isEmpty()) "当前画面未读取到文本控件" else lines.joinToString("\n")
+        val body = if (lines.isEmpty()) "当前画面未读取到文本控件" else lines.joinToString("\n")
+        return if (indexed.imageOrCanvasHeavy) {
+            "$body\n[提示] 当前页面主体主要为自绘或无文本卡片（含 ${indexed.unlabeledInteractiveCount} 处未标注交互区域），以上文本未涵盖商品与价格详情，请结合截图识别。"
+        } else {
+            body
+        }
     }
 
     /** 优先按当屏 @编号 精准消歧，其次按文本/viewId 精确与折叠匹配，未命中返回相近候选提示。 */
@@ -289,9 +294,11 @@ internal class AccessibilityUiObserver(
         val label = if (isPwd) "***" else resolveNodeLabel(node, rawActual)
         val className = node.className?.toString().orEmpty()
         val editable = node.isEditable || className.endsWith("EditText")
-        val clickable = isSelfOrParentClickable(node)
+        val selfClickable = node.isClickable
+        val clickable = if (selfClickable) true else isSelfOrParentClickable(node)
+        val scrollable = node.isScrollable
         val viewId = node.viewIdResourceName.orEmpty()
-        if (!isPwd && label.isEmpty() && !editable && !(clickable && viewId.isNotEmpty())) {
+        if (!isPwd && label.isEmpty() && !editable && !selfClickable && !(clickable && viewId.isNotEmpty()) && !scrollable) {
             return null
         }
         val bounds = Rect()
@@ -308,7 +315,7 @@ internal class AccessibilityUiObserver(
             viewId = viewId,
             checked = node.isChecked,
             selected = node.isSelected,
-            scrollable = node.isScrollable,
+            scrollable = scrollable,
             className = className,
         )
     }
