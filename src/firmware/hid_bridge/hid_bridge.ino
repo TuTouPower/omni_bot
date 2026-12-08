@@ -94,6 +94,9 @@ bool authenticated = false;
 #endif
 uint32_t holdUntil = 0;
 uint32_t lastStatus = 0;
+uint32_t lastNotifiedLink = 0;
+bool lastNotifiedBleReady = false;
+aiou::ActivePath lastNotifiedPath = aiou::ActivePath::kUsbAbs;
 bool releasePending = false;
 bool usbReleasePending = false;
 // Set while a BLE GATT command runs, so shared input helpers do not require a
@@ -726,6 +729,8 @@ static_assert(aiou::kRelativeMax == AbsMouse::MAX_MOVE,
 void resetControlAfterUnpair() {
   gatt.onDisconnect();
   controlLink = 0;
+  lastNotifiedLink = 0;
+  lastNotifiedBleReady = false;
 #if ENABLE_VOICE
   wakeReply = {};
 #endif
@@ -909,10 +914,20 @@ void loop() {
     holdUntil = 0;
   }
 
-  if (link && millis() - lastStatus >= 1000) {
+  const bool currentBleReady = bleHid.ready();
+  const bool statusChanged = (link != lastNotifiedLink) ||
+                             (currentBleReady != lastNotifiedBleReady) ||
+                             (lastActivePath != lastNotifiedPath);
+  if (link && (statusChanged || millis() - lastStatus >= 1000)) {
     lastStatus = millis();
+    lastNotifiedLink = link;
+    lastNotifiedBleReady = currentBleReady;
+    lastNotifiedPath = lastActivePath;
     const String json = statusJson();
     gatt.notifyStatus(json.c_str());
+  } else if (!link) {
+    lastNotifiedLink = 0;
+    lastNotifiedBleReady = false;
   }
 
 #if ENABLE_WIFI_DEBUG

@@ -1,0 +1,21 @@
+{
+  "tid": "t0118",
+  "attempt": 1,
+  "execution_id": "cba471048b854c3092d443e1d20dd645",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0118_ble_hogp_reconnect_and_hid_readiness_split",
+  "base_sha": "380efc138c5b9fdbef9f31b5385638178e9b3293",
+  "spec_source_sha": "380efc138c5b9fdbef9f31b5385638178e9b3293",
+  "tests": "`pytest tests/unit` 545 项、`:app:testDebugUnitTest` / `:testapp:testDebugUnitTest`、`assembleDebug`、`lintDebug` 与模板契约 408 项全绿",
+  "blackbox": "魅族 20 + 独立供电 ESP32-S3 最终 APK：3 轮蓝牙开关均恢复 `HOGP=2` 与 `AI Fei Bluetooth HID` 节点；系统「输入设备」关闭显示未就绪/恢复输入、重开恢复；板子断电重启后 App 自动恢复「蓝牙直触」；「打开欧宝测试并点击高级列表」2 步、「在当前高级列表页向上滑动列表」滑动至“新条目 80 / 80 项可见”，无 `err hid unavailable`",
+  "review": "code Round 4 PASS / test Round 3 PASS，reviewed_scope `63aa73d3df009780` 与当前 tip 一致；仅余 `t0129` 承接的接入/证据 minor",
+  "review_scope": "ae4fe447fbedde4b",
+  "follow_up_tasks": [
+    "t0129"
+  ],
+  "findings": [
+    "d0008",
+    "d0009"
+  ]
+}

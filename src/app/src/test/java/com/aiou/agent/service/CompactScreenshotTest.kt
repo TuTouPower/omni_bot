@@ -296,7 +296,7 @@ class CompactScreenshotTest {
             // 1) 540px + BLE_ABS：VLM 请求 JPEG 实为 540x960，文本保留真实屏幕 1080x1920，HID 坐标无偏移
             val (req540Abs, writes540Abs, _) = runGoalWithCompactCapture(
                 shortSidePx = 540,
-                modeLine = "ok {\"mode\":\"ble_abs\",\"ble_abs\":true,\"keyboard\":false,\"path_guard\":true}",
+                modeLine = "ok {\"mode\":\"ble_abs\",\"usb\":\"asleep\",\"ble\":\"ok\",\"ble_abs\":true,\"keyboard\":false,\"path_guard\":true}",
             )
             val content540 = req540Abs.first().getJSONArray("messages").getJSONObject(1).getJSONArray("content")
             val promptText540 = content540.getJSONObject(0).getString("text")
@@ -310,7 +310,7 @@ class CompactScreenshotTest {
             assertTrue("BLE_ABS 应精准发送 (500,250) -> 16384 8192", writes540Abs.any { it.endsWith("in_mode ble_abs tap 16384 8192") })
 
             // 2) 对比 540px vs 720px 在真实 PointerExecutor BLE_REL 下计算的屏幕相对位移序列完全一致（零偏移）
-            val relModeLine = "ok {\"mode\":\"ble_rel\",\"ble_abs\":false,\"keyboard\":false,\"path_guard\":true}"
+            val relModeLine = "ok {\"mode\":\"ble_rel\",\"usb\":\"asleep\",\"ble\":\"ok\",\"ble_abs\":false,\"keyboard\":false,\"path_guard\":true}"
             val (_, writes540Rel, _) = runGoalWithCompactCapture(shortSidePx = 540, modeLine = relModeLine)
             val (req720Rel, writes720Rel, _) = runGoalWithCompactCapture(shortSidePx = 720, modeLine = relModeLine)
 

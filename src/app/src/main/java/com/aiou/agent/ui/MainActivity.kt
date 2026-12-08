@@ -613,8 +613,10 @@ class MainActivity : AppCompatActivity() {
         standbyMode: StandbyMode,
         peripheral: PeripheralStatusSnapshot,
     ) {
-        val online = peripheral.connected || standbyMode == StandbyMode.MAC_SHARE
+        val splitBrain = peripheral.connected && !peripheral.hidReady
+        val online = (peripheral.connected && peripheral.hidReady) || standbyMode == StandbyMode.MAC_SHARE
         val label = when {
+            splitBrain -> "输入未就绪"
             peripheral.connected && peripheral.mode == HidMode.USB_ABS -> "USB 直连"
             peripheral.connected && peripheral.mode == HidMode.BLE_ABS -> "蓝牙直触"
             peripheral.connected && peripheral.mode == HidMode.BLE_REL -> "蓝牙鼠标"
@@ -622,11 +624,23 @@ class MainActivity : AppCompatActivity() {
             standbyMode == StandbyMode.MAC_SHARE -> "调试共享"
             else -> "未连接"
         }
-        val bgRes = if (online) R.color.esp_online_bg else R.color.esp_offline_bg
-        val fgRes = if (online) R.color.esp_online_fg else R.color.esp_offline_fg
+        val bgRes = when {
+            splitBrain -> R.color.standby_idle_bg
+            online -> R.color.esp_online_bg
+            else -> R.color.esp_offline_bg
+        }
+        val fgRes = when {
+            splitBrain -> R.color.standby_idle_fg
+            online -> R.color.esp_online_fg
+            else -> R.color.esp_offline_fg
+        }
         val dotColor = ContextCompat.getColor(
             this,
-            if (online) R.color.brand_emerald else R.color.danger_accent,
+            when {
+                splitBrain -> R.color.amber_accent
+                online -> R.color.brand_emerald
+                else -> R.color.danger_accent
+            },
         )
         binding.btnEspBadge.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE

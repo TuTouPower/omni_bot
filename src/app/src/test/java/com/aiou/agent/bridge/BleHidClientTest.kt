@@ -80,7 +80,7 @@ class BleHidClientTest {
         val transport = FakeTransport()
         val client = connectedClient(transport)
         transport.replies["2 status"] =
-            "ok {\"mode\":\"ble_rel\",\"ble_abs\":true,\"path_guard\":true,\"keyboard\":false}"
+            "ok {\"mode\":\"ble_rel\",\"usb\":\"asleep\",\"ble\":\"ok\",\"ble_abs\":true,\"path_guard\":true,\"keyboard\":false}"
 
         assertEquals("ok", client.send("ping"))
         val info = client.statusInfo()
@@ -229,7 +229,7 @@ class BleHidClientTest {
             }
         }
         transport.replies["1 status"] =
-            "ok {\"mode\":\"usb_abs\",\"ble_abs\":true,\"path_guard\":true,\"keyboard\":false}"
+            "ok {\"mode\":\"usb_abs\",\"usb\":\"ok\",\"ble\":\"unavailable\",\"ble_abs\":true,\"path_guard\":true,\"keyboard\":false}"
         assertEquals(HidMode.USB_ABS, client.status())
     }
 

@@ -309,6 +309,9 @@ class AgentSettingsActivity : AppCompatActivity() {
                     snap.blePaired == false && snap.pairingWindowOpen == false ->
                         append(" ｜ 未绑定且配对窗已关闭")
                 }
+                if (snap.connected && !snap.hidReady) {
+                    append(" ｜ 系统蓝牙输入未就绪（请开启蓝牙输入设备或重连）")
+                }
                 when {
                     !snap.connected -> Unit
                     snap.wakeCatalogError != null -> append(" ｜ ").append(snap.wakeCatalogError)
@@ -405,6 +408,15 @@ class AgentSettingsActivity : AppCompatActivity() {
                 }
                 status.text = snap.lastError ?: snap.linkSummary
             }
+        }
+
+        findViewById<Button>(R.id.btnOpenSystemBluetooth).setOnClickListener {
+            val hint = ReadinessNavigator.launchWithFallback(
+                this,
+                ReadinessNavigator.buildBluetoothSettingsIntents(packageName),
+                "请在系统蓝牙设置中确认已开启 AI Fei Bluetooth HID 的「输入设备」。",
+            )
+            if (hint != null) status.text = hint
         }
 
         findViewById<Button>(R.id.btnConnectPeripheral).setOnClickListener {
@@ -784,7 +796,9 @@ class AgentSettingsActivity : AppCompatActivity() {
         )
 
         // 2. ESP32 外设分组
+        val splitBrain = peripheral.connected && !peripheral.hidReady
         val connLabel = when {
+            splitBrain -> "控制已连 · 输入未就绪"
             peripheral.connected && peripheral.mode == HidMode.USB_ABS -> "USB 直连"
             peripheral.connected && peripheral.mode == HidMode.BLE_ABS -> "蓝牙直触"
             peripheral.connected && peripheral.mode == HidMode.BLE_REL -> "蓝牙鼠标"
@@ -797,7 +811,11 @@ class AgentSettingsActivity : AppCompatActivity() {
             tagValue = SettingsUiBuilder.TAG_ROW_ESP_CONN,
             label = "连接状态",
             valueText = connLabel,
-            leadingDotColorRes = if (peripheral.connected) R.color.brand_emerald else R.color.danger_accent,
+            leadingDotColorRes = when {
+                splitBrain -> R.color.amber_accent
+                peripheral.connected -> R.color.brand_emerald
+                else -> R.color.danger_accent
+            },
             onClick = { openSheet(SettingsSheetKind.ESP_CONN) },
         )
 

@@ -60,6 +60,47 @@ void pairPhone(uint16_t handle, bool subscribeTouch = true) {
 int main(int argc, char** argv) {
     CHECK(argc == 2);
     const std::string scenario = argv[1];
+    if (scenario == "ble_hogp_service_uuid_and_immediate_status_push_on_hid_readiness_change") {
+        setup();
+        usb_mounted = false;
+        CHECK(std::find(ble_sdk::advertised_service_uuids.begin(),
+                        ble_sdk::advertised_service_uuids.end(),
+                        "1812") != ble_sdk::advertised_service_uuids.end());
+
+        clock_ms = 50;
+        ble_sdk::status_notifications.clear();
+        ble_sdk::connect(1, phone);
+        CHECK(ble_sdk::securityRequest(ble_sdk::peer));
+        ble_sdk::approve();
+        loop();
+        CHECK(!bleHid.ready());
+        CHECK(!hidReady());
+        CHECK(!ble_sdk::status_notifications.empty());
+        CHECK(ble_sdk::status_notifications.back().find("\"ble\":\"unavailable\"") != std::string::npos);
+
+        const size_t pushesBeforeReady = ble_sdk::status_notifications.size();
+        ble_sdk::subscribe(BleHid::Mouse, true);
+        ble_sdk::subscribe(BleHid::Consumer, true);
+        ble_sdk::subscribe(BleHid::Touch, true);
+        clock_ms += 25;
+        loop();
+        CHECK(bleHid.ready());
+        CHECK(hidReady());
+        CHECK(ble_sdk::status_notifications.size() > pushesBeforeReady);
+        CHECK(ble_sdk::status_notifications.back().find("\"ble\":\"ok\"") != std::string::npos);
+        CHECK(ble_sdk::status_notifications.back().find("\"usb\":\"asleep\"") != std::string::npos);
+        CHECK(ble_sdk::status_notifications.back().find("\"mode\":\"ble_abs\"") != std::string::npos);
+
+        const size_t pushesBeforeDrop = ble_sdk::status_notifications.size();
+        ble_sdk::subscribe(BleHid::Consumer, false);
+        clock_ms += 10;
+        loop();
+        CHECK(!bleHid.ready());
+        CHECK(!hidReady());
+        CHECK(ble_sdk::status_notifications.size() > pushesBeforeDrop);
+        CHECK(ble_sdk::status_notifications.back().find("\"ble\":\"unavailable\"") != std::string::npos);
+        return 0;
+    }
     if (scenario == "dual_touch_and_mouse_without_keyboard") {
         setup();
         CHECK(!usb_keyboard_begun);
@@ -141,6 +182,7 @@ int main(int argc, char** argv) {
         loop();
         const String usbStatus = runGattCommand(aiou::parseCommand("status").command, "15", link);
         CHECK(std::string(usbStatus.c_str()).find("\"mode\":\"usb_abs\"") != std::string::npos);
+        CHECK(std::string(usbStatus.c_str()).find("\"usb\":\"ok\"") != std::string::npos);
         CHECK(std::string(usbStatus.c_str()).find("\"keyboard\":false") != std::string::npos);
         CHECK(runGattCommand(aiou::parseCommand("type hello").command, "16", link) ==
               "err keyboard disabled");

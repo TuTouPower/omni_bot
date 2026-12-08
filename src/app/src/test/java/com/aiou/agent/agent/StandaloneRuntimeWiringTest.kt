@@ -55,7 +55,7 @@ class StandaloneRuntimeWiringTest {
             val id = line.substringBefore(' ')
             val cmd = line.substringAfter(' ')
             val payload = replies[cmd] ?: when {
-                cmd == "status" -> "ok {\"mode\":\"ble_abs\",\"ble_abs\":true,\"keyboard\":false,\"path_guard\":true}"
+                cmd == "status" -> "ok {\"mode\":\"ble_abs\",\"usb\":\"asleep\",\"ble\":\"ok\",\"ble_abs\":true,\"keyboard\":false,\"path_guard\":true}"
                 cmd == "wake_list" -> "ok {\"active\":\"nihaoxiaozhi\",\"words\":[\"nihaoxiaozhi\",\"sophia\",\"xiaoyutongxue\"]}"
                 cmd.startsWith("wake_set ") -> "ok"
                 else -> "ok"
@@ -709,6 +709,8 @@ class StandaloneRuntimeWiringTest {
                 connected = true,
                 linkSummary = "外设已连接（模式：ble_abs）",
                 mode = HidMode.BLE_ABS,
+                hidReady = true,
+                bleHidReady = true,
                 activeWakeWord = "嗨小欧",
             ),
         )

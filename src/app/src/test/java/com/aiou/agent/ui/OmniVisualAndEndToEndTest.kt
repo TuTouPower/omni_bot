@@ -168,6 +168,7 @@ class OmniVisualAndEndToEndTest {
                 connected = true,
                 linkSummary = "外设已连接（模式：usb_abs）",
                 mode = HidMode.USB_ABS,
+                hidReady = true,
                 wakeWords = listOf("嗨小欧", "你好小智", "Sophia", "小宇同学", "Hi Joy"),
                 activeWakeWord = "嗨小欧",
                 blePaired = true,

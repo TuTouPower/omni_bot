@@ -194,6 +194,7 @@ class BLEHIDDevice {
 class BLEAdvertising {
  public:
   void setAppearance(int) {}
+  void addServiceUUID(const BLEUUID &) {}
   void setScanResponse(bool) {}
   bool start() {
     firmware_ble_stub::advertising = true;

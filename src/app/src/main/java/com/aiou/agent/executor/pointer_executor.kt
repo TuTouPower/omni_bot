@@ -35,6 +35,7 @@ class PointerExecutor(
     private val deviceKey: String = SharedPrefsBlePointerPreferenceStore.DEFAULT_DEVICE_KEY,
     private val bleAbsProbe: BleAbsProbe? = null,
     private val screenSizeProvider: () -> Pair<Int, Int> = { config.width to config.height },
+    private val systemBleHidReadyProvider: () -> Boolean = { true },
 ) {
     private var cursorCounts: Pair<Int, Int>? = null
     private var lastEffectiveMode: HidMode? = null
@@ -101,6 +102,11 @@ class PointerExecutor(
             safeRelease()
             throw ExecutorAborted("外设固件不支持路径保护，拒绝执行")
         }
+        val sysOk = status.mode == HidMode.USB_ABS || systemBleHidReadyProvider()
+        if (!status.hidReady || !sysOk) {
+            safeRelease()
+            throw ExecutorAborted("外设输入通道未就绪（ble=${status.bleState}, usb=${status.usbState}），拒绝执行")
+        }
         steps = 0
         try {
             val effectiveMode = resolveEffectiveMode(status.mode, status.bleAbsCapable)
@@ -163,7 +169,12 @@ class PointerExecutor(
                 val probe = bleAbsProbe ?: return reported
                 val supported = probe.verifyBleAbs(client)
                 if (!supported) {
-                    val actual = switchToBleRel(reported)
+                    val postProbeStatus = client.statusInfo()
+                    val postSysOk = postProbeStatus.mode == HidMode.USB_ABS || systemBleHidReadyProvider()
+                    if (!postProbeStatus.hidReady || !postProbeStatus.bleHidReady || !postSysOk) {
+                        throw ExecutorAborted("蓝牙输入通道未就绪（ble=${postProbeStatus.bleState}），放弃能力探测")
+                    }
+                    val actual = switchToBleRel(postProbeStatus.mode)
                     if (actual == HidMode.BLE_REL) {
                         preferenceStore?.saveDeviceProbe(deviceKey, BleAbsProbeOutcome.UNSUPPORTED)
                     }

@@ -45,6 +45,8 @@ inline std::function<void(BLECharacteristic&, const BLEConnInfo&)> voice_control
 inline std::function<void(BLECharacteristic&, const BLEConnInfo&)> ota_data_write;
 inline std::string control_value;
 inline std::vector<std::string> control_replies;
+inline std::vector<std::string> status_notifications;
+inline std::vector<std::string> advertised_service_uuids;
 inline std::vector<std::vector<uint8_t>> voice_packets;
 inline std::vector<std::array<uint8_t, 5>> mouse_reports;
 inline std::function<void(BLEServer, const BLEConnInfo&)> connected;
@@ -112,7 +114,12 @@ public:
         *length = ble_sdk::control_value.size();
         return reinterpret_cast<const uint8_t*>(ble_sdk::control_value.data());
     }
-    bool notify(const uint8_t*, size_t) { return true; }
+    bool notify(const uint8_t* data, size_t len) {
+        if (uuid_ == "a1fe0002-5a1e-4c1f-9a20-3d0b1c2e4f01" && data && len) {
+            ble_sdk::status_notifications.emplace_back(reinterpret_cast<const char*>(data), len);
+        }
+        return true;
+    }
     void setValue(const uint8_t* data, size_t length) {
         if (id_ < ble_sdk::feature_values.size() && data && length >= 1) {
             ble_sdk::feature_values[id_] = data[0];
@@ -205,6 +212,7 @@ struct BLESecurity {
 
 struct BLEAdvertising {
     void setAppearance(int value) { ble_sdk::appearance = value; }
+    void addServiceUUID(const BLEUUID& uuid) { ble_sdk::advertised_service_uuids.push_back(uuid.value); }
     void setScanResponse(bool) {}
     bool start() { ble_sdk::advertising = true; return true; }
     bool stop() { ble_sdk::advertising = false; return true; }

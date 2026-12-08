@@ -138,6 +138,7 @@ UNIFIED_GATT_CASES = (
     "usb_abs_hold_and_swipe_interrupted_by_gatt_reset",
     "usb_abs_gatt_idle_timeout_releases_touch",
     "single_tap_and_click_hold_duration_and_interrupts",
+    "ble_hogp_service_uuid_and_immediate_status_push_on_hid_readiness_change",
 )
 VOICE_CASES = (
     "pairing_voice_service_button_unpair_respects_speech_and_resets_after_abort",

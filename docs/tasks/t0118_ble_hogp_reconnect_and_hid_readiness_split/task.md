@@ -51,11 +51,11 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：固件状态 JSON 保持 `"usb_abs"` / `"ble_abs"` / `"ble_rel"` 路径名称的同时持续精准反映 `"ble"`（`"ok"`/`"unavailable"`）与 `"usb"`（`"ok"`/`"asleep"`），且在 `BleHid` 输入订阅状态变化时能更新并可供端侧获取；Android 协议解析显式产出当前路径的 `hidReady` 与 `bleHidReady` 状态（控制已连且 `"ble":"unavailable"` 时 `bleHidReady == false`、`hidReady == false`，缺省/非法 `ble` 或 `usb` 状态按契约报错），不再只依赖 `mode` 与 `ble_paired`。
-- [ ] AC-0002：当外设处于「控制 GATT 已连（`connected == true`）但 HID 输入未就绪（`hidReady == false`）」分裂态时，`ReadinessDiagnostics` 的 `peripheral_link` 检查项、主页异常提示条、主页顶栏徽章与设置页「运行守护 / ESP32 外设连接状态」全部一致呈非绿色异常态并显示「输入通道未就绪」修复入口；`StandaloneAgentHost.runManagedGoal` 在发射前阻断外设操纵任务并返回明确恢复提示；仅当控制在线且当前路径 HID 输入均就绪时才亮绿灯、隐藏异常条并允许任务启动。
-- [ ] AC-0003：当 `bleHidReady == false` 时，`PointerExecutor` 自动指针模式解析不得以未检测到外接 HID 触控设备为由将 `BleAbsProbeOutcome.UNSUPPORTED` 写入设备能力缓存；此前即使发生过链路断连或 HID 未就绪，在系统蓝牙 HID 输入真正恢复并检测到直驱触控节点后仍可执行正常探测并启用 `ble_abs`（在真实不支持直驱的设备上才按硬件探测写入 `UNSUPPORTED` 并回退 `ble_rel`）。
-- [ ] AC-0004：自动重连与会话维护逻辑不再因自定义 GATT 认证通过就误判连接已彻底恢复：当观察到控制通道已连但 `status.ble == "unavailable"` 时，按可测的退避与错峰协调策略触发双通道状态复核/有序重连恢复，若在重试窗内仍未恢复则返回并保持显式 HID 未就绪诊断态；并发/断连重连期间，固件与端侧错峰建链与加密窗口，离线协议与状态机测试验证重连不卡死于 `err hid unavailable` 假在线终态。
-- [ ] [deploy] AC-0005：在魅族 20 + 独立供电（无 Mac USB）的 ESP32-S3 真机上验证：重新配对与多次断连/唤醒自动重连后，系统 `dumpsys bluetooth_manager` 稳定达到 `HOGP connection state=2` 且固件 `status.ble == "ok"`（无 `Unable to start encryption as already in progress` 导致的永久假在线死锁），主页显示绿色就绪并可通过 `🎙️ 嗨小欧` 完整完成一次应用打开与点击滑动且不触发 `err hid unavailable`；在手机蓝牙详情中临时关闭「输入设备」制造分裂态时，App 立即转为未就绪告警并拦截任务发射，重新开启「输入设备」后自动或一键恢复可用（且仍保留蓝牙直触能力，不被错误锁死在蓝牙鼠标模式）。
+- [x] AC-0001：固件状态 JSON 保持 `"usb_abs"` / `"ble_abs"` / `"ble_rel"` 路径名称的同时持续精准反映 `"ble"`（`"ok"`/`"unavailable"`）与 `"usb"`（`"ok"`/`"asleep"`），且在 `BleHid` 输入订阅状态变化时能更新并可供端侧获取；Android 协议解析显式产出当前路径的 `hidReady` 与 `bleHidReady` 状态（控制已连且 `"ble":"unavailable"` 时 `bleHidReady == false`、`hidReady == false`，缺省/非法 `ble` 或 `usb` 状态按契约报错），不再只依赖 `mode` 与 `ble_paired`。
+- [x] AC-0002：当外设处于「控制 GATT 已连（`connected == true`）但 HID 输入未就绪（`hidReady == false`）」分裂态时，`ReadinessDiagnostics` 的 `peripheral_link` 检查项、主页异常提示条、主页顶栏徽章与设置页「运行守护 / ESP32 外设连接状态」全部一致呈非绿色异常态并显示「输入通道未就绪」修复入口；`StandaloneAgentHost.runManagedGoal` 在发射前阻断外设操纵任务并返回明确恢复提示；仅当控制在线且当前路径 HID 输入均就绪时才亮绿灯、隐藏异常条并允许任务启动。
+- [x] AC-0003：当 `bleHidReady == false` 时，`PointerExecutor` 自动指针模式解析不得以未检测到外接 HID 触控设备为由将 `BleAbsProbeOutcome.UNSUPPORTED` 写入设备能力缓存；此前即使发生过链路断连或 HID 未就绪，在系统蓝牙 HID 输入真正恢复并检测到直驱触控节点后仍可执行正常探测并启用 `ble_abs`（在真实不支持直驱的设备上才按硬件探测写入 `UNSUPPORTED` 并回退 `ble_rel`）。
+- [x] AC-0004：自动重连与会话维护逻辑不再因自定义 GATT 认证通过就误判连接已彻底恢复：当观察到控制通道已连但 `status.ble == "unavailable"` 时，按可测的退避与错峰协调策略触发双通道状态复核/有序重连恢复，若在重试窗内仍未恢复则返回并保持显式 HID 未就绪诊断态；并发/断连重连期间，固件与端侧错峰建链与加密窗口，离线协议与状态机测试验证重连不卡死于 `err hid unavailable` 假在线终态。
+- [x] [deploy] AC-0005：在魅族 20 + 独立供电（无 Mac USB）的 ESP32-S3 真机上验证：重新配对与多次断连/唤醒自动重连后，系统 `dumpsys bluetooth_manager` 稳定达到 `HOGP connection state=2` 且固件 `status.ble == "ok"`（无 `Unable to start encryption as already in progress` 导致的永久假在线死锁），主页显示绿色就绪并可通过 `🎙️ 嗨小欧` 完整完成一次应用打开与点击滑动且不触发 `err hid unavailable`；在手机蓝牙详情中临时关闭「输入设备」制造分裂态时，App 立即转为未就绪告警并拦截任务发射，重新开启「输入设备」后自动或一键恢复可用（且仍保留蓝牙直触能力，不被错误锁死在蓝牙鼠标模式）。
 
 ### 可测试性声明
 
@@ -93,7 +93,7 @@
 
 <!-- /规范 -->
 
-- Android 11+ / Meizu 20 Flyme 上对系统非公开 `HID_HOST` Profile（Profile `4`）的状态只读查询与合法触发行为及并发防撞窗口：`UNVERIFIED-SPIKE`，需在 `task-work` 阶段通过 `docs/spikes/` 在魅族 20 + ESP32-S3 真机实验验证：（1）公开 SDK（`InputManager` + `BluetoothAdapter.getProfileProxy(..., 4)` 只读可用性 vs 安全降级）是否可稳定感知或辅助重连 `HidHostService`；（2）错开 App `BleGattTransport`（`connectGatt` / `requestMtu` / `discoverServices` / `hello`）与系统 `HidHostService` 建链加密窗口、配合固件侧 `BleHid` 重连/安全参数，能否彻底消除 `Unable to start encryption as already in progress` 与 `HOGP connection state=0/1` 死锁。
+- Android 11+ / Meizu 20 Flyme 上对系统 `HID_HOST` Profile（Profile `4`）感知触发与并发防撞窗口（已由 `docs/spikes/s0001_ble_hogp_reconnect_coexistence/report.md` 与 `docs/findings/d0008_meizu_ble_hogp_gatt_smp_stagger.md` 验证）：（1）普通应用无 `BLUETOOTH_PRIVILEGED` 权限时对 `BluetoothProfile(4)` 反射查询/连接仅作 `runCatching` 辅助尝试，权威无特权就绪信号采用公开 `InputDevice.getDeviceIds()` 外接 `AI Fei` 输入节点枚举与固件实时 `status.ble`（`"ok"`/`"unavailable"`）组合；（2）魅族 20（Android 16 / Flyme 12.6.0.0A）系统 `HidHostService` 建链加密至 `HOGP state=2` 实测需 `1448–1617 ms`，App 在未见外接输入节点时预留约 `1.8s` 系统优先窗、连接回调短时退让 SMP 并在控制已连而 `status.ble=="unavailable"` 超窗时有界释放 ACL 让固件重广播 `0x1812`，可彻底消除 SMP 并发竞争与持链停广播死锁。
 
 ### 风险与回退
 

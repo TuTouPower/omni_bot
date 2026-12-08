@@ -36,7 +36,7 @@ class PointerExecutorTest {
             val command = line.substringAfter(' ')
             sent.add(command)
             return if (command == "status") {
-                "$id ok {\"mode\":\"$mode\",\"ble_abs\":$bleAbsCapable,\"path_guard\":$pathGuard,\"keyboard\":false}"
+                """$id ok {"mode":"$mode","usb":"${if (mode == "usb_abs") "ok" else "asleep"}","ble":"${if (mode == "usb_abs") "unavailable" else "ok"}","ble_abs":$bleAbsCapable,"path_guard":$pathGuard,"keyboard":false}"""
             } else {
                 "$id ok"
             }

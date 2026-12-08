@@ -12,11 +12,11 @@ project_configured
 
 合一固件默认禁用 Wi-Fi 且不编译实体键盘。首次运行 `./src/firmware/build.sh --download-models` 获取固定版本模型，之后运行 `./src/firmware/build.sh` 验证离线构建及镜像分区。实机 BLE 控制需在本地提供 `HID_TOKEN`。Wi-Fi TCP 调试通道在同一合一镜像上通过显式 `ENABLE_WIFI_DEBUG=1` 启用。刷写已有数据的控制板前须先用 `scripts/firmware_flash.py backup` 与 `verify-backup` 完成全盘备份校验。
 
-`tests/unit/test_firmware_dual_mode.py`、`tests/unit/test_firmware_ble_touch.py` 与 `tests/unit/test_hid_session_firmware.py` 覆盖三路径模式路由（`usb_abs` / `ble_abs` / `ble_rel`）、`ble_mode` 动态切换、BLE 绝对触控报告构造、GATT 越界拒绝、未订阅触控时相对鼠标就绪、按住断连、手势中急停、跨路径点击拒绝及 BLE 配对安全窗超时/主人锁/受控解绑恢复边界；`tests/unit/test_firmware_pairing_window.py` 用可控时钟验证 `PairingWindow`（180s 边界、32 位 `millis()` 回绕、主人回连豁免）与 `PairingResetButton`（20ms 消抖、8s 阈值、录音/人声互斥与释放误触发防护）；`tests/unit/test_firmware_audio.py`、`tests/unit/test_firmware_wake.py` 和 `tests/unit/test_wake_model_package.py` 覆盖音频压缩、分包、VAD、静音、断链清理、模型选择和分区写入。
+`tests/unit/test_firmware_dual_mode.py`、`tests/unit/test_firmware_ble_touch.py` 与 `tests/unit/test_hid_session_firmware.py` 覆盖三路径模式路由（`usb_abs` / `ble_abs` / `ble_rel`）、`ble_mode` 动态切换、BLE 绝对触控报告构造、GATT 越界拒绝、未订阅触控时相对鼠标就绪、按住断连、手势中急停、跨路径点击拒绝及 BLE 配对安全窗超时/主人锁/受控解绑恢复边界；`tests/unit/test_firmware_pairing_window.py` 用可控时钟验证 `PairingWindow`（180s 边界、32 位 `millis()` 回绕、主人回连豁免）与 `PairingResetButton`（20ms 消抖、8s 阈值、录音/人声互斥与释放误触发防护）；`tests/unit/test_firmware_audio.py`、`tests/unit/test_firmware_wake.py` 和 `tests/unit/test_wake_model_package.py` 覆盖音频压缩、分包、VAD、静音、断链清理、模型选择和分区写入。`t0118` 在 `tests/unit/test_hid_session_firmware.py` 增补 `status` 的 `usb`/`ble` 字段、未订阅 HID 时 `ble=unavailable` 与订阅状态变化即时推送断言。
 
 唤醒自愈真机验收前置：一次性通过 `adb shell pm grant com.aiou.agent android.permission.WRITE_SECURE_SETTINGS` 授权（重装机需重授）。该权限只用于刷新 `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES` 重绑 `AiOuAccessibilityService`，不授予手势能力。真机用例见「唤醒自愈真机验收」。
 
-端侧 Agent 的 JVM 单测位于 `src/app/src/test/java/com/aiou/agent/agent/`、`src/app/src/test/java/com/aiou/agent/service/` 与 `src/app/src/test/java/com/aiou/agent/ui/`，覆盖本地加密配置与历史清理、第 0 层意图直达、OpenAI 多模态请求与单/多动作解析、按需短边缩图及内容区亮度采样与 Mac 长边编码、混合自绘列表视觉滚动差量与 `scrollable` 容器保留、滑动双次无变化防重与极值首屏早停拦截、有界确定性动作连发与逐步门禁、自适应快等、风险护栏、来电与自身界面防自噬护栏、发送前未上屏/防重发门禁、画面变化上下文回传、硬急停与闭环状态机；全部离线运行。脱离 Mac 的真机全链路验收需要设备空闲与 `t036` 合入，当前登记在 `docs/tasks/t0098_t038_offline_mac_free_agent_verify/task.md`，不进 `test_cmd`。
+端侧 Agent 的 JVM 单测位于 `src/app/src/test/java/com/aiou/agent/agent/`、`src/app/src/test/java/com/aiou/agent/service/` 与 `src/app/src/test/java/com/aiou/agent/ui/`，覆盖本地加密配置与历史清理、第 0 层意图直达、OpenAI 多模态请求与单/多动作解析、按需短边缩图及内容区亮度采样与 Mac 长边编码、混合自绘列表视觉滚动差量与 `scrollable` 容器保留、滑动双次无变化防重与极值首屏早停拦截、有界确定性动作连发与逐步门禁、自适应快等、风险护栏、来电与自身界面防自噬护栏、发送前未上屏/防重发门禁、画面变化上下文回传、硬急停与闭环状态机；全部离线运行。`t0118` 增补 `ble`/`usb` 状态解析、`BleHogpCoordinator` 的 HOGP 优先窗与有界释放/回连、分裂态 `peripheral_link`/顶栏/告警条/设置页一致告警、`runManagedGoal` 门禁与 `BleAbsProbeOutcome.UNSUPPORTED` 缓存防污染测试。脱离 Mac 的真机全链路验收需要设备空闲与 `t036` 合入，当前登记在 `docs/tasks/t0098_t038_offline_mac_free_agent_verify/task.md`，不进 `test_cmd`。
 
 ## doctor_cmd
 
@@ -71,6 +71,13 @@ python3 tests/e2e/test_testapp.py
 4. 在同一 BLE 连接连续录音并移动指针、按键。验证控制会话有效、录音序号连续；录音及按住期间断开蓝牙，确认录音中止且重连后无卡键。通过日志记录切换耗时、内部堆和 PSRAM 剩余空间。
 5. 纯鼠标模式与屏幕软键盘共存验收：在魅族 20 清除旧蓝牙配对缓存后重新配对合一纯指针固件，保持蓝牙「输入设备」开关开启，确认 `status.keyboard=false`、`status.path_guard=true`、`type`/`key` 立即返回 `err keyboard disabled`、指针移动/点击/长按/拖动/滚轮及 `back`/`homescreen` 正常，且系统搜索框聚焦时搜狗完整软键盘正常弹出、无「Shift + 空格」外接实体键盘提示条。
 6. 蓝牙无线绝对触控探测与落点验收（`t040`）：断开手机 USB 数据线，仅通过蓝牙连接已烧录合一固件的 ESP32-S3，核验 `dumpsys input` 同时枚举外接直驱 `TOUCH_SCREEN`（`INPUT_PROP_DIRECT`，`ABS_MT_SLOT 0..1`）与 `Cursor Input Mapper` 且 `mGlobalConfiguration` 保持 `-keyb/v/h`；通过调试广播触发 `AndroidBleAbsProbe` 与 `PointerExecutor`，确认首轮探测返回 `supported` 并落盘偏好；依次在 `TestInputProbeActivity`（验证三次直点、长按与纯水平滑动均为 `SOURCE_TOUCHSCREEN/TOOL_TYPE_FINGER` 且落点误差 `<= 1 px`、无鼠标箭头）、`TestCanvasActivity`（斜向画线与清空按钮直点）、`TestFormActivity`（直点打开表单与提交）与 `TestWebActivity`（直点网页按钮与滑动）完成验收；随后下发 `ble_mode rel` 验证 `status.mode=ble_rel`、绝对指令被拒且相对 `move` 正常，再切回 `ble_mode abs` 并通过调试广播在 5 秒长按期间触发 `reset`，核验立即抬起且手势回报中断。若在不兼容 ROM 上探测返回不支持，则验证自动切 `ble_mode rel` 并经相对鼠标路径完成同一组点击滑动。
+
+## BLE HOGP 双通道就绪与重连真机验收
+
+1. 断开 USB，保持手机与 `AI Fei Bluetooth HID` 已配对并开启系统「输入设备」；连续 3 轮关闭/打开手机蓝牙或外设电源，每轮等待系统建立 HOGP。`adb shell dumpsys bluetooth_manager` 应稳定出现 `HOGP connection state=2`，`adb shell dumpsys input` 应枚举 `AI Fei Bluetooth HID` 鼠标/Consumer/直驱触控节点，App 顶栏显示绿色「蓝牙直触」，固件 `status.ble == "ok"`。
+2. 在 `com.aiou.testapp` 下达一次多步任务（打开测试 App、点击高级列表、滑动列表），核验任务不再出现 `err hid unavailable`，动作由外设 HID 完成。
+3. 在系统蓝牙设备详情中关闭「输入设备」制造「控制已连但 HID 未就绪」分裂态：App 应在约 `1.8s` 退避窗内保持非绿色告警并拦截需要外设的任务，`runManagedGoal` 返回明确恢复提示；重新开启「输入设备」后自动或一键恢复绿色，保留 `ble_abs` 直触能力，不把 `BleAbsProbeOutcome.UNSUPPORTED` 写入缓存。
+4. 观察 `adb logcat` 无持续 `Unable to start encryption as already in progress` 导致的 `HOGP state=0/1` 死锁；已鉴权链路上的 `status` 应在 HID 订阅变化时即时推送。
 
 ## 唤醒自愈与独立待命按需取屏真机验收
 

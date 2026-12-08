@@ -304,7 +304,7 @@ class StandaloneStandbyUiTest {
                 if (line.startsWith("hello ")) return "ok hello"
                 val id = line.substringBefore(' ')
                 if (line.endsWith(" status")) {
-                    return "$id ok {\"mode\":\"ble_abs\",\"ble_abs\":true,\"path_guard\":true," +
+                    return "$id ok {\"mode\":\"ble_abs\",\"usb\":\"asleep\",\"ble\":\"ok\",\"ble_abs\":true,\"path_guard\":true," +
                         "\"keyboard\":false,\"ble_paired\":true,\"pairing_window_open\":false," +
                         "\"pairing_window_remaining_sec\":0}"
                 }
