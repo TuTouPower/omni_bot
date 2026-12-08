@@ -121,6 +121,8 @@ internal class ActionGuardrailState {
             )
         }
 
+        reconcileUncommittedTypeAttempt(snapshot)
+
         val tapCoords = tapCoordinatesOf(action)
         val matchedTarget = tapCoords?.let { (x, y) ->
             findMatchedClickableTarget(x, y, snapshot.clickableTargets)
@@ -141,6 +143,11 @@ internal class ActionGuardrailState {
                     reason = failureReason,
                     feedbackMessage = failureReason,
                 )
+            }
+            // 已放行后核销陈旧未上屏状态，避免下一次提交重复使用。
+            val attempt = lastTypeAttempt
+            if (attempt != null && !attempt.committed && typeTextLanded(snapshot, attempt)) {
+                lastTypeAttempt = null
             }
         }
         return GuardOutcome.Allow
@@ -164,6 +171,22 @@ internal class ActionGuardrailState {
         val attempt = lastTypeAttempt ?: return null
         if (lastExecutedAction !is AgentAction.Type) return null
         return verifyTextBeforeSend(snapshot, attempt)
+    }
+
+    /**
+     * 失败 Type 后的陈旧未上屏状态在两种情况下自动核销：
+     * 1. 输入框内随后已实际出现目标文本（其他通道补录成功）；
+     * 2. 模型已改点列表选项等非提交类控件，放弃继续打字路径。
+     */
+    private fun reconcileUncommittedTypeAttempt(snapshot: UiSnapshot) {
+        val attempt = lastTypeAttempt ?: return
+        if (attempt.committed) return
+        val switchedToNonSubmitPath = lastSubmittedTarget == null && when (lastExecutedAction) {
+            is AgentAction.Tap, is AgentAction.TapElement, is AgentAction.LongPress -> true
+            else -> false
+        }
+        // 已落地的失败回执留到发送前校验放行后再核销；仅当改点其它路径且屏上确无目标文本时视为放弃打字。
+        if (switchedToNonSubmitPath && !typeTextLanded(snapshot, attempt)) lastTypeAttempt = null
     }
 
     private fun recordTypeExecuted(action: AgentAction.Type, result: ExecutionResult) {
@@ -315,10 +338,12 @@ internal class ActionGuardrailState {
             target.label.trim().lowercase() in CONFIRM_EXACT
 
         internal fun verifyTextBeforeSend(snapshot: UiSnapshot, attempt: TypeAttemptState?): String? {
-            if (attempt != null && !attempt.committed) {
+            if (attempt != null && !attempt.committed && !typeTextLanded(snapshot, attempt)) {
                 val detail = attempt.failureReason.ifBlank { "执行器未确认上屏" }
                 return "发送前检查失败：上一轮文本输入未上屏（$detail），请先重新输入确认上屏"
             }
+            // 目标文本只要已落在任意输入框（即便随后焦点切到空白字段），发送语义即已成立。
+            if (attempt != null && typeTextLanded(snapshot, attempt)) return null
             if (snapshot.editableFields.isEmpty()) return null
 
             val focused = snapshot.editableFields.firstOrNull { it.focused }
@@ -343,6 +368,11 @@ internal class ActionGuardrailState {
             }
             return null
         }
+
+        private fun typeTextLanded(snapshot: UiSnapshot, attempt: TypeAttemptState): Boolean =
+            snapshot.editableFields.any { field ->
+                field.text.isNotBlank() && textMatches(field.text, attempt.text)
+            }
 
         private fun textMatches(fieldText: String, typedText: String): Boolean {
             val normalizedTyped = typedText.replace(Regex("\\s+"), "")

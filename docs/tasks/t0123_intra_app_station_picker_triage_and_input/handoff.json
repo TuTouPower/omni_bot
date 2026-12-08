@@ -1,0 +1,18 @@
+{
+  "tid": "t0123",
+  "attempt": 1,
+  "execution_id": "ab41a9a8b47b4831a6b453a51884c1f5",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0123_intra_app_station_picker_triage_and_input",
+  "base_sha": "42305eee7135ed9c01e46f3bfa61866195fe8f22",
+  "spec_source_sha": "01d3370d5ca3c11264387b4f5c19e75c659c7b62",
+  "tests": "`test_cmd` 全绿：Python 552 passed；`:app`/`:testapp` JVM 单测、build、lint 通过；模板契约 408 passed / 1 skipped",
+  "blackbox": "魅族 20 真机 `tests/e2e/test_testapp.py` 11/11 通过",
+  "review": "Round 1 code FAIL（1 important + 5 minor）、test FAIL（scope stale；3 minor）；Round 2 双轴 PASS（code 3 minor、test 2 minor）；Round 3 code FAIL（1 important）、test PASS（2 minor）；Round 4 code FAIL（同一 important 真实入口未覆盖，已修）、test PASS；Round 5 双轴 PASS，阻断 finding 0，剩余 1 条非阻断 minor 转 `t0132`",
+  "review_scope": "6d315a53a18ef247",
+  "follow_up_tasks": [
+    "t0132"
+  ],
+  "findings": []
+}

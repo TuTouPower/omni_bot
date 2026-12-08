@@ -2,10 +2,12 @@ package com.aiou.agent.service
 
 import android.view.accessibility.AccessibilityWindowInfo
 import com.aiou.agent.agent.AgentPackages
+import com.aiou.agent.agent.HorizontalPosition
 import com.aiou.agent.agent.IndexedElement
 import com.aiou.agent.agent.IndexedObservation
 import com.aiou.agent.agent.ScreenZone
 import com.aiou.agent.input.boundsToNormalizedCenter
+import kotlin.math.abs
 
 internal object ObservationIndexer {
     const val DEFAULT_MAX_NODES = 48
@@ -13,6 +15,7 @@ internal object ObservationIndexer {
     private const val TOP_ZONE_MAX_Y = 140
     private const val BOTTOM_ZONE_MIN_Y = 860
     private const val MIN_LABELED_FOR_TEXT_DENSE = 3
+    private const val ROW_Y_TOLERANCE = 24
 
     private data class CandidateNode(
         val node: ObservedNode,
@@ -109,7 +112,7 @@ internal object ObservationIndexer {
                 .thenBy { it.node.bounds.left }
         )
 
-        val indexedElements = ordered.mapIndexed { idx, item ->
+        val rawElements = ordered.mapIndexed { idx, item ->
             val number = idx + 1
             val role = when {
                 item.node.password -> "密码框"
@@ -138,6 +141,9 @@ internal object ObservationIndexer {
                 fromOverlayWindow = item.fromOverlay,
                 scrollable = item.node.scrollable,
             )
+        }
+        val indexedElements = rawElements.map { element ->
+            element.copy(horizontalPosition = horizontalPositionOf(element, rawElements))
         }
 
         val (formatted, shownCount) = renderBudgetedView(
@@ -175,28 +181,34 @@ internal object ObservationIndexer {
             if (elements.isEmpty()) return "" to 0
             return buildTruncationNotice(elements.size) to 0
         }
-        val shownByZone = linkedMapOf<ScreenZone, MutableList<String>>()
+        val chosen = LinkedHashSet<Int>()
         var usedBytes = 0
-        var shown = 0
 
-        for (el in elements) {
-            if (shown >= maxNodes) break
+        fun zoneHeaderCost(zone: ScreenZone): Int = "[${zone.title}]\n".toByteArray(Charsets.UTF_8).size
+
+        fun tryShow(el: IndexedElement) {
+            if (chosen.size >= maxNodes || el.index in chosen) return
             val line = el.formatCompactLine()
-            val headerCost = if (shownByZone.containsKey(el.zone)) {
-                0
-            } else {
-                "[${el.zone.title}]\n".toByteArray(Charsets.UTF_8).size
-            }
+            val headerCost = if (elements.any { it.zone == el.zone && it.index in chosen }) 0 else zoneHeaderCost(el.zone)
             val lineCost = line.toByteArray(Charsets.UTF_8).size + 1
-            if (shown > 0 && usedBytes + headerCost + lineCost > maxBytes) {
-                break
-            }
-            shownByZone.getOrPut(el.zone) { mutableListOf() }.add(line)
+            if (chosen.isNotEmpty() && usedBytes + headerCost + lineCost > maxBytes) return
+            chosen.add(el.index)
             usedBytes += headerCost + lineCost
-            shown++
         }
 
-        val omitted = elements.size - shown
+        // 截断时优先保留可编辑输入框与搜索框，避免顶部搜索框被长列表项挤出索引视图。
+        for (el in elements) {
+            if (el.editable && !el.password) tryShow(el)
+        }
+        for (el in elements) tryShow(el)
+
+        val shownByZone = linkedMapOf<ScreenZone, MutableList<String>>()
+        for (el in elements) {
+            if (el.index !in chosen) continue
+            shownByZone.getOrPut(el.zone) { mutableListOf() }.add(el.formatCompactLine())
+        }
+
+        val omitted = elements.size - chosen.size
         val text = buildString {
             for ((zone, lines) in shownByZone) {
                 if (isNotEmpty()) append('\n')
@@ -210,7 +222,19 @@ internal object ObservationIndexer {
                 append(buildTruncationNotice(omitted))
             }
         }
-        return text to shown
+        return text to chosen.size
+    }
+
+    /** 仅当同一水平行存在多个并列可交互控件时输出左/中/右方位，单列列表不增加噪声。 */
+    private fun horizontalPositionOf(element: IndexedElement, all: List<IndexedElement>): HorizontalPosition? {
+        if (element.password || element.label.isBlank()) return null
+        if (!element.clickable && !element.editable) return null
+        val peers = all.count { other ->
+            !other.password && other.label.isNotBlank() &&
+                (other.clickable || other.editable) &&
+                abs(other.centerY - element.centerY) <= ROW_Y_TOLERANCE
+        }
+        return if (peers >= 2) HorizontalPosition.fromScreenX(element.centerX) else null
     }
 
     fun buildTruncationNotice(omittedCount: Int): String =

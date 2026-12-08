@@ -85,6 +85,14 @@ class VlmProtocolTest {
         assertTrue(dailyPrompt, dailyPrompt.contains("短距离") && dailyPrompt.contains("半屏") && dailyPrompt.contains("长距离") && dailyPrompt.contains("短视频"))
         assertTrue(dailyPrompt, dailyPrompt.contains("来电"))
         assertTrue(dailyPrompt, dailyPrompt.contains("com.aiou.agent"))
+        assertTrue(
+            "长选项页应优先提示搜索框 type 直输: $dailyPrompt",
+            dailyPrompt.contains("车站") && dailyPrompt.contains("搜索框") && dailyPrompt.contains("type"),
+        )
+        assertTrue(
+            "同屏同名控件必须强制 @编号: $dailyPrompt",
+            dailyPrompt.contains("同名") && dailyPrompt.contains("@编号"),
+        )
 
         // DEV_TEST 白名单限制保持不退化
         assertFalse(AgentPackages.isPackageAllowed("com.tencent.mm", AgentScopeMode.DEV_TEST))

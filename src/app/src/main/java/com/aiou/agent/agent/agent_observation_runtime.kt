@@ -62,10 +62,12 @@ internal class AgentObservationRuntime(
             imageOrCanvasHeavy = visualHeavy,
             enteredNewPackage = enteredNewPkg,
             selfAppForeground = selfForeground,
+            incompleteOrTransitionedView = session.majorViewChange || (indexed?.omittedCount ?: 0) > 0,
         )
         if (before.foregroundPackage.isNotBlank()) session.visitedPackages.add(before.foregroundPackage)
         session.explicitImageRequested = false
         session.lastStepWasPureQueryTool = false
+        session.majorViewChange = false
 
         val stagWarn = session.ledger.stagnationWarningIfAny(StepMemoryLedger.DEFAULT_STAGNATION_WARN_STEPS)
         return ObservationView(
@@ -149,6 +151,8 @@ internal class AgentObservationRuntime(
         val visualProgressed = diff.kind == StructuralChangeKind.VISUAL_CONTENT_CHANGED ||
             (diff.kind == StructuralChangeKind.EMPTY_TREE_VISUAL_FALLBACK && diff.effectiveChanged)
         session.lastStepVisualProgressed = visualProgressed
+        session.majorViewChange = diff.kind == StructuralChangeKind.APP_OR_PAGE_SWITCH ||
+            diff.kind == StructuralChangeKind.NEW_OVERLAY_OR_DIALOG
         session.lastStepDigestChanged = newer.digest != frame.digest
 
         when {

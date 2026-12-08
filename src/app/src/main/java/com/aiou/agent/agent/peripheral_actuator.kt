@@ -230,6 +230,7 @@ internal fun buildStandaloneTextRouter(context: Context, executor: PointerExecut
         pointer = tapper,
         pasteMenuLocator = AccessibilityPasteMenuLocator(serviceProvider = serviceProvider),
         inputAnchorProvider = { nodeWriter.focusedInputCenter() },
+        fieldClearer = { fieldInspector.clearFocusedField() },
     )
     return TextInputRouter(
         pointer = tapper,
@@ -399,7 +400,7 @@ internal class PeripheralActuator(
             target = target,
             options = TextInputOptions(clearFirst = action.clearFirst, submit = action.submit),
         )
-        val committed = receipt.verified && (receipt.route != InputRoute.EMPTY || action.clearFirst)
+        val committed = receipt.countsAsCommitted() && (receipt.route != InputRoute.EMPTY || action.clearFirst)
         return ExecutionResult(
             ok = true,
             reason = receipt.formatHonestSummary(action.text),

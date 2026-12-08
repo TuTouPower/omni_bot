@@ -6,7 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import com.aiou.agent.service.AiOuAccessibilityService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -18,6 +20,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.Callable
@@ -177,35 +180,98 @@ class AndroidTextSinksTest {
     }
 
     @Test
-    fun `focused editable point ignores non-editable containers like WebView and selects focused EditText`() {
-        val activeWindow = WindowSnapshot(
-            type = AccessibilityWindowInfo.TYPE_APPLICATION,
-            isActive = true,
-            bounds = Rect(0, 0, 1080, 2400),
-            nodes = listOf(
-                NodeSnapshot(
-                    label = "",
-                    bounds = Rect(68, 246, 1012, 1562),
-                    clickable = false,
-                    editable = false,
-                    focused = true,
-                ),
-                NodeSnapshot(
-                    label = "",
-                    bounds = Rect(177, 693, 900, 814),
-                    clickable = true,
-                    editable = true,
-                    focused = true,
-                ),
-            ),
-        )
-        assertEquals(
-            boundsToNormalizedCenter(Rect(177, 693, 900, 814), 1080, 2400),
-            findFocusedEditablePoint(listOf(activeWindow), 1080, 2400),
-        )
+    fun `node writer scans focused edit text inside a webview container fallback`() {
+        val controller = Robolectric.buildService(AiOuAccessibilityService::class.java).create()
+        val service = controller.get()
+        try {
+            val container = AccessibilityNodeInfo.obtain().apply {
+                packageName = "com.aiou.testapp"
+                isFocused = true
+                setBoundsInScreen(Rect(40, 120, 1040, 1500))
+            }
+            val input = AccessibilityNodeInfo.obtain().apply {
+                packageName = "com.aiou.testapp"
+                className = "android.widget.EditText"
+                isEditable = true
+                isFocused = true
+                isEnabled = true
+                setBoundsInScreen(Rect(100, 600, 900, 720))
+            }
+            shadowOf(container).addChild(input)
+            val window = AccessibilityWindowInfo.obtain()
+            shadowOf(window).apply {
+                setType(AccessibilityWindowInfo.TYPE_APPLICATION)
+                setActive(true)
+                setRoot(container)
+            }
+            shadowOf(service).setWindows(listOf(window))
 
-        val containerOnly = activeWindow.copy(nodes = activeWindow.nodes.take(1))
-        assertNull(findFocusedEditablePoint(listOf(containerOnly), 1080, 2400))
+            val writer = AccessibilityNodeTextWriter(
+                serviceProvider = { service },
+                screenSizeProvider = { 1000 to 1000 },
+            )
+            assertTrue("外层 WebView 容器不可编辑时应回退扫描到聚焦 EditText", writer.available())
+            assertEquals(NormalizedPoint(500, 660), writer.focusedInputCenter())
+
+            // 负例：仅有不可编辑聚焦容器时不得把容器当成输入框
+            val bareContainer = AccessibilityNodeInfo.obtain().apply {
+                packageName = "com.aiou.testapp"
+                isFocused = true
+                setBoundsInScreen(Rect(40, 120, 1040, 1500))
+            }
+            val containerOnlyWindow = AccessibilityWindowInfo.obtain()
+            shadowOf(containerOnlyWindow).apply {
+                setType(AccessibilityWindowInfo.TYPE_APPLICATION)
+                setActive(true)
+                setRoot(bareContainer)
+            }
+            shadowOf(service).setWindows(listOf(containerOnlyWindow))
+            val containerOnlyWriter = AccessibilityNodeTextWriter(
+                serviceProvider = { service },
+                screenSizeProvider = { 1000 to 1000 },
+            )
+            assertFalse("仅有不可编辑聚焦容器时 writer 必须不可用", containerOnlyWriter.available())
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun `field inspector reads edit text inside a webview container fallback`() {
+        val controller = Robolectric.buildService(AiOuAccessibilityService::class.java).create()
+        val service = controller.get()
+        try {
+            val container = AccessibilityNodeInfo.obtain().apply {
+                packageName = "com.aiou.testapp"
+                isFocused = true
+                setBoundsInScreen(Rect(40, 120, 1040, 1500))
+            }
+            val input = AccessibilityNodeInfo.obtain().apply {
+                packageName = "com.aiou.testapp"
+                className = "android.widget.EditText"
+                text = "北京"
+                isEditable = true
+                isFocused = true
+                isEnabled = true
+                setBoundsInScreen(Rect(100, 600, 900, 720))
+            }
+            shadowOf(container).addChild(input)
+            val window = AccessibilityWindowInfo.obtain()
+            shadowOf(window).apply {
+                setType(AccessibilityWindowInfo.TYPE_APPLICATION)
+                setActive(true)
+                setRoot(container)
+            }
+            shadowOf(service).setWindows(listOf(window))
+
+            val inspector = AccessibilityNodeFieldInspector(serviceProvider = { service })
+            val snapshot = inspector.inspectTargetField()
+            assertEquals("北京", snapshot?.text)
+            assertTrue(snapshot?.focused == true)
+            assertEquals("北京", inspector.refreshAndReadback()?.text)
+        } finally {
+            controller.destroy()
+        }
     }
 
     @Test

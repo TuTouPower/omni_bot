@@ -24,6 +24,7 @@ internal class AgentLoopSession {
     var lastStepSwipeBoundary = false
     var lastStepDigestChanged = false
     var lastStepVisualProgressed = false
+    var majorViewChange = false
     var executedSwipes = 0
     var hasSortedOrFiltered = false
     var hasUnconfirmedScroll = false
