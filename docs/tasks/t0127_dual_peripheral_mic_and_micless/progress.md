@@ -4,17 +4,17 @@ slug: "dual_peripheral_mic_and_micless"
 title: "手机 App 同时支持带麦克风与不带麦克风两种外接 ESP32 装置"
 kind: "entry"
 created_at: "2026-12-08T22:15:46+08:00"
-status: "draft"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "full"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
-depends_on: ""
+depends_on: "t0128"
 conflicts_with: ""
 note: ""
 ---
@@ -29,7 +29,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-09T03:24:19+08:00 | promoted: draft -> todo (review_level=full)
 
 ## Review 处置
 

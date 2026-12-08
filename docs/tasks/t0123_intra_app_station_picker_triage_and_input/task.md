@@ -2,23 +2,102 @@
 
 ## 背景
 
-- 现象：魅族 20 实测铁路 12306（`com.MobileTicket`）购买「南京到北京」车票时，Agent 经过近 30 步反复试错才成功。前期总是点错出发/到达车站（第 27~28 步首页出发站与到达站均显示「南京」），随后未能通过选站页（`H5Activity`）顶部搜索框直接打字输入「北京」，第 30 步甚至在 12306 首页继续下滑到「铁路商城 / 温馨服务」并进入 `ASKING`/`SPEAKING` 态，最后折腾许久才想到打字输入车站名完成任务；另运行过程未持久化每步日志与截图，事后只能依靠手动截屏和系统 `logcat` 排查。
-- 影响：所有存在同包多页跳转（含 WebView/H5 选站/选城页）、同屏多处同名可交互控件（出发/到达、多行「选择/预订」按钮）、密集长列表截断或伪输入框搜索的第三方日常应用（如 12306、飞猪、高德、美团、淘宝等）均受影响，表现为失明盲操、点错同名入口、反复滑列表迷失以及 WebView/伪输入框场景下文本输入回读假绿或直填失败。另运行期缺乏步骤日志与截图持久化属于独立的可观测性缺口，影响所有真机异常的离线复盘。
-- 根因：属于端侧观察分层、目标解析、提示词引导与 WebView/伪输入框路由的复合产品缺陷（非环境/配置问题）：
-    1. **同包跨页强制降级为无截图 `STRUCTURE_ONLY`**（`src/app/src/main/java/com/aiou/agent/agent/local_agent_runtime.kt:682-692`、`observation_triage.kt:12-31`）：`com.MobileTicket` 首步加入 `session.visitedPackages` 后，后续同包内首页 `MainActivity` ↔ 选站页 `H5Activity` 切换时 `enteredNewPackage == false` 且 `lastScreenChanged == true`；即使 `ObservationDiffer.computeStructuralOrVisualDiff` 已判定 `APP_OR_PAGE_SWITCH` / `NEW_OVERLAY_OR_DIALOG` 或 `ObservationIndexer` 发生 `omittedCount > 0` 截断（实测 56 项仅展示 48 项），`LocalAgentRuntime.buildObservation` 也未将其传给 `ObservationTriage.selectTier`，导致 VLM 丢失截图（`VlmRequestBuilder.build` 仅在 `STRUCTURE_AND_IMAGE` 附带 `image_url`）并在盲视下误判布局。同类位点：所有调用 `ObservationTriage.selectTier` 与 `LocalAgentRuntime.waitAndCheckStuck` 的同包跨页与重弹窗场景。
-    2. **同名可交互控件纯文本解析歧义与视图缺少位置语义**（`src/app/src/main/java/com/aiou/agent/agent/observation_models.kt:40-56,179-198`、`src/app/src/main/java/com/aiou/agent/service/observation_indexer.kt:104-109,142-212`）：`ObservationIndexer` 按 `zone → overlay → top → left` 排序并以 `DEFAULT_MAX_NODES=48` / `DEFAULT_MAX_BYTES=2400` 截断长城市列表；`IndexedElement.formatCompactLine` 仅输出 `(centerX,centerY)` 而无左右/区块语义；当首页左右同时存在两个「南京」时，若模型传纯文本 `"南京"` 而非 `@编号`，`ElementTargetResolver.resolve` 的 `interactive.firstOrNull { it.label == query }`（第 180-183、191-194 行）恒定命中首个（左测出发站），导致反复改错出发站而无法命中到达站。同类位点：`SemanticActionResolver` 的 `resolvePointTarget` / `resolveSwipeContainer` / `resolveTypeTarget` 及 `AccessibilityUiObserver.resolveTarget` / `findElementNormalizedCenter` 所有调用路径。
-    3. **`PromptAssembler` 缺少长列表搜输与同名控件消歧引导**（`src/app/src/main/java/com/aiou/agent/agent/prompt_assembler.kt:43-88,173-191`）：日常模式系统提示词未引导「遇车站/城市/机场/地址等长选项选择页时，优先点击顶部搜索框并用 `type` 直接输入目标名称筛选，严禁在长列表或首页盲滑盲点」，也未显式约束「同屏出现多个同名控件时必须传 `@编号` 禁止传纯文本」。同类位点：`PromptAssembler.assembleSystemPrompt` 对 `AgentScopeMode.DAILY` 的全场景规范段。
-    4. **WebView/H5 与伪输入框输入及回读缺陷**（`src/app/src/main/java/com/aiou/agent/input/android_text_sinks.kt:341-351`、`src/app/src/main/java/com/aiou/agent/input/text_input_router.kt:266-277,318-325`）：其一，12306 等应用的搜索栏常为不可编辑伪输入框（需先点击跳转搜索页或激活 WebView 输入框），`ensureTargetFocused` 仅等待 `focusSettleMs=200ms`，未等待新页面/真实可编辑节点就绪；其二，`AccessibilityNodeTextWriter.editableNode()`（第 341-351 行）与同文件 `focusedInputCenter()`（第 337-338 行）及 `AccessibilityNodeFieldInspector.findFocusedEditableNode()`（`ime_commit_and_readback.kt:172-190`）不对称，缺少 `className.endsWith("EditText")` 判定与「`findFocus(FOCUS_INPUT)` 返回外层非可编辑 WebView 容器时回退扫描活动窗口聚焦可编辑节点」的逻辑，导致 WebView 输入框在 Tier 1 恒退化；其三，`TextInputRouter.evaluateReadback`（第 323-325 行）在 `postField == null`（伪输入框或 WebView 未暴露可编辑节点）时直接返回 `verified = true`，产生「通道=IME_COMMIT_TEXT，回读一致」的假绿回执。
-    5. **可观测性边界说明**：核查 `StandaloneAgentHost.kt`、`LocalAgentController.kt`、`LocalAgentRuntime.kt`、`VlmClient.kt` 与 `LocalAgentStore.kt` 确认，当前运行时除任务结束写入 `TaskRecord` 外，无任何单步日志/VLM 报文/截图落盘逻辑；该缺口不直接导致选错车站，已单列草稿 `t0122` 承接。
-- 修复方向（用户确认先聚焦根因 1、2、4，根因 3 `PromptAssembler` 暂不纳入本次修改）：
-    1. **修复同包跨页/截断强制无截图降级**：在 `LocalAgentRuntime` 将 `ObservationDiffer` 判定的页面切换（`APP_OR_PAGE_SWITCH`）、新弹窗/抽屉（`NEW_OVERLAY_OR_DIALOG`）及 `ObservationIndexer` 截断标志（`omittedCount > 0`）传入 `ObservationTriage.selectTier`，满足任一条件即升级为 `STRUCTURE_AND_IMAGE` 附带截图；仅同页微调且控件树完整未截断时走 `STRUCTURE_ONLY`。
-    2. **修复同名控件歧义与方位语义**：在 `ElementTargetResolver.resolve` 中当纯文本/折叠文本命中 2 个及以上同名可交互控件时，禁止静默 `firstOrNull` 点击首个，改为返回 `TargetResolution.NotFound` 并回传全部同名候选的 `@编号` 与方位坐标供模型消歧；在 `ObservationIndexer` / `IndexedElement.formatCompactLine` 为同行多列并列控件补充横向方位语义（左/中/右），并优先保留可编辑输入框/搜索框避免在截断中被挤出。
-    3. **修复 WebView/H5 与伪输入框路由及假绿回读**：将 `AccessibilityNodeTextWriter.editableNode()` 与 `focusedInputCenter()` / `AccessibilityNodeFieldInspector.findFocusedEditableNode()` 对齐（补 `EditText` 类名兜底与 `findFocus(FOCUS_INPUT)` 返回外层 WebView 时的活跃窗口回退扫描）；`TextInputRouter.ensureTargetFocused` 点击触发框后做有界短轮询等待新页或延迟挂载的真实可编辑节点就绪；`TextInputRouter.evaluateReadback` 在 `postField == null` 时不再静默返回 `verified = true`，改为返回 `verified = false` 并阻止 `submit=true` 盲提交。
-- 测试缺口：
-    1. `HarnessObservationTriageTest`（`AC-002`/`AC-003`）仅测试了静态 `selectTier`、单页两个同名 `"加入购物车"` 通过 `@编号` 消歧及截断文案，未覆盖：**同包内 `APP_OR_PAGE_SWITCH` / `NEW_OVERLAY_OR_DIALOG` / `omittedCount > 0` 触发 `STRUCTURE_AND_IMAGE` 升级**，以及 **纯文本查询多个同名交互控件时的消歧/防误点策略**。
-    2. `HarnessTextInputReceiptTest`、`AndroidTextSinksTest` 与 `KeyboardlessTextRouterTest` 未覆盖：**`AccessibilityNodeTextWriter.editableNode()` 在 `findFocus(FOCUS_INPUT)` 返回外层 `WebView` 时的窗口回退查找**、**`postField == null` 时 `TextInputRouter.evaluateReadback` 不得静默返回 `verified = true`**、以及 **点击伪输入框触发跨页/延迟挂载真实 `EditText` 后的聚焦等待与失败提示**。
-    3. `VlmProtocolTest` / `HarnessSelfDrawnListAndExtremumTest` 未断言 `PromptAssembler` 对「车站/城市长列表优先搜索框 `type` 直输」与「同名控件强制 `@编号`」的提示词约束。
-        应在 JVM/Robolectric 单测层（`HarnessObservationTriageTest`、`AndroidTextSinksTest`、`HarnessTextInputReceiptTest`、`VlmProtocolTest`）补齐上述断言，并用 12306 样式的双「南京」首页 + 56 项 `H5Activity` 选站页仿真在 `LocalAgentRuntime` 闭环验证。
-- 线索：
-    - 最小复现代码与运行验证：`.scratch/Repro12306StationBug.java`（验证输出：`ElementTargetResolver.resolve("南京")` 固定落点 `@5(157,283)` 出发站；56 项选站页 `omittedCount=8` 且 `imageOrCanvasHeavy=false`；`LocalAgentRuntime` 同包切入选站页第 2 步 `tier=STRUCTURE_ONLY` 无截图；`TextInputRouter` 在 `postField==null` 时返回 `IME_COMMIT_TEXT, verified=true, preview=null`；`PromptAssembler` 缺少车站/城市搜输引导）。
-    - 魅族 20 实测截图证据：`.scratch/meizu_now.png`（第 27 步双「南京」首页）、`.scratch/meizu_now2.png`（第 28 步到达站仍「南京」）、`.scratch/meizu_now3.png`（第 30 步首页误下滑至铁路商城/温馨服务）、`.scratch/meizu_now4.png`（`ASKING`/`SPEAKING` 态）。
+- 现象：魅族 20 实测铁路 12306（`com.MobileTicket`）购买「南京到北京」车票时，Agent 经过近 30 步反复试错才成功。前期总是点错出发/到达车站（第 27~28 步首页出发站与到达站均显示「南京」），随后未能通过选站页（`H5Activity`）顶部搜索框直接打字输入「北京」，第 30 步甚至在 12306 首页继续下滑到「铁路商城 / 温馨服务」并进入 `ASKING`/`SPEAKING` 态；在另一轮「两天后上午最便宜二等座」实测中，第 26 步因 `NODE_SET_TEXT` 返回 `true` 但未实际写入（回读框内为空 `「」`）且提前清空原内容、未继续向后续通道降级、门禁残留 `lastTypeAttempt(committed=false)` 而以「决策无效中止」（`STATUS_BLOCKED_DECISION`）死锁失败（合并自 `t0124`）。
+- 影响：所有存在同包多页跳转（含 WebView/H5 选站/选城页）、同屏多处同名可交互控件（出发/到达、多行同名按钮）、密集长列表截断或自定义/WebView 输入框的第三方日常应用（如 12306、飞猪、高德、美团、淘宝等）均受影响，表现为失明盲操、点错同名入口、文本输入假绿或静默丢弃后无法降级并触发门禁死锁。
+- 根因：属于端侧观察分层、同名目标消歧、提示词引导、WebView 输入三态回读级联与发送前防呆门禁的复合产品缺陷（合并 `t0123` 与 `t0124`）：
+    1. **同包跨页与截断强制降级为无截图 `STRUCTURE_ONLY`**：包名首次访问后，同包内 `MainActivity` ↔ `H5Activity` 切换或弹窗出现时 `enteredNewPackage == false`，即便 `ObservationDiffer` 已检出 `APP_OR_PAGE_SWITCH` / `NEW_OVERLAY_OR_DIALOG` 或 `ObservationIndexer` 发生 `omittedCount > 0` 截断，仍未传给 `ObservationTriage.selectTier` 升级带图观察。
+    2. **同名可交互控件纯文本解析歧义与缺少横向方位语义**：同屏左右并列两个「南京」时，纯文本查询 `"南京"` 经 `firstOrNull` 恒定命中左侧首个控件；且 `PromptAssembler` 缺少「车站/城市/地址等长选项页优先搜索框 `type` 直输」与「同屏同名控件强制传 `@编号`」的显式约束。
+    3. **WebView/伪输入框聚焦不足及多级输入路由缺少三态写后回读驱动降级**：`AccessibilityNodeTextWriter.editableNode()` 缺少 `EditText` 类名判定与外层 `WebView` 子树回退扫描；`ensureTargetFocused` 点击触发框后未短轮询等待延迟挂载的真实可编辑节点；`TextInputRouter.executeRouteCascade` 仅看通道布尔返回值即提前返回，未按每级写后回读驱动降级（而若简单把 `postField == null` 当成 `verified = false` 继续降级又会对不暴露节点的自绘框重复灌入多遍文本）；且 `clearFirst` 在不可靠通道前提前调用 `ACTION_SET_TEXT("")` 破坏原文本。
+    4. **发送前门禁残留陈旧 `lastTypeAttempt` 触发死锁**：`ActionGuardrailState` 在失败 `Type` 之后即便输入框已通过其他交互获得有效文本、或模型已放弃打字改点列表选项等非提交控件时，仍不核销陈旧 `lastTypeAttempt(committed=false)`，最终累计拦截触发 `STATUS_BLOCKED_DECISION`。
+- 测试缺口：`HarnessObservationTriageTest`、`AndroidTextSinksTest`、`HarnessTextInputReceiptTest`、`KeyboardlessTextRouterTest`、`ActionGuardrailStateTest` 与 `VlmProtocolTest` 尚未覆盖同包跨页/截断带图升级、纯文本同名控件拒盲点消歧、WebView 子树聚焦回退、三态回读驱动多级降级（区分可读不匹配继续降级 vs 无节点不可观测防重输禁盲交）以及失败打字后改点列表项解锁门禁。
+- 线索：最小复现 `.scratch/Repro12306StationBug.java`、`.scratch/ReproTextCascadeAndGuardrailBug.java` 及魅族 20 抓屏 `.scratch/meizu_now.png`~`meizu_now5.png`；已合并 `t0124`。
+
+## 契约区
+
+### 范围
+
+- **同包跨页/弹窗/截断升级带图观察与输入框优先保留**：
+    - 将 `ObservationDiffer` 检出的页面切换（`APP_OR_PAGE_SWITCH`）、新弹窗/抽屉（`NEW_OVERLAY_OR_DIALOG`）及 `ObservationIndexer` 截断标志（`omittedCount > 0`）接入 `ObservationTriage.selectTier`，满足任一条件即升级为 `STRUCTURE_AND_IMAGE` 附带截图；仅同页微调且控件树完整未截断时走 `STRUCTURE_ONLY`。
+    - `ObservationIndexer` 在节点/字节预算截断时优先保留可编辑输入框与搜索框节点，避免顶部搜索框被长列表项挤出索引。
+- **同名控件防盲点消歧、横向方位标记与长列表搜输提示词约束**：
+    - 在紧凑观察行中为同行多列并列控件补充横向方位语义（左/中/右）。
+    - `ElementTargetResolver` 在纯文本/折叠文本匹配命中 2 个及以上同名可交互控件时，拒绝静默点击首个，返回列出全部同名候选 `@编号`、区域与方位坐标的类型化消歧错误。
+    - `PromptAssembler` 日常模式系统提示词补充硬约束：遇到车站/城市/机场/地址等长选项选择页优先点击搜索框并用 `type` 直接输入筛选，同屏出现多个同名控件时必须传 `@编号` 严禁传纯文本。
+- **WebView 聚焦对齐与三态写后回读驱动的多级输入级联（合并 `t0124`）**：
+    - 对齐 `AccessibilityNodeTextWriter.editableNode()` 与 `AccessibilityNodeFieldInspector`（补齐 `EditText` 类名判定及 `findFocus(FOCUS_INPUT)` 返回外层 `WebView` 容器时的活动窗口可编辑子节点回退扫描）；`ensureTargetFocused` 点击目标后做有界短轮询，等待跳转新页或延迟挂载的真实可编辑节点就绪。
+    - 将写后回读设计为**三态**（`核验匹配` / `可读但不匹配` / `无节点不可观测`）并内聚到多级输入路由级联循环中：
+        1. **核验匹配**：当前通道确认上屏并立即结束级联，允许执行 `submit=true`；
+        2. **可读但不匹配**（如上级 API 返回 `true` 但节点回读仍为空或未包含目标文本）：自动继续向下一级通道（`NODE_SET_TEXT → IME_COMMIT_TEXT → MOUSE_PASTE_MENU → PAGE_KEYPAD_TAP → SOFT_KEYBOARD_TAP`）降级重试，直至某级核验匹配或全部耗尽；
+        3. **无节点不可观测**（`postField == null`，如纯自绘/未暴露无障碍编辑节点的画布框）：在首个无错执行完毕的通道立即停止继续降级（防止同一文本被后续粘贴/软键盘重复输入多次），但回执显式置为 `verified = false`、写明无节点未核验诊断，并阻止 `submit=true` 自动盲提交。
+    - 调整 `clearFirst` 清空策略：不在级联前盲发 `ACTION_SET_TEXT("")` 提前破坏原框内容，而是随各通道自身覆盖/清空能力协同处理，确保上级静默失败时不丢失替换语义且不致锁死空框。
+- **发送前防呆门禁解锁（合并 `t0124`）**：
+    - `ActionGuardrailState` 在核验提交/搜索动作前，若最新窗口观察显示目标可编辑框内已具有有效非空文本，或模型在失败 `Type` 后已执行点选列表选项等非提交路径切换动作，自动核销陈旧的未上屏 `lastTypeAttempt`，不再误拦死锁为 `STATUS_BLOCKED_DECISION`。
+
+### 非范围
+
+- 不申请无障碍手势权限，不启用外设实体键盘描述符（全程维持免实体键盘纯指针边界）。
+- 不内置特定第三方 App（如 `com.MobileTicket`）包名硬编码特判，所有策略均为跨应用通用机制。
+
+### 验收标准
+
+<!-- 规范（门禁必留，不得删除） -->
+
+只写可观察、可独立验证的行为；每条使用稳定且不复用的 `AC-NNNN`（0001~9999，0000 为模板占位符）。需真实部署或人工环境验证时在编号前加 `[deploy]`。创建时均为未勾选（`- [ ]`）；实施验证通过后由实施 Agent 就地打勾（`- [x]`）；由 Review Agent 独立复核打勾真实性。技术选型不作为行为 AC。review 判 FAIL 且需修改交付内容时，实施 Agent 撤回全部打勾，修复并重验后重新打勾；reviewer 用 `TICK-VALID` / `TICK-VOID` 逐条判定。
+
+<!-- /规范 -->
+
+- [ ] AC-0001：同包内发生页面切换、弹出新弹窗/抽屉或观察索引发生节点/字节截断时，观察分层自动升级为带图模式（仅同页微调且控件树完整无截断时使用纯结构无图模式）；发生截断时可编辑输入框与搜索框优先保留在索引视图内。
+- [ ] AC-0002：同行并列控件在观察视图中附带左/中/右横向方位标记；纯文本目标解析在同屏命中 2 个及以上同名可交互控件时拒绝静默命中首个，返回包含全部同名候选 `@编号` 与方位坐标的类型化错误供消歧；日常模式系统提示词包含长选项页优先搜索框打字筛选及同名控件强制使用 `@编号` 的明确指引。
+- [ ] AC-0003：文本输入聚焦与节点写入支持外层 `WebView` 容器内的聚焦可编辑子节点扫描及点击后延迟挂载短轮询；多级输入级联按三态回读驱动——节点可读且不匹配时自动继续向下级通道降级直至上屏确认，无节点不可观测时在当前无错通道停止级联避免重复输入但返回 `verified = false` 并跳过自动提交，`clear_first` 在上级通道静默失效时不提前破坏原内容且回退通道正确替换旧值。
+- [ ] AC-0004：当某次 `Type` 未确认上屏后，若后续观察到输入框已实际具有非空目标文本，或模型改点非提交类页面选项切换路径，发送前门禁自动解除陈旧未上屏阻断，后续点击「搜索/确认/提交」正常放行，不再死锁触发 `STATUS_BLOCKED_DECISION`。
+
+### 可测试性声明
+
+<!-- 规范（门禁必留，不得删除） -->
+
+逐条说明不可自动测试的 AC 及替代验证；全部可测则写“全部 AC 可自动测试”。
+
+<!-- /规范 -->
+
+全部 AC 可自动测试
+
+## 上下文区
+
+- 关联 spec：docs/specs/standalone_voice_assistant.md
+- 来源：2026-12-08 魅族 20 12306 实测缺陷分析，合并 `t0123` 与 `t0124`
+
+### 有意不测
+
+- 不在自动化测试中直接驱动线上真实 12306 生产客户端下单（遵循防风控围栏，使用等价双同名站点首页 + 56 项截断 WebView 选站页 + 静默丢弃输入框替身在 JVM/Robolectric 层完整闭环复现与验证）。
+
+### 测试策略
+
+- **观察分诊与同名消歧单测（`HarnessObservationTriageTest`、`ObservationIndexerTest`、`VlmProtocolTest`）**：验证同包 `APP_OR_PAGE_SWITCH` / `NEW_OVERLAY_OR_DIALOG` / `omittedCount > 0` 触发 `STRUCTURE_AND_IMAGE`，截断优先保留编辑框，同行并列双「南京」输出左/右标记且纯文本 `"南京"` 返回含双候选 `@编号` 的消歧错误，`@编号` 直点精确命中右侧到达站，日常提示词含长列表搜输与同名 `@编号` 规则。
+- **三态回读级联与 WebView 聚焦单测（`AndroidTextSinksTest`、`HarnessTextInputReceiptTest`、`KeyboardlessTextRouterTest`）**：新增（不静默篡改旧测试预期，失效旧测试显式说明并替换）外层 `WebView` 聚焦子节点回退、点击伪搜索框延迟挂载等待、`NODE_SET_TEXT`/`IME_COMMIT_TEXT`/`MOUSE_PASTE_MENU` 返回成功但节点文本未匹配时逐级降级成功上屏、`postField == null` 不可观测时执行一次即停（不重复粘贴/敲键）且 `verified = false` 禁盲交、`clearFirst` 回退一致性测试。
+- **门禁防死锁与端侧闭环单测（`ActionGuardrailStateTest`、`SuperappGuardrailsTest`）**：验证失败 `Type` 后改点列表车站项再点「搜索/查询」或框内随后已有文本时正常放行不死锁。
+- **全量门禁**：执行 `docs/blueprint/testing.md` 的 `test_cmd`。
+
+### 未知契约清单
+
+<!-- 规范（门禁必留，不得删除） -->
+
+未核实的外部契约标为 `UNVERIFIED-BLOCKING` 或 `UNVERIFIED-SPIKE`；核实后改写为结论和验证方式。无则写“无”。
+
+<!-- /规范 -->
+
+- 无
+
+### 风险与回退
+
+- 风险：同包截断升级带图可能略微增加长列表页带图请求比例；点击触发框后的短轮询若等待过久可能拉长单步输入耗时。
+- 回退：短轮询严格限制有界低延迟窗口（例如总上限 `<= 600ms`，一旦检出可编辑节点或急停立即提前返回）；仅在真实发生跨页/弹窗/截断时才升级带图，常规无截断同页操作仍保持纯结构快路径。
+
+### 依赖与约束
+
+- 依赖 `t0115`（在 `LocalAgentRuntime` 职责拆分完成后实施观察分诊与门禁改动，避免核心运行时合并冲突）。
+- 遵守 TDD 铁律：`HarnessTextInputReceiptTest` 中原有假设「`NODE_SET_TEXT` 静默丢弃后不降级」的失效旧断言须按规范显式移除并写明理由，新增覆盖三态回读降级新契约的测试。
+
+### Finalization 时更新的 blueprint
+
+- `docs/blueprint/architecture.md`：更新三级观察分诊触发条件、同名控件消歧与横向方位标记、免键盘输入三态回读驱动级联规则及发送前门禁核销语义。
+- `docs/specs/standalone_voice_assistant.md`：更新免实体键盘四级输入与语义化动作消歧说明，并在 front matter `tasks` 中登记 `t0123`。

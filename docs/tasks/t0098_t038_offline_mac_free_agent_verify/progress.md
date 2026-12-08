@@ -5,9 +5,9 @@ title: "t038 脱离 Mac 端侧 Agent 全链路真机验收"
 kind: "entry"
 created_at: "2026-12-02T23:24:40+08:00"
 created_at_source: "git-backfill"
-status: "draft"
+status: "dropped"
 delivery_mode: ""
-resolution: ""
+resolution: "obsolete"
 branch: ""
 worktree: ""
 review_level: ""
@@ -17,7 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
-note: ""
+note: "dropped(obsolete): 端侧独立总装(t0041/t0042)、HOGP 重连(t0118)与内置离线 ASR(t0119 断网真机验证)已取代旧外部 ASR 全链路验收；新架构端侧回归由 t0128/t0127 承接"
 ---
 
 # Task 进展
@@ -32,6 +32,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 - 处理：未开；离线实现已随主线合入，真机全链路待补。
 - 迁移来源：原 p037
+- 2026-12-09T03:18:10+08:00 | dropped (obsolete): 端侧独立总装(t0041/t0042)、HOGP 重连(t0118)与内置离线 ASR(t0119 断网真机验证)已取代旧外部 ASR 全链路验收；新架构端侧回归由 t0128/t0127 承接
 
 ## Review 处置
 

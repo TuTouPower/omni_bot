@@ -5,9 +5,9 @@ title: "t036 BLE 桥接与中文输入真机补验"
 kind: "entry"
 created_at: "2026-12-02T22:58:10+08:00"
 created_at_source: "git-backfill"
-status: "draft"
+status: "dropped"
 delivery_mode: ""
-resolution: ""
+resolution: "obsolete"
 branch: ""
 worktree: ""
 review_level: ""
@@ -17,7 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
-note: ""
+note: "dropped(obsolete): 旧 t036 依赖物理键盘 Ctrl+V 与相对指针的补验已由 t0040 直驱触控、t0044 免键盘四级输入(d004)、t0055 USB Digitizer 及 t0123 三态回读级联完全取代"
 ---
 
 # Task 进展
@@ -31,6 +31,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
 - 迁移来源：原 p036
+- 2026-12-09T03:18:10+08:00 | dropped (obsolete): 旧 t036 依赖物理键盘 Ctrl+V 与相对指针的补验已由 t0040 直驱触控、t0044 免键盘四级输入(d004)、t0055 USB Digitizer 及 t0123 三态回读级联完全取代
 
 ## Review 处置
 

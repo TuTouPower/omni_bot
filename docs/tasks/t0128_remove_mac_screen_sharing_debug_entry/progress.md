@@ -1,20 +1,20 @@
 ---
 tid: "t0128"
 slug: "remove_mac_screen_sharing_debug_entry"
-title: "移除电脑画面共享调试入口并保留硬急停"
+title: "移除电脑画面共享与双轨编排并迁移靶场回归至端侧开放 API"
 kind: "entry"
 created_at: "2026-12-08T22:53:33+08:00"
-status: "draft"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "full"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
-depends_on: ""
+depends_on: "t0120"
 conflicts_with: ""
 note: ""
 ---
@@ -29,7 +29,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-09T03:24:19+08:00 | promoted: draft -> todo (review_level=full)
 
 ## Review 处置
 

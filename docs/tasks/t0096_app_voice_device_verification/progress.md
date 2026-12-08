@@ -5,9 +5,9 @@ title: "t037 AC-004 与离线中文 TTS 真机补验"
 kind: "entry"
 created_at: "2026-12-02T22:46:45+08:00"
 created_at_source: "git-backfill"
-status: "draft"
+status: "dropped"
 delivery_mode: ""
-resolution: ""
+resolution: "obsolete"
 branch: ""
 worktree: ""
 review_level: ""
@@ -17,7 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
-note: ""
+note: "dropped(obsolete): 离线中文 TTS 与 220ms 尾音保护(d006)及续听代际校验已在 t0042 闭环，原待外部云端 ASR Key 的 10 轮验收因 t0119 彻底移除云端 ASR 改为内置离线 Paraformer 而过时"
 ---
 
 # Task 进展
@@ -32,6 +32,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 - 处理：未开；待物理麦克风与账号配置就绪后补验。
 - 迁移来源：原 p035
+- 2026-12-09T03:18:10+08:00 | dropped (obsolete): 离线中文 TTS 与 220ms 尾音保护(d006)及续听代际校验已在 t0042 闭环，原待外部云端 ASR Key 的 10 轮验收因 t0119 彻底移除云端 ASR 改为内置离线 Paraformer 而过时
 
 ## Review 处置
 

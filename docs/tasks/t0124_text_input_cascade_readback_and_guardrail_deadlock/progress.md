@@ -4,9 +4,9 @@ slug: "text_input_cascade_readback_and_guardrail_deadlock"
 title: "修复文本输入未回读核验即终止降级导致死锁及门禁误触发决策无效中止"
 kind: "bug"
 created_at: "2026-12-08T19:51:46+08:00"
-status: "draft"
+status: "dropped"
 delivery_mode: ""
-resolution: ""
+resolution: "combined"
 branch: ""
 worktree: ""
 review_level: ""
@@ -16,7 +16,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
-note: ""
+note: "dropped(combined): 合并入 t0123：同属 12306 选站与文本输入链路缺陷，统一按三态回读驱动多级输入降级与门禁防死锁一次闭环交付"
 ---
 
 # Task 进展
@@ -29,7 +29,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-09T03:18:11+08:00 | dropped (combined): 合并入 t0123：同属 12306 选站与文本输入链路缺陷，统一按三态回读驱动多级输入降级与门禁防死锁一次闭环交付
 
 ## Review 处置
 

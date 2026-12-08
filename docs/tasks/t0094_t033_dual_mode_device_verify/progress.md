@@ -5,9 +5,9 @@ title: "t033 双模固件真机插拔与 USB/BLE 共存验收"
 kind: "entry"
 created_at: "2026-12-02T22:36:07+08:00"
 created_at_source: "git-backfill"
-status: "draft"
+status: "dropped"
 delivery_mode: ""
-resolution: ""
+resolution: "obsolete"
 branch: ""
 worktree: ""
 review_level: ""
@@ -17,7 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
-note: ""
+note: "dropped(obsolete): 旧 t033 双模插拔挂账已由 t0040(d003)、t0043(d002)、t0055(d007) 与 t0118(d008) 架构重构及真机验证覆盖；双外设真机切换纳入 t0127"
 ---
 
 # Task 进展
@@ -32,6 +32,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 - 处理：未开；仅完成构建/烧录与真机回归基线，五项验收均未通过。
 - 迁移来源：原 p033
+- 2026-12-09T03:18:10+08:00 | dropped (obsolete): 旧 t033 双模插拔挂账已由 t0040(d003)、t0043(d002)、t0055(d007) 与 t0118(d008) 架构重构及真机验证覆盖；双外设真机切换纳入 t0127
 
 ## Review 处置
 

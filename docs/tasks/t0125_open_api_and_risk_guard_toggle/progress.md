@@ -14,8 +14,8 @@ review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
-depends_on: ""
-conflicts_with: "t0118,t0119"
+depends_on: "t0122"
+conflicts_with: ""
 note: ""
 ---
 

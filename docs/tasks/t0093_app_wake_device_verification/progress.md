@@ -5,9 +5,9 @@ title: "t035 AC-004 真机唤醒自愈补验"
 kind: "entry"
 created_at: "2026-12-02T22:21:45+08:00"
 created_at_source: "git-backfill"
-status: "draft"
+status: "dropped"
 delivery_mode: ""
-resolution: ""
+resolution: "obsolete"
 branch: ""
 worktree: ""
 review_level: ""
@@ -17,7 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
-note: ""
+note: "dropped(obsolete): 旧 aifei 包名与 Mac screen_receiver 取帧补验已由 t0041/t0109 无障碍静默自愈待命及 t0128 去电脑共享替代；NFC 触发纳入 t0127 真机验收"
 ---
 
 # Task 进展
@@ -32,6 +32,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 - 处理：未开；NFC 主通道以意图模拟通过，物理通道与 USB 回退待补。
 - 迁移来源：原 p032
+- 2026-12-09T03:18:09+08:00 | dropped (obsolete): 旧 aifei 包名与 Mac screen_receiver 取帧补验已由 t0041/t0109 无障碍静默自愈待命及 t0128 去电脑共享替代；NFC 触发纳入 t0127 真机验收
 
 ## Review 处置
 
