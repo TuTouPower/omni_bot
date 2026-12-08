@@ -291,7 +291,8 @@ class AgentSettingsActivity : AppCompatActivity() {
         }
 
         val wakeWords = mutableListOf<String>()
-        val wakeAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, wakeWords).apply {
+        val wakeDisplayLabels = mutableListOf<String>()
+        val wakeAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, wakeDisplayLabels).apply {
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
         wakeSpinner.adapter = wakeAdapter
@@ -311,13 +312,15 @@ class AgentSettingsActivity : AppCompatActivity() {
                 when {
                     !snap.connected -> Unit
                     snap.wakeCatalogError != null -> append(" ｜ ").append(snap.wakeCatalogError)
-                    desired.isNotBlank() -> append(" ｜ 当前唤醒词：").append(desired)
+                    desired.isNotBlank() -> append(" ｜ 当前唤醒词：").append(WakeWordLabels.displayName(desired))
                     snap.wakeWords.isEmpty() -> append(" ｜ 板载无可用唤醒词")
                 }
             }
             if (wakeWords != snap.wakeWords) {
                 wakeWords.clear()
                 wakeWords.addAll(snap.wakeWords)
+                wakeDisplayLabels.clear()
+                wakeDisplayLabels.addAll(snap.wakeWords.map(WakeWordLabels::displayName))
                 wakeAdapter.notifyDataSetChanged()
             }
             val selectedIndex = wakeWords.indexOf(desired).takeIf { it >= 0 } ?: 0
@@ -435,7 +438,7 @@ class AgentSettingsActivity : AppCompatActivity() {
         }
 
         applyWakeButton.setOnClickListener {
-            val selectedWord = wakeSpinner.selectedItem?.toString().orEmpty()
+            val selectedWord = wakeWords.getOrNull(wakeSpinner.selectedItemPosition).orEmpty()
             applyBoardWakeWord(selectedWord, status, closeSubpageOnSuccess = false)
         }
 
@@ -691,12 +694,13 @@ class AgentSettingsActivity : AppCompatActivity() {
             status.text = "暂无可切换唤醒词"
             return
         }
-        status.text = "正在切换板载唤醒词：$selectedWord…"
+        val label = WakeWordLabels.displayName(selectedWord)
+        status.text = "正在切换板载唤醒词：$label…"
         lifecycleScope.launch {
             val ok = withContext(Dispatchers.IO) {
                 StandaloneAgentHost.selectWakeWord(selectedWord)
             }
-            status.text = if (ok) "已切换板载唤醒词：$selectedWord" else "外设未连接或切换唤醒词失败"
+            status.text = if (ok) "已切换板载唤醒词：$label" else "外设未连接或切换唤醒词失败"
             if (ok && closeSubpageOnSuccess && !isDestroyed) {
                 closeWakeWordsSubpage()
             }
@@ -800,7 +804,7 @@ class AgentSettingsActivity : AppCompatActivity() {
         val wakeLabel = when {
             !peripheral.connected -> "未连接"
             !peripheral.wakeCatalogError.isNullOrBlank() -> "读取异常"
-            peripheral.activeWakeWord.isNotBlank() -> peripheral.activeWakeWord
+            peripheral.activeWakeWord.isNotBlank() -> WakeWordLabels.displayName(peripheral.activeWakeWord)
             else -> "${peripheral.wakeWords.size} 个"
         }
         SettingsUiBuilder.addChevronRow(

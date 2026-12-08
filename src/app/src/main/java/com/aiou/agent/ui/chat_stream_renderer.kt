@@ -311,7 +311,10 @@ internal object ChatStreamRenderer {
         onQuickSuggestion: (String) -> Unit,
     ) {
         container.addView(buildTimeHeader(context, "就绪待命", addTopSpacing = false))
-        val wakeHint = activeWakeWord.takeIf { it.isNotBlank() }?.let { "“$it”" } ?: "唤醒词"
+        val wakeHint = activeWakeWord
+            .takeIf { it.isNotBlank() }
+            ?.let { "“${WakeWordLabels.displayName(it)}”" }
+            ?: "唤醒词"
         val welcome = "你好，我是欧宝。你可以直接打字发任务，或对外置 ESP32 麦克风喊${wakeHint}让我切到目标应用替你点按操作；遇到支付、转账或密码框时我会立即停手转交给你。"
         container.addView(buildBotTextRow(context, welcome))
 
@@ -432,8 +435,9 @@ internal object ChatStreamRenderer {
         }
         col.addView(bubble)
 
+        val displayWake = WakeWordLabels.displayName(wakeWord).ifBlank { "外设语音" }
         val srcLabel = if (source == TaskRecord.SOURCE_VOICE) {
-            "🎙️ ${wakeWord.ifBlank { "外设语音" }}"
+            "🎙️ $displayWake"
         } else {
             "键盘输入"
         }

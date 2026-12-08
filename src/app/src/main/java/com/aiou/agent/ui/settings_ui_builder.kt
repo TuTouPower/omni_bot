@@ -269,7 +269,7 @@ internal object SettingsUiBuilder {
             }
             row.addView(
                 TextView(context).apply {
-                    text = word
+                    text = WakeWordLabels.displayName(word)
                     textSize = 14.5f
                     setTextColor(ContextCompat.getColor(context, R.color.text_primary))
                     if (isSelected) typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)

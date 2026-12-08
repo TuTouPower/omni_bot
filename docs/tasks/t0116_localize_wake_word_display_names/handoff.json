@@ -1,0 +1,11 @@
+{
+  "tid": "t0116",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "6461775b752efc8c1c758d653b1db9993dfb9e3c",
+  "tests": "`./src/gradlew -p src :app:testDebugUnitTest :testapp:testDebugUnitTest :testapp:processReleaseMainManifest assembleDebug lintDebug --console=plain`（BUILD SUCCESSFUL）；`python3 -m py_compile scripts/*.py tests/e2e/*.py`、`pytest tests/unit -q`（542 passed）与 `pytest .repo_template/tests -q -m contract`（408 passed, 1 skipped）均通过",
+  "blackbox": "待 t0117 诊断修完及 ESP32 重刷后统一打包重装在魅族 20 真机联合核验（本条目为端侧纯 UI 展示映射修复，离线单元测试已覆盖全部展示位点）",
+  "review": "无（delivery_mode=direct，跳过独立审阅）",
+  "follow_up_tasks": [],
+  "findings": []
+}

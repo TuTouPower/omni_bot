@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.Spinner
 import android.widget.TextView
@@ -181,8 +183,9 @@ class StandaloneStandbyUiTest {
         assertTrue("通知栏急停必须下发外设 reset 释放", resetLatch.await(2, TimeUnit.SECONDS))
     }
 
+    // 原 `settings applies connected board wake word and releases HID through hard stop` 断言界面直出原始拼音 "nihaoxiaozhi"/"sophia"，随唤醒词中文化语义失效，已按 AGENTS.md 替换为中文展示 + 底层 ID 下发验证。
     @Test
-    fun `settings applies connected board wake word and releases HID through hard stop`() {
+    fun `settings displays localized chinese wake words while sending firmware word ids and releases HID`() {
         val secrets = InMemorySecrets()
         AgentSettingsActivity.secretStoreFactory = { secrets }
         val store = LocalAgentStore(RuntimeEnvironment.getApplication(), secrets)
@@ -196,26 +199,53 @@ class StandaloneStandbyUiTest {
             snapshot = PeripheralStatusSnapshot(
                 connected = true,
                 mode = HidMode.BLE_ABS,
-                wakeWords = listOf("nihaoxiaozhi", "sophia"),
+                wakeWords = listOf("nihaoxiaozhi", "haixiaoou", "xiaoyutongxue", "sophia"),
                 activeWakeWord = "nihaoxiaozhi",
             ),
         )
         Robolectric.buildActivity(AgentSettingsActivity::class.java).setup().use { controller ->
             val activity = controller.get()
             val peripheral = activity.findViewById<TextView>(R.id.tvPeripheralStatus)
+            val spinner = activity.findViewById<Spinner>(R.id.spinnerWakeWord)
             val apply = activity.findViewById<Button>(R.id.btnApplyWakeWord)
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue(apply.isEnabled)
-            assertTrue(peripheral.text.contains("nihaoxiaozhi"))
-            activity.findViewById<Spinner>(R.id.spinnerWakeWord).setSelection(1)
+            assertTrue("状态栏应显示中文唤醒词你好小智: ${peripheral.text}", peripheral.text.contains("你好小智"))
+            assertFalse("状态栏不应直接暴露原始拼音 nihaoxiaozhi: ${peripheral.text}", peripheral.text.contains("nihaoxiaozhi"))
+            assertEquals("你好小智", spinner.adapter.getItem(0))
+            assertEquals("嗨小欧", spinner.adapter.getItem(1))
+            assertEquals("小宇同学", spinner.adapter.getItem(2))
+            assertEquals("Sophia", spinner.adapter.getItem(3))
+
+            val haixiaoouRow = activity.findViewById<View>(R.id.llWakeWordsListGroup)
+                .findViewWithTag<View>(SettingsUiBuilder.TAG_WAKE_ITEM_PREFIX + "haixiaoou")
+            val rowTexts = mutableListOf<String>()
+            fun collect(v: View) {
+                if (v is TextView) rowTexts += v.text.toString()
+                if (v is ViewGroup) for (i in 0 until v.childCount) collect(v.getChildAt(i))
+            }
+            collect(haixiaoouRow)
+            assertTrue("唤醒词列表行应显示「嗨小欧」: $rowTexts", rowTexts.contains("嗨小欧"))
+            assertFalse("唤醒词列表行不应直接显示拼音 haixiaoou: $rowTexts", rowTexts.contains("haixiaoou"))
+
+            haixiaoouRow.performClick()
+            val haixiaoouDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (!peripheral.text.contains("嗨小欧") && System.nanoTime() < haixiaoouDeadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+            assertTrue(transport.writes.any { it.endsWith(" wake_set haixiaoou") })
+            assertTrue(peripheral.text.contains("嗨小欧"))
+
+            spinner.setSelection(3)
             apply.performClick()
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-            while (!peripheral.text.contains("sophia") && System.nanoTime() < deadline) {
+            val sophiaDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (!peripheral.text.contains("Sophia") && System.nanoTime() < sophiaDeadline) {
                 shadowOf(Looper.getMainLooper()).idle()
                 Thread.sleep(5)
             }
             assertTrue(transport.writes.any { it.endsWith(" wake_set sophia") })
-            assertTrue(peripheral.text.contains("sophia"))
+            assertTrue(peripheral.text.contains("Sophia"))
             assertEquals(settings, store.loadConfig())
 
             var cancelled = false

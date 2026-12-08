@@ -498,7 +498,9 @@ internal object ReadinessDiagnostics {
                 severity = ReadinessSeverity.READY,
                 reason = buildString {
                     append("语音识别配置完整")
-                    if (input.activeWakeWord.isNotBlank()) append(" · 唤醒词 ${input.activeWakeWord}")
+                    if (input.activeWakeWord.isNotBlank()) {
+                        append(" · 唤醒词 ${WakeWordLabels.displayName(input.activeWakeWord)}")
+                    }
                 },
                 fixLabel = "",
                 fixAction = QuickFixAction.NONE,
