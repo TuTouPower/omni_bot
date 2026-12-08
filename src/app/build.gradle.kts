@@ -13,6 +13,13 @@ android {
         targetSdk = 35
         versionCode = 3
         versionName = "0.3.0"
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+    }
+
+    androidResources {
+        noCompress += "onnx"
     }
 
     buildTypes {
@@ -60,4 +67,34 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
+}
+
+// t0119: 内置离线 Paraformer 模型资产必须随 APK 打包；缺失时在打包阶段显式失败并给出拉取指引。
+val asrModelAsset = layout.projectDirectory.file("src/main/assets/asr/model.int8.onnx")
+val asrTokensAsset = layout.projectDirectory.file("src/main/assets/asr/tokens.txt")
+val asrJniDir = layout.projectDirectory.dir("src/main/jniLibs/arm64-v8a")
+val asrJniFiles = listOf(
+    "libonnxruntime.so",
+    "libsherpa-onnx-jni.so",
+    "libsherpa-onnx-c-api.so",
+    "libsherpa-onnx-cxx-api.so",
+)
+tasks.register("verifyAsrAssets") {
+    doLast {
+        val missingAssets = listOf(asrModelAsset, asrTokensAsset).filterNot { it.asFile.isFile }
+        val missingJni = asrJniFiles.filterNot { asrJniDir.file(it).asFile.isFile }
+        if (missingAssets.isNotEmpty() || missingJni.isNotEmpty()) {
+            throw GradleException(
+                "缺少内置离线语音模型资产或 JNI 库：" +
+                    (missingAssets.map { it.asFile.path } + missingJni.map { asrJniDir.file(it).asFile.path })
+                        .joinToString() +
+                    "；请先运行 python3 scripts/fetch_asr_models.py",
+            )
+        }
+    }
+}
+// 只挂在 APK 打包任务上；isIncludeAndroidResources 会让 JVM 单测依赖 merge*Assets，
+// 不能把缺模型错误提前到单测门禁（AC-0004 要求未拉取模型时单测仍可通过）。
+tasks.matching { it.name == "packageDebug" || it.name == "packageRelease" }.configureEach {
+    dependsOn("verifyAsrAssets")
 }

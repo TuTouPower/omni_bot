@@ -65,11 +65,13 @@ class OtaSettingsUiTest {
 
     @Before
     fun setUp() {
+        ReadinessCollector.offlineAsrStatusOverride = com.aiou.agent.voice.AsrAssetStatus(true)
         StandaloneAgentHost.resetForTest()
     }
 
     @After
     fun tearDown() {
+        ReadinessCollector.offlineAsrStatusOverride = null
         AgentSettingsActivity.secretStoreFactory = null
         StandaloneAgentHost.resetForTest()
     }

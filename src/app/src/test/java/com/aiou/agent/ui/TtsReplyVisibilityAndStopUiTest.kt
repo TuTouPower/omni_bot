@@ -178,7 +178,6 @@ class TtsReplyVisibilityAndStopUiTest {
         val voiceRuntime = StandaloneVoiceRuntime(
             context = app,
             transportProvider = { null },
-            configProvider = { store.loadConfig() },
             runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 0) },
             onHardStop = { StandaloneAgentHost.hardStop() },
             ttsEngine = holdingTts,

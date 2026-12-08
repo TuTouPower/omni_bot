@@ -1,0 +1,20 @@
+{
+  "tid": "t0119",
+  "attempt": 1,
+  "execution_id": "119e2020f8994c7eb9672bce056b226d",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0119_embedded_offline_paraformer_asr",
+  "base_sha": "52b1f05a0650be51c9dfa469e2b38926a6e10817",
+  "spec_source_sha": "4e861d847e633a3ee2337dd04d7bc69d28895ae4",
+  "tests": "`pytest tests/unit` 552 项与 `:app:testDebugUnitTest` / `:testapp:testDebugUnitTest` / `assembleDebug` / `lintDebug` / 408 项契约测试全绿；模型拉取脚本 4 项通过",
+  "blackbox": "最终 APK 在断移动数据的魅族 20 + ESP32-S3 上经外设麦克风说「打开设置」离线转写并完成任务，日志 `offline paraformer model loaded` 与 60 秒 `released after idle`；取消口令由单测覆盖，用户确认不再补验",
+  "review": "code Round 4 PASS / test Round 4 PASS，`reviewed_scope` 与当前 tip 一致；AC-0005 按用户豁免 trust_prior，无未解决 finding时填写",
+  "review_scope": "36372bc88808f9ed",
+  "follow_up_tasks": [
+    "t0130"
+  ],
+  "findings": [
+    "d0010"
+  ]
+}

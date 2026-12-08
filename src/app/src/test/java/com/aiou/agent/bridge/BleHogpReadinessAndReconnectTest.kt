@@ -153,9 +153,6 @@ class BleHogpReadinessAndReconnectTest {
         val store = LocalAgentStore(app, secrets)
         store.saveConfig(
             AgentConfig(
-                asrBaseUrl = "https://asr.example.com",
-                asrApiKey = "asr-k",
-                asrModel = "whisper-1",
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "vlm-k",
                 vlmModel = "vlm-1",

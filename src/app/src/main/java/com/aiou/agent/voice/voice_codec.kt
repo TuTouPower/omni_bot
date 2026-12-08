@@ -77,46 +77,6 @@ internal object AdpcmDecoder {
     }
 }
 
-internal object WavEncoder {
-    private const val HEADER_BYTES = 44
-
-    fun encode(capture: VoiceCapture): ByteArray {
-        val dataSize = capture.pcm16le.size
-        val out = ByteArray(HEADER_BYTES + dataSize)
-        writeAscii(out, 0, "RIFF")
-        writeLe32(out, 4, 36 + dataSize)
-        writeAscii(out, 8, "WAVE")
-        writeAscii(out, 12, "fmt ")
-        writeLe32(out, 16, 16)
-        writeLe16(out, 20, 1)
-        writeLe16(out, 22, capture.channelCount)
-        writeLe32(out, 24, capture.sampleRate)
-        writeLe32(out, 28, capture.sampleRate * capture.channelCount * capture.bitsPerSample / 8)
-        writeLe16(out, 32, capture.channelCount * capture.bitsPerSample / 8)
-        writeLe16(out, 34, capture.bitsPerSample)
-        writeAscii(out, 36, "data")
-        writeLe32(out, 40, dataSize)
-        capture.pcm16le.copyInto(out, HEADER_BYTES)
-        return out
-    }
-
-    private fun writeAscii(out: ByteArray, offset: Int, value: String) {
-        for (i in value.indices) out[offset + i] = value[i].code.toByte()
-    }
-
-    private fun writeLe16(out: ByteArray, offset: Int, value: Int) {
-        out[offset] = (value and 0xFF).toByte()
-        out[offset + 1] = ((value shr 8) and 0xFF).toByte()
-    }
-
-    private fun writeLe32(out: ByteArray, offset: Int, value: Int) {
-        out[offset] = (value and 0xFF).toByte()
-        out[offset + 1] = ((value shr 8) and 0xFF).toByte()
-        out[offset + 2] = ((value shr 16) and 0xFF).toByte()
-        out[offset + 3] = ((value shr 24) and 0xFF).toByte()
-    }
-}
-
 internal class VoiceStreamAssembler(private val maxSamples: Int = 16_000 * 15) {
     private val samples = mutableListOf<Short>()
     private var expectedSeq: Int? = null

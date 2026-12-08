@@ -39,3 +39,5 @@ docs/archive/reviews/review_*/_meta/
 # 派生 task 索引不再入库（task 文件是唯一权威）
 docs/tasks_index.json
 # repo-template:end
+/src/app/src/main/jniLibs/
+/src/app/src/main/assets/asr/

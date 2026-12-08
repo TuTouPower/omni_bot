@@ -16,6 +16,12 @@ import com.aiou.agent.input.PointerExecutorTapper
 import com.aiou.agent.input.SubmitActionLocator
 import com.aiou.agent.input.TextInputRouter
 import com.aiou.agent.service.HardStopReceiver
+import com.aiou.agent.voice.AsrAssetProvider
+import com.aiou.agent.voice.AsrAssetStatus
+import com.aiou.agent.voice.AsrModelAssets
+import com.aiou.agent.voice.OfflineAsrEngine
+import com.aiou.agent.voice.OfflineRecognizerFactory
+import com.aiou.agent.voice.OfflineRecognizerHandle
 import com.aiou.agent.voice.StandaloneVoiceRuntime
 import com.aiou.agent.voice.TtsEngine
 import okhttp3.Interceptor
@@ -36,6 +42,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -454,131 +461,6 @@ class StandaloneRuntimeWiringTest {
     }
 
     @Test
-    fun `StandaloneVoiceRuntime reuses single HTTP client, awaits mute before speaking, and cancels in-flight ASR on hard stop`() {
-        val app = RuntimeEnvironment.getApplication()
-        val cfg = AgentConfig(
-            asrBaseUrl = "https://asr.example.com",
-            asrApiKey = "asr-key",
-            asrModel = "whisper-1",
-        )
-        val events = CopyOnWriteArrayList<String>()
-        val muteGate = CountDownLatch(1)
-        val muteEntered = CountDownLatch(1)
-        val ttsSpoken = CountDownLatch(1)
-        var asrRequests = 0
-        val asrEntered = CountDownLatch(1)
-        val asrCancelled = CountDownLatch(1)
-
-        val sharedAsrHttp = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
-            asrRequests++
-            if (asrRequests == 1) {
-                Response.Builder()
-                    .request(chain.request())
-                    .protocol(Protocol.HTTP_1_1)
-                    .code(200)
-                    .message("OK")
-                    .body("{\"text\":\"第一次语音\"}".toResponseBody("application/json".toMediaType()))
-                    .build()
-            } else {
-                asrEntered.countDown()
-                val call = chain.call()
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-                while (!call.isCanceled() && System.nanoTime() < deadline) {
-                    Thread.sleep(10)
-                }
-                if (call.isCanceled()) asrCancelled.countDown()
-                throw java.io.IOException("canceled")
-            }
-        }).build()
-
-        val fakeTts = object : TtsEngine {
-            private var done: (() -> Unit)? = null
-            override fun speak(text: String, onDone: () -> Unit, onError: (String) -> Unit) {
-                events.add("speak:$text")
-                done = onDone
-                ttsSpoken.countDown()
-            }
-            override fun stop() = Unit
-            override fun chineseOfflineAvailable(): Boolean = true
-            fun finish() = done?.invoke()
-        }
-
-        val firstGoalDone = CountDownLatch(1)
-        val runtime = StandaloneVoiceRuntime(
-            context = app,
-            transportProvider = { null },
-            configProvider = { cfg },
-            runGoal = {
-                firstGoalDone.countDown()
-                RunResult(LocalAgentRuntime.STATUS_FINISHED, 1)
-            },
-            onHardStop = {},
-            ttsEngine = fakeTts,
-            writeVoiceControl = { cmd ->
-                if (cmd == BleVoiceGatt.CMD_MUTE) {
-                    muteEntered.countDown()
-                    muteGate.await(2, TimeUnit.SECONDS)
-                    events.add("mute_acked")
-                } else if (cmd == BleVoiceGatt.CMD_UNMUTE) {
-                    events.add("unmute_acked")
-                } else if (cmd == BleVoiceGatt.CMD_LISTEN) {
-                    events.add("listen_acked")
-                }
-                true
-            },
-            asrHttpClient = sharedAsrHttp,
-            tailGuardMs = 0L,
-        )
-        try {
-            StandaloneAgentHost.ensureInitialized()
-            StandaloneAgentHost.installTestVoiceRuntime(runtime)
-
-            // 1) 验证静音确认完成之前 TTS 绝不开始播报
-            Thread { runtime.speech.speak("测试播报") }.start()
-            assertTrue(muteEntered.await(2, TimeUnit.SECONDS))
-            Thread.sleep(40)
-            assertTrue("外设静音确认前不得启动 TTS: $events", events.none { it.startsWith("speak:") })
-            muteGate.countDown()
-            assertTrue(ttsSpoken.await(2, TimeUnit.SECONDS))
-            assertEquals(listOf("mute_acked", "speak:测试播报"), events.toList())
-            fakeTts.finish()
-            assertEquals(listOf("mute_acked", "speak:测试播报", "unmute_acked"), events.toList())
-
-            // 2) 验证多轮听写复用同一个 OkHttpClient，且 HardStopReceiver 立即取消在途 ASR 请求
-            fun packet(flags: Int, seq: Int, payload: ByteArray = ByteArray(0)): ByteArray {
-                val out = ByteArray(8 + payload.size)
-                out[0] = 'A'.code.toByte()
-                out[1] = 'F'.code.toByte()
-                out[2] = 1
-                out[3] = flags.toByte()
-                out[4] = (seq and 0xFF).toByte()
-                out[5] = ((seq shr 8) and 0xFF).toByte()
-                out[6] = (payload.size and 0xFF).toByte()
-                out[7] = ((payload.size shr 8) and 0xFF).toByte()
-                payload.copyInto(out, 8)
-                return out
-            }
-            val chunk = ByteArray(10) { 0x11 }
-            runtime.onBleAudioPacket(packet(BleVoiceGatt.FLAG_START, 0))
-            runtime.onBleAudioPacket(packet(BleVoiceGatt.FLAG_DATA, 1, chunk))
-            runtime.onBleAudioPacket(packet(BleVoiceGatt.FLAG_END, 2))
-            assertTrue(firstGoalDone.await(2, TimeUnit.SECONDS))
-
-            runtime.onBleAudioPacket(packet(BleVoiceGatt.FLAG_START, 0))
-            runtime.onBleAudioPacket(packet(BleVoiceGatt.FLAG_DATA, 1, chunk))
-            runtime.onBleAudioPacket(packet(BleVoiceGatt.FLAG_END, 2))
-            assertTrue(asrEntered.await(2, TimeUnit.SECONDS))
-
-            HardStopReceiver().onReceive(app, Intent())
-            assertTrue("HardStopReceiver 必须立即取消在途 ASR 请求", asrCancelled.await(2, TimeUnit.SECONDS))
-            assertEquals(2, asrRequests)
-        } finally {
-            muteGate.countDown()
-            runtime.shutdown()
-        }
-    }
-
-    @Test
     fun `HardStopReceiver does not block on slow voice unmute and runManagedGoal aborts cleanly when stopped during connect`() {
         val app = RuntimeEnvironment.getApplication()
         val store = LocalAgentStore(app, InMemorySecretStore())
@@ -601,7 +483,6 @@ class StandaloneRuntimeWiringTest {
         val runtime = StandaloneVoiceRuntime(
             context = app,
             transportProvider = { null },
-            configProvider = { store.loadConfig() },
             runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
             onHardStop = {},
             ttsEngine = fakeTts,
@@ -692,9 +573,6 @@ class StandaloneRuntimeWiringTest {
         val store = LocalAgentStore(app, InMemorySecretStore())
         store.saveConfig(
             AgentConfig(
-                asrBaseUrl = "https://asr.example.com",
-                asrApiKey = "asr-key",
-                asrModel = "whisper-1",
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "vlm-secret",
                 vlmModel = "vlm-1",
@@ -723,4 +601,64 @@ class StandaloneRuntimeWiringTest {
         assertTrue("语音任务在无屏幕帧时应安全返回阻断结果而非崩溃: ${result.status}", result.status.isNotBlank())
         assertTrue("外部 UI 监听应正常收到状态通知: $uiStatuses", uiStatuses.any { it.contains("执行中：打开设置") })
     }
+    @Test
+    fun `voice runtime preheats offline asr on flag start`() {
+        val app = RuntimeEnvironment.getApplication()
+        val engine = OfflineAsrEngine(
+            assetProvider = object : AsrAssetProvider {
+                override fun ensureReady() = AsrModelAssets(
+                    File("/tmp/model.int8.onnx"),
+                    File("/tmp/tokens.txt"),
+                )
+                override fun status() = AsrAssetStatus(true)
+            },
+            factory = OfflineRecognizerFactory {
+                object : OfflineRecognizerHandle {
+                    override fun recognize(samples: FloatArray): String = "打开设置"
+                    override fun release() = Unit
+                }
+            },
+            idleReleaseMs = 0L,
+            clock = { 0L },
+        )
+        val runtime = StandaloneVoiceRuntime(
+            context = app,
+            transportProvider = { null },
+            runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
+            onHardStop = {},
+            ttsEngine = object : TtsEngine {
+                override fun speak(text: String, onDone: () -> Unit, onError: (String) -> Unit) = onDone()
+                override fun stop() = Unit
+                override fun chineseOfflineAvailable(): Boolean = true
+            },
+            writeVoiceControl = { true },
+            asrEngine = engine,
+            tailGuardMs = 0L,
+        )
+        try {
+            runtime.onBleAudioPacket(audioPacket(BleVoiceGatt.FLAG_START, 0))
+            val deadline = System.currentTimeMillis() + 2_000L
+            while (!engine.isLoaded() && System.currentTimeMillis() < deadline) {
+                Thread.sleep(10)
+            }
+            assertTrue("FLAG_START 必须触发离线 ASR 预热", engine.isLoaded())
+        } finally {
+            runtime.shutdown()
+        }
+    }
+
+    private fun audioPacket(flags: Int, seq: Int, payload: ByteArray = ByteArray(0)): ByteArray {
+        val out = ByteArray(8 + payload.size)
+        out[0] = 'A'.code.toByte()
+        out[1] = 'F'.code.toByte()
+        out[2] = 1
+        out[3] = flags.toByte()
+        out[4] = (seq and 0xFF).toByte()
+        out[5] = ((seq shr 8) and 0xFF).toByte()
+        out[6] = (payload.size and 0xFF).toByte()
+        out[7] = ((payload.size shr 8) and 0xFF).toByte()
+        payload.copyInto(out, 8)
+        return out
+    }
+
 }

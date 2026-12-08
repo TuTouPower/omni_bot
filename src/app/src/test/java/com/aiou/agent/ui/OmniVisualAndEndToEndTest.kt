@@ -99,12 +99,14 @@ class OmniVisualAndEndToEndTest {
 
     @Before
     fun setUp() {
+        ReadinessCollector.offlineAsrStatusOverride = com.aiou.agent.voice.AsrAssetStatus(true)
         StandaloneAgentHost.resetForTest()
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
     }
 
     @After
     fun tearDown() {
+        ReadinessCollector.offlineAsrStatusOverride = null
         MainActivity.secretStoreFactory = null
         MainActivity.ttsProbeFactory = null
         AgentSettingsActivity.secretStoreFactory = null
@@ -152,9 +154,6 @@ class OmniVisualAndEndToEndTest {
 
         LocalAgentStore(app, secrets).saveConfig(
             AgentConfig(
-                asrBaseUrl = "https://asr.example.com",
-                asrApiKey = "asr-secret",
-                asrModel = "whisper-1",
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "vlm-secret",
                 vlmModel = "gpt-4o",
@@ -468,7 +467,7 @@ class OmniVisualAndEndToEndTest {
     }
 
     @Test
-    fun `top standby badge toggles standby, settings verifies vlm-asr dual status, copies credentials, and clears history safely`() {
+    fun `top standby badge toggles standby, settings verifies vlm status, and clears history safely`() {
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecretStore()
         MainActivity.secretStoreFactory = { secrets }
@@ -514,13 +513,10 @@ class OmniVisualAndEndToEndTest {
             val act = ctrl.get()
             val modelRow = act.findViewById<View>(R.id.llGroupModel)
                 .findViewWithTag<View>(SettingsUiBuilder.TAG_ROW_MODEL_KEYS)
-            assertTrue("VLM 已配但 ASR 未配时应明示语音待配", collectTexts(modelRow).contains("视觉已配 · 语音待配"))
+            assertTrue("VLM 已配置时应展示当前模型", collectTexts(modelRow).contains("已配置 · gpt-4o"))
 
             modelRow.performClick()
             shadowOf(Looper.getMainLooper()).idle()
-            act.findViewById<View>(R.id.btnCopyVlmToAsr).performClick()
-            assertEquals("https://api.example.com/v1", act.findViewById<EditText>(R.id.etAsrBase).text.toString())
-            assertEquals("shared-secret-key", act.findViewById<EditText>(R.id.etAsrKey).text.toString())
             act.closeSheet()
 
             val clearRow = act.findViewById<View>(R.id.llGroupDataRows)

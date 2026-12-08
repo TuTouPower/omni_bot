@@ -386,9 +386,6 @@ class BleHidDebugReceiver : BroadcastReceiver() {
                         vlmBaseUrl = json.optString("vlmBaseUrl", base.vlmBaseUrl),
                         vlmApiKey = json.optString("vlmApiKey", base.vlmApiKey),
                         vlmModel = json.optString("vlmModel", base.vlmModel),
-                        asrBaseUrl = json.optString("asrBaseUrl", base.asrBaseUrl),
-                        asrApiKey = json.optString("asrApiKey", base.asrApiKey),
-                        asrModel = json.optString("asrModel", base.asrModel),
                         hidToken = json.optString("hidToken", base.hidToken),
                         scopeMode = scope,
                         executionLimitMode = limitMode,
@@ -402,7 +399,6 @@ class BleHidDebugReceiver : BroadcastReceiver() {
                     Log.i(
                         TAG,
                         "config-applied ok=true vlmReady=${verify.isStandaloneReady()} " +
-                            "asrReady=${verify.asrBaseUrl.isNotBlank() && verify.asrApiKey.isNotBlank() && verify.asrModel.isNotBlank()} " +
                             "hidReady=${verify.hidToken.isNotBlank()} scope=${verify.scopeMode}"
                     )
                 }.onFailure { Log.e(TAG, "config-applied ok=false err=${it.message}") }

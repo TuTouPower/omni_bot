@@ -73,7 +73,7 @@ internal class FilteredVoiceFeedback(
 internal class VoiceDialogCoordinator(
     private val speech: SpeechCoordinator,
     private val voiceControl: PeripheralVoiceControl,
-    private val transcribeWav: (ByteArray, HardStopController) -> AsrResult,
+    private val transcribePcm: (ByteArray, HardStopController) -> AsrResult,
     private val runGoal: (String) -> RunResult,
     private val onHardStop: () -> Unit,
     private val onStatus: (String) -> Unit = {},
@@ -295,8 +295,8 @@ internal class VoiceDialogCoordinator(
             return
         }
         val asr = try {
-            runCatching { transcribeWav(WavEncoder.encode(capture), asrStop) }
-                .getOrElse { err -> AsrResult.Failure(AsrError.TRANSPORT_ERROR, err.message ?: err.javaClass.simpleName) }
+            runCatching { transcribePcm(capture.pcm16le, asrStop) }
+                .getOrElse { err -> AsrResult.Failure(AsrError.LOAD_FAILED, err.message ?: err.javaClass.simpleName) }
         } finally {
             clearActiveAsrStop(asrStop)
         }

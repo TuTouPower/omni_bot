@@ -23,6 +23,8 @@ import com.aiou.agent.agent.PeripheralStatusSnapshot
 import com.aiou.agent.bridge.BleControlGatt
 import com.aiou.agent.service.AccessibilitySelfHeal
 import com.aiou.agent.service.SharingState
+import com.aiou.agent.voice.ApkAsrAssetProvider
+import com.aiou.agent.voice.AsrAssetStatus
 import com.aiou.agent.voice.OfflineTtsEngine
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
@@ -80,6 +82,9 @@ internal object DisabledTtsHealthProbe : TtsHealthProbe {
 }
 
 internal object ReadinessCollector {
+    @Volatile
+    internal var offlineAsrStatusOverride: AsrAssetStatus? = null
+
     @SuppressLint("MissingPermission")
     fun collect(
         context: Context,
@@ -88,6 +93,7 @@ internal object ReadinessCollector {
         config: AgentConfig?,
         localDataError: String?,
         ttsProbe: TtsHealthProbe,
+        offlineAsrStatus: AsrAssetStatus? = null,
     ): ReadinessInput {
         val enabledServices = runCatching {
             Settings.Secure.getString(
@@ -117,10 +123,7 @@ internal object ReadinessCollector {
             }.getOrDefault(false)
         }
         val effectiveConfig = config ?: AgentConfig()
-        val asrBase = effectiveConfig.asrBaseUrl.trim().lowercase()
-        val asrUrlValid = asrBase.isEmpty() ||
-            asrBase.startsWith("http://") ||
-            asrBase.startsWith("https://")
+        val offlineAsr = offlineAsrStatus ?: offlineAsrStatusOverride ?: ApkAsrAssetProvider(context).status()
         return ReadinessInput(
             accessibilityBound = serviceState.connected,
             accessibilityRegistered = a11yRegistered,
@@ -139,10 +142,8 @@ internal object ReadinessCollector {
             pairingWindowRemainingSec = peripheral.pairingWindowRemainingSec,
             ttsEngineReady = ttsProbe.isEngineReady(),
             chineseOfflineTtsAvailable = ttsProbe.isChineseOfflineAvailable(),
-            asrBaseUrlConfigured = effectiveConfig.asrBaseUrl.isNotBlank(),
-            asrApiKeyConfigured = effectiveConfig.asrApiKey.isNotBlank(),
-            asrModelConfigured = effectiveConfig.asrModel.isNotBlank(),
-            asrUrlValid = asrUrlValid,
+            offlineAsrReady = offlineAsr.ready,
+            offlineAsrError = offlineAsr.detail,
             activeWakeWord = peripheral.activeWakeWord,
             wakeWordsCount = peripheral.wakeWords.size,
             wakeCatalogError = peripheral.wakeCatalogError,
