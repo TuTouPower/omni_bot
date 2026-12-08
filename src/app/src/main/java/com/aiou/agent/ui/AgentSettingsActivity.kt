@@ -88,7 +88,7 @@ internal enum class SettingsSheetKind(val title: String) {
     ESP_CONN("ESP32 连接与配对"),
     POINTER_MODE("指针与触控策略"),
     OTA("固件无线升级（BLE OTA）"),
-    MODEL_KEYS("模型与语音密钥"),
+    MODEL_KEYS("模型与密钥"),
     EXECUTION_LIMIT("执行上限"),
     RUN_SCOPE("运行模式"),
     STANDBY_CHECKUP("后台待命与四项体检"),
@@ -169,9 +169,6 @@ class AgentSettingsActivity : AppCompatActivity() {
         val backdrop = findViewById<FrameLayout>(R.id.flSheetBackdrop)
         val btnCloseSheet = findViewById<Button>(R.id.btnCloseSheet)
 
-        val asrBase = findViewById<EditText>(R.id.etAsrBase)
-        val asrKey = findViewById<EditText>(R.id.etAsrKey)
-        val asrModel = findViewById<EditText>(R.id.etAsrModel)
         val vlmBase = findViewById<EditText>(R.id.etVlmBase)
         val vlmKey = findViewById<EditText>(R.id.etVlmKey)
         val vlmModel = findViewById<EditText>(R.id.etVlmModel)
@@ -244,9 +241,6 @@ class AgentSettingsActivity : AppCompatActivity() {
             pairing = runCatching { snap.pairing?.let(ReceiverPairing::fromJson) }.getOrNull()
         }
 
-        asrBase.setText(currentConfig.asrBaseUrl)
-        asrKey.setText(currentConfig.asrApiKey)
-        asrModel.setText(currentConfig.asrModel)
         vlmBase.setText(currentConfig.vlmBaseUrl)
         vlmKey.setText(currentConfig.vlmApiKey)
         vlmModel.setText(currentConfig.vlmModel)
@@ -463,21 +457,6 @@ class AgentSettingsActivity : AppCompatActivity() {
             abortOtaBtn = abortOtaBtn,
         )
 
-        findViewById<View>(R.id.btnCopyVlmToAsr).setOnClickListener {
-            val base = vlmBase.text.toString().trim()
-            val key = vlmKey.text.toString()
-            asrBase.setText(base)
-            asrKey.setText(key)
-            if (asrModel.text.isNullOrBlank()) {
-                asrModel.requestFocus()
-            }
-            status.text = if (base.isNotEmpty() || key.isNotEmpty()) {
-                "已复用视觉模型接口与密钥，请核对语音模型名后保存。"
-            } else {
-                "请先在上方填写视觉模型接口地址与 API Key。"
-            }
-        }
-
         saveButton.setOnClickListener {
             val steps = maxSteps.text.toString().toIntOrNull() ?: AgentConfig.DEFAULT_MAX_STEPS
             val shortSideText = captureShortSide.text.toString().trim()
@@ -494,9 +473,6 @@ class AgentSettingsActivity : AppCompatActivity() {
                 AgentScopeMode.DAILY
             }
             val updated = currentConfig.copy(
-                asrBaseUrl = asrBase.text.toString(),
-                asrApiKey = asrKey.text.toString(),
-                asrModel = asrModel.text.toString(),
                 vlmBaseUrl = vlmBase.text.toString(),
                 vlmApiKey = vlmKey.text.toString(),
                 vlmModel = vlmModel.text.toString(),
@@ -673,7 +649,7 @@ class AgentSettingsActivity : AppCompatActivity() {
             }
         }
 
-        routeInitialFocusSection(focusSection, vlmBase, asrBase, hidToken)
+        routeInitialFocusSection(focusSection, vlmBase, hidToken)
     }
 
     override fun onResume() {
@@ -868,19 +844,15 @@ class AgentSettingsActivity : AppCompatActivity() {
 
         // 3. 模型与执行分组
         val vlmReady = currentConfig.vlmValidationError() == null
-        val asrBase = currentConfig.asrBaseUrl.trim().lowercase()
-        val asrUrlOk = asrBase.startsWith("http://") || asrBase.startsWith("https://")
-        val asrReady = asrUrlOk && currentConfig.asrApiKey.isNotBlank() && currentConfig.asrModel.isNotBlank()
         val (keyLabel, keyColorRes) = when {
             !vlmReady -> "未配置" to R.color.amber_accent
-            !asrReady -> "视觉已配 · 语音待配" to R.color.amber_accent
             else -> "已配置 · ${currentConfig.vlmModel}" to R.color.text_muted
         }
         SettingsUiBuilder.addChevronRow(
             context = this,
             group = groupModel,
             tagValue = SettingsUiBuilder.TAG_ROW_MODEL_KEYS,
-            label = "模型与语音密钥",
+            label = "模型与密钥",
             valueText = keyLabel,
             valueColorRes = keyColorRes,
             onClick = { openSheet(SettingsSheetKind.MODEL_KEYS) },
@@ -1148,12 +1120,10 @@ class AgentSettingsActivity : AppCompatActivity() {
     private fun routeInitialFocusSection(
         focusSection: String?,
         vlmBase: EditText,
-        asrBase: EditText,
         hidToken: EditText,
     ) {
         val (sheet, targetView) = when (focusSection) {
             ReadinessDiagnostics.SECTION_VLM -> SettingsSheetKind.MODEL_KEYS to vlmBase
-            ReadinessDiagnostics.SECTION_ASR -> SettingsSheetKind.MODEL_KEYS to asrBase
             ReadinessDiagnostics.SECTION_PERIPHERAL -> SettingsSheetKind.ESP_CONN to hidToken
             ReadinessDiagnostics.SECTION_STANDBY -> SettingsSheetKind.STANDBY_CHECKUP to findViewById<Button>(R.id.btnSheetToggleStandby)
             ReadinessDiagnostics.SECTION_BACKUP -> SettingsSheetKind.BACKUP to findViewById<Button>(R.id.btnRestoreAgentBackup)

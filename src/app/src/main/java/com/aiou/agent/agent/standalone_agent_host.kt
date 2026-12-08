@@ -994,7 +994,6 @@ internal object StandaloneAgentHost {
         voiceRuntime ?: StandaloneVoiceRuntime(
             context = appContext,
             transportProvider = { transport },
-            configProvider = { store.loadConfig() },
             runGoal = { spokenGoal -> runSpokenGoal(appContext, spokenGoal, store) },
             onHardStop = { hardStop() },
             onStatus = { msg ->

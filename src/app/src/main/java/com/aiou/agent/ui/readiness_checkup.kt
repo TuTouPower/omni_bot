@@ -46,10 +46,8 @@ internal data class ReadinessInput(
     val pairingWindowRemainingSec: Int? = null,
     val ttsEngineReady: Boolean = true,
     val chineseOfflineTtsAvailable: Boolean = true,
-    val asrBaseUrlConfigured: Boolean = false,
-    val asrApiKeyConfigured: Boolean = false,
-    val asrModelConfigured: Boolean = false,
-    val asrUrlValid: Boolean = true,
+    val offlineAsrReady: Boolean = false,
+    val offlineAsrError: String? = null,
     val activeWakeWord: String = "",
     val wakeWordsCount: Int = 0,
     val wakeCatalogError: String? = null,
@@ -458,32 +456,20 @@ internal object ReadinessDiagnostics {
         }
 
         val asrAndWakeItem = when {
-            !input.asrUrlValid -> CheckupItem(
+            !input.offlineAsrReady -> CheckupItem(
                 id = "asr_and_wake",
                 light = ReadinessLightId.VOICE_WAKE_AND_TTS,
-                title = "语音识别与板载唤醒词",
+                title = "离线语音识别与板载唤醒词",
                 ready = false,
                 severity = ReadinessSeverity.ERROR,
-                reason = "语音识别（ASR）接口地址格式非法，须以 http:// 或 https:// 开头",
-                fixLabel = "去配语音识别",
-                fixAction = QuickFixAction.OPEN_AGENT_SETTINGS,
-                focusSection = SECTION_ASR,
-            )
-            !input.asrBaseUrlConfigured || !input.asrApiKeyConfigured || !input.asrModelConfigured -> CheckupItem(
-                id = "asr_and_wake",
-                light = ReadinessLightId.VOICE_WAKE_AND_TTS,
-                title = "语音识别与板载唤醒词",
-                ready = false,
-                severity = ReadinessSeverity.WARNING,
-                reason = "缺少语音识别（ASR）接口地址、密钥或模型名，语音提问无法转写",
-                fixLabel = "去配语音识别",
-                fixAction = QuickFixAction.OPEN_AGENT_SETTINGS,
-                focusSection = SECTION_ASR,
+                reason = input.offlineAsrError ?: "内置离线语音模型资产未就绪，语音提问无法转写",
+                fixLabel = "",
+                fixAction = QuickFixAction.NONE,
             )
             !input.wakeCatalogError.isNullOrBlank() -> CheckupItem(
                 id = "asr_and_wake",
                 light = ReadinessLightId.VOICE_WAKE_AND_TTS,
-                title = "语音识别与板载唤醒词",
+                title = "离线语音识别与板载唤醒词",
                 ready = false,
                 severity = ReadinessSeverity.WARNING,
                 reason = input.wakeCatalogError,
@@ -494,7 +480,7 @@ internal object ReadinessDiagnostics {
             input.peripheralConnected && input.wakeWordsCount == 0 -> CheckupItem(
                 id = "asr_and_wake",
                 light = ReadinessLightId.VOICE_WAKE_AND_TTS,
-                title = "语音识别与板载唤醒词",
+                title = "离线语音识别与板载唤醒词",
                 ready = false,
                 severity = ReadinessSeverity.WARNING,
                 reason = "外设已连接但未读到板载唤醒词清单",
@@ -504,11 +490,11 @@ internal object ReadinessDiagnostics {
             else -> CheckupItem(
                 id = "asr_and_wake",
                 light = ReadinessLightId.VOICE_WAKE_AND_TTS,
-                title = "语音识别与板载唤醒词",
+                title = "离线语音识别与板载唤醒词",
                 ready = true,
                 severity = ReadinessSeverity.READY,
                 reason = buildString {
-                    append("语音识别配置完整")
+                    append("内置离线语音模型已就绪")
                     if (input.activeWakeWord.isNotBlank()) {
                         append(" · 唤醒词 ${WakeWordLabels.displayName(input.activeWakeWord)}")
                     }
@@ -541,7 +527,6 @@ internal object ReadinessDiagnostics {
         )
     }
 
-    const val SECTION_ASR = "asr"
     const val SECTION_VLM = "vlm"
     const val SECTION_PERIPHERAL = "peripheral"
     const val SECTION_STANDBY = "standby"

@@ -79,9 +79,6 @@ internal class LocalAgentStore(
         }
 
         val legacyConfig = AgentConfig(
-            asrBaseUrl = prefs.getString("asr_base_url", "").orEmpty(),
-            asrApiKey = secrets.read("asr_api_key").orEmpty(),
-            asrModel = prefs.getString("asr_model", "").orEmpty(),
             vlmBaseUrl = prefs.getString("vlm_base_url", "").orEmpty(),
             vlmApiKey = secrets.read("vlm_api_key").orEmpty(),
             vlmModel = prefs.getString("vlm_model", "").orEmpty(),

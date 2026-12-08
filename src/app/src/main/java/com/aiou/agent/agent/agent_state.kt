@@ -12,9 +12,6 @@ internal data class AgentState(
     fun encode(): String = JSONObject()
         .put("version", VERSION)
         .put("config", JSONObject()
-            .put("asr_base_url", config.asrBaseUrl)
-            .put("asr_api_key", config.asrApiKey)
-            .put("asr_model", config.asrModel)
             .put("vlm_base_url", config.vlmBaseUrl)
             .put("vlm_api_key", config.vlmApiKey)
             .put("vlm_model", config.vlmModel)
@@ -62,9 +59,6 @@ internal data class AgentState(
             val config = root.getJSONObject("config")
             return AgentState(
                 config = AgentConfig(
-                    asrBaseUrl = config.string("asr_base_url"),
-                    asrApiKey = config.string("asr_api_key"),
-                    asrModel = config.string("asr_model"),
                     vlmBaseUrl = config.string("vlm_base_url"),
                     vlmApiKey = config.string("vlm_api_key"),
                     vlmModel = config.string("vlm_model"),

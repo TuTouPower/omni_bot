@@ -86,10 +86,7 @@ class ReadinessCheckupTest {
         pairingWindowRemainingSec = 0,
         ttsEngineReady = true,
         chineseOfflineTtsAvailable = true,
-        asrBaseUrlConfigured = true,
-        asrApiKeyConfigured = true,
-        asrModelConfigured = true,
-        asrUrlValid = true,
+        offlineAsrReady = true,
         activeWakeWord = "nihaoxiaozhi",
         wakeWordsCount = 13,
         localStoreHealthy = true,
@@ -101,11 +98,13 @@ class ReadinessCheckupTest {
 
     @Before
     fun setUp() {
+        ReadinessCollector.offlineAsrStatusOverride = com.aiou.agent.voice.AsrAssetStatus(true)
         StandaloneAgentHost.resetForTest()
     }
 
     @After
     fun tearDown() {
+        ReadinessCollector.offlineAsrStatusOverride = null
         MainActivity.secretStoreFactory = null
         MainActivity.ttsProbeFactory = null
         MainActivity.accessibilityRebindRunner = null
@@ -148,7 +147,7 @@ class ReadinessCheckupTest {
                 blePaired = false,
                 pairingWindowOpen = false,
                 chineseOfflineTtsAvailable = false,
-                asrApiKeyConfigured = false,
+                offlineAsrReady = false,
                 localStoreHealthy = false,
                 localDataError = "加密密钥失效",
                 vlmModelConfigured = false,
@@ -167,7 +166,7 @@ class ReadinessCheckupTest {
         assertTrue(peripheral.reason.contains("3 分钟配对窗口已关闭"))
         assertTrue(peripheral.reason.contains("8 秒"))
         assertEquals(QuickFixAction.OPEN_TTS_SETTINGS, report.item("offline_tts")?.fixAction)
-        assertEquals(QuickFixAction.OPEN_AGENT_SETTINGS, report.item("asr_and_wake")?.fixAction)
+        assertEquals(QuickFixAction.NONE, report.item("asr_and_wake")?.fixAction)
         assertEquals(QuickFixAction.RESTORE_BACKUP_IN_SETTINGS, report.item("storage")?.fixAction)
         assertEquals(QuickFixAction.RESTORE_BACKUP_IN_SETTINGS, report.item("vlm_config")?.fixAction)
 
@@ -227,9 +226,6 @@ class ReadinessCheckupTest {
         shadowOf(adapter).setBondedDevices(setOf(bondedDevice))
         LocalAgentStore(app, secrets).saveConfig(
             AgentConfig(
-                asrBaseUrl = "https://asr.example.com",
-                asrApiKey = "asr-key",
-                asrModel = "whisper-1",
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "vlm-key",
                 vlmModel = "gpt-4o-mini",
@@ -355,12 +351,9 @@ class ReadinessCheckupTest {
     }
 
     @Test
-    fun `invalid asr url isolates into voice check and preserves model light readiness`() {
+    fun `offline asr asset failure isolates into voice check and preserves model light readiness`() {
         val app = RuntimeEnvironment.getApplication()
         val config = AgentConfig(
-            asrBaseUrl = "ftp://bad-asr.example.com",
-            asrApiKey = "asr-k",
-            asrModel = "whisper",
             vlmBaseUrl = "https://vlm.example.com",
             vlmApiKey = "vlm-k",
             vlmModel = "gpt-4o",
@@ -372,11 +365,16 @@ class ReadinessCheckupTest {
             config = config,
             localDataError = null,
             ttsProbe = FakeTtsProbe(engineReady = true, chineseOffline = true),
+            offlineAsrStatus = com.aiou.agent.voice.AsrAssetStatus(false, "内置离线语音模型资产缺失：asr/model.int8.onnx"),
         )
         val report = ReadinessDiagnostics.evaluate(input)
         assertTrue(report.light(ReadinessLightId.MODEL_API).ready)
         assertTrue(report.item("vlm_config")?.ready == true)
-        assertFalse(report.item("asr_and_wake")?.ready ?: true)
+        val voiceItem = report.item("asr_and_wake")!!
+        assertFalse(voiceItem.ready)
+        assertEquals(ReadinessLightId.VOICE_WAKE_AND_TTS, voiceItem.light)
+        assertTrue(voiceItem.reason.contains("内置离线语音模型"))
+        assertFalse(report.light(ReadinessLightId.VOICE_WAKE_AND_TTS).ready)
     }
 
     @Test

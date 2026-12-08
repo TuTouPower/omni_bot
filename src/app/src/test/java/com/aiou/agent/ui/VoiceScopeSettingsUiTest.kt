@@ -179,7 +179,6 @@ class VoiceScopeSettingsUiTest {
         val voice = StandaloneVoiceRuntime(
             context = app,
             transportProvider = { null },
-            configProvider = { store.loadConfig() },
             runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
             onHardStop = { StandaloneAgentHost.hardStop() },
             ttsEngine = fakeTts,
@@ -207,7 +206,6 @@ class VoiceScopeSettingsUiTest {
         val voice = StandaloneVoiceRuntime(
             context = app,
             transportProvider = { null },
-            configProvider = { AgentConfig() },
             runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
             onHardStop = {},
             ttsEngine = fakeTts,

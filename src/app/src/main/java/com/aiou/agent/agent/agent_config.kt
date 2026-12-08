@@ -13,9 +13,6 @@ internal enum class ExecutionLimitMode {
 
 /** Local, on-device configuration. API keys are never kept in plain values here. */
 internal data class AgentConfig(
-    val asrBaseUrl: String = "",
-    val asrApiKey: String = "",
-    val asrModel: String = "",
     val vlmBaseUrl: String = "",
     val vlmApiKey: String = "",
     val vlmModel: String = "",
@@ -39,7 +36,6 @@ internal data class AgentConfig(
     }
 
     fun validationError(): String? = vlmValidationError() ?: when {
-        asrBaseUrl.isNotBlank() && !isHttpUrl(asrBaseUrl) -> "语音接口地址须以 http:// 或 https:// 开头"
         maxSteps !in 1..MAX_STEPS_LIMIT -> "步数上限需在 1..$MAX_STEPS_LIMIT"
         maxDurationSec !in MIN_DURATION_SEC..MAX_DURATION_SEC ->
             "时间上限需在 ${MIN_DURATION_SEC / 60}..${MAX_DURATION_SEC / 60} 分钟（${MIN_DURATION_SEC}..${MAX_DURATION_SEC} 秒）"

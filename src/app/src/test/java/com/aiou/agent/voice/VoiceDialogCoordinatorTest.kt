@@ -358,7 +358,7 @@ class VoiceDialogCoordinatorTest {
         val coordinator = VoiceDialogCoordinator(
             speech = speech,
             voiceControl = voiceControl,
-            transcribeWav = { _, _ -> AsrResult.Success(transcribedQueue.removeFirst()) },
+            transcribePcm = { _, _ -> AsrResult.Success(transcribedQueue.removeFirst()) },
             runGoal = { goal ->
                 launchedGoals += goal
                 when (launchedGoals.size) {
@@ -407,7 +407,7 @@ class VoiceDialogCoordinatorTest {
         val capped = VoiceDialogCoordinator(
             speech = speech,
             voiceControl = voiceControl,
-            transcribeWav = { _, _ -> AsrResult.Success("答复") },
+            transcribePcm = { _, _ -> AsrResult.Success("答复") },
             runGoal = { RunResult(LocalAgentRuntime.STATUS_ASK_USER, 0, reply = "继续问") },
             onHardStop = {},
             maxFollowUpTurns = 1,
@@ -442,7 +442,7 @@ class VoiceDialogCoordinatorTest {
             val coordinator = VoiceDialogCoordinator(
                 speech = speech,
                 voiceControl = voiceControl,
-                transcribeWav = { _, _ -> AsrResult.Success(transcripts.removeFirst()) },
+                transcribePcm = { _, _ -> AsrResult.Success(transcripts.removeFirst()) },
                 runGoal = {
                     taskStarted.countDown()
                     releaseTask.await(3, TimeUnit.SECONDS)
@@ -494,7 +494,7 @@ class VoiceDialogCoordinatorTest {
         val coordinator = VoiceDialogCoordinator(
             speech = speech,
             voiceControl = voiceControl,
-            transcribeWav = { _, _ ->
+            transcribePcm = { _, _ ->
                 if (throwAsr) throw IllegalStateException("asr boom")
                 AsrResult.Success("回答")
             },
@@ -622,7 +622,7 @@ class VoiceDialogCoordinatorTest {
             val coordinator = VoiceDialogCoordinator(
                 speech = speech,
                 voiceControl = voiceControl,
-                transcribeWav = { _, _ ->
+                transcribePcm = { _, _ ->
                     asrEntered.countDown()
                     releaseAsr.await(3, TimeUnit.SECONDS)
                     try {
@@ -683,7 +683,7 @@ class VoiceDialogCoordinatorTest {
         val coordinator = VoiceDialogCoordinator(
             speech = speech,
             voiceControl = voiceControl,
-            transcribeWav = { _, _ -> AsrResult.Success(transcripts.removeFirst()) },
+            transcribePcm = { _, _ -> AsrResult.Success(transcripts.removeFirst()) },
             runGoal = { goal ->
                 launchedGoals += goal
                 RunResult(LocalAgentRuntime.STATUS_FINISHED, 1)
@@ -746,13 +746,13 @@ class VoiceDialogCoordinatorTest {
             val coordinator = VoiceDialogCoordinator(
                 speech = speech,
                 voiceControl = voiceControl,
-                transcribeWav = { _, asrStop ->
+                transcribePcm = { _, asrStop ->
                     asrStop.register { stopFired.countDown() }
                     asrEntered.countDown()
                     assertTrue("cancelAll 必须立即触发当前 ASR 停止控制器", stopFired.await(2, TimeUnit.SECONDS))
                     assertTrue(asrStop.isStopped())
                     try {
-                        AsrResult.Failure(AsrError.TRANSPORT_ERROR, "canceled")
+                        AsrResult.Failure(AsrError.LOAD_FAILED, "canceled")
                     } finally {
                         asrDone.countDown()
                     }
@@ -797,7 +797,7 @@ class VoiceDialogCoordinatorTest {
         val coordinator = VoiceDialogCoordinator(
             speech = speech,
             voiceControl = voiceControl,
-            transcribeWav = { _, _ -> AsrResult.Success("南区店") },
+            transcribePcm = { _, _ -> AsrResult.Success("南区店") },
             runGoal = { goal ->
                 launchedGoals += goal
                 RunResult(LocalAgentRuntime.STATUS_FINISHED, 1, reply = "已完成")
@@ -848,7 +848,7 @@ class VoiceDialogCoordinatorTest {
         val coordinator = VoiceDialogCoordinator(
             speech = speech,
             voiceControl = voiceControl,
-            transcribeWav = { _, _ ->
+            transcribePcm = { _, _ ->
                 asrCalls++
                 AsrResult.Success("不应触发")
             },
@@ -894,7 +894,7 @@ class VoiceDialogCoordinatorTest {
         val coordinator = VoiceDialogCoordinator(
             speech = speech,
             voiceControl = voiceControl,
-            transcribeWav = { _, _ -> AsrResult.Failure(AsrError.HTTP_ERROR, "403 Cloudflare block") },
+            transcribePcm = { _, _ -> AsrResult.Failure(AsrError.LOAD_FAILED, "403 Cloudflare block") },
             runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
             onHardStop = {},
             onStatus = { statuses += it },
@@ -907,7 +907,7 @@ class VoiceDialogCoordinatorTest {
         coordinator.onBleAudioPacket(buildPacket(BleVoiceGatt.FLAG_END, 2))
         assertTrue(
             "失败状态应透出具体 detail 以便定位根因: $statuses",
-            statuses.any { it.contains("HTTP_ERROR") && it.contains("403 Cloudflare block") },
+            statuses.any { it.contains("LOAD_FAILED") && it.contains("403 Cloudflare block") },
         )
         assertTrue(tts.spoken.contains("语音识别失败，请重试"))
     }

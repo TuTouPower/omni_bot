@@ -33,11 +33,11 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：端侧离线语音识别器直接消费外设回传解码后的 16kHz 单声道 16-bit PCM 音频，离线完成中英文口语指令转写并返回文本；对空音频、近似无声帧或未识别出有效文字返回结构化空文本错误，对内置模型资产缺失、损坏或初始化失败返回可诊断错误且不崩溃。
-- [ ] AC-0002：离线模型遵循按需懒加载与低内存待命生命周期——App 后台待命初始化阶段不加载识别器；收到语音流开始帧时在后台线程并行预热模型，整句收音结束后复用已就绪实例完成转写；在途预热或推理收到硬急停/取消信号时立即中止当前转写流程且不触发后续任务执行；连续空闲超过释放阈值或语音运行时关闭时主动释放原生识别器资源，后续新语音到达可自动重新加载并正常转写。
-- [ ] AC-0003：彻底移除云端 HTTP ASR 客户端、WAV 封装、云端 ASR 配置模型/持久化字段、设置页语音密钥输入与复用控件及对应体检项；设置页仅保留多模态视觉模型配置，运行体检直接核验内置离线语音模型资产就绪状态并在资产缺失或损坏时展示可诊断错误，端侧快照与口令备份仅序列化当前生效字段。
-- [ ] AC-0004：提供带完整性校验的模型拉取与打包构建链路——首次拉取并校验模型资产后可在断网条件下重复完成 `:app` Debug APK 内置打包；未拉取模型资产时 `:app` JVM 离线单测门禁仍可全部通过，实际打包 APK 缺少必需模型资产时在构建期给出明确缺包与拉取指引错误而不产出残缺安装包。
-- [ ] [deploy] AC-0005：在断电脑且断开外网（仅开启蓝牙）的魅族 20 真机与 ESP32-S3 合一外设上，无需任何云端 ASR 配置即可经外设麦克风唤醒说出中文及中英混合指令并准确转写，语音取消口令可触发急停；静置超过空闲释放窗口后观测到识别器释放日志，再次唤醒可正常重新加载并完成转写。
+- [x] AC-0001：端侧离线语音识别器直接消费外设回传解码后的 16kHz 单声道 16-bit PCM 音频，离线完成中英文口语指令转写并返回文本；对空音频、近似无声帧或未识别出有效文字返回结构化空文本错误，对内置模型资产缺失、损坏或初始化失败返回可诊断错误且不崩溃。
+- [x] AC-0002：离线模型遵循按需懒加载与低内存待命生命周期——App 后台待命初始化阶段不加载识别器；收到语音流开始帧时在后台线程并行预热模型，整句收音结束后复用已就绪实例完成转写；在途预热或推理收到硬急停/取消信号时立即中止当前转写流程且不触发后续任务执行；连续空闲超过释放阈值或语音运行时关闭时主动释放原生识别器资源，后续新语音到达可自动重新加载并正常转写。
+- [x] AC-0003：彻底移除云端 HTTP ASR 客户端、WAV 封装、云端 ASR 配置模型/持久化字段、设置页语音密钥输入与复用控件及对应体检项；设置页仅保留多模态视觉模型配置，运行体检直接核验内置离线语音模型资产就绪状态并在资产缺失或损坏时展示可诊断错误，端侧快照与口令备份仅序列化当前生效字段。
+- [x] AC-0004：提供带完整性校验的模型拉取与打包构建链路——首次拉取并校验模型资产后可在断网条件下重复完成 `:app` Debug APK 内置打包；未拉取模型资产时 `:app` JVM 离线单测门禁仍可全部通过，实际打包 APK 缺少必需模型资产时在构建期给出明确缺包与拉取指引错误而不产出残缺安装包。
+- [x] [deploy] AC-0005：在断电脑且断开外网（仅开启蓝牙）的魅族 20 真机与 ESP32-S3 合一外设上，无需任何云端 ASR 配置即可经外设麦克风唤醒说出中文及中英混合指令并准确转写，语音取消口令可触发急停；静置超过空闲释放窗口后观测到识别器释放日志，再次唤醒可正常重新加载并完成转写。
 
 ### 可测试性声明
 
@@ -74,8 +74,8 @@
 
 <!-- /规范 -->
 
-- `sherpa-onnx` Android 预编译 AAR 版本、获取源与 `OfflineRecognizer` / `OfflineParaformerModelConfig` Kotlin API 签名及与 AGP/JDK 17/`targetSdk=35` 兼容性：`UNVERIFIED-SPIKE`，实施前拉取目标版本 AAR 核实包名、类签名、`arm64-v8a` 体积与 Gradle 依赖解析，并确认 `noCompress` 与资产文件路径加载方式。
-- `sherpa-onnx-paraformer-zh-small-2024-03-09` 发布归档中 `model.int8.onnx` 与 `tokens.txt` 的精确下载 URL、SHA-256 校验和及魅族 20 真机冷加载耗时/峰值内存：`UNVERIFIED-SPIKE`，实施期下载并计算固定 SHA-256 写入模型拉取脚本，随后在魅族 20 上实测冷加载时长与中英混合指令识别效果。
+- 已核实（2026-12-09）：`sherpa-onnx v2.0.3` Android 预编译包 `sherpa-onnx-v2.0.3-android.tar.bz2`（SHA-256 `2a30b222abae6d5cf544df4a1c27944279449c25dbb9c755097189cb45db1df0`）提供 `jniLibs/arm64-v8a/{libonnxruntime.so,libsherpa-onnx-jni.so,libsherpa-onnx-c-api.so,libsherpa-onnx-cxx-api.so}`；Kotlin API 取自同版本 `sherpa-onnx/kotlin-api`（`OfflineRecognizer` / `OfflineStream` / `FeatureConfig` / `OfflineModelConfig` / `OfflineParaformerModelConfig`），包名 `com.k2fsa.sherpa.onnx`，`System.loadLibrary("sherpa-onnx-jni")`；仅打包 `arm64-v8a`，模型从应用私有目录以文件路径加载（`assetManager=null`），与 AGP/JDK 17/`targetSdk=35` 的 Gradle 编译由本 task 门禁验证。
+- 已核实（2026-12-09）：模型归档 `sherpa-onnx-paraformer-zh-small-2024-03-09.tar.bz2`（官方 URL `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-paraformer-zh-small-2024-03-09.tar.bz2`，SHA-256 `da92b3db5218c5be53aad53e57d1b6e63e7fc98a0e054fbdd6dbe18e9c6b1450`）；归档内 `model.int8.onnx`（约 78 MB，SHA-256 `3ef6c19369b912f7caf3cef8e545c5ccd1a33d9d7ec792a46668dc41c4b229ec`）与 `tokens.txt`（SHA-256 `4b2d964e18b9cf139b473003b6698fb2ed9a2a5ec55b93daa677b28f578897aa`）。魅族 20 真机冷加载耗时与峰值内存、识别字准率由 AC-0005 实测记录。
 
 ### 风险与回退
 

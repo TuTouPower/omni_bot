@@ -2,11 +2,9 @@ package com.aiou.agent.voice
 
 import android.content.Context
 import android.util.Log
-import com.aiou.agent.agent.AgentConfig
 import com.aiou.agent.agent.RunResult
 import com.aiou.agent.bridge.BleGattTransport
 import com.aiou.agent.bridge.BleVoiceGatt
-import okhttp3.OkHttpClient
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -16,7 +14,6 @@ import java.util.concurrent.TimeUnit
 internal class StandaloneVoiceRuntime(
     context: Context,
     private val transportProvider: () -> BleGattTransport?,
-    private val configProvider: () -> AgentConfig,
     private val runGoal: (String) -> RunResult,
     private val onHardStop: () -> Unit,
     private val onStatus: (String) -> Unit = {},
@@ -29,7 +26,7 @@ internal class StandaloneVoiceRuntime(
             transport.writeVoiceControl(cmd)
         }
     },
-    private val asrHttpClient: OkHttpClient = AsrClient.defaultHttpClient(),
+    private val asrEngine: OfflineAsrEngine = OfflineAsrEngine(ApkAsrAssetProvider(context.applicationContext)),
     tailGuardMs: Long = SpeechCoordinator.DEFAULT_TAIL_GUARD_MS,
     onFollowUpListeningChanged: (Boolean) -> Unit = {},
     onSpeakingChanged: (Boolean, String) -> Unit = { _, _ -> },
@@ -82,21 +79,19 @@ internal class StandaloneVoiceRuntime(
     val coordinator: VoiceDialogCoordinator = VoiceDialogCoordinator(
         speech = speech,
         voiceControl = voiceControl,
-        transcribeWav = { wav, asrStop ->
-            val cfg = configProvider()
-            AsrClient(
-                config = AsrConfig(cfg.asrBaseUrl, cfg.asrApiKey, cfg.asrModel),
-                client = asrHttpClient,
-                stop = asrStop,
-            ).transcribe(wav)
-        },
+        transcribePcm = { pcm, asrStop -> asrEngine.transcribe(pcm, asrStop) },
         runGoal = runGoal,
         onHardStop = onHardStop,
         onStatus = onStatus,
         onFollowUpListeningChanged = onFollowUpListeningChanged,
     )
 
-    fun onBleAudioPacket(raw: ByteArray) = coordinator.onBleAudioPacket(raw)
+    fun onBleAudioPacket(raw: ByteArray) {
+        if (BleVoiceGatt.parseAudioPacket(raw)?.flags == BleVoiceGatt.FLAG_START) {
+            asrEngine.preloadAsync()
+        }
+        coordinator.onBleAudioPacket(raw)
+    }
 
     fun onGoalFinished(goal: String, result: RunResult) = coordinator.onGoalFinished(goal, result)
 
@@ -110,6 +105,7 @@ internal class StandaloneVoiceRuntime(
 
     fun shutdown() {
         cancelAll()
+        asrEngine.shutdown()
         bleControlExecutor.shutdown()
         ownedTts?.shutdown()
     }
