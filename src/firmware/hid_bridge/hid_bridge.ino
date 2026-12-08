@@ -328,6 +328,31 @@ String executeRelativeFlick(long dx, long dy, int step) {
   return "ok";
 }
 
+String executeSingleTap(bool bleAbs, long x, long y) {
+  mouse.moveTo(x, y);
+  if (!waitWhileControlling(bleAbs ? 0 : 60)) return gestureError();
+  mouse.pressAtPosition();
+  const bool connected = waitWhileControlling(aiou::kTapHoldMs);
+  mouse.releaseAtPosition();
+  if (!connected || !hidReady()) {
+    releaseAll();
+    return gestureError();
+  }
+  return "ok";
+}
+
+String executeRelativeClick() {
+  if (!controlConnected()) return "err disconnected";
+  mouse.press(MOUSE_LEFT);
+  const bool connected = waitWhileControlling(aiou::kTapHoldMs);
+  mouse.release(MOUSE_LEFT);
+  if (!connected || !hidReady()) {
+    releaseAll();
+    return gestureError();
+  }
+  return "ok";
+}
+
 String runInputCommand(const aiou::Command &command) {
   using aiou::Kind;
   if (!aiou::commandAllowed(lastActivePath, command.kind)) return aiou::absolutePathError();
@@ -348,15 +373,8 @@ String runInputCommand(const aiou::Command &command) {
       mouse.moveTo(a, b);
       delay(60);
       return "ok";
-    case Kind::kTap: {
-      mouse.moveTo(a, b);
-      if (!waitWhileControlling(bleAbs ? 0 : 60)) return gestureError();
-      mouse.pressAtPosition();
-      const bool connected = waitWhileControlling(40);
-      mouse.releaseAtPosition();
-      if (!connected || !hidReady()) return gestureError();
-      return "ok";
-    }
+    case Kind::kTap:
+      return executeSingleTap(bleAbs, a, b);
     case Kind::kHold: {
       const long ms = command.count == 3 ? c : 650;
       mouse.moveTo(a, b);
@@ -422,10 +440,7 @@ String runInputCommand(const aiou::Command &command) {
       holdUntil = 0;
       return "ok";
     case Kind::kClick:
-      mouse.press(MOUSE_LEFT);
-      delay(40);
-      mouse.release(MOUSE_LEFT);
-      return "ok";
+      return executeRelativeClick();
     case Kind::kScroll:
       if (usbAbs && b != 0) {
         return "err scroll horizontal unsupported in absolute mode";

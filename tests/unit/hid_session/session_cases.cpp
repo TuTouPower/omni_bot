@@ -650,6 +650,253 @@ int main(int argc, char** argv) {
         interruptOnDelay("flick 200 0 10");
         return 0;
     }
+    if (scenario == "single_tap_and_click_hold_duration_and_interrupts") {
+        setup();
+        usb_mounted = false;
+        usb_ready = true;
+        pairPhone(1, true);
+        ble_sdk::writeControl(std::string("hello ") + HID_TOKEN);
+        loop();
+        CHECK(ble_sdk::control_replies.back() == "ok hello");
+
+        // 1) ble_abs tap: 90ms press-hold duration (within 80..100ms, <500ms) + mid-hold interrupts.
+        const std::string bleAbsStatus(
+            runGattCommand(aiou::parseCommand("status").command, "1", bleHid.ownerLink()).c_str());
+        CHECK(bleAbsStatus.find("\"mode\":\"ble_abs\"") != std::string::npos);
+        CHECK(bleAbsStatus.find("\"keyboard\":false") != std::string::npos);
+        CHECK(bleAbsStatus.find("\"path_guard\":true") != std::string::npos);
+
+        const uint32_t tBleTap = clock_ms;
+        CHECK(runGattCommand(aiou::parseGuardedCommand("in_mode ble_abs tap 16384 10240").command,
+                             "2", bleHid.ownerLink()) == "ok");
+        const uint32_t bleTapHoldMs = clock_ms - tBleTap;
+        CHECK(bleTapHoldMs >= 80 && bleTapHoldMs <= 100 && bleTapHoldMs == 90);
+        checkReleased();
+
+        // 1a) ble_abs tap interrupted mid-hold by GATT reset.
+        ble_sdk::control_replies.clear();
+        bool bleTapReset = false;
+        on_delay = [&] {
+            if (!bleTapReset && touch_pressed) {
+                bleTapReset = true;
+                ble_sdk::writeControl("4 tap 100 100");
+                ble_sdk::writeControl("5 reset");
+            }
+        };
+        const uint32_t tBleTapReset = clock_ms;
+        ble_sdk::writeControl("3 in_mode ble_abs tap 8000 9000");
+        loop();
+        on_delay = {};
+        CHECK(bleTapReset);
+        CHECK(clock_ms - tBleTapReset < 80);
+        CHECK(ble_sdk::control_replies.size() == 3);
+        CHECK(ble_sdk::control_replies[0] == "4 err gesture busy");
+        CHECK(ble_sdk::control_replies[1] == "5 ok");
+        CHECK(ble_sdk::control_replies[2] == "3 err gesture interrupted");
+        checkReleased();
+
+        // 1b) ble_abs tap interrupted mid-hold by USB path hot-switch.
+        bool bleTapHotplug = false;
+        on_delay = [&] {
+            if (!bleTapHotplug && touch_pressed) {
+                bleTapHotplug = true;
+                usb_mounted = true;
+            }
+        };
+        const uint32_t tBleTapHot = clock_ms;
+        CHECK(runGattCommand(aiou::parseGuardedCommand("in_mode ble_abs tap 8000 9000").command,
+                             "6", bleHid.ownerLink()) == "err gesture interrupted");
+        on_delay = {};
+        CHECK(bleTapHotplug);
+        CHECK(clock_ms - tBleTapHot < 80);
+        checkReleased();
+        usb_mounted = false;
+        loop();
+
+        // 1c) ble_abs tap interrupted mid-hold by BLE disconnect.
+        const uint32_t link1 = bleHid.ownerLink();
+        bool bleTapDisc = false;
+        on_delay = [&] {
+            if (!bleTapDisc && touch_pressed) {
+                bleTapDisc = true;
+                BLEServer{}.disconnect(1);
+            }
+        };
+        const uint32_t tBleTapDisc = clock_ms;
+        CHECK(runGattCommand(aiou::parseGuardedCommand("in_mode ble_abs tap 8000 9000").command,
+                             "7", link1) == "err disconnected");
+        on_delay = {};
+        CHECK(bleTapDisc);
+        CHECK(clock_ms - tBleTapDisc < 80);
+        pairPhone(2, true);
+        ble_sdk::writeControl(std::string("hello ") + HID_TOKEN);
+        loop();
+        checkReleased();
+
+        // 2) ble_rel click: 90ms press-hold duration (within 80..100ms) + mid-hold interrupts.
+        CHECK(runGattCommand(aiou::parseCommand("ble_mode rel").command, "10", bleHid.ownerLink()) ==
+              "ok");
+        const uint32_t tClick = clock_ms;
+        CHECK(runGattCommand(aiou::parseGuardedCommand("in_mode ble_rel click").command,
+                             "11", bleHid.ownerLink()) == "ok");
+        const uint32_t clickHoldMs = clock_ms - tClick;
+        CHECK(clickHoldMs >= 80 && clickHoldMs <= 100 && clickHoldMs == 90);
+        checkReleased();
+
+        // 2a) ble_rel click interrupted mid-hold by GATT reset.
+        ble_sdk::control_replies.clear();
+        bool clickReset = false;
+        on_delay = [&] {
+            if (!clickReset && mouse_buttons == MOUSE_LEFT) {
+                clickReset = true;
+                ble_sdk::writeControl("13 click");
+                ble_sdk::writeControl("14 reset");
+            }
+        };
+        const uint32_t tClickReset = clock_ms;
+        ble_sdk::writeControl("12 in_mode ble_rel click");
+        loop();
+        on_delay = {};
+        CHECK(clickReset);
+        CHECK(clock_ms - tClickReset < 80);
+        CHECK(ble_sdk::control_replies.size() == 3);
+        CHECK(ble_sdk::control_replies[0] == "13 err gesture busy");
+        CHECK(ble_sdk::control_replies[1] == "14 ok");
+        CHECK(ble_sdk::control_replies[2] == "12 err gesture interrupted");
+        checkReleased();
+
+        // 2b) ble_rel click interrupted mid-hold by USB path hot-switch.
+        bool clickHotplug = false;
+        on_delay = [&] {
+            if (!clickHotplug && mouse_buttons == MOUSE_LEFT) {
+                clickHotplug = true;
+                usb_mounted = true;
+            }
+        };
+        const uint32_t tClickHot = clock_ms;
+        CHECK(runGattCommand(aiou::parseGuardedCommand("in_mode ble_rel click").command,
+                             "15", bleHid.ownerLink()) == "err gesture interrupted");
+        on_delay = {};
+        CHECK(clickHotplug);
+        CHECK(clock_ms - tClickHot < 80);
+        checkReleased();
+        usb_mounted = false;
+        loop();
+
+        // 2c) ble_rel click interrupted mid-hold by BLE disconnect.
+        const uint32_t link2 = bleHid.ownerLink();
+        bool clickDisc = false;
+        on_delay = [&] {
+            if (!clickDisc && mouse_buttons == MOUSE_LEFT) {
+                clickDisc = true;
+                BLEServer{}.disconnect(2);
+            }
+        };
+        const uint32_t tClickDisc = clock_ms;
+        CHECK(runGattCommand(aiou::parseGuardedCommand("in_mode ble_rel click").command,
+                             "16", link2) == "err disconnected");
+        on_delay = {};
+        CHECK(clickDisc);
+        CHECK(clock_ms - tClickDisc < 80);
+        pairPhone(3, true);
+        ble_sdk::writeControl(std::string("hello ") + HID_TOKEN);
+        loop();
+        CHECK(runGattCommand(aiou::parseCommand("ble_mode abs").command, "17", bleHid.ownerLink()) ==
+              "ok");
+        checkReleased();
+
+        // 3) usb_abs tap: 90ms press-hold duration + default hold 650ms non-regression + interrupts.
+        usb_mounted = true;
+        usb_ready = true;
+        loop();
+        uint32_t usbPrePressEnd = clock_ms;
+        on_delay = [&] {
+            if (!usb_touch_pressed) usbPrePressEnd = clock_ms;
+        };
+        CHECK(runGattCommand(aiou::parseGuardedCommand("in_mode usb_abs tap 12000 15000").command,
+                             "20", bleHid.ownerLink()) == "ok");
+        on_delay = {};
+        const uint32_t usbTapHoldMs = clock_ms - usbPrePressEnd;
+        CHECK(usbTapHoldMs >= 80 && usbTapHoldMs <= 100 && usbTapHoldMs == 90);
+        checkReleased();
+
+        // Default 2-arg hold remains 650ms.
+        uint32_t usbHoldPrePressEnd = clock_ms;
+        on_delay = [&] {
+            if (!usb_touch_pressed) usbHoldPrePressEnd = clock_ms;
+        };
+        CHECK(runGattCommand(aiou::parseGuardedCommand("in_mode usb_abs hold 12000 15000").command,
+                             "21", bleHid.ownerLink()) == "ok");
+        on_delay = {};
+        CHECK(clock_ms - usbHoldPrePressEnd == 650);
+        checkReleased();
+
+        // 3a) usb_abs tap interrupted mid-hold by GATT reset.
+        ble_sdk::control_replies.clear();
+        bool usbTapReset = false;
+        uint32_t usbResetPressedAt = 0;
+        on_delay = [&] {
+            if (usb_touch_pressed && !usbTapReset) {
+                usbTapReset = true;
+                usbResetPressedAt = clock_ms;
+                ble_sdk::writeControl("23 tap 100 100");
+                ble_sdk::writeControl("24 reset");
+            }
+        };
+        ble_sdk::writeControl("22 in_mode usb_abs tap 8000 9000");
+        loop();
+        on_delay = {};
+        CHECK(usbTapReset);
+        CHECK(clock_ms - usbResetPressedAt < 80);
+        CHECK(ble_sdk::control_replies.size() == 3);
+        CHECK(ble_sdk::control_replies[0] == "23 err gesture busy");
+        CHECK(ble_sdk::control_replies[1] == "24 ok");
+        CHECK(ble_sdk::control_replies[2] == "22 err gesture interrupted");
+        checkReleased();
+
+        // 3b) usb_abs tap interrupted mid-hold by USB unplug hot-switch to ble_abs.
+        bool usbTapUnplug = false;
+        uint32_t usbUnplugPressedAt = 0;
+        on_delay = [&] {
+            if (usb_touch_pressed && !usbTapUnplug) {
+                usbTapUnplug = true;
+                usbUnplugPressedAt = clock_ms;
+                usb_mounted = false;
+            }
+        };
+        CHECK(runGattCommand(aiou::parseGuardedCommand("in_mode usb_abs tap 8000 9000").command,
+                             "25", bleHid.ownerLink()) == "err gesture interrupted");
+        on_delay = {};
+        CHECK(usbTapUnplug);
+        CHECK(clock_ms - usbUnplugPressedAt < 80);
+        CHECK(!touch_pressed);
+        CHECK(mouse_buttons == 0);
+        loop();
+        usb_mounted = true;
+        loop();
+        checkReleased();
+
+        // 3c) usb_abs tap interrupted mid-hold by BLE control link disconnect.
+        const uint32_t link3 = bleHid.ownerLink();
+        bool usbTapDisc = false;
+        uint32_t usbDiscPressedAt = 0;
+        on_delay = [&] {
+            if (usb_touch_pressed && !usbTapDisc) {
+                usbTapDisc = true;
+                usbDiscPressedAt = clock_ms;
+                BLEServer{}.disconnect(3);
+            }
+        };
+        CHECK(runGattCommand(aiou::parseGuardedCommand("in_mode usb_abs tap 8000 9000").command,
+                             "26", link3) == "err disconnected");
+        on_delay = {};
+        CHECK(usbTapDisc);
+        CHECK(clock_ms - usbDiscPressedAt < 80);
+        checkReleased();
+        loop();
+        checkReleased();
+        return 0;
+    }
     if (scenario == "pairing_window_closes_at_180s_when_unbound") {
         Preferences::phone = "";
         usb_mounted = false;

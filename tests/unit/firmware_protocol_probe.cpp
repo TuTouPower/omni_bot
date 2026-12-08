@@ -38,6 +38,11 @@ int main(int argc, char **argv) {
     return 0;
   }
 
+  if (mode == "tap_hold_ms") {
+    std::cout << aiou::kTapHoldMs;
+    return 0;
+  }
+
   if (mode == "accumulate") {
     aiou::LineAccumulator accumulator;
     auto status = aiou::LineAccumulator::Status::kPending;

@@ -137,6 +137,7 @@ UNIFIED_GATT_CASES = (
     "pairing_handshake_timestamp_underflow_does_not_drop_connection",
     "usb_abs_hold_and_swipe_interrupted_by_gatt_reset",
     "usb_abs_gatt_idle_timeout_releases_touch",
+    "single_tap_and_click_hold_duration_and_interrupts",
 )
 VOICE_CASES = (
     "pairing_voice_service_button_unpair_respects_speech_and_resets_after_abort",

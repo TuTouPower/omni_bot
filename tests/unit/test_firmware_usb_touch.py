@@ -255,6 +255,10 @@ def test_usb_touch_tap_bounds_guard_and_keyboard_rejection(usb_probe):
         (1, 0, 32767, 32767, 1),
         (0, 0, 32767, 32767, 1),
     ]
+    tap1_hold_ms = touch[1]["at_ms"] - touch[0]["at_ms"]
+    tap2_hold_ms = touch[3]["at_ms"] - touch[2]["at_ms"]
+    assert 80 <= tap1_hold_ms <= 100 and tap1_hold_ms == 90
+    assert 80 <= tap2_hold_ms <= 100 and tap2_hold_ms == 90
 
 
 def test_usb_touch_move_and_axis_clamping(usb_probe):
