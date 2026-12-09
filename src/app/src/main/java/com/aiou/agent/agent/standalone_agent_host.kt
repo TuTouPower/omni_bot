@@ -1422,18 +1422,22 @@ internal object StandaloneAgentHost {
                 )
             }
             LocalAgentRuntime.STATUS_BLOCKED_RISK -> {
-                val reason = result.blockedReason.ifBlank { "检测到支付或密码页面" }
+                val kind = result.handoffKind
+                    ?: RiskHandoffKind.inferFromText(result.reply.ifBlank { result.blockedReason })
+                val reason = result.reply.ifBlank { result.blockedReason }
+                    .ifBlank { "请本人核对当前页面后继续" }
                 sessionFlow.value = LiveSessionState(
                     activeGoal = fullGoal,
                     displayGoal = shownGoal,
                     source = source,
                     wakeWord = wakeWord,
                     phase = CapsulePhase.HANDOFF,
-                    stepText = "已停手 · 请本人处理",
+                    stepText = if (kind == RiskHandoffKind.SAFETY) "安全风险已停手" else "待本人确认",
                     stepsCompleted = result.stepsExecuted,
                     liveNotes = result.notes,
                     liveProgress = result.noteProgress,
                     handoffReason = reason,
+                    handoffKind = kind,
                     speaking = willSpeak,
                     speakingText = if (willSpeak) cleanSpeech else "",
                 )

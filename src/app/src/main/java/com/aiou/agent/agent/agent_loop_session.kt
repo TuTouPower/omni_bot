@@ -57,9 +57,26 @@ internal class AgentLoopSession(enforceRiskZones: Boolean = true) {
         forceFreshCapture = true
     }
 
-    fun finishWith(status: String, reply: String = "", blockedReason: String = "", finishStatus: FinishStatus? = null): RunResult {
+    fun finishWith(
+        status: String,
+        reply: String = "",
+        blockedReason: String = "",
+        finishStatus: FinishStatus? = null,
+        handoffKind: RiskHandoffKind? = null,
+    ): RunResult {
         val snap = notebook.snapshot()
-        return RunResult(status, executed.size, reply, blockedReason, executed, snap.notes, snap.progress, finishStatus, snap.entries)
+        return RunResult(
+            status = status,
+            stepsExecuted = executed.size,
+            reply = reply,
+            blockedReason = blockedReason,
+            actions = executed,
+            notes = snap.notes,
+            noteProgress = snap.progress,
+            finishStatus = finishStatus,
+            noteEntries = snap.entries,
+            handoffKind = handoffKind,
+        )
     }
 }
 

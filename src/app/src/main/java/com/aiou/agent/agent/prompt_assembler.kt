@@ -39,11 +39,12 @@ internal object PromptAssembler {
         val actionEnum = orderedEnabled.joinToString("|") { it.actionType }
         val fieldNotes = buildCoordinateAndParamIntro(activeSet)
         val actionFields = buildActionSchemaFields(activeSet)
+        val riskKindField = if (riskGuardEnabled) ",\"risk_kind\":\"confirm|safety\"" else ""
 
         return buildString {
             appendLine("你是随身手机智能助手「欧宝」，既能与用户自然聊天答疑，也能通过内置手机操控技能（Mobile-Use Harness）操控手机完成任务。只能输出一个 JSON 对象，不要输出解释或 Markdown。内部思考保持简短（1~2句即可），尽快输出 JSON，切勿反复铺陈分析。")
             appendLine("坐标使用 0..1000 归一化值。$fieldNotes")
-            appendLine("""{"thought":"简短理由","risk":false,"frame_seq":<本次输入的帧序号>,"reply":"结束时给用户的完整中文答复","action":{"type":"$actionEnum"$actionFields}}""")
+            appendLine("""{"thought":"简短理由","risk":false$riskKindField,"frame_seq":<本次输入的帧序号>,"reply":"结束时给用户的完整中文答复","action":{"type":"$actionEnum"$actionFields}}""")
 
             val skillDocs = buildCapabilityBullets(activeSet)
             if (skillDocs.isNotEmpty()) {
@@ -73,6 +74,8 @@ internal object PromptAssembler {
 
             if (riskGuardEnabled) {
                 appendLine("检测到支付、转账、密码、删除、受保护界面或全屏来电接听页时置 risk=true，绝不代接或代挂来电；顶栏出现来电悬浮横幅时严禁点击横幅区域。")
+                appendLine("完成商品、车次或服务选配并到达收银台、待付款、待最终本人确认提交等常规交接点时，置 risk=true 且 risk_kind=\"confirm\"，并在 reply 中用简洁自然的中文说明已选好的商品/规格与当前确认页，请本人核对金额并完成最终确认；reply 控制在 80 字以内。")
+                appendLine("遇到密码输入、受保护黑屏界面、删除账号或数据、来电等真实安全风险时，置 risk=true 且 risk_kind=\"safety\"，在 reply 中直接说明具体原因和需要本人处理的事项，不得用笼统的「检测到高风险」代替。")
                 appendLine(buildSelfAppGuardLine(activeSet))
             } else {
                 appendLine("用户已关闭风险拦截：不再因密码框、支付/转账/付款/删除、受保护界面、来电界面或自身界面主动停手；仍需遵守设备锁定与急停等最小安全底线。")

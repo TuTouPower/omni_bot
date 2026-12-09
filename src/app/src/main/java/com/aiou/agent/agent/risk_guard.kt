@@ -15,20 +15,158 @@ internal data class UiSnapshot(
 
 internal enum class RiskVerdict { ALLOW, PAUSE }
 
+/** 停手接管的用户语义：常规待本人确认 vs 真实安全风险。 */
+internal enum class RiskHandoffKind {
+    CONFIRM,
+    SAFETY;
+
+    companion object {
+        fun fromWire(raw: String?): RiskHandoffKind? = when (raw?.trim()?.lowercase()) {
+            null, "" -> null
+            "confirm", "handoff", "payment", "checkout", "确认", "待确认", "交接", "待支付" -> CONFIRM
+            "safety", "risk", "danger", "secure", "安全", "高危", "风险" -> SAFETY
+            else -> null
+        }
+
+        private val SAFETY_TOKENS = listOf(
+            "密码", "受保护", "黑屏", "防截屏", "删除", "来电", "锁定", "隐私", "安全风险", "高危",
+        )
+        private val CONFIRM_TOKENS = listOf(
+            "支付", "付款", "转账", "下单", "订单", "收银台", "结算", "确认",
+        )
+
+        fun inferFromText(text: String): RiskHandoffKind {
+            if (SAFETY_TOKENS.any { text.contains(it) }) return SAFETY
+            if (CONFIRM_TOKENS.any { text.contains(it) }) return CONFIRM
+            return SAFETY
+        }
+    }
+}
+
+/** 一次停手接管的完整用户呈现：分级、简短原因与可直接播报的自然文案。 */
+internal data class RiskHandoffNotice(
+    val kind: RiskHandoffKind,
+    val reason: String,
+    val message: String,
+)
+
 /** Hard safety gate: never emit an input action when any protected condition holds. */
 internal object RiskGuard {
     private val HIGH_RISK_KEYWORDS = listOf("支付", "转账", "密码", "删除", "付款")
 
-    fun reason(snapshot: UiSnapshot, riskGuardEnabled: Boolean = true): String? = when {
-        snapshot.locked -> "设备已锁定"
+    fun reason(snapshot: UiSnapshot, riskGuardEnabled: Boolean = true): String? =
+        notice(snapshot, riskGuardEnabled)?.reason
+
+    fun notice(snapshot: UiSnapshot, riskGuardEnabled: Boolean = true): RiskHandoffNotice? = when {
+        snapshot.incomingCall && riskGuardEnabled -> handoff(
+            RiskHandoffKind.SAFETY,
+            reason = "全屏来电界面",
+            message = "检测到全屏来电界面，已暂停以免误触，请本人操作接听或处理后我再继续",
+        )
+        snapshot.locked -> handoff(
+            RiskHandoffKind.SAFETY,
+            reason = "设备已锁定",
+            message = "手机已锁定，请本人操作解锁后我再继续",
+        )
         !riskGuardEnabled -> null
-        snapshot.incomingCall -> "全屏来电界面"
-        snapshot.secureFrame -> "受保护黑屏帧（FLAG_SECURE）"
-        snapshot.passwordField -> "检测到密码输入框"
-        !snapshot.allowedPackage -> "前台不在允许清单：${snapshot.foregroundPackage}"
-        HIGH_RISK_KEYWORDS.any { snapshot.suspiciousText.contains(it) } -> "动作含高风险关键词"
+        snapshot.secureFrame -> handoff(
+            RiskHandoffKind.SAFETY,
+            reason = "受保护黑屏帧（FLAG_SECURE）",
+            message = "当前应用开启了防截屏保护，我无法读取画面，请本人操作后我再继续",
+        )
+        snapshot.passwordField -> handoff(
+            RiskHandoffKind.SAFETY,
+            reason = "检测到密码输入框",
+            message = "检测到密码输入框，为保护隐私请本人操作，输入密码后我再继续",
+        )
+        !snapshot.allowedPackage -> handoff(
+            RiskHandoffKind.SAFETY,
+            reason = "前台不在允许清单：${snapshot.foregroundPackage}",
+            message = "当前应用不在允许操作范围，已暂停，请本人操作确认后我再继续",
+        )
+        HIGH_RISK_KEYWORDS.any { snapshot.suspiciousText.contains(it) } ->
+            noticeForText(snapshot.suspiciousText)
+                ?: handoff(
+                    RiskHandoffKind.SAFETY,
+                    reason = "动作含高风险关键词",
+                    message = "这一步涉及高风险操作，已暂停，请本人操作确认后我再继续",
+                )
         else -> null
     }
+
+    /**
+     * 模型主动 risk=true 时的接管语义：
+     * - 附带有效 reply 时原样透传，并按显式 risk_kind 或文案语义分级；
+     * - 缺 reply 时优先按当屏硬门禁原因，其次按 thought 语义，最后用安全兜底文案。
+     */
+    fun noticeForModelRisk(
+        reply: String?,
+        riskKind: RiskHandoffKind?,
+        thought: String,
+        snapshot: UiSnapshot,
+    ): RiskHandoffNotice {
+        val cleanReply = reply?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanReply != null) {
+            val kind = riskKind ?: RiskHandoffKind.inferFromText(cleanReply)
+            val reason = noticeForText(cleanReply)?.reason
+                ?: if (kind == RiskHandoffKind.CONFIRM) "等待本人确认" else "模型判断存在安全风险"
+            return handoff(kind, reason, clampMessage(cleanReply))
+        }
+        notice(snapshot)?.let { return it }
+        noticeForText(thought)?.let { return it }
+        return handoff(
+            RiskHandoffKind.SAFETY,
+            reason = "模型判断存在安全风险",
+            message = "这一步需要谨慎处理，已暂停，请本人操作确认后我再继续",
+        )
+    }
+
+    private fun noticeForText(text: String): RiskHandoffNotice? = when {
+        text.isBlank() -> null
+        text.contains("删除") -> handoff(
+            RiskHandoffKind.SAFETY,
+            reason = "动作涉及删除操作",
+            message = "动作涉及删除，为避免数据丢失，请本人操作核对后我再继续",
+        )
+        text.contains("密码") -> handoff(
+            RiskHandoffKind.SAFETY,
+            reason = "动作涉及密码输入",
+            message = "操作涉及密码，请本人操作输入或核对后我再继续",
+        )
+        text.contains("防截屏") || text.contains("受保护") || text.contains("黑屏") -> handoff(
+            RiskHandoffKind.SAFETY,
+            reason = "受保护黑屏帧（FLAG_SECURE）",
+            message = "当前应用开启了防截屏保护，我无法读取画面，请本人操作后我再继续",
+        )
+        text.contains("来电") -> handoff(
+            RiskHandoffKind.SAFETY,
+            reason = "全屏来电界面",
+            message = "检测到来电界面，已暂停以免误触，请本人操作接听或处理后我再继续",
+        )
+        text.contains("转账") -> handoff(
+            RiskHandoffKind.CONFIRM,
+            reason = "涉及转账操作",
+            message = "涉及转账操作，请本人操作核对收款方与金额后我再继续",
+        )
+        text.contains("支付") || text.contains("付款") || text.contains("收银台") ||
+            text.contains("结算") || text.contains("订单") || text.contains("下单") -> handoff(
+            RiskHandoffKind.CONFIRM,
+            reason = "等待本人确认支付",
+            message = "已到支付确认环节，请本人操作核对金额并完成支付后我再继续",
+        )
+        else -> null
+    }
+
+    private fun handoff(kind: RiskHandoffKind, reason: String, message: String): RiskHandoffNotice =
+        RiskHandoffNotice(kind = kind, reason = reason, message = clampMessage(message))
+
+    fun clampMessage(message: String): String {
+        val clean = message.trim()
+        if (clean.length <= MAX_HANDOFF_MESSAGE_CHARS) return clean
+        return clean.take(MAX_HANDOFF_MESSAGE_CHARS - 1).trimEnd() + "…"
+    }
+
+    const val MAX_HANDOFF_MESSAGE_CHARS = 80
 
     fun evaluate(snapshot: UiSnapshot, riskGuardEnabled: Boolean = true): RiskVerdict =
         if (reason(snapshot, riskGuardEnabled) == null) RiskVerdict.ALLOW else RiskVerdict.PAUSE

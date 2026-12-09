@@ -70,6 +70,7 @@ internal sealed class GuardOutcome {
     data class BlockRiskImmediate(
         val reason: String,
         val feedbackMessage: String,
+        val handoffKind: RiskHandoffKind = RiskHandoffKind.SAFETY,
     ) : GuardOutcome()
 
     /** 可恢复门禁拦截（如自身界面防自噬、未上屏防误发、防重复发送），向模型反馈原因供改写或达阈值中止。 */
@@ -112,7 +113,8 @@ internal class ActionGuardrailState(
         if (enforceRiskZones && snapshot.callBannerRegions.isNotEmpty() && targetsAnyRegion(action, snapshot.callBannerRegions)) {
             return GuardOutcome.BlockRiskImmediate(
                 reason = "禁止点击顶栏来电悬浮横幅区域",
-                feedbackMessage = "检测到动作指向顶栏来电悬浮横幅，已暂停，请本人操作",
+                feedbackMessage = "检测到顶栏来电悬浮横幅，已暂停以免误触，请本人接听或处理后我再继续",
+                handoffKind = RiskHandoffKind.SAFETY,
             )
         }
         if (enforceRiskZones && AgentPackages.isSelfPackage(snapshot.foregroundPackage) && !isAllowedOnSelfApp(action)) {

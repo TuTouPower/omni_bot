@@ -141,6 +141,7 @@ internal data class Decision(
     val actions: List<AgentAction> = emptyList(),
     val thought: String = "",
     val risk: Boolean = false,
+    val riskKind: RiskHandoffKind? = null,
     val reply: String? = null,
     val askUser: String? = null,
     val frameSeq: Long? = null,
@@ -313,6 +314,9 @@ internal object ActionParser {
         val risk = json.optBoolean("risk", false)
         val thought = json.optNonBlankString("thought").orEmpty()
         val actionObj = json.opt("action") as? JSONObject
+        val explicitRiskKind = listOf("risk_kind", "handoff_kind", "risk_type")
+            .firstNotNullOfOrNull { json.optNonBlankString(it) }
+            ?.let { RiskHandoffKind.fromWire(it) }
         val reply = listOfNotNull(
             json.optNonBlankString("reply"),
             actionObj?.optNonBlankString("reply"),
@@ -328,6 +332,7 @@ internal object ActionParser {
             return Decision(
                 askUser = it,
                 risk = risk,
+                riskKind = explicitRiskKind,
                 thought = thought,
                 frameSeq = frameSeq,
                 notes = notes,
@@ -337,7 +342,9 @@ internal object ActionParser {
         if (risk) {
             return Decision(
                 risk = true,
+                riskKind = explicitRiskKind ?: reply?.let { RiskHandoffKind.inferFromText(it) },
                 thought = thought,
+                reply = reply,
                 frameSeq = frameSeq,
                 notes = notes,
                 progress = progress,

@@ -127,6 +127,7 @@ internal data class TaskRecord(
     val source: String = SOURCE_TYPED,
     val wakeWord: String = "",
     val blockedReason: String = "",
+    val handoffKind: RiskHandoffKind? = null,
 ) {
     var noteEntries: List<NotebookEntry> = emptyList()
         internal set

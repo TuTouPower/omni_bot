@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -183,6 +184,52 @@ class VlmProtocolTest {
         )
         assertTrue(decision.risk)
         assertTrue(decision.action == null)
+        assertNull(decision.reply)
+        assertNull(decision.riskKind)
+    }
+
+    @Test
+    fun `risk response preserves contextual reply and explicit confirm kind`() {
+        val reply = "已选好热奶茶并来到支付页，请本人核对金额后完成付款"
+        val decision = ActionParser.parse(
+            response(
+                JSONObject()
+                    .put("risk", true)
+                    .put("risk_kind", "confirm")
+                    .put("thought", "已到收银台")
+                    .put("reply", reply)
+            )
+        )
+        assertTrue(decision.risk)
+        assertEquals(reply, decision.reply)
+        assertEquals(RiskHandoffKind.CONFIRM, decision.riskKind)
+        assertTrue(decision.action == null)
+    }
+
+    @Test
+    fun `risk response infers safety kind from contextual reply without explicit kind`() {
+        val decision = ActionParser.parse(
+            response(
+                JSONObject()
+                    .put("risk", true)
+                    .put("thought", "密码输入页面")
+                    .put("reply", "检测到密码输入框，请本人输入密码后继续")
+            )
+        )
+        assertEquals(RiskHandoffKind.SAFETY, decision.riskKind)
+    }
+
+    @Test
+    fun `prompt guides checkout handoff only when risk guard is enabled`() {
+        val guarded = PromptAssembler.assembleSystemPrompt(AgentScopeMode.DAILY, riskGuardEnabled = true)
+        assertTrue(guarded.contains("待付款"))
+        assertTrue(guarded.contains("risk_kind"))
+        assertTrue(guarded.contains("confirm"))
+        assertTrue(guarded.contains("reply"))
+
+        val open = PromptAssembler.assembleSystemPrompt(AgentScopeMode.DAILY, riskGuardEnabled = false)
+        assertFalse(open.contains("risk_kind"))
+        assertFalse(open.contains("待付款"))
     }
 
     @Test

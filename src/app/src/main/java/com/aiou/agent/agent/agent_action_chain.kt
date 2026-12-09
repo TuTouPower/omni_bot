@@ -88,7 +88,14 @@ internal class AgentActionChain(
         when (val outcome = session.guardrails.evaluateBeforeExecute(action, after)) {
             is GuardOutcome.BlockRiskImmediate -> {
                 feedback.notify(outcome.feedbackMessage, FeedbackCategory.RISK_PAUSE)
-                AgentStepResolution.Terminate(session.finishWith(STATUS_BLOCKED_RISK, blockedReason = outcome.reason))
+                AgentStepResolution.Terminate(
+                    session.finishWith(
+                        STATUS_BLOCKED_RISK,
+                        reply = outcome.feedbackMessage,
+                        blockedReason = outcome.reason,
+                        handoffKind = outcome.handoffKind,
+                    ),
+                )
             }
             is GuardOutcome.BlockRecoverable -> {
                 session.guardBlocks++
@@ -99,7 +106,19 @@ internal class AgentActionChain(
                 session.lastScreenChanged = false
                 if (session.guardBlocks >= config.stuckThreshold) {
                     feedback.notify("任务受阻：${outcome.reason}", FeedbackCategory.ERROR)
-                    AgentStepResolution.Terminate(session.finishWith(outcome.terminalStatus, blockedReason = outcome.reason))
+                    val handoffKind = if (outcome.terminalStatus == STATUS_BLOCKED_RISK) {
+                        RiskHandoffKind.inferFromText(outcome.feedbackMessage)
+                    } else {
+                        null
+                    }
+                    AgentStepResolution.Terminate(
+                        session.finishWith(
+                            outcome.terminalStatus,
+                            reply = if (handoffKind != null) outcome.feedbackMessage else "",
+                            blockedReason = outcome.reason,
+                            handoffKind = handoffKind,
+                        ),
+                    )
                 } else {
                     feedback.notify(outcome.feedbackMessage, FeedbackCategory.STEP_PROGRESS)
                     AgentStepResolution.Continue

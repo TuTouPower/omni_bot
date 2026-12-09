@@ -118,4 +118,5 @@ internal data class RunResult(
     val finishStatus: FinishStatus? = null,
     val noteEntries: List<NotebookEntry> = emptyList(),
     val runtimeLogId: String? = null,
+    val handoffKind: RiskHandoffKind? = null,
 )

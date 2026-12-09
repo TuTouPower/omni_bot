@@ -124,6 +124,62 @@ class SuperappGuardrailsTest {
     }
 
     @Test
+    fun `hard gates emit specific natural handoff messages and kinds`() {
+        val cases = listOf(
+            Triple(
+                UiSnapshot(foregroundPackage = "com.android.settings", passwordField = true, allowedPackage = true),
+                RiskHandoffKind.SAFETY,
+                "密码",
+            ),
+            Triple(
+                UiSnapshot(foregroundPackage = "com.sankuai.meituan", secureFrame = true, allowedPackage = true),
+                RiskHandoffKind.SAFETY,
+                "防截屏",
+            ),
+            Triple(
+                UiSnapshot(foregroundPackage = "com.android.incallui", incomingCall = true, allowedPackage = true),
+                RiskHandoffKind.SAFETY,
+                "接听",
+            ),
+        )
+        cases.forEach { (snapshot, expectedKind, keyword) ->
+            val feedback = mutableListOf<String>()
+            val result = runTestRuntime(
+                goal = "继续操作",
+                snapshotProvider = { snapshot },
+                feedbackMessages = feedback,
+            ) { frame, _ -> Decision(action = AgentAction.Tap(500, 500), frameSeq = frame.seq) }
+            assertEquals(LocalAgentRuntime.STATUS_BLOCKED_RISK, result.status)
+            assertEquals(expectedKind, result.handoffKind)
+            assertTrue("接管文案应包含具体原因: ${result.reply}", result.reply.contains(keyword))
+            assertTrue("接管文案应自然转交本人: ${result.reply}", result.reply.contains("本人"))
+            assertTrue("播报文案应与接管文案一致: $feedback", feedback.contains(result.reply))
+        }
+
+        val destructiveFeedback = mutableListOf<String>()
+        val destructive = runTestRuntime(
+            goal = "删除订单",
+            snapshotProvider = { UiSnapshot(foregroundPackage = "com.sankuai.meituan", allowedPackage = true) },
+            feedbackMessages = destructiveFeedback,
+        ) { frame, _ -> Decision(action = AgentAction.TapElement("删除订单"), frameSeq = frame.seq) }
+        assertEquals(LocalAgentRuntime.STATUS_BLOCKED_RISK, destructive.status)
+        assertEquals(RiskHandoffKind.SAFETY, destructive.handoffKind)
+        assertTrue(destructive.reply.contains("删除"))
+        assertTrue(destructiveFeedback.any { it.contains("删除") && it.contains("本人") })
+
+        val paymentFeedback = mutableListOf<String>()
+        val payment = runTestRuntime(
+            goal = "下单支付",
+            snapshotProvider = { UiSnapshot(foregroundPackage = "com.sankuai.meituan", allowedPackage = true) },
+            feedbackMessages = paymentFeedback,
+        ) { frame, _ -> Decision(action = AgentAction.TapElement("确认支付"), frameSeq = frame.seq) }
+        assertEquals(LocalAgentRuntime.STATUS_BLOCKED_RISK, payment.status)
+        assertEquals(RiskHandoffKind.CONFIRM, payment.handoffKind)
+        assertTrue(payment.reply.contains("支付"))
+        assertTrue(paymentFeedback.any { it.contains("支付") && it.contains("本人") })
+    }
+
+    @Test
     fun `floating call banner blocks taps and swipes inside banner while allowing taps below`() {
         val banner = NormalizedRect(0, 0, 1000, 180)
         val bannerSnap = UiSnapshot(

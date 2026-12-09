@@ -123,7 +123,7 @@ internal class LocalAgentRuntime(
         }
         if (stop.isStopped()) return AgentStepResolution.Terminate(session.finishWith(STATUS_STOPPED))
 
-        checkDecisionValidity(decision, frame, session)?.let { return it }
+        checkDecisionValidity(decision, frame, before, session)?.let { return it }
 
         val after = observer.snapshot()
         resolveAfterSnapshot(before, after, session)?.let { return it }
@@ -203,7 +203,12 @@ internal class LocalAgentRuntime(
         return AgentStepResolution.Continue
     }
 
-    private fun checkDecisionValidity(decision: Decision, frame: AgentFrame, session: AgentLoopSession): AgentStepResolution? {
+    private fun checkDecisionValidity(
+        decision: Decision,
+        frame: AgentFrame,
+        snapshot: UiSnapshot,
+        session: AgentLoopSession,
+    ): AgentStepResolution? {
         if (decision.error != null) {
             if (decision.error == VlmClient.ERROR_NON_MULTIMODAL) {
                 feedback.notify(VlmClient.NON_MULTIMODAL_MESSAGE, FeedbackCategory.ERROR)
@@ -225,8 +230,21 @@ internal class LocalAgentRuntime(
             return AgentStepResolution.Continue
         }
         if (decision.risk && config.riskGuardEnabled) {
-            feedback.notify("检测到高风险，已暂停，请本人操作", FeedbackCategory.RISK_PAUSE)
-            return AgentStepResolution.Terminate(session.finishWith(STATUS_BLOCKED_RISK, blockedReason = "模型标记高风险"))
+            val notice = RiskGuard.noticeForModelRisk(
+                reply = decision.reply,
+                riskKind = decision.riskKind,
+                thought = decision.thought,
+                snapshot = snapshot,
+            )
+            feedback.notify(notice.message, FeedbackCategory.RISK_PAUSE)
+            return AgentStepResolution.Terminate(
+                session.finishWith(
+                    STATUS_BLOCKED_RISK,
+                    reply = notice.message,
+                    blockedReason = notice.reason,
+                    handoffKind = notice.kind,
+                ),
+            )
         }
         if (decision.frameSeq == null || decision.frameSeq != frame.seq) {
             val reason = if (decision.frameSeq == null) "决策缺少帧序号" else "决策帧已过期"
@@ -292,7 +310,17 @@ internal class LocalAgentRuntime(
         }
         session.pendingGuardBlock?.let { block ->
             feedback.notify("任务受阻：${block.reason}", FeedbackCategory.ERROR)
-            return session.finishWith(block.terminalStatus, blockedReason = block.reason)
+            val handoffKind = if (block.terminalStatus == STATUS_BLOCKED_RISK) {
+                RiskHandoffKind.inferFromText(block.feedbackMessage)
+            } else {
+                null
+            }
+            return session.finishWith(
+                block.terminalStatus,
+                reply = if (handoffKind != null) block.feedbackMessage else "",
+                blockedReason = block.reason,
+                handoffKind = handoffKind,
+            )
         }
         feedback.notify("已达步数上限，任务停止", FeedbackCategory.ERROR)
         return session.finishWith(STATUS_MAX_STEPS)

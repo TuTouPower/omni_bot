@@ -57,7 +57,8 @@ internal data class AgentState(
                     .put("note_progress", record.noteProgress ?: JSONObject.NULL)
                     .put("source", record.source)
                     .put("wake_word", record.wakeWord)
-                    .put("blocked_reason", record.blockedReason))
+                    .put("blocked_reason", record.blockedReason)
+                    .put("handoff_kind", record.handoffKind?.name?.lowercase() ?: JSONObject.NULL))
             }
         })
         .put("user_memory", JSONObject(memory))
@@ -158,6 +159,11 @@ internal data class AgentState(
             } else {
                 ""
             }
+            val handoffKind = if (record.has("handoff_kind") && !record.isNull("handoff_kind")) {
+                RiskHandoffKind.fromWire(record.optString("handoff_kind"))
+            } else {
+                null
+            }
             val parsedEntries = if (record.has("note_entries") && !record.isNull("note_entries")) {
                 val arr = record.getJSONArray("note_entries")
                 (0 until arr.length()).mapNotNull { idx ->
@@ -180,6 +186,7 @@ internal data class AgentState(
                 source = source,
                 wakeWord = wakeWord,
                 blockedReason = blockedReason,
+                handoffKind = handoffKind,
             ).withNoteEntries(parsedEntries)
         }
 

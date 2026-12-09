@@ -727,6 +727,13 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread { showTransientIfErrorOrDone(statusMsg) }
                 }
             },
+            onReturnToApp = {
+                binding.svChatStream.post {
+                    if (!activityDestroyed && !isDestroyed) {
+                        binding.svChatStream.fullScroll(View.FOCUS_DOWN)
+                    }
+                }
+            },
             onDismissSession = { StandaloneAgentHost.dismissSessionOverlay() },
             onStopSpeaking = {
                 StandaloneAgentHost.stopSpeaking()

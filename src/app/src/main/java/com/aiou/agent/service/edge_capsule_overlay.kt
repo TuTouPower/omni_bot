@@ -22,6 +22,7 @@ import com.aiou.agent.agent.AndroidKeystoreSecretStore
 import com.aiou.agent.agent.CapsulePhase
 import com.aiou.agent.agent.LiveSessionState
 import com.aiou.agent.agent.LocalAgentStore
+import com.aiou.agent.agent.RiskHandoffKind
 import com.aiou.agent.agent.StandaloneAgentHost
 import com.aiou.agent.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -83,10 +84,15 @@ internal object EdgeCapsuleViewBuilder {
         }
         container.visibility = View.VISIBLE
 
+        val handoffKind = if (state.phase == CapsulePhase.HANDOFF) state.effectiveHandoffKind() else null
         val borderColor = when (state.phase) {
             CapsulePhase.SPEAKING -> Color.parseColor("#8010B981")
             CapsulePhase.ASKING -> Color.parseColor("#A606B6D4")
-            CapsulePhase.HANDOFF -> Color.parseColor("#F59E0B")
+            CapsulePhase.HANDOFF -> if (handoffKind == RiskHandoffKind.SAFETY) {
+                Color.parseColor("#EF4444")
+            } else {
+                Color.parseColor("#F59E0B")
+            }
             else -> Color.parseColor("#2EFFFFFF")
         }
         val strokeWidthPx = dp(context, if (state.phase == CapsulePhase.HANDOFF) 2 else 1)
@@ -120,7 +126,11 @@ internal object EdgeCapsuleViewBuilder {
             CapsulePhase.RUNNING, CapsulePhase.SPEAKING -> Color.parseColor("#10B981")
             CapsulePhase.ASKING -> Color.parseColor("#22D3EE")
             CapsulePhase.STOPPED -> Color.parseColor("#9CA3AF")
-            CapsulePhase.HANDOFF -> Color.parseColor("#F59E0B")
+            CapsulePhase.HANDOFF -> if (handoffKind == RiskHandoffKind.SAFETY) {
+                Color.parseColor("#EF4444")
+            } else {
+                Color.parseColor("#F59E0B")
+            }
             CapsulePhase.HIDDEN -> Color.TRANSPARENT
         }
         mainRow.addView(
@@ -139,10 +149,18 @@ internal object EdgeCapsuleViewBuilder {
         val titleColor = when (state.phase) {
             CapsulePhase.SPEAKING -> Color.parseColor("#A7F3D0")
             CapsulePhase.ASKING -> Color.parseColor("#67E8F9")
-            CapsulePhase.HANDOFF -> Color.parseColor("#FDE68A")
+            CapsulePhase.HANDOFF -> if (handoffKind == RiskHandoffKind.SAFETY) {
+                Color.parseColor("#FCA5A5")
+            } else {
+                Color.parseColor("#FDE68A")
+            }
             else -> Color.parseColor("#F8FAFC")
         }
-        val titleMaxWidthDp = if (state.phase == CapsulePhase.SPEAKING) 144 else 172
+        val titleMaxWidthDp = when (state.phase) {
+            CapsulePhase.SPEAKING -> 144
+            CapsulePhase.HANDOFF -> 190
+            else -> 172
+        }
         val tvMain = TextView(context).apply {
             tag = TAG_MAIN_TEXT
             text = titleText
@@ -407,7 +425,12 @@ internal object EdgeCapsuleViewBuilder {
         CapsulePhase.STOPPED -> "已急停"
         CapsulePhase.HANDOFF -> {
             val reason = state.handoffReason?.takeIf { it.isNotBlank() }
-            if (reason != null) "已停手 · $reason" else "已停手 · 请本人操作"
+            when (state.effectiveHandoffKind()) {
+                RiskHandoffKind.CONFIRM ->
+                    if (reason != null) "待本人确认 · $reason" else "待本人确认 · 请核对当前页面"
+                RiskHandoffKind.SAFETY ->
+                    if (reason != null) "安全风险 · $reason" else "安全风险 · 请本人操作"
+            }
         }
         CapsulePhase.HIDDEN -> ""
     }

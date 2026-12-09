@@ -100,7 +100,7 @@ internal object TaskSummaryFormatter {
         LocalAgentRuntime.STATUS_BLOCKED_GOAL -> "任务输入受阻"
         LocalAgentRuntime.STATUS_BLOCKED_DECISION -> "决策无效中止"
         LocalAgentRuntime.STATUS_BLOCKED_EXECUTION -> "执行失败中止"
-        LocalAgentRuntime.STATUS_BLOCKED_RISK -> "高风险暂停"
+        LocalAgentRuntime.STATUS_BLOCKED_RISK -> "停手待本人处理"
         LocalAgentRuntime.STATUS_BLOCKED_STALE -> "画面过期暂停"
         else -> status
     }

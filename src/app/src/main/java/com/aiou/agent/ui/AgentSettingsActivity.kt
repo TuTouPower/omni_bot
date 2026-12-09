@@ -833,7 +833,7 @@ class AgentSettingsActivity : AppCompatActivity() {
         }
         // 只回填风险状态；操作结果提示（tvOpenApiStatus）不得在重绘中被覆盖。
         riskState.text = if (currentConfig.riskGuardEnabled) {
-            "风险拦截开启：高风险页面与密码框会立即停手。"
+            "风险拦截开启：密码框与危险操作会立即停手；下单待支付等确认环节会自然提醒本人完成。"
         } else {
             "风险拦截已关闭：软件层不再拦截；锁屏与硬急停仍是安全底线。"
         }

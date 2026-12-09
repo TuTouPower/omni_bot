@@ -307,6 +307,39 @@ class TtsReplyVisibilityAndStopUiTest {
         )
         handoffSpeakingCapsule.findViewWithTag<View>(EdgeCapsuleViewBuilder.TAG_STOP_SPEAKING_BTN).performClick()
         assertEquals(3, stopSpeakingClicks)
+
+        // 3) 常规待支付交接与真实安全风险采用分级标题
+        val confirmHandoffCapsule = measureCapsuleOnScreen(
+            app,
+            LiveSessionState(
+                phase = CapsulePhase.HANDOFF,
+                handoffKind = com.aiou.agent.agent.RiskHandoffKind.CONFIRM,
+                handoffReason = "已选好热奶茶，请确认付款",
+            ),
+            actions,
+        )
+        assertTrue(
+            collectVisibleText(confirmHandoffCapsule).contains("待本人确认"),
+        )
+        assertFalse(
+            collectVisibleText(confirmHandoffCapsule).contains("安全风险"),
+        )
+
+        val safetyHandoffCapsule = measureCapsuleOnScreen(
+            app,
+            LiveSessionState(
+                phase = CapsulePhase.HANDOFF,
+                handoffKind = com.aiou.agent.agent.RiskHandoffKind.SAFETY,
+                handoffReason = "检测到密码输入框",
+            ),
+            actions,
+        )
+        assertTrue(
+            collectVisibleText(safetyHandoffCapsule).contains("安全风险"),
+        )
+        assertTrue(
+            collectVisibleText(safetyHandoffCapsule).contains("密码"),
+        )
     }
 
     private fun measureCapsuleOnScreen(

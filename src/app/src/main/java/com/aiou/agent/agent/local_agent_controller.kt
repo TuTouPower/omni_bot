@@ -40,6 +40,7 @@ internal class LocalAgentController(
                 source = source,
                 wakeWord = wakeWord,
                 blockedReason = result.blockedReason,
+                handoffKind = result.handoffKind,
             ).withNoteEntries(result.noteEntries)
         )
         return result
