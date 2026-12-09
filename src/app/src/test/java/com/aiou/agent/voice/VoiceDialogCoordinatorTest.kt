@@ -13,6 +13,9 @@ import com.aiou.agent.agent.ExecutionResult
 import com.aiou.agent.agent.FeedbackCategory
 import com.aiou.agent.agent.FrameSource
 import com.aiou.agent.agent.HardStopController
+import com.aiou.agent.agent.VoiceSourceMode
+import com.aiou.agent.bridge.HidMicState
+import com.aiou.agent.bridge.PeripheralControlEvent
 import com.aiou.agent.agent.LocalAgentRuntime
 import com.aiou.agent.agent.ObservationView
 import com.aiou.agent.agent.RunResult
@@ -910,5 +913,466 @@ class VoiceDialogCoordinatorTest {
             statuses.any { it.contains("LOAD_FAILED") && it.contains("403 Cloudflare block") },
         )
         assertTrue(tts.spoken.contains("语音识别失败，请重试"))
+    }
+
+
+    private class FakePhoneMic(
+        var result: PhoneMicResult = PhoneMicResult.Success(
+            ByteArray(6400) { index -> if ((index / 2) % 2 == 0) 0x11 else 0xE1.toByte() }
+        ),
+    ) : PhoneMicCapture {
+        var calls = 0
+        var lastStop: HardStopController? = null
+        override fun capture(stop: HardStopController): PhoneMicResult {
+            calls++
+            lastStop = stop
+            return result
+        }
+    }
+
+    private class FakePhonePermission(var granted: Boolean = true) : PhoneMicPermission {
+        var requested = 0
+        var canRequest = true
+        override fun isGranted(): Boolean = granted
+        override fun request(): Boolean {
+            requested++
+            return canRequest
+        }
+    }
+
+    @Test
+    fun `voice source routing follows peripheral mic in auto and forces phone mic on micless boards`() {
+        val phoneMic = FakePhoneMic()
+        val permission = FakePhonePermission()
+        val statuses = CopyOnWriteArrayList<String>()
+        val goals = mutableListOf<String>()
+        var listenCalls = 0
+        val voiceControl = object : PeripheralVoiceControl {
+            override fun setMuted(muted: Boolean): Boolean = true
+            override fun openFollowUpListen(): Boolean {
+                listenCalls++
+                return true
+            }
+        }
+        var micState = HidMicState.READY
+        var connected = true
+        var mode = VoiceSourceMode.AUTO
+        val speech = SpeechCoordinator(
+            engine = FakeTts(),
+            mute = voiceControl,
+            feedback = object : VoiceFeedback { override fun notify(message: String) = Unit },
+        )
+        val coordinator = VoiceDialogCoordinator(
+            speech = speech,
+            voiceControl = voiceControl,
+            transcribePcm = { _, _ -> AsrResult.Success("打开设置") },
+            runGoal = { goal ->
+                goals += goal
+                RunResult(LocalAgentRuntime.STATUS_FINISHED, 1)
+            },
+            onHardStop = {},
+            onStatus = { statuses += it },
+            asrExecutor = { it.run() },
+            taskExecutor = { it.run() },
+            phoneCaptureExecutor = { it.run() },
+            phoneMic = phoneMic,
+            phoneMicPermission = permission,
+            sourceMode = { mode },
+            peripheralMicState = { micState },
+            peripheralConnected = { connected },
+        )
+
+        // 带麦 + 自动：完全走板载免唤醒，零手机麦调用
+        assertTrue(coordinator.openManualVoiceListen())
+        assertEquals(1, listenCalls)
+        assertEquals(0, phoneMic.calls)
+
+        // 自动 + 无麦：改走手机麦短时采集
+        listenCalls = 0
+        micState = HidMicState.ABSENT
+        assertTrue(coordinator.openManualVoiceListen())
+        assertEquals(0, listenCalls)
+        assertEquals(1, phoneMic.calls)
+        assertEquals(listOf("打开设置"), goals)
+
+        // 强制外设麦：即使无麦也绝不静默改用手机麦
+        mode = VoiceSourceMode.PERIPHERAL
+        goals.clear()
+        phoneMic.calls = 0
+        assertTrue(coordinator.openManualVoiceListen())
+        assertEquals(1, listenCalls)
+        assertEquals(0, phoneMic.calls)
+
+        // 强制手机麦：按需采集
+        mode = VoiceSourceMode.PHONE
+        phoneMic.calls = 0
+        assertTrue(coordinator.openManualVoiceListen())
+        assertEquals(1, phoneMic.calls)
+        assertTrue(statuses.any { it.contains("手机麦克风") })
+    }
+
+    @Test
+    fun `phone mic permission is requested lazily and denied permission never blocks manual failure feedback`() {
+        val phoneMic = FakePhoneMic()
+        val permission = FakePhonePermission(granted = false)
+        val statuses = CopyOnWriteArrayList<String>()
+        var listenCalls = 0
+        val voiceControl = object : PeripheralVoiceControl {
+            override fun setMuted(muted: Boolean): Boolean = true
+            override fun openFollowUpListen(): Boolean {
+                listenCalls++
+                return true
+            }
+        }
+        val coordinator = VoiceDialogCoordinator(
+            speech = SpeechCoordinator(
+                engine = FakeTts(),
+                mute = voiceControl,
+                feedback = object : VoiceFeedback { override fun notify(message: String) = Unit },
+            ),
+            voiceControl = voiceControl,
+            transcribePcm = { _, _ -> AsrResult.Success("不应转写") },
+            runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
+            onHardStop = {},
+            onStatus = { statuses += it },
+            asrExecutor = { it.run() },
+            taskExecutor = { it.run() },
+            phoneCaptureExecutor = { it.run() },
+            phoneMic = phoneMic,
+            phoneMicPermission = permission,
+            sourceMode = { VoiceSourceMode.PHONE },
+            peripheralMicState = { HidMicState.ABSENT },
+            peripheralConnected = { true },
+        )
+        assertTrue(coordinator.openManualVoiceListen())
+        assertEquals(1, permission.requested)
+        assertEquals(0, phoneMic.calls)
+        assertEquals(0, listenCalls)
+        assertTrue(statuses.any { it.contains("请允许录音权限") })
+    }
+
+    @Test
+    fun `board button mic request starts phone capture and board stop event hard stops immediately`() {
+        val phoneMic = FakePhoneMic()
+        val permission = FakePhonePermission(granted = true)
+        val statuses = CopyOnWriteArrayList<String>()
+        var hardStops = 0
+        val coordinator = VoiceDialogCoordinator(
+            speech = SpeechCoordinator(
+                engine = FakeTts(),
+                mute = FakeVoiceControl(),
+                feedback = object : VoiceFeedback { override fun notify(message: String) = Unit },
+            ),
+            voiceControl = FakeVoiceControl(),
+            transcribePcm = { _, _ -> AsrResult.Success("返回桌面") },
+            runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
+            onHardStop = { hardStops++ },
+            onStatus = { statuses += it },
+            asrExecutor = { it.run() },
+            taskExecutor = { it.run() },
+            phoneCaptureExecutor = { it.run() },
+            phoneMic = phoneMic,
+            phoneMicPermission = permission,
+            sourceMode = { VoiceSourceMode.AUTO },
+            peripheralMicState = { HidMicState.ABSENT },
+            peripheralConnected = { true },
+        )
+        coordinator.onPeripheralEvent(PeripheralControlEvent.BUTTON_MIC_REQUEST)
+        assertEquals(1, phoneMic.calls)
+        assertTrue(statuses.any { it.contains("外设按键已请求手机麦克风") })
+
+        coordinator.onPeripheralEvent(PeripheralControlEvent.BUTTON_STOP)
+        assertEquals(1, hardStops)
+        assertEquals(VoiceDialogState.IDLE, coordinator.state)
+        assertTrue(statuses.any { it.contains("已按外设按键急停") })
+    }
+
+    @Test
+    fun `cancelAll interrupts an in-flight phone mic capture and the capture executor always releases`() {
+        val started = CountDownLatch(1)
+        val released = CountDownLatch(1)
+        val stop = object : PhoneMicCapture {
+            override fun capture(stop: HardStopController): PhoneMicResult {
+                started.countDown()
+                stop.register { released.countDown() }
+                released.await(2, TimeUnit.SECONDS)
+                return if (stop.isStopped()) PhoneMicResult.Failure("已急停")
+                else PhoneMicResult.Success(ByteArray(6400))
+            }
+        }
+        val coordinator = VoiceDialogCoordinator(
+            speech = SpeechCoordinator(
+                engine = FakeTts(),
+                mute = FakeVoiceControl(),
+                feedback = object : VoiceFeedback { override fun notify(message: String) = Unit },
+            ),
+            voiceControl = FakeVoiceControl(),
+            transcribePcm = { _, _ -> AsrResult.Success("不应转写") },
+            runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
+            onHardStop = {},
+            phoneMic = stop,
+            phoneMicPermission = FakePhonePermission(),
+            sourceMode = { VoiceSourceMode.PHONE },
+            peripheralMicState = { HidMicState.ABSENT },
+            peripheralConnected = { true },
+            phoneCaptureExecutor = Executors.newSingleThreadExecutor(),
+        )
+        assertTrue(coordinator.openManualVoiceListen())
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+        coordinator.cancelAll()
+        assertTrue("急停必须立即释放录音通道", released.await(2, TimeUnit.SECONDS))
+    }
+
+
+    @Test
+    fun `ask_user on micless board opens a short phone mic follow-up after the tail guard`() {
+        val tts = FakeTts()
+        val phoneMic = FakePhoneMic()
+        val tailScheduler = ManualScheduler()
+        val followUpScheduler = ManualScheduler()
+        var listenCalls = 0
+        val voiceControl = object : PeripheralVoiceControl {
+            override fun setMuted(muted: Boolean): Boolean = true
+            override fun openFollowUpListen(): Boolean {
+                listenCalls++
+                return true
+            }
+        }
+        val goals = mutableListOf<String>()
+        val coordinator = VoiceDialogCoordinator(
+            speech = SpeechCoordinator(
+                engine = tts,
+                mute = voiceControl,
+                feedback = object : VoiceFeedback { override fun notify(message: String) = Unit },
+                tailGuardMs = SpeechCoordinator.DEFAULT_TAIL_GUARD_MS,
+                scheduleAfter = tailScheduler::schedule,
+            ),
+            voiceControl = voiceControl,
+            transcribePcm = { _, _ -> AsrResult.Success("南区店") },
+            runGoal = { goal ->
+                goals += goal
+                RunResult(LocalAgentRuntime.STATUS_FINISHED, 1)
+            },
+            onHardStop = {},
+            scheduleFollowUpTimeout = followUpScheduler::schedule,
+            asrExecutor = { it.run() },
+            taskExecutor = { it.run() },
+            phoneCaptureExecutor = { it.run() },
+            phoneMic = phoneMic,
+            phoneMicPermission = FakePhonePermission(),
+            sourceMode = { VoiceSourceMode.AUTO },
+            peripheralMicState = { HidMicState.ABSENT },
+            peripheralConnected = { true },
+        )
+
+        coordinator.onGoalFinished("点麦当劳套餐", RunResult(LocalAgentRuntime.STATUS_ASK_USER, 1, reply = "选哪家分店？"))
+        assertEquals(0, phoneMic.calls)
+        tts.finishLast()
+        assertEquals(0, phoneMic.calls)
+        tailScheduler.runAll()
+        assertEquals("尾音窗后无麦形态应改开手机麦续听", 1, phoneMic.calls)
+        assertEquals("无麦形态不得下发外设 'l'", 0, listenCalls)
+        assertEquals(1, goals.size)
+        assertTrue(goals.single().contains("点麦当劳套餐"))
+        assertTrue(goals.single().contains("选哪家分店？"))
+        assertTrue(goals.single().contains("南区店"))
+    }
+
+    @Test
+    fun `duplicate phone mic triggers keep the first stop controller actionable`() {
+        val started = CountDownLatch(1)
+        val released = CountDownLatch(1)
+        var calls = 0
+        val capture = object : PhoneMicCapture {
+            override fun capture(stop: HardStopController): PhoneMicResult {
+                calls++
+                stop.register { released.countDown() }
+                started.countDown()
+                released.await(2, TimeUnit.SECONDS)
+                return PhoneMicResult.Failure("已急停")
+            }
+        }
+        val statuses = CopyOnWriteArrayList<String>()
+        val executor = Executors.newSingleThreadExecutor()
+        val coordinator = VoiceDialogCoordinator(
+            speech = SpeechCoordinator(
+                engine = FakeTts(),
+                mute = FakeVoiceControl(),
+                feedback = object : VoiceFeedback { override fun notify(message: String) = Unit },
+            ),
+            voiceControl = FakeVoiceControl(),
+            transcribePcm = { _, _ -> AsrResult.Success("不应转写") },
+            runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
+            onHardStop = {},
+            onStatus = { statuses += it },
+            phoneMic = capture,
+            phoneMicPermission = FakePhonePermission(),
+            sourceMode = { VoiceSourceMode.PHONE },
+            peripheralMicState = { HidMicState.ABSENT },
+            peripheralConnected = { true },
+            phoneCaptureExecutor = executor,
+        )
+        assertTrue(coordinator.openManualVoiceListen())
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+        assertFalse("重复触发必须被拒绝", coordinator.openManualVoiceListen())
+        assertEquals(1, calls)
+        coordinator.cancelAll()
+        assertTrue("急停仍须命中第一次采集的控制器", released.await(2, TimeUnit.SECONDS))
+        executor.shutdownNow()
+    }
+
+    @Test
+    fun `restarting phone mic right after hard stop keeps the new session listening`() {
+        val firstStarted = CountDownLatch(1)
+        val firstRelease = CountDownLatch(1)
+        val secondStarted = CountDownLatch(1)
+        val secondRelease = CountDownLatch(1)
+        var calls = 0
+        val capture = object : PhoneMicCapture {
+            override fun capture(stop: HardStopController): PhoneMicResult {
+                when (++calls) {
+                    1 -> {
+                        firstStarted.countDown()
+                        firstRelease.await(2, TimeUnit.SECONDS)
+                    }
+                    else -> {
+                        secondStarted.countDown()
+                        secondRelease.await(2, TimeUnit.SECONDS)
+                    }
+                }
+                return PhoneMicResult.Failure("已急停")
+            }
+        }
+        val listeningEvents = CopyOnWriteArrayList<Boolean>()
+        val executor = Executors.newSingleThreadExecutor()
+        val coordinator = VoiceDialogCoordinator(
+            speech = SpeechCoordinator(
+                engine = FakeTts(),
+                mute = FakeVoiceControl(),
+                feedback = object : VoiceFeedback { override fun notify(message: String) = Unit },
+            ),
+            voiceControl = FakeVoiceControl(),
+            transcribePcm = { _, _ -> AsrResult.Success("不应转写") },
+            runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
+            onHardStop = {},
+            onFollowUpListeningChanged = { listeningEvents += it },
+            phoneMic = capture,
+            phoneMicPermission = FakePhonePermission(),
+            sourceMode = { VoiceSourceMode.PHONE },
+            peripheralMicState = { HidMicState.ABSENT },
+            peripheralConnected = { true },
+            phoneCaptureExecutor = executor,
+        )
+        try {
+            assertTrue(coordinator.openManualVoiceListen())
+            assertTrue(firstStarted.await(2, TimeUnit.SECONDS))
+
+            coordinator.cancelAll()
+            assertTrue("急停后必须能立即重开手机麦", coordinator.openManualVoiceListen())
+            firstRelease.countDown()
+            assertTrue("新会话应进入采集", secondStarted.await(2, TimeUnit.SECONDS))
+            assertTrue("旧会话结束后不得把新会话的收音中状态复位", listeningEvents.last())
+            secondRelease.countDown()
+        } finally {
+            firstRelease.countDown()
+            secondRelease.countDown()
+            coordinator.cancelAll()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `phone mic permission result resumes the pending trigger and denied request keeps guidance`() {
+        val phoneMic = FakePhoneMic()
+        val permission = FakePhonePermission(granted = false)
+        val statuses = CopyOnWriteArrayList<String>()
+        val coordinator = VoiceDialogCoordinator(
+            speech = SpeechCoordinator(
+                engine = FakeTts(),
+                mute = FakeVoiceControl(),
+                feedback = object : VoiceFeedback { override fun notify(message: String) = Unit },
+            ),
+            voiceControl = FakeVoiceControl(),
+            transcribePcm = { _, _ -> AsrResult.Success("不应转写") },
+            runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
+            onHardStop = {},
+            onStatus = { statuses += it },
+            asrExecutor = { it.run() },
+            taskExecutor = { it.run() },
+            phoneCaptureExecutor = { it.run() },
+            phoneMic = phoneMic,
+            phoneMicPermission = permission,
+            sourceMode = { VoiceSourceMode.PHONE },
+            peripheralMicState = { HidMicState.ABSENT },
+            peripheralConnected = { true },
+        )
+
+        assertTrue(coordinator.openManualVoiceListen())
+        assertEquals(1, permission.requested)
+        assertEquals(0, phoneMic.calls)
+        permission.granted = true
+        coordinator.onPhonePermissionResult(true)
+        assertEquals("授权后应自动补开被拦下的收音", 1, phoneMic.calls)
+
+        permission.canRequest = false
+        permission.granted = false
+        val callsBefore = phoneMic.calls
+        assertFalse(coordinator.openManualVoiceListen())
+        assertEquals(callsBefore, phoneMic.calls)
+        assertTrue(statuses.any { it.contains("未授予麦克风录音权限") && it.contains("打字与外设点按不受影响") })
+
+        coordinator.onPhonePermissionResult(false)
+        assertTrue(statuses.any { it.contains("未授予麦克风录音权限") })
+        assertEquals(callsBefore, phoneMic.calls)
+    }
+
+    @Test
+    fun `speaking question ignores microphone button request and keeps follow-up context`() {
+        val tts = FakeTts()
+        val phoneMic = FakePhoneMic()
+        val tailScheduler = ManualScheduler()
+        val followUpScheduler = ManualScheduler()
+        val statuses = CopyOnWriteArrayList<String>()
+        val goals = mutableListOf<String>()
+        val coordinator = VoiceDialogCoordinator(
+            speech = SpeechCoordinator(
+                engine = tts,
+                mute = FakeVoiceControl(),
+                feedback = object : VoiceFeedback { override fun notify(message: String) = Unit },
+                tailGuardMs = SpeechCoordinator.DEFAULT_TAIL_GUARD_MS,
+                scheduleAfter = tailScheduler::schedule,
+            ),
+            voiceControl = FakeVoiceControl(),
+            transcribePcm = { _, _ -> AsrResult.Success("南区店") },
+            runGoal = { goal ->
+                goals += goal
+                RunResult(LocalAgentRuntime.STATUS_FINISHED, 1)
+            },
+            onHardStop = {},
+            onStatus = { statuses += it },
+            scheduleFollowUpTimeout = followUpScheduler::schedule,
+            asrExecutor = { it.run() },
+            taskExecutor = { it.run() },
+            phoneCaptureExecutor = { it.run() },
+            phoneMic = phoneMic,
+            phoneMicPermission = FakePhonePermission(),
+            sourceMode = { VoiceSourceMode.AUTO },
+            peripheralMicState = { HidMicState.ABSENT },
+            peripheralConnected = { true },
+        )
+
+        coordinator.onGoalFinished("点麦当劳套餐", RunResult(LocalAgentRuntime.STATUS_ASK_USER, 1, reply = "选哪家分店？"))
+        assertEquals(VoiceDialogState.SPEAKING_QUESTION, coordinator.state)
+        coordinator.onPeripheralEvent(PeripheralControlEvent.BUTTON_MIC_REQUEST)
+        assertEquals("播报提问时不得开麦自录 TTS", 0, phoneMic.calls)
+        assertEquals(VoiceDialogState.SPEAKING_QUESTION, coordinator.state)
+        assertTrue(statuses.any { it.contains("正在播报问题") })
+
+        tts.finishLast()
+        tailScheduler.runAll()
+        assertEquals("追问上下文不得因按键被清空", 1, phoneMic.calls)
+        assertEquals(1, goals.size)
+        assertTrue(goals.single().contains("点麦当劳套餐"))
+        assertTrue(goals.single().contains("选哪家分店？"))
     }
 }

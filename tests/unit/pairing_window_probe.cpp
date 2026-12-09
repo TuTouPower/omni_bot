@@ -126,6 +126,48 @@ int main(int argc, char **argv) {
     return 0;
   }
 
+  if (scenario == "button_short_press_detection") {
+    aiou::PairingResetButton btn;
+    // Ordinary tap: debounced press at 120ms, release at 400ms.
+    assert(!btn.poll(true, false, false, 100));
+    assert(!btn.poll(true, false, false, 120));
+    assert(!btn.poll(false, false, false, 400));
+    assert(!btn.poll(false, false, false, 430));
+    assert(btn.consumeShortPress());
+    assert(!btn.consumeShortPress());
+
+    // Release exactly at the 8s threshold is not a short press and must not fire
+    // the unpair handler on release either (the hold handler owns that edge).
+    assert(!btn.poll(true, false, false, 1000));
+    assert(!btn.poll(true, false, false, 1020));
+    assert(!btn.poll(true, false, false, 9019));   // 7999ms held
+    assert(!btn.poll(false, false, false, 9020));   // released exactly at 8000ms
+    assert(!btn.poll(false, false, false, 9040));   // debounced release
+    assert(!btn.consumeShortPress());
+
+    // Release after 8s without a poll at the threshold must not look like a short tap.
+    assert(!btn.poll(true, false, false, 10000));
+    assert(!btn.poll(true, false, false, 10020));
+    assert(!btn.poll(false, false, false, 18050));  // 8030ms held
+    assert(!btn.poll(false, false, false, 18070));  // debounced release
+    assert(!btn.consumeShortPress());
+
+    // Press captured speech then released early: voice path owns the gesture.
+    assert(!btn.poll(true, true, true, 20000));
+    assert(!btn.poll(true, true, true, 20020));
+    assert(!btn.poll(false, false, false, 20400));
+    assert(!btn.poll(false, false, false, 20430));
+    assert(!btn.consumeShortPress());
+
+    // A new idle tap after the guarded hold still works.
+    assert(!btn.poll(true, false, false, 21000));
+    assert(!btn.poll(true, false, false, 21020));
+    assert(!btn.poll(false, false, false, 21300));
+    assert(!btn.poll(false, false, false, 21330));
+    assert(btn.consumeShortPress());
+    return 0;
+  }
+
   std::cerr << "unknown scenario\n";
   return 2;
 }

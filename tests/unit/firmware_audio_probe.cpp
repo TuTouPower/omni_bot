@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "audio.h"
+#include "mic_probe.h"
 
 namespace {
 
@@ -157,12 +158,63 @@ int framerNullScenario() {
   return 0;
 }
 
+std::vector<int16_t> liveFrame() {
+  std::vector<int16_t> pcm(aiou::audio::kSamplesPerFrame);
+  for (size_t i = 0; i < pcm.size(); i++) {
+    const double t = static_cast<double>(i) / aiou::audio::kSampleRateHz;
+    pcm[i] = static_cast<int16_t>(300 * std::sin(2 * 3.14159 * 220 * t));
+  }
+  return pcm;
+}
+
+void feedFlat(aiou::MicSignalMonitor &monitor, int16_t value, int frames) {
+  std::vector<int16_t> pcm(aiou::audio::kSamplesPerFrame, value);
+  for (int i = 0; i < frames; i++) monitor.feed(pcm.data(), pcm.size());
+}
+
+void feedLive(aiou::MicSignalMonitor &monitor, int frames) {
+  const std::vector<int16_t> pcm = liveFrame();
+  for (int i = 0; i < frames; i++) monitor.feed(pcm.data(), pcm.size());
+}
+
+const char *micStateText(aiou::MicState state) { return aiou::micStateName(state); }
+
+int micScenario(const std::string &name) {
+  aiou::MicSignalMonitor monitor;
+  if (name == "floating_zero") {
+    feedFlat(monitor, 0, 12);
+  } else if (name == "constant_dc") {
+    feedFlat(monitor, 1200, 12);
+  } else if (name == "constant_max") {
+    feedFlat(monitor, 32767, 12);
+  } else if (name == "constant_min") {
+    feedFlat(monitor, -32768, 12);
+  } else if (name == "live_speech") {
+    feedLive(monitor, 4);
+  } else if (name == "hot_recovery") {
+    feedFlat(monitor, 0, 12);
+    std::printf("before=%s ", micStateText(monitor.state()));
+    feedLive(monitor, 4);
+  } else if (name == "short_glitch_keeps_ready") {
+    feedLive(monitor, 4);
+    feedFlat(monitor, 1200, 3);
+  } else if (name == "unknown_until_confirmed") {
+    feedLive(monitor, 3);
+  } else {
+    return 3;
+  }
+  std::printf("state=%s\n", micStateText(monitor.state()));
+  return 0;
+}
+
 int limitsScenario() {
-  std::printf("rate=%u channels=%u bits=%u frame=%zu block=%zu pins=%d,%d,%d,%d reserved=%d\n",
-              aiou::audio::kSampleRateHz, aiou::audio::kChannels, aiou::audio::kBitsPerSample,
-              aiou::audio::kSamplesPerFrame, aiou::audio::kAdpcmBlockSamples,
-              aiou::audio::kPinI2sSck, aiou::audio::kPinI2sWs, aiou::audio::kPinI2sSd,
-              aiou::audio::kPinPtt, aiou::audio::isReservedPin(aiou::audio::kPinI2sSck) ? 1 : 0);
+  std::printf(
+      "rate=%u channels=%u bits=%u frame=%zu block=%zu pins=%d,%d,%d,%d boot=%d reserved=%d\n",
+      aiou::audio::kSampleRateHz, aiou::audio::kChannels, aiou::audio::kBitsPerSample,
+      aiou::audio::kSamplesPerFrame, aiou::audio::kAdpcmBlockSamples,
+      aiou::audio::kPinI2sSck, aiou::audio::kPinI2sWs, aiou::audio::kPinI2sSd,
+      aiou::audio::kPinPtt, aiou::audio::kPinBoot,
+      aiou::audio::isReservedPin(aiou::audio::kPinI2sSck) ? 1 : 0);
   return 0;
 }
 
@@ -179,6 +231,10 @@ int main(int argc, char **argv) {
   if (mode == "framer") return framerScenario();
   if (mode == "abort") return abortScenario();
   if (mode == "framer_null") return framerNullScenario();
+  if (mode == "mic") {
+    if (argc < 3) return 2;
+    return micScenario(argv[2]);
+  }
   std::fprintf(stderr, "unknown mode\n");
   return 2;
 }

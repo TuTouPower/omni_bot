@@ -34,6 +34,7 @@ import com.aiou.agent.agent.SecretStore
 import com.aiou.agent.agent.StandaloneAgentHost
 import com.aiou.agent.agent.TaskRecord
 import com.aiou.agent.agent.TaskSummaryFormatter
+import com.aiou.agent.bridge.HidMicState
 import com.aiou.agent.bridge.HidMode
 import com.aiou.agent.databinding.ActivityMainBinding
 import com.aiou.agent.service.AccessibilitySelfHeal
@@ -49,6 +50,7 @@ import com.aiou.agent.service.WakeTrigger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
@@ -298,6 +300,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         activityDestroyed = true
         EdgeCapsuleOverlayController.setMainActivityVisible(false)
+        StandaloneAgentHost.clearUiVoiceStatusObserver()
         mainHandler.removeCallbacks(clearToastRunnable)
         mainHandler.removeCallbacks(clearCopyRunnable)
         ttsProbe?.shutdown()
@@ -316,7 +319,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleWakeIntent(intent: Intent?) {
-        if (WakeIntentRouter.from(intent) == WakeTrigger.NONE) return
+        val trigger = WakeIntentRouter.from(intent)
+        if (trigger == WakeTrigger.NONE) return
         val component = AccessibilitySelfHeal.componentName(this)
         val enabled = Settings.Secure.getString(
             contentResolver,
@@ -341,7 +345,24 @@ class MainActivity : AppCompatActivity() {
             }
             SelfHealAction.NONE -> Unit
         }
+        // NFC/USB 拉起在已连接外设时顺手开启一轮按需收音；无外设时保持仅待命，
+        // 避免在配置缺失或未授权场景抢弹录音权限。
+        // 收音走与 Activity 生命周期无关的执行器：autoStandby() 的 finish() 不会取消它。
+        val phoneMicForced = loadedConfig?.voiceSourceMode == com.aiou.agent.agent.VoiceSourceMode.PHONE
+        if (localConfigReady && trigger == WakeTrigger.NFC &&
+            (StandaloneAgentHost.peripheralState.value.connected || phoneMicForced)
+        ) {
+            triggerDetachedVoiceCapture()
+        }
         autoStandby()
+    }
+
+    private fun triggerDetachedVoiceCapture() {
+        val appContext = applicationContext
+        val store = agentStore
+        wakeVoiceExecutor.execute {
+            runCatching { StandaloneAgentHost.triggerManualVoiceListen(appContext, store) }
+        }
     }
 
     private fun autoStandby() {
@@ -406,7 +427,11 @@ class MainActivity : AppCompatActivity() {
     private fun handleManualVoiceWakeClick() {
         reloadLocalSettings()
         val peripheral = StandaloneAgentHost.peripheralState.value
-        if (!peripheral.connected) {
+        val mode = loadedConfig?.voiceSourceMode ?: com.aiou.agent.agent.VoiceSourceMode.AUTO
+        val phoneAvailable = mode == com.aiou.agent.agent.VoiceSourceMode.PHONE ||
+            (mode == com.aiou.agent.agent.VoiceSourceMode.AUTO &&
+                (!peripheral.connected || peripheral.micState == HidMicState.ABSENT))
+        if (!peripheral.connected && !phoneAvailable) {
             spotlightItem("peripheral_link")
             showMessage("请先连接 ESP32 外设麦克风，或直接在输入框打字发送")
             return
@@ -422,9 +447,16 @@ class MainActivity : AppCompatActivity() {
                 binding.btnVoiceWake.isEnabled = true
                 render()
                 if (opened) {
-                    showMessage("🎙️ ESP32 麦克风已开启免唤醒收听，请直接说话…")
+                    showMessage(
+                        when {
+                            phoneAvailable && !StandaloneAgentHost.isRecordPermissionGranted() ->
+                                "已请求麦克风录音权限；允许后将自动开始手机麦短时收音"
+                            phoneAvailable -> "🎙️ 手机麦克风已开启短时收音，请直接说话…"
+                            else -> "🎙️ ESP32 麦克风已开启免唤醒收听，请直接说话…"
+                        }
+                    )
                 } else {
-                    showMessage("外设语音通道繁忙或未就绪，请稍后重试或直接打字")
+                    showMessage("语音通道繁忙、缺少权限或未就绪，请稍后重试或直接打字")
                 }
             }
         }
@@ -594,7 +626,7 @@ class MainActivity : AppCompatActivity() {
     ) {
         val splitBrain = peripheral.connected && !peripheral.hidReady
         val online = peripheral.connected && peripheral.hidReady
-        val label = when {
+        val baseLabel = when {
             splitBrain -> "输入未就绪"
             peripheral.connected && peripheral.mode == HidMode.USB_ABS -> "USB 直连"
             peripheral.connected && peripheral.mode == HidMode.BLE_ABS -> "蓝牙直触"
@@ -602,6 +634,13 @@ class MainActivity : AppCompatActivity() {
             peripheral.connected -> "外设已连"
             else -> "未连接"
         }
+        val micSuffix = when {
+            !peripheral.connected -> ""
+            peripheral.micState == HidMicState.ABSENT -> " · 无麦"
+            peripheral.micState == HidMicState.READY -> " · 板载麦"
+            else -> ""
+        }
+        val label = baseLabel + micSuffix
         val bgRes = when {
             splitBrain -> R.color.standby_idle_bg
             online -> R.color.esp_online_bg
@@ -792,6 +831,13 @@ class MainActivity : AppCompatActivity() {
                 ReadinessNavigator.buildNotificationSettingsIntents(packageName),
                 "无法直达通知设置，已打开应用或系统设置。",
             )
+            QuickFixAction.REQUEST_RECORD_PERMISSION -> {
+                val requested = runCatching { StandaloneAgentHost.recordPermissionRequester() }
+                    .getOrDefault(false)
+                if (!requested) {
+                    showMessage("无法发起录音权限请求，请在系统设置中允许麦克风权限")
+                }
+            }
             QuickFixAction.REQUEST_BLUETOOTH_PERMISSION -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBluetoothConnectPermission()) {
                     pendingBluetoothReconnect = true
@@ -906,5 +952,8 @@ class MainActivity : AppCompatActivity() {
         internal var ttsProbeFactory: ((Context, () -> Unit) -> TtsHealthProbe)? = null
         internal var accessibilityRebindRunner: ((Context, String) -> Unit)? = null
         internal var peripheralReconnectRunner: (suspend (Context, String) -> PeripheralStatusSnapshot)? = null
+        private val wakeVoiceExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "aiou-wake-voice").apply { isDaemon = true }
+        }
     }
 }

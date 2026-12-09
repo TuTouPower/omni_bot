@@ -1,5 +1,8 @@
 package com.aiou.agent.ui
 
+import com.aiou.agent.agent.VoiceSourceMode
+import com.aiou.agent.bridge.HidMicState
+
 internal enum class ReadinessLightId(val title: String) {
     SCREEN_AND_NOTIFICATION("看屏与通知"),
     BLUETOOTH_PERIPHERAL("蓝牙外设"),
@@ -20,6 +23,7 @@ internal enum class QuickFixAction {
     REQUEST_NOTIFICATION_PERMISSION,
     OPEN_NOTIFICATION_SETTINGS,
     REQUEST_BLUETOOTH_PERMISSION,
+    REQUEST_RECORD_PERMISSION,
     RECONNECT_PERIPHERAL,
     OPEN_BLUETOOTH_SETTINGS,
     TEST_OFFLINE_TTS,
@@ -51,6 +55,9 @@ internal data class ReadinessInput(
     val activeWakeWord: String = "",
     val wakeWordsCount: Int = 0,
     val wakeCatalogError: String? = null,
+    val peripheralMicState: HidMicState = HidMicState.UNKNOWN,
+    val voiceSourceMode: VoiceSourceMode = VoiceSourceMode.AUTO,
+    val recordAudioGranted: Boolean = true,
     val localStoreHealthy: Boolean = true,
     val localDataError: String? = null,
     val vlmBaseUrlConfigured: Boolean = false,
@@ -467,21 +474,65 @@ internal object ReadinessDiagnostics {
             )
         }
 
+        val peripheralMicAbsent = input.peripheralConnected &&
+            input.peripheralMicState == HidMicState.ABSENT
+        val phoneMicMode = input.voiceSourceMode == VoiceSourceMode.PHONE ||
+            (input.voiceSourceMode == VoiceSourceMode.AUTO && peripheralMicAbsent)
+        val peripheralMicOnly = input.voiceSourceMode == VoiceSourceMode.PERIPHERAL && peripheralMicAbsent
         val asrAndWakeItem = when {
             !input.offlineAsrReady -> CheckupItem(
                 id = "asr_and_wake",
                 light = ReadinessLightId.VOICE_WAKE_AND_TTS,
-                title = "离线语音识别与板载唤醒词",
+                title = "离线语音识别与收音",
                 ready = false,
                 severity = ReadinessSeverity.ERROR,
                 reason = input.offlineAsrError ?: "内置离线语音模型资产未就绪，语音提问无法转写",
                 fixLabel = "",
                 fixAction = QuickFixAction.NONE,
             )
+            phoneMicMode && input.voiceSourceMode == VoiceSourceMode.PHONE && !input.recordAudioGranted ->
+                CheckupItem(
+                    id = "asr_and_wake",
+                    light = ReadinessLightId.VOICE_WAKE_AND_TTS,
+                    title = "离线语音识别与收音",
+                    ready = false,
+                    severity = ReadinessSeverity.WARNING,
+                    reason = "已强制使用手机麦克风，但尚未授予录音权限",
+                    fixLabel = "请求麦克风权限",
+                    fixAction = QuickFixAction.REQUEST_RECORD_PERMISSION,
+                )
+            phoneMicMode -> CheckupItem(
+                id = "asr_and_wake",
+                light = ReadinessLightId.VOICE_WAKE_AND_TTS,
+                title = "离线语音识别与收音",
+                ready = true,
+                severity = ReadinessSeverity.READY,
+                reason = buildString {
+                    if (input.peripheralConnected && input.peripheralMicState == HidMicState.READY) {
+                        append("已连接板载麦，当前强制使用手机麦克风：短按开发板按键或点击胶囊短时收音")
+                    } else {
+                        append("无外接麦：短按开发板按键或点击胶囊用手机麦短时收音")
+                    }
+                    if (!input.recordAudioGranted) append("，首次触发时申请录音权限")
+                },
+                fixLabel = "",
+                fixAction = QuickFixAction.NONE,
+            )
+            peripheralMicOnly -> CheckupItem(
+                id = "asr_and_wake",
+                light = ReadinessLightId.VOICE_WAKE_AND_TTS,
+                title = "离线语音识别与收音",
+                ready = false,
+                severity = ReadinessSeverity.WARNING,
+                reason = "当前外设无板载麦，强制外设麦不可用；请改为自动跟随或使用手机麦",
+                fixLabel = "去切换收音源",
+                fixAction = QuickFixAction.OPEN_AGENT_SETTINGS,
+                focusSection = SECTION_PERIPHERAL,
+            )
             !input.wakeCatalogError.isNullOrBlank() -> CheckupItem(
                 id = "asr_and_wake",
                 light = ReadinessLightId.VOICE_WAKE_AND_TTS,
-                title = "离线语音识别与板载唤醒词",
+                title = "离线语音识别与收音",
                 ready = false,
                 severity = ReadinessSeverity.WARNING,
                 reason = input.wakeCatalogError,
@@ -492,7 +543,7 @@ internal object ReadinessDiagnostics {
             input.peripheralConnected && input.wakeWordsCount == 0 -> CheckupItem(
                 id = "asr_and_wake",
                 light = ReadinessLightId.VOICE_WAKE_AND_TTS,
-                title = "离线语音识别与板载唤醒词",
+                title = "离线语音识别与收音",
                 ready = false,
                 severity = ReadinessSeverity.WARNING,
                 reason = "外设已连接但未读到板载唤醒词清单",
@@ -502,7 +553,7 @@ internal object ReadinessDiagnostics {
             else -> CheckupItem(
                 id = "asr_and_wake",
                 light = ReadinessLightId.VOICE_WAKE_AND_TTS,
-                title = "离线语音识别与板载唤醒词",
+                title = "离线语音识别与收音",
                 ready = true,
                 severity = ReadinessSeverity.READY,
                 reason = buildString {

@@ -59,6 +59,7 @@ class BleHogpReadinessAndReconnectTest {
         var mode: String = "ble_rel",
         var usb: String = "asleep",
         var ble: String = "unavailable",
+        var mic: String? = null,
     ) : HidTransport {
         var linkState = LinkState.CONNECTED
         val sent = mutableListOf<String>()
@@ -70,7 +71,7 @@ class BleHogpReadinessAndReconnectTest {
             sent += cmd
             return when {
                 cmd == "status" ->
-                    """$id ok {"mode":"$mode","usb":"$usb","ble":"$ble","ble_abs":true,"path_guard":true,"keyboard":false,"ble_paired":true,"pairing_window_open":false,"pairing_window_remaining_sec":0}"""
+                    """$id ok {"mode":"$mode","usb":"$usb","ble":"$ble","ble_abs":true,"path_guard":true,"keyboard":false,"ble_paired":true,"pairing_window_open":false,"pairing_window_remaining_sec":0${mic?.let { ",\"mic\":\"$it\"" } ?: ""}}"""
                 cmd == "wake_list" -> """$id ok {"active":"nihaoxiaozhi","words":["nihaoxiaozhi"]}"""
                 cmd == "ota_info" -> """$id ok {"version":"0.4.2","slot":"app0","state":"valid","rollback":false}"""
                 else -> "$id ok"
@@ -240,6 +241,7 @@ class BleHogpReadinessAndReconnectTest {
             preferenceStore = prefs,
             deviceKey = "meizu:84:c7:bb:5b:12:49",
             bleAbsProbe = probe,
+            systemBleHidReadyProvider = { true },
         )
 
         try {
@@ -265,6 +267,7 @@ class BleHogpReadinessAndReconnectTest {
             preferenceStore = prefs,
             deviceKey = "meizu:84:c7:bb:5b:12:49",
             bleAbsProbe = midDropProbe,
+            systemBleHidReadyProvider = { true },
         )
         try {
             midDropExec.tap(500, 500)
@@ -282,6 +285,7 @@ class BleHogpReadinessAndReconnectTest {
             preferenceStore = prefs,
             deviceKey = "meizu:84:c7:bb:5b:12:49",
             bleAbsProbe = BleAbsProbe { true },
+            systemBleHidReadyProvider = { true },
         )
         tx.sent.clear()
         healthyExec.tap(500, 250)
@@ -423,5 +427,56 @@ class BleHogpReadinessAndReconnectTest {
         assertFalse(canApplyReconnectedRefresh(sessionMatches = true, linkConnected = false))
         assertFalse(canApplyReconnectedRefresh(sessionMatches = false, linkConnected = true))
         assertTrue(canApplyReconnectedRefresh(sessionMatches = true, linkConnected = true))
+    }
+
+
+    @Test
+    fun `mic capability is reported in snapshot and only trusted firmware status updates it`() {
+        val tx = MutableBleTransport(mode = "ble_abs", usb = "asleep", ble = "ok", mic = "absent")
+        val client = BleHidClient(tx, "tok").apply { connect() }
+        val snap = StandaloneAgentHost.buildConnectedPeripheralSnapshot(client)
+        assertEquals(HidMicState.ABSENT, snap.micState)
+        StandaloneAgentHost.installTestPeripheral(client, snapshot = snap)
+
+        StandaloneAgentHost.applyLiveStatusJson(
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"mic":"ready"}"""
+        )
+        assertEquals(HidMicState.READY, StandaloneAgentHost.peripheralState.value.micState)
+        StandaloneAgentHost.applyLiveStatusJson(
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"mic":"absent"}"""
+        )
+        assertEquals(HidMicState.ABSENT, StandaloneAgentHost.peripheralState.value.micState)
+
+        // 旧固件不上报 mic 时必须回落 UNKNOWN 而不是伪造无麦故障
+        StandaloneAgentHost.applyLiveStatusJson(
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false}"""
+        )
+        assertEquals(HidMicState.UNKNOWN, StandaloneAgentHost.peripheralState.value.micState)
+    }
+
+    @Test
+    fun `status characteristic dispatches board events separately from status json`() {
+        val statuses = mutableListOf<String>()
+        val events = mutableListOf<PeripheralControlEvent>()
+        BleGattTransport.dispatchPayload(
+            raw = """{"event":"button_mic"}""",
+            onStatus = { statuses += it },
+            onEvent = { events += it },
+        )
+        BleGattTransport.dispatchPayload(
+            raw = """{"event":"button_stop"}""",
+            onStatus = { statuses += it },
+            onEvent = { events += it },
+        )
+        BleGattTransport.dispatchPayload(
+            raw = """{"mode":"ble_abs","mic":"absent"}""",
+            onStatus = { statuses += it },
+            onEvent = { events += it },
+        )
+        assertEquals(
+            listOf(PeripheralControlEvent.BUTTON_MIC_REQUEST, PeripheralControlEvent.BUTTON_STOP),
+            events,
+        )
+        assertEquals(listOf("""{"mode":"ble_abs","mic":"absent"}"""), statuses)
     }
 }

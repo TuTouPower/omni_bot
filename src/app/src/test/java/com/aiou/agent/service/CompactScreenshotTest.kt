@@ -133,6 +133,7 @@ class CompactScreenshotTest {
             client = client,
             sleeper = {},
             screenSizeProvider = { 1080 to 1920 },
+            systemBleHidReadyProvider = { true },
         )
         StandaloneAgentHost.installTestPeripheral(client = client, pointer = executor)
 

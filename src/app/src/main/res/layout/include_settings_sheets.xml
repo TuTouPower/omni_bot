@@ -201,6 +201,64 @@
                     android:textSize="12sp" />
             </LinearLayout>
 
+            <!-- Sheet: 收音源策略 -->
+            <LinearLayout
+                android:id="@+id/panelVoiceSource"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:text="按装置形态选择收音链路；默认自动跟随外设：带麦单板走板载唤醒，无麦单板改用手机麦短时收音。"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12.5sp" />
+
+                <RadioGroup
+                    android:id="@+id/rgVoiceSource"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_sheet_input"
+                    android:orientation="vertical"
+                    android:padding="8dp">
+
+                    <RadioButton
+                        android:id="@+id/rbVoiceSourceAuto"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:text="自动跟随外设（带麦走板载，无麦用手机麦）"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13.5sp" />
+
+                    <RadioButton
+                        android:id="@+id/rbVoiceSourcePeripheral"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:text="强制外接外设麦克风（板载唤醒与 BLE 音频）"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13.5sp" />
+
+                    <RadioButton
+                        android:id="@+id/rbVoiceSourcePhone"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:text="强制手机麦克风（按需短时收音，首次申请权限）"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13.5sp" />
+                </RadioGroup>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="手机麦只在按键、胶囊、NFC 或追问播报后短时开启，静音断句或急停立即释放，不在后台常驻录音。"
+                    android:textColor="@color/text_muted"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
             <!-- Sheet 3: 固件无线升级（BLE OTA） -->
             <LinearLayout
                 android:id="@+id/panelOta"

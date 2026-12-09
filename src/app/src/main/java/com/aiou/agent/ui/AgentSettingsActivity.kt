@@ -99,6 +99,7 @@ internal fun bindBlePointerPolicy(
 internal enum class SettingsSheetKind(val title: String) {
     ESP_CONN("ESP32 连接与配对"),
     POINTER_MODE("指针与触控策略"),
+    VOICE_SOURCE("收音源策略"),
     OTA("固件无线升级（BLE OTA）"),
     MODEL_KEYS("模型与密钥"),
     EXECUTION_LIMIT("执行上限"),
@@ -272,6 +273,7 @@ class AgentSettingsActivity : AppCompatActivity() {
         }
 
         renderVlmProfiles()
+        bindVoiceSourceGroup()
         addVlmButton.setOnClickListener { openVlmEditor(null) }
         testVlmButton.setOnClickListener { probeEditorProfile(saveOnPass = false) }
         saveVlmButton.setOnClickListener { probeEditorProfile(saveOnPass = true) }
@@ -404,6 +406,7 @@ class AgentSettingsActivity : AppCompatActivity() {
                 words = snap.wakeWords,
                 activeWord = desired,
                 catalogError = snap.wakeCatalogError,
+                micAbsent = snap.micState == com.aiou.agent.bridge.HidMicState.ABSENT,
                 onSelectWord = { chosenWord -> applyBoardWakeWord(chosenWord, status, closeSubpageOnSuccess = true) },
                 onOpenConnectSheet = {
                     closeWakeWordsSubpage()
@@ -1001,6 +1004,11 @@ class AgentSettingsActivity : AppCompatActivity() {
             peripheral.connected && peripheral.mode == HidMode.BLE_REL -> "蓝牙鼠标"
             peripheral.connected -> "已连接"
             else -> "未连接"
+        } + when {
+            !peripheral.connected -> ""
+            peripheral.micState == com.aiou.agent.bridge.HidMicState.ABSENT -> " · 无麦"
+            peripheral.micState == com.aiou.agent.bridge.HidMicState.READY -> " · 板载麦"
+            else -> ""
         }
         SettingsUiBuilder.addChevronRow(
             context = this,
@@ -1018,6 +1026,7 @@ class AgentSettingsActivity : AppCompatActivity() {
 
         val wakeLabel = when {
             !peripheral.connected -> "未连接"
+            peripheral.micState == com.aiou.agent.bridge.HidMicState.ABSENT -> "无外接麦 · 手机麦"
             !peripheral.wakeCatalogError.isNullOrBlank() -> "读取异常"
             peripheral.activeWakeWord.isNotBlank() -> WakeWordLabels.displayName(peripheral.activeWakeWord)
             else -> "${peripheral.wakeWords.size} 个"
@@ -1043,6 +1052,14 @@ class AgentSettingsActivity : AppCompatActivity() {
             label = "指针与触控策略",
             valueText = pointerVal,
             onClick = { openSheet(SettingsSheetKind.POINTER_MODE) },
+        )
+        SettingsUiBuilder.addChevronRow(
+            context = this,
+            group = groupPeripheral,
+            tagValue = SettingsUiBuilder.TAG_ROW_VOICE_SOURCE,
+            label = "收音源策略",
+            valueText = voiceSourceLabel(currentConfig.voiceSourceMode),
+            onClick = { openSheet(SettingsSheetKind.VOICE_SOURCE) },
         )
 
         val otaVal = when {
@@ -1451,6 +1468,7 @@ class AgentSettingsActivity : AppCompatActivity() {
         val panels = mapOf(
             SettingsSheetKind.ESP_CONN to findViewById<View>(R.id.panelEspConn),
             SettingsSheetKind.POINTER_MODE to findViewById<View>(R.id.panelPointerMode),
+            SettingsSheetKind.VOICE_SOURCE to findViewById<View>(R.id.panelVoiceSource),
             SettingsSheetKind.OTA to findViewById<View>(R.id.panelOta),
             SettingsSheetKind.MODEL_KEYS to findViewById<View>(R.id.panelModelKeys),
             SettingsSheetKind.EXECUTION_LIMIT to findViewById<View>(R.id.panelExecutionLimit),
@@ -1530,6 +1548,11 @@ class AgentSettingsActivity : AppCompatActivity() {
                         ReadinessNavigator.buildNotificationSettingsIntents(packageName),
                         "请在系统设置中允许欧宝通知。",
                     )
+                    QuickFixAction.REQUEST_RECORD_PERMISSION -> ReadinessNavigator.launchWithFallback(
+                        this,
+                        ReadinessNavigator.buildRecordPermissionSettingsIntents(packageName),
+                        "请在系统设置 → 应用 → 欧宝 中允许麦克风权限。",
+                    )
                     QuickFixAction.OPEN_BLUETOOTH_SETTINGS,
                     QuickFixAction.REQUEST_BLUETOOTH_PERMISSION -> ReadinessNavigator.launchWithFallback(
                         this,
@@ -1576,6 +1599,42 @@ class AgentSettingsActivity : AppCompatActivity() {
             if (!isDestroyed) {
                 if (!targetView.requestFocus()) targetView.requestFocusFromTouch()
                 targetView.parent?.requestChildFocus(targetView, targetView)
+            }
+        }
+    }
+
+    private fun voiceSourceLabel(mode: com.aiou.agent.agent.VoiceSourceMode): String = when (mode) {
+        com.aiou.agent.agent.VoiceSourceMode.AUTO -> "自动跟随外设"
+        com.aiou.agent.agent.VoiceSourceMode.PERIPHERAL -> "强制板载麦"
+        com.aiou.agent.agent.VoiceSourceMode.PHONE -> "强制手机麦"
+    }
+
+    private fun bindVoiceSourceGroup() {
+        val group = findViewById<RadioGroup>(R.id.rgVoiceSource)
+        val selected = when (currentConfig.voiceSourceMode) {
+            com.aiou.agent.agent.VoiceSourceMode.AUTO -> R.id.rbVoiceSourceAuto
+            com.aiou.agent.agent.VoiceSourceMode.PERIPHERAL -> R.id.rbVoiceSourcePeripheral
+            com.aiou.agent.agent.VoiceSourceMode.PHONE -> R.id.rbVoiceSourcePhone
+        }
+        group.check(selected)
+        group.setOnCheckedChangeListener { _, checkedId ->
+            val mode = when (checkedId) {
+                R.id.rbVoiceSourcePeripheral -> com.aiou.agent.agent.VoiceSourceMode.PERIPHERAL
+                R.id.rbVoiceSourcePhone -> com.aiou.agent.agent.VoiceSourceMode.PHONE
+                else -> com.aiou.agent.agent.VoiceSourceMode.AUTO
+            }
+            if (mode == currentConfig.voiceSourceMode) return@setOnCheckedChangeListener
+            currentConfig = currentConfig.copy(voiceSourceMode = mode)
+            if (!storeReadable) {
+                findViewById<TextView>(R.id.tvConfigStatus).text = "配置不可写，无法保存收音源策略"
+                return@setOnCheckedChangeListener
+            }
+            lifecycleScope.launch {
+                val ok = runCatching { withContext(Dispatchers.IO) { store.saveConfig(currentConfig) } }.isSuccess
+                findViewById<TextView>(R.id.tvConfigStatus).text =
+                    if (ok) "收音源策略已保存：${voiceSourceLabel(mode)}" else "保存收音源策略失败，请重试"
+                if (ok) StandaloneAgentHost.syncVoiceSourceMode(mode)
+                renderGroupedSummary()
             }
         }
     }

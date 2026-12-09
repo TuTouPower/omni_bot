@@ -35,7 +35,7 @@ class PointerExecutor(
     private val deviceKey: String = SharedPrefsBlePointerPreferenceStore.DEFAULT_DEVICE_KEY,
     private val bleAbsProbe: BleAbsProbe? = null,
     private val screenSizeProvider: () -> Pair<Int, Int> = { config.width to config.height },
-    private val systemBleHidReadyProvider: () -> Boolean = { true },
+    private val systemBleHidReadyProvider: () -> Boolean,
 ) {
     private var cursorCounts: Pair<Int, Int>? = null
     private var lastEffectiveMode: HidMode? = null

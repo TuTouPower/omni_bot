@@ -12,7 +12,7 @@ project_configured
 
 手机端内置离线语音识别模型需先运行 `python3 scripts/fetch_asr_models.py`（固定 URL + SHA-256，缓存于 `local/sherpa`，产物写入 `src/app/src/main/assets/asr/` 与 `src/app/src/main/jniLibs/arm64-v8a/`）；未拉取模型时 JVM 单测仍可运行，`assembleDebug` 会显式报缺包。合一固件默认禁用 Wi-Fi 且不编译实体键盘。首次运行 `./src/firmware/build.sh --download-models` 获取固定版本模型，之后运行 `./src/firmware/build.sh` 验证离线构建及镜像分区。实机 BLE 控制需在本地提供 `HID_TOKEN`。Wi-Fi TCP 调试通道在同一合一镜像上通过显式 `ENABLE_WIFI_DEBUG=1` 启用。刷写已有数据的控制板前须先用 `scripts/firmware_flash.py backup` 与 `verify-backup` 完成全盘备份校验。
 
-`tests/unit/test_firmware_dual_mode.py`、`tests/unit/test_firmware_ble_touch.py` 与 `tests/unit/test_hid_session_firmware.py` 覆盖三路径模式路由（`usb_abs` / `ble_abs` / `ble_rel`）、`ble_mode` 动态切换、BLE 绝对触控报告构造、GATT 越界拒绝、未订阅触控时相对鼠标就绪、按住断连、手势中急停、跨路径点击拒绝及 BLE 配对安全窗超时/主人锁/受控解绑恢复边界；`tests/unit/test_firmware_pairing_window.py` 用可控时钟验证 `PairingWindow`（180s 边界、32 位 `millis()` 回绕、主人回连豁免）与 `PairingResetButton`（20ms 消抖、8s 阈值、录音/人声互斥与释放误触发防护）；`tests/unit/test_firmware_audio.py`、`tests/unit/test_firmware_wake.py` 和 `tests/unit/test_wake_model_package.py` 覆盖音频压缩、分包、VAD、静音、断链清理、模型选择和分区写入。`t0118` 在 `tests/unit/test_hid_session_firmware.py` 增补 `status` 的 `usb`/`ble` 字段、未订阅 HID 时 `ble=unavailable` 与订阅状态变化即时推送断言。`t0119` 由 `tests/unit/test_asr_model_fetch.py` 覆盖模型 SHA 校验/缓存命中/缺包退出码，`:app:testDebugUnitTest` 覆盖 `OfflineAsrEngine` 的 PCM 转换、懒加载/预热、取消、空闲释放与重载及资产缺失诊断；真机离线语音链路见「语音交互闭环与日常/测试双模式验收」。
+`tests/unit/test_firmware_dual_mode.py`、`tests/unit/test_firmware_ble_touch.py` 与 `tests/unit/test_hid_session_firmware.py` 覆盖三路径模式路由（`usb_abs` / `ble_abs` / `ble_rel`）、`ble_mode` 动态切换、BLE 绝对触控报告构造、GATT 越界拒绝、未订阅触控时相对鼠标就绪、按住断连、手势中急停、跨路径点击拒绝及 BLE 配对安全窗超时/主人锁/受控解绑恢复边界；`tests/unit/test_firmware_pairing_window.py` 用可控时钟验证 `PairingWindow`（180s 边界、32 位 `millis()` 回绕、主人回连豁免）与 `PairingResetButton`（20ms 消抖、8s 阈值、录音/人声互斥与释放误触发防护）；`tests/unit/test_firmware_audio.py`、`tests/unit/test_firmware_wake.py` 和 `tests/unit/test_wake_model_package.py` 覆盖音频压缩、分包、VAD、静音、断链清理、模型选择和分区写入。`t0118` 在 `tests/unit/test_hid_session_firmware.py` 增补 `status` 的 `usb`/`ble` 字段、未订阅 HID 时 `ble=unavailable` 与订阅状态变化即时推送断言。`t0127` 在该套件与 `tests/unit/test_firmware_audio.py` 增补 I2S 有效抖动/全零/恒定 DC 的 `mic` 判定、无麦挂起与热恢复、`status.mic` 推送、BOOT 短按无麦请求手机麦、任务态急停释放与带麦启动板载收音；`test_firmware_pairing_window.py` 增补短按释放边沿与 8 秒长按互斥断言；`:app:testDebugUnitTest` 的 `VoiceDialogCoordinatorTest`、`PhoneMicCaptureTest`、`ReadinessCheckupTest`、`BleHogpReadinessAndReconnectTest` 覆盖双形态路由、手机麦 VAD/释放与预卷字节级裁剪、权限懒申请与待命态透明 Activity/通知引导、手机麦单飞与播报态守卫、无麦体检与徽章、状态通知事件分发；`StandaloneStandbyUiTest` 覆盖待命态 `microphone` 前台服务类型切换与启动期零录音权限索取。`t0119` 由 `tests/unit/test_asr_model_fetch.py` 覆盖模型 SHA 校验/缓存命中/缺包退出码，`:app:testDebugUnitTest` 覆盖 `OfflineAsrEngine` 的 PCM 转换、懒加载/预热、取消、空闲释放与重载及资产缺失诊断；真机离线语音链路见「语音交互闭环与日常/测试双模式验收」。
 
 唤醒自愈真机验收前置：一次性通过 `adb shell pm grant com.aiou.agent android.permission.WRITE_SECURE_SETTINGS` 授权（重装机需重授）。该权限只用于刷新 `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES` 重绑 `AiOuAccessibilityService`，不授予手势能力。真机用例见「唤醒自愈真机验收」。
 
@@ -99,6 +99,13 @@ python3 tests/e2e/test_testapp.py
 4. 模拟 BLE 断开与超时，确认队列被清空、重连后先发 `reset` 释放，急停时 `reset` 优先于待发指令。
 5. 观察无障碍截图是否含系统鼠标指针并记录默认速度下的指针加速曲线；记录第三方输入框搜狗软键盘弹出与瞬态页焦点恢复表现，回填 p036。
 
+## 带麦与无麦双外设形态验收
+
+1. 构建与烧录：先执行 `./src/firmware/build.sh --download-models` 或复用缓存运行 `./src/firmware/build.sh`，确认 `src/firmware/hid_bridge/build/unified` 生成应用镜像与 ESP-SR 模型镜像；已有数据板先 `python3 scripts/firmware_flash.py backup --port <serial> --output local/esp32_backup.bin` 与 `verify-backup`，再按分区表选择 `flash --mode preserve-nvs --backup local/esp32_backup.bin`。
+2. 带麦形态：接好 INMP441 与 `BOOT` 键，App 连接后 `status.mic` 应为 `ready`，顶部徽章显示「板载麦」，体检「离线语音识别与收音」不报唤醒词异常；喊唤醒词或长按实体键完成一轮离线转写，设置页可切换唤醒词，全程手机系统无录音绿点、未申请 `RECORD_AUDIO`。
+3. 无麦形态：拔掉 INMP441 供电后重新上电，`status.mic` 应在约 100 ms 内转为 `absent` 且 WakeNet 推理挂起；顶部徽章显示「无麦」，设置页离线唤醒词区显示「无外接麦 · 手机麦」，体检保持全绿（未授权时提示首次触发将申请权限）。短按 `BOOT` 键或点击主页/胶囊 `🎙️`，确认首次触发才弹出录音权限，允许后短时开麦并离线转写、说完立即释放录音绿点；任务执行中短按 `BOOT` 立即急停并释放 HID。
+4. 回归：两种形态分别复跑蓝牙直触点击/滑动、追问续听与 BLE 断连重连，确认无麦形态不启用板载唤醒、带麦形态不抢占手机麦克风。
+
 ## 语音交互闭环与日常/测试双模式验收
 
 1. 离线单测（`:app:testDebugUnitTest` 与 `pytest tests/unit/test_ble_gatt_uuid_contract.py tests/unit/test_firmware_wake.py`）覆盖 `AgentScopeMode`（`DAILY` 开放常规包 + 高风险拦截、`DEV_TEST` 拦第三方包）、`FilteredVoiceFeedback` 步骤默认静音/开启播报与关键反馈常播、`SpeechCoordinator` 220ms 尾音保护及中途取消、`VoiceDialogCoordinator` `ask_user` 播报→尾音保护→`'u'`→`'l'` 续听→合并上下文续跑/超时静默退出/语音取消口令急停，以及固件 `VoiceSession::triggerFollowUp`（6000ms 等待窗）与蓝牙语音服务 UUID 契约；`OfflineAsrEngine` 覆盖 16-bit PCM 归一化、`FLAG_START` 预热、空闲 60 秒释放与再次唤醒重载。
@@ -125,7 +132,9 @@ python3 tests/e2e/test_testapp.py
 |构建|`./src/gradlew -p src assembleDebug`|
 |合一固件构建|首次 `./src/firmware/build.sh --download-models`，之后 `./src/firmware/build.sh` 离线打包。需要 `arduino-cli` 和 `esp32:esp32@4.0.0`|
 |双模逻辑单测|`pytest tests/unit/test_firmware_dual_mode.py tests/unit/test_firmware_pairing_window.py` 与 `tests/unit/test_hid_session_firmware.py` 用 native probe 验证路径选择、绝对指令门控、GATT 会话鉴权/长度/参数校验、断链/超时/接管释放及 180 秒配对安全窗与 8 秒按键重置状态机|
-|语音与唤醒单测|`pytest tests/unit/test_firmware_audio.py tests/unit/test_firmware_wake.py tests/unit/test_wake_model_package.py -q`|
+|语音与唤醒单测|`pytest tests/unit/test_firmware_audio.py tests/unit/test_firmware_wake.py tests/unit/test_wake_model_package.py -q`（含 `t0127` 麦克风存在性探测）|
+|双形态收音单测|`pytest tests/unit/test_firmware_audio.py tests/unit/test_firmware_pairing_window.py tests/unit/test_hid_session_firmware.py -q` 与 `./src/gradlew -p src :app:testDebugUnitTest --tests "*.VoiceDialogCoordinatorTest" --tests "*.PhoneMicCaptureTest" --tests "*.ReadinessCheckupTest"`|
+|固件离线构建|`./src/firmware/build.sh`（首次 `--download-models`；构建产物 `src/firmware/hid_bridge/build/unified`）|
 |BLE OTA 升级单测|`pytest tests/unit/test_firmware_ota.py tests/unit/test_ble_gatt_uuid_contract.py -q` 与 `./src/gradlew -p src :app:testDebugUnitTest --tests "*.BleOtaTest" --tests "*.OtaSettingsUiTest"`|
 |真机回归|`python3 tests/e2e/test_testapp.py`（确定性回归，覆盖范围见 `blackbox_verify`）与 `python3 tests/e2e/run_regression.py --mode all`（经端侧开放 API 的多步模型回归，需解锁设备与已开启 API）|
 

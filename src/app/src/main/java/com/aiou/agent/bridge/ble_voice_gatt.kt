@@ -26,6 +26,14 @@ internal object BleVoiceGatt {
     const val CMD_MUTE: Byte = 'm'.code.toByte()
     const val CMD_UNMUTE: Byte = 'u'.code.toByte()
     const val CMD_LISTEN: Byte = 'l'.code.toByte()
+    const val CMD_TASK_START: Byte = 's'.code.toByte()
+    const val CMD_TASK_IDLE: Byte = 'i'.code.toByte()
+
+    /** 端侧强制手机麦：固件空闲短按改为推送开麦请求，不启动板载收音。 */
+    const val CMD_PHONE_MIC_FORCED: Byte = 'p'.code.toByte()
+
+    /** 端侧恢复自动跟随外设：板载麦就绪时空闲短按恢复板载收音。 */
+    const val CMD_PHONE_MIC_AUTO: Byte = 'a'.code.toByte()
 
     const val FLAG_DATA = 0x00
     const val FLAG_START = 0x01

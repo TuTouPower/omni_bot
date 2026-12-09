@@ -22,6 +22,7 @@ import com.aiou.agent.agent.ObservationView
 import com.aiou.agent.agent.PeripheralActuator
 import com.aiou.agent.agent.StandaloneAgentHost
 import com.aiou.agent.agent.launchAllowedTarget
+import com.aiou.agent.bridge.BleHogpCoordinator
 import com.aiou.agent.voice.OfflineTtsEngine
 import com.aiou.agent.voice.SpeechCoordinator
 import com.aiou.agent.voice.VoiceFeedback
@@ -118,6 +119,9 @@ class BleHidDebugReceiver : BroadcastReceiver() {
                     screenSizeProvider = {
                         val metrics = context.applicationContext.resources.displayMetrics
                         metrics.widthPixels to metrics.heightPixels
+                    },
+                    systemBleHidReadyProvider = {
+                        BleHogpCoordinator.isPeripheralInputDeviceMounted()
                     },
                 )
                 val pointerTapper = PointerExecutorTapper(executor)

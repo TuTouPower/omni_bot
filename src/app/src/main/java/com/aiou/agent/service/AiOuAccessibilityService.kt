@@ -49,6 +49,7 @@ class AiOuAccessibilityService : AccessibilityService() {
     private val onDemandCaptureCounter = AtomicLong(0L)
     private var capsuleController: EdgeCapsuleOverlayController? = null
     private var screenWakeReceiverRegistered = false
+    private var microphoneForeground = false
     private val screenWakeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent?) {
             val action = intent?.action ?: return
@@ -272,6 +273,7 @@ class AiOuAccessibilityService : AccessibilityService() {
     }
 
     internal fun stopSharing(message: String = "未待命") {
+        microphoneForeground = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         controls.hide()
         status.value = SharingState(
@@ -283,14 +285,33 @@ class AiOuAccessibilityService : AccessibilityService() {
         )
     }
 
+    /**
+     * 手机麦采集期间把无障碍前台服务切换为 microphone 类型，采集结束立即降级回 specialUse。
+     * Android 11+ 后台进程只有在 microphone 类型前台服务运行中才能拿到可用录音流。
+     * 返回切换是否成功；失败时记录诊断，调用方应据此给出明确失败文案。
+     */
+    internal fun setMicrophoneForeground(active: Boolean): Boolean {
+        if (active == microphoneForeground) return true
+        val previous = microphoneForeground
+        // 必须先更新类型标记，startForeground 才会使用本次请求的 microphone 类型。
+        microphoneForeground = active
+        return try {
+            showForeground(standalone = status.value.standbyMode == StandbyMode.STANDALONE)
+            true
+        } catch (error: RuntimeException) {
+            microphoneForeground = previous
+            Log.w(
+                TAG,
+                "setMicrophoneForeground($active) failed: ${error.javaClass.simpleName}: ${error.message}",
+            )
+            false
+        }
+    }
+
     private fun showForeground(standalone: Boolean) {
         val notification = controls.build(standalone)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                SharingNotification.ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
+            startForeground(SharingNotification.ID, notification, foregroundServiceType(microphoneForeground))
         } else {
             startForeground(SharingNotification.ID, notification)
         }
@@ -309,6 +330,14 @@ class AiOuAccessibilityService : AccessibilityService() {
         private const val CAPTURE_TIMEOUT_MS = 4_000L
         private const val ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT = 3
         private const val ERROR_TAKE_SCREENSHOT_SECURE_WINDOW = 6
+
+        /** 前台服务类型：待命保活始终 specialUse，手机麦采集期间叠加 microphone。 */
+        internal fun foregroundServiceType(microphone: Boolean): Int =
+            if (microphone) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            }
         private val status = MutableStateFlow(SharingState())
         internal val state = status.asStateFlow()
         internal var instance: AiOuAccessibilityService? = null

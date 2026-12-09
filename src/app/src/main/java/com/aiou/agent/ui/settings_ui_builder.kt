@@ -19,6 +19,7 @@ internal object SettingsUiBuilder {
     const val TAG_ROW_ESP_CONN = "row_esp_conn"
     const val TAG_ROW_WAKE_WORD = "row_wake_word"
     const val TAG_ROW_POINTER_MODE = "row_pointer_mode"
+    const val TAG_ROW_VOICE_SOURCE = "row_voice_source"
     const val TAG_ROW_FIRMWARE_OTA = "row_firmware_ota"
     const val TAG_ROW_MODEL_KEYS = "row_model_keys"
     const val TAG_ROW_EXECUTION_LIMIT = "row_execution_limit"
@@ -297,17 +298,19 @@ internal object SettingsUiBuilder {
         words: List<String>,
         activeWord: String,
         catalogError: String?,
+        micAbsent: Boolean = false,
         onSelectWord: (String) -> Unit,
         onOpenConnectSheet: () -> Unit,
     ) {
         listGroup.removeAllViews()
-        if (!connected || words.isEmpty()) {
+        if (!connected || micAbsent || words.isEmpty()) {
             val emptyBox = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(context, 16), dp(context, 16), dp(context, 16), dp(context, 16))
             }
             val msg = when {
                 !connected -> "ESP32 外设尚未连接，连接后自动读取板载离线唤醒词清单。"
+                micAbsent -> "当前装置无外接麦克风，板载离线唤醒词不可用；短按开发板 BOOT 键或点击主页/胶囊 🎙️ 使用手机麦短时收音。"
                 !catalogError.isNullOrBlank() -> catalogError
                 else -> "当前外设板载未检出可用唤醒词。"
             }

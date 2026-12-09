@@ -19,6 +19,8 @@ import android.widget.TextView
 import com.aiou.agent.R
 import com.aiou.agent.agent.AgentConfig
 import com.aiou.agent.agent.InMemorySecretStore
+import com.aiou.agent.agent.VoiceSourceMode
+import com.aiou.agent.bridge.HidMicState
 import com.aiou.agent.agent.LocalAgentStore
 import com.aiou.agent.agent.PeripheralStatusSnapshot
 import com.aiou.agent.agent.StandaloneAgentHost
@@ -486,5 +488,164 @@ class ReadinessCheckupTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(probe.isEngineReady())
         assertEquals(1, readyChangedCount)
+    }
+
+
+    @Test
+    fun `micless peripheral keeps voice checkup green and ignores wake catalog errors`() {
+        val report = ReadinessDiagnostics.evaluate(
+            fullReadyInput().copy(
+                peripheralMicState = HidMicState.ABSENT,
+                voiceSourceMode = VoiceSourceMode.AUTO,
+                wakeWordsCount = 0,
+                wakeCatalogError = "读取板载唤醒词失败：无可用模型",
+                recordAudioGranted = false,
+            )
+        )
+        val item = report.item("asr_and_wake")!!
+        assertTrue("无麦单板不得误报唤醒词异常: ${item.reason}", item.ready)
+        assertTrue(item.reason.contains("无外接麦"))
+        assertTrue(item.reason.contains("手机麦"))
+        assertFalse(report.light(ReadinessLightId.VOICE_WAKE_AND_TTS).severity == ReadinessSeverity.WARNING)
+    }
+
+    @Test
+    fun `forced phone mic requires record permission honestly while auto mode keeps lazy request`() {
+        val forced = ReadinessDiagnostics.evaluate(
+            fullReadyInput().copy(
+                peripheralMicState = HidMicState.ABSENT,
+                voiceSourceMode = VoiceSourceMode.PHONE,
+                recordAudioGranted = false,
+            )
+        )
+        val item = forced.item("asr_and_wake")!!
+        assertFalse(item.ready)
+        assertEquals(QuickFixAction.REQUEST_RECORD_PERMISSION, item.fixAction)
+
+        val forcedGranted = ReadinessDiagnostics.evaluate(
+            fullReadyInput().copy(
+                peripheralMicState = HidMicState.ABSENT,
+                voiceSourceMode = VoiceSourceMode.PHONE,
+                recordAudioGranted = true,
+            )
+        )
+        assertTrue(forcedGranted.item("asr_and_wake")!!.ready)
+
+        val peripheralForced = ReadinessDiagnostics.evaluate(
+            fullReadyInput().copy(
+                peripheralMicState = HidMicState.ABSENT,
+                voiceSourceMode = VoiceSourceMode.PERIPHERAL,
+            )
+        )
+        assertFalse(peripheralForced.item("asr_and_wake")!!.ready)
+        assertTrue(peripheralForced.item("asr_and_wake")!!.reason.contains("强制外设麦"))
+    }
+
+    @Test
+    fun `forced phone mic on an onboard-mic board states the real hardware shape`() {
+        val item = ReadinessDiagnostics.evaluate(
+            fullReadyInput().copy(
+                peripheralMicState = HidMicState.READY,
+                voiceSourceMode = VoiceSourceMode.PHONE,
+                recordAudioGranted = true,
+            )
+        ).item("asr_and_wake")!!
+        assertTrue("必须承认板载麦仍存在: ${item.reason}", item.reason.contains("已连接板载麦"))
+        assertTrue("必须说明当前强制手机麦: ${item.reason}", item.reason.contains("强制使用手机麦克风"))
+        assertFalse(item.reason.contains("无外接麦"))
+    }
+
+    @Test
+    fun `settings wake page explains micless boards instead of showing wake word list`() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val group = LinearLayout(activity)
+        SettingsUiBuilder.renderWakeWordsPage(
+            context = activity,
+            listGroup = group,
+            connected = true,
+            words = listOf("nihaoxiaozhi"),
+            activeWord = "nihaoxiaozhi",
+            catalogError = null,
+            micAbsent = true,
+            onSelectWord = {},
+            onOpenConnectSheet = {},
+        )
+        val texts = (0 until group.childCount).mapNotNull { index ->
+            (group.getChildAt(index) as? android.view.ViewGroup)?.let { box ->
+                (0 until box.childCount).mapNotNull { (box.getChildAt(it) as? TextView)?.text?.toString() }
+            }?.joinToString(" ")
+        }.joinToString(" ")
+        assertTrue(texts.contains("无外接麦克风"))
+        assertTrue(texts.contains("BOOT"))
+        activity.finish()
+    }
+
+    @Test
+    fun `main top badge honestly distinguishes micless board from onboard mic board`() {
+        val secrets = InMemorySecretStore()
+        MainActivity.secretStoreFactory = { secrets }
+        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        shadowOf(Looper.getMainLooper()).idle()
+        val activity = controller.get()
+        val badge = activity.findViewById<TextView>(R.id.tvEspBadgeText)
+
+        fun install(mic: HidMicState) {
+            val client = BleHidClient(object : com.aiou.agent.bridge.HidTransport {
+                override fun write(line: String): String =
+                    if (line.startsWith("hello ")) "ok hello" else "${line.substringBefore(' ')} ok"
+                override fun state(): com.aiou.agent.bridge.LinkState =
+                    com.aiou.agent.bridge.LinkState.CONNECTED
+                override fun close() = Unit
+            }, "tok").apply { connect() }
+            StandaloneAgentHost.installTestPeripheral(
+                client = client,
+                snapshot = PeripheralStatusSnapshot(
+                    connected = true,
+                    linkSummary = "外设已连接（模式：ble_abs）",
+                    mode = com.aiou.agent.bridge.HidMode.BLE_ABS,
+                    hidReady = true,
+                    bleHidReady = true,
+                    micState = mic,
+                ),
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+
+        install(HidMicState.ABSENT)
+        assertEquals("蓝牙直触 · 无麦", badge.text.toString())
+        install(HidMicState.READY)
+        assertEquals("蓝牙直触 · 板载麦", badge.text.toString())
+        install(HidMicState.UNKNOWN)
+        assertEquals("蓝牙直触", badge.text.toString())
+        controller.pause().stop().destroy()
+    }
+
+
+    @Test
+    fun `settings voice source row opens sheet and persists forced phone mic in encrypted config`() {
+        val app = RuntimeEnvironment.getApplication()
+        val secrets = InMemorySecretStore()
+        AgentSettingsActivity.secretStoreFactory = { secrets }
+        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
+        val store = LocalAgentStore(app, secrets)
+        store.saveConfig(testAgentConfig(vlmBaseUrl = "https://vlm.example.com", vlmApiKey = "k", vlmModel = "m", hidToken = "tok"))
+        val controller = Robolectric.buildActivity(AgentSettingsActivity::class.java).setup()
+        shadowOf(Looper.getMainLooper()).idle()
+        val activity = controller.get()
+        val group = activity.findViewById<LinearLayout>(R.id.llGroupPeripheral)
+        val row = group.findViewWithTag<View>(SettingsUiBuilder.TAG_ROW_VOICE_SOURCE)
+        assertNotNull(row)
+        row.performClick()
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.panelVoiceSource).visibility)
+        activity.findViewById<View>(R.id.rbVoiceSourcePhone).performClick()
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3)
+        while (store.loadConfig().voiceSourceMode != VoiceSourceMode.PHONE && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        assertEquals(VoiceSourceMode.PHONE, store.loadConfig().voiceSourceMode)
+        controller.pause().stop().destroy()
+        AgentSettingsActivity.secretStoreFactory = null
     }
 }

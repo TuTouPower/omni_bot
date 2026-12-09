@@ -11,6 +11,13 @@ internal enum class ExecutionLimitMode {
     BOTH,
 }
 
+/** 收音源路由：自动跟随外设能力 / 强制板载麦 / 强制手机麦。 */
+internal enum class VoiceSourceMode {
+    AUTO,
+    PERIPHERAL,
+    PHONE,
+}
+
 /** Local, on-device configuration. API keys are never kept in plain values here. */
 internal data class AgentConfig(
     val vlmProfiles: List<VlmProfile> = emptyList(),
@@ -30,6 +37,7 @@ internal data class AgentConfig(
     val apiPort: Int = DEFAULT_API_PORT,
     val apiToken: String = "",
     val riskGuardEnabled: Boolean = true,
+    val voiceSourceMode: VoiceSourceMode = VoiceSourceMode.AUTO,
 ) {
     fun isStandaloneReady(): Boolean = validationError() == null
 

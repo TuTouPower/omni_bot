@@ -26,10 +26,13 @@ constexpr int kPinI2sSck = 4;
 constexpr int kPinI2sWs = 5;
 constexpr int kPinI2sSd = 6;
 constexpr int kPinPtt = 7;
+// Onboard BOOT button on most ESP32-S3 dev boards; OR-ed with the external PTT pin.
+constexpr int kPinBoot = 0;
 constexpr bool isReservedPin(int pin) { return pin >= 26 && pin <= 32; }
 static_assert(!isReservedPin(kPinI2sSck) && !isReservedPin(kPinI2sWs) &&
-                  !isReservedPin(kPinI2sSd) && !isReservedPin(kPinPtt),
-              "INMP441 pins must avoid GPIO 26..32");
+                  !isReservedPin(kPinI2sSd) && !isReservedPin(kPinPtt) &&
+                  !isReservedPin(kPinBoot),
+              "INMP441 and BOOT pins must avoid GPIO 26..32");
 
 // ---- IMA ADPCM: 16-bit PCM -> 4-bit, about 4:1 including a 4-byte block header ----
 

@@ -37,7 +37,8 @@ internal data class AgentState(
             .put("api_enabled", config.apiEnabled)
             .put("api_port", config.apiPort)
             .put("api_token", config.apiToken)
-            .put("risk_guard_enabled", config.riskGuardEnabled))
+            .put("risk_guard_enabled", config.riskGuardEnabled)
+            .put("voice_source_mode", config.voiceSourceMode.name))
         .put("task_records", JSONArray().apply {
             records.forEach { record ->
                 put(JSONObject()
@@ -121,6 +122,11 @@ internal data class AgentState(
                         config.getBoolean("risk_guard_enabled")
                     } else {
                         true
+                    },
+                    voiceSourceMode = if (config.has("voice_source_mode")) {
+                        VoiceSourceMode.valueOf(config.string("voice_source_mode"))
+                    } else {
+                        VoiceSourceMode.AUTO
                     },
                 ),
                 records = readRecords(root.getJSONArray("task_records")),

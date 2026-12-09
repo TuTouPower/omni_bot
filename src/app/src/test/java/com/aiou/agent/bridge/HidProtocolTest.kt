@@ -164,4 +164,46 @@ class HidProtocolTest {
         }
         assertTrue(HidProtocol.isReplyFor("3 ok", 3))
     }
+
+
+    @Test
+    fun `parseStatus parses optional mic capability and rejects illegal values`() {
+        val ready = HidProtocol.parseStatus(
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"mic":"ready"}"""
+        )
+        assertEquals(HidMicState.READY, ready.micState)
+        val absent = HidProtocol.parseStatus(
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"mic":"absent"}"""
+        )
+        assertEquals(HidMicState.ABSENT, absent.micState)
+        val legacy = HidProtocol.parseStatus(
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false}"""
+        )
+        assertEquals(HidMicState.UNKNOWN, legacy.micState)
+        for (bad in listOf(
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"mic":1}""",
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"mic":"online"}""",
+        )) {
+            try {
+                HidProtocol.parseStatus(bad)
+                fail("非法 mic 字段应被拒绝: $bad")
+            } catch (_: HidProtocolException) {
+            }
+        }
+    }
+
+    @Test
+    fun `parseControlEvent dispatches board button events and ignores status payloads`() {
+        assertEquals(
+            PeripheralControlEvent.BUTTON_MIC_REQUEST,
+            HidProtocol.parseControlEvent("""{"event":"button_mic"}"""),
+        )
+        assertEquals(
+            PeripheralControlEvent.BUTTON_STOP,
+            HidProtocol.parseControlEvent("""{"event":"button_stop"}"""),
+        )
+        assertNull(HidProtocol.parseControlEvent("""{"mode":"ble_abs"}"""))
+        assertNull(HidProtocol.parseControlEvent("not json"))
+        assertNull(HidProtocol.parseControlEvent("""{"event":"unknown"}"""))
+    }
 }

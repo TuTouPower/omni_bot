@@ -47,6 +47,14 @@ class LocalAgentConfigTest {
         assertEquals(ExecutionLimitMode.BOTH, decoded.config.executionLimitMode)
         assertEquals(256, decoded.config.maxSteps)
         assertEquals(600, decoded.config.maxDurationSec)
+
+        // 收音源路由随加密快照与口令备份一起往返，旧状态缺省自动跟随
+        assertEquals(VoiceSourceMode.AUTO, decoded.config.voiceSourceMode)
+        val phoneState = AgentState(config = base.copy(voiceSourceMode = VoiceSourceMode.PHONE))
+        assertEquals(
+            VoiceSourceMode.PHONE,
+            AgentState.decode(phoneState.encode()).config.voiceSourceMode,
+        )
     }
 
     @Test

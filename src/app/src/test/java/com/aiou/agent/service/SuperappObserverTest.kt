@@ -392,7 +392,7 @@ class SuperappObserverTest {
             override fun close() = Unit
         }
         val client = BleHidClient(transport, "tok").apply { connect() }
-        val pointer = PointerExecutor(client = client, sleeper = { })
+        val pointer = PointerExecutor(client = client, sleeper = { }, systemBleHidReadyProvider = { true })
         val router = TextInputRouter(
             pointer = PointerExecutorTapper(pointer),
             nodeWriter = object : NodeTextWriter {

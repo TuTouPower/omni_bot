@@ -35,9 +35,14 @@ import com.aiou.agent.service.AutoRecoveryPreferences
 import com.aiou.agent.service.CaptureShotResult
 import com.aiou.agent.service.OnDemandFrameSource
 import com.aiou.agent.ui.MainActivity
+import com.aiou.agent.voice.AudioRecordPhoneMicCapture
 import com.aiou.agent.voice.FilteredVoiceFeedback
+import com.aiou.agent.voice.PhoneMicCapture
+import com.aiou.agent.voice.PhoneMicPermission
+import com.aiou.agent.voice.RecordPermissionActivity
 import com.aiou.agent.voice.StandaloneVoiceRuntime
 import com.aiou.agent.voice.VoiceDialogState
+import com.aiou.agent.voice.VoiceNotice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -106,7 +111,7 @@ internal object StandaloneAgentHost {
     private var pendingReconnectCancel: (() -> Unit)? = null
     private var reconnectGeneration: Long = 0L
 
-    @Volatile private var lastAppContext: Context? = null
+    @Volatile internal var lastAppContext: Context? = null
     @Volatile private var runtimeLogs: RuntimeLogStore? = null
     @Volatile private var session: BleBridgeSession? = null
     @Volatile private var transport: BleGattTransport? = null
@@ -122,6 +127,11 @@ internal object StandaloneAgentHost {
     @Volatile internal var savedTokenResolver: ((Context) -> String)? = null
     @Volatile internal var hogpPolicy: BleHogpPolicy = BleHogpPolicy.DEFAULT
     @Volatile internal var hidInputMountedChecker: (() -> Boolean)? = null
+    @Volatile internal var phoneMicCaptureProvider: (Context) -> PhoneMicCapture = { defaultPhoneMicCapture() }
+    @Volatile internal var recordPermissionChecker: (Context) -> Boolean = { ctx ->
+        ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    }
+    @Volatile internal var recordPermissionRequester: () -> Boolean = defaultRecordPermissionRequester()
     @Volatile private var lastFirmwareHidReady: Boolean = false
     @Volatile private var lastFirmwareBleHidReady: Boolean = false
     @Volatile private var registeredInputManager: InputManager? = null
@@ -129,6 +139,42 @@ internal object StandaloneAgentHost {
     @Volatile private var connectedHidToken: String = ""
 
     internal fun activeHidToken(): String = connectedHidToken
+
+    internal fun isRecordPermissionGranted(): Boolean =
+        lastAppContext?.let { recordPermissionChecker(it) } ?: false
+
+    private fun defaultPhoneMicCapture(): PhoneMicCapture =
+        AudioRecordPhoneMicCapture(
+            onCaptureActive = { active ->
+                AiOuAccessibilityService.instance?.setMicrophoneForeground(active) ?: false
+            },
+        )
+
+    /**
+     * 待命态录音权限入口：主界面可能已 finish，改由透明 Activity 承载系统请求，
+     * 并同时投递带 PendingIntent 的通知，避免后台拉起 Activity 被系统拦截时静默失败。
+     */
+    private fun defaultRecordPermissionRequester(): () -> Boolean = {
+        val context = lastAppContext
+        if (context == null) {
+            false
+        } else {
+            VoiceNotice.showPermissionRequest(context)
+            RecordPermissionActivity.request(context)
+        }
+    }
+
+    /** 系统录音权限结果：允许后补开被拦下的收音，拒绝时给出通知+文案引导。 */
+    internal fun onRecordPermissionResult(granted: Boolean) {
+        val context = lastAppContext ?: return
+        if (granted) VoiceNotice.clearPermission(context) else VoiceNotice.showPermissionDenied(context)
+        voiceRuntime?.onPhonePermissionResult(granted)
+    }
+
+    /** 主界面销毁后释放其状态观察者，待命态语音状态改走通知兜底。 */
+    internal fun clearUiVoiceStatusObserver() {
+        uiVoiceStatusObserver = null
+    }
 
     fun isTaskRunning(): Boolean = taskRunning.get()
 
@@ -281,6 +327,9 @@ internal object StandaloneAgentHost {
         newTransport.onStatusJson = { rawJson ->
             if (transport === newTransport) applyLiveStatusJson(rawJson)
         }
+        newTransport.onControlEvent = { event ->
+            if (transport === newTransport) handlePeripheralControlEvent(event)
+        }
         val discovery = BleDeviceDiscovery(appContext)
         var created: BleBridgeSession? = null
         val newSession = BleBridgeSession(
@@ -338,13 +387,22 @@ internal object StandaloneAgentHost {
         return ok
     }
 
+    /** 把当前收音源策略同步给固件（强制手机麦 `p` / 自动跟随 `a`）。 */
+    fun syncVoiceSourceMode(mode: VoiceSourceMode) {
+        voiceRuntime?.syncVoiceSourceMode(mode)
+    }
+
     /** 通过聊天框底部麦克风或悬浮胶囊主动通知外置 ESP32 开启免唤醒收音窗（追问态保留上下文，绝不接管手机内置麦克风）。 */
     fun triggerManualVoiceListen(
         context: Context,
         store: LocalAgentStore,
-        onStatus: (String) -> Unit = {},
+        onStatus: ((String) -> Unit)? = null,
     ): Boolean {
-        if (!peripheralFlow.value.connected) return false
+        val peripheral = peripheralFlow.value
+        val mode = runCatching { store.loadConfig().voiceSourceMode }.getOrDefault(VoiceSourceMode.AUTO)
+        val phoneAvailable = mode == VoiceSourceMode.PHONE ||
+            (mode == VoiceSourceMode.AUTO && (!peripheral.connected || peripheral.micState == com.aiou.agent.bridge.HidMicState.ABSENT))
+        if (!peripheral.connected && !phoneAvailable) return false
         if (sessionFlow.value.speaking || sessionFlow.value.phase == CapsulePhase.SPEAKING) {
             stopSpeaking()
         }
@@ -644,7 +702,19 @@ internal object StandaloneAgentHost {
     fun hardStop(): Long {
         ensureInitialized()
         otaCancelled.set(true)
+        voiceRuntime?.notifyTaskRunning(false)
         return AgentStopHub.hardStop()
+    }
+
+    /** 外设主动事件：BOOT 短按开麦请求在端侧按需短时开启手机麦，急停事件立即中止任务与播报。 */
+    internal fun handlePeripheralControlEvent(event: com.aiou.agent.bridge.PeripheralControlEvent) {
+        val ctx = lastAppContext ?: return
+        val store = LocalAgentStore(ctx, AndroidKeystoreSecretStore(ctx))
+        runCatching { ensureVoiceRuntime(ctx, store).onPeripheralEvent(event) }
+            .onFailure { err ->
+                Log.w(TAG, "peripheral event ${event.name} failed: ${err.message}")
+                if (event == com.aiou.agent.bridge.PeripheralControlEvent.BUTTON_STOP) hardStop()
+            }
     }
 
     fun selectOtaFirmware(fileName: String, input: java.io.InputStream): Result<ValidatedOtaImage> {
@@ -1174,6 +1244,11 @@ internal object StandaloneAgentHost {
             otaRunning.set(false)
             otaCancelled.set(false)
             otaTransportFactory = null
+            phoneMicCaptureProvider = { defaultPhoneMicCapture() }
+            recordPermissionChecker = { ctx ->
+                ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            }
+            recordPermissionRequester = defaultRecordPermissionRequester()
             otaFlow.value = OtaUiState()
             sessionFlow.value = LiveSessionState()
             peripheralFlow.value = PeripheralStatusSnapshot()
@@ -1189,8 +1264,7 @@ internal object StandaloneAgentHost {
         appContext: Context,
         store: LocalAgentStore,
         uiObserver: ((String) -> Unit)? = null,
-    ): StandaloneVoiceRuntime = synchronized(lock) {
-        if (uiObserver != null) uiVoiceStatusObserver = uiObserver
+    ): StandaloneVoiceRuntime = synchronized(lock) {        if (uiObserver != null) uiVoiceStatusObserver = uiObserver
         voiceRuntime ?: StandaloneVoiceRuntime(
             context = appContext,
             transportProvider = { transport },
@@ -1202,7 +1276,8 @@ internal object StandaloneAgentHost {
                         if (cur.phase == CapsulePhase.ASKING) cur.copy(voiceListening = true) else cur
                     }
                 }
-                uiVoiceStatusObserver?.invoke(msg)
+                val observer = uiVoiceStatusObserver
+                if (observer != null) observer.invoke(msg) else VoiceNotice.showStatus(appContext, msg)
             },
             onFollowUpListeningChanged = { listening ->
                 sessionFlow.update { cur ->
@@ -1210,6 +1285,14 @@ internal object StandaloneAgentHost {
                 }
             },
             onSpeakingChanged = ::onVoiceSpeakingChanged,
+            phoneMic = phoneMicCaptureProvider(appContext),
+            phoneMicPermission = object : PhoneMicPermission {
+                override fun isGranted(): Boolean = recordPermissionChecker(appContext)
+                override fun request(): Boolean = recordPermissionRequester()
+            },
+            sourceMode = { store.loadConfig().voiceSourceMode },
+            peripheralMicState = { peripheralFlow.value.micState },
+            peripheralConnected = { peripheralFlow.value.connected },
         ).also { voiceRuntime = it }
     }
 
@@ -1278,6 +1361,7 @@ internal object StandaloneAgentHost {
             return RunResult(LocalAgentRuntime.STATUS_BLOCKED_EXECUTION, 0, blockedReason = blockedReason)
         }
         voiceRuntime?.speech?.cancel()
+        voiceRuntime?.notifyTaskRunning(true)
         val stop = AgentStopHub.controller().apply { reset() }
         val shownGoal = displayGoal.ifBlank { goal }
         sessionFlow.value = LiveSessionState(
@@ -1364,6 +1448,7 @@ internal object StandaloneAgentHost {
             onStatus("任务异常：$reason")
             RunResult(LocalAgentRuntime.STATUS_BLOCKED_EXECUTION, 0, blockedReason = reason)
         } finally {
+            voiceRuntime?.notifyTaskRunning(false)
             releaseExecutionClaim(task = true)
         }
     }
@@ -1648,6 +1733,13 @@ internal object StandaloneAgentHost {
                     lastFirmwareHidReady = false
                     lastFirmwareBleHidReady = false
                     updatePeripheral { reconnectedPendingSnapshot(it) }
+                    lastAppContext?.let { ctx ->
+                        runCatching {
+                            voiceRuntime?.syncVoiceSourceMode(
+                                LocalAgentStore(ctx, AndroidKeystoreSecretStore(ctx)).loadConfig().voiceSourceMode,
+                            )
+                        }.onFailure { Log.w(TAG, "resync voice source mode failed: ${it.message}") }
+                    }
                     scope.launch {
                         val refreshed = runCatching { buildConnectedPeripheralSnapshot(origin.client) }.getOrNull()
                         if (refreshed == null) return@launch
@@ -1697,6 +1789,7 @@ internal object StandaloneAgentHost {
         registerInputDeviceMonitorLocked(appContext)
         val agentStore = LocalAgentStore(appContext, AndroidKeystoreSecretStore(appContext))
         ensureVoiceRuntime(appContext, agentStore)
+        voiceRuntime?.syncVoiceSourceMode(agentStore.loadConfig().voiceSourceMode)
         val prefs = SharedPrefsBlePointerPreferenceStore(appContext)
         val deviceKey = SharedPrefsBlePointerPreferenceStore.currentDeviceKey(
             newTransport.peripheralIdentity()?.address
@@ -1767,6 +1860,7 @@ internal object StandaloneAgentHost {
             wakeWords = words,
             activeWakeWord = active,
             wakeCatalogError = wakeError,
+            micState = status?.micState ?: com.aiou.agent.bridge.HidMicState.UNKNOWN,
             lastError = statusError ?: hidWarning ?: wakeError ?: rollbackWarning,
             blePaired = status?.blePaired,
             pairingWindowOpen = status?.pairingWindowOpen,
@@ -1815,6 +1909,7 @@ internal object StandaloneAgentHost {
                     hidReady = hidOk,
                     bleHidReady = bleHidOk,
                     mode = parsed.mode,
+                    micState = parsed.micState,
                     linkSummary = if (hidOk) {
                         "外设已连接（模式：${parsed.mode.name.lowercase()}）"
                     } else {
@@ -1876,6 +1971,7 @@ internal object StandaloneAgentHost {
         lastFirmwareBleHidReady = false
         transport?.onAudioPacket = null
         transport?.onStatusJson = null
+        transport?.onControlEvent = null
         session?.close()
         session = null
         transport = null

@@ -278,6 +278,7 @@ internal data class PeripheralStatusSnapshot(
     val wakeWords: List<String> = emptyList(),
     val activeWakeWord: String = "",
     val wakeCatalogError: String? = null,
+    val micState: com.aiou.agent.bridge.HidMicState = com.aiou.agent.bridge.HidMicState.UNKNOWN,
     val lastError: String? = null,
     val blePaired: Boolean? = null,
     val pairingWindowOpen: Boolean? = null,

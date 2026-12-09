@@ -94,6 +94,7 @@ def dual_touch_probe(tmp_path_factory):
     for filename in (
         "hid_bridge.ino",
         "abs_mouse.h",
+        "audio.h",
         "protocol.h",
         "routing.h",
         "control_session.h",

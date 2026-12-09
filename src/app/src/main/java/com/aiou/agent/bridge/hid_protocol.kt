@@ -8,6 +8,12 @@ class HidProtocolException(message: String) : Exception(message)
 
 enum class HidMode { USB_ABS, BLE_ABS, BLE_REL, UNKNOWN }
 
+/** 外接 I2S 硅麦能力；旧固件不上报该字段时为 UNKNOWN（按带麦外设处理）。 */
+enum class HidMicState { UNKNOWN, READY, ABSENT }
+
+/** 外设主动控制事件：BOOT 短按开麦请求或任务运行态硬件急停。 */
+enum class PeripheralControlEvent { BUTTON_MIC_REQUEST, BUTTON_STOP }
+
 data class WakeWordCatalog(
     val active: String?,
     val words: List<String>,
@@ -45,6 +51,16 @@ object HidProtocol {
         val blePaired = optionalBoolean(json, "ble_paired")
         val pairingWindowOpen = optionalBoolean(json, "pairing_window_open")
         val pairingWindowRemainingSec = optionalNonNegativeInt(json, "pairing_window_remaining_sec")
+        val micState = when {
+            !json.has("mic") || json.isNull("mic") -> HidMicState.UNKNOWN
+            else -> when (val raw = json.opt("mic") as? String) {
+                "ready" -> HidMicState.READY
+                "absent" -> HidMicState.ABSENT
+                "unknown" -> HidMicState.UNKNOWN
+                null -> throw HidProtocolException("状态字段 mic 必须为字符串")
+                else -> throw HidProtocolException("状态字段 mic 取值非法: $raw")
+            }
+        }
         val bleHidReady = bleState == "ok"
         val hidReady = if (mode == HidMode.USB_ABS) usbState == "ok" else bleHidReady
         return HidStatus(
@@ -59,7 +75,19 @@ object HidProtocol {
             blePaired = blePaired,
             pairingWindowOpen = pairingWindowOpen,
             pairingWindowRemainingSec = pairingWindowRemainingSec,
+            micState = micState,
         )
+    }
+
+    /** 解析外设主动事件；普通 status JSON 返回 null。 */
+    fun parseControlEvent(raw: String): PeripheralControlEvent? {
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        if (!json.has("event")) return null
+        return when (json.opt("event") as? String) {
+            "button_mic" -> PeripheralControlEvent.BUTTON_MIC_REQUEST
+            "button_stop" -> PeripheralControlEvent.BUTTON_STOP
+            else -> null
+        }
     }
 
     fun parseWakeList(rawJson: String): WakeWordCatalog {

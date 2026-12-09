@@ -1056,6 +1056,7 @@ internal object ChatStreamRenderer {
         QuickFixAction.REQUEST_NOTIFICATION_PERMISSION -> "允许通知"
         QuickFixAction.OPEN_NOTIFICATION_SETTINGS -> "去开启"
         QuickFixAction.REQUEST_BLUETOOTH_PERMISSION -> "去授权"
+        QuickFixAction.REQUEST_RECORD_PERMISSION -> "允许麦克风"
         QuickFixAction.RECONNECT_PERIPHERAL -> if (item.reason.contains("输入通道未就绪")) "恢复输入" else "重连"
         QuickFixAction.OPEN_BLUETOOTH_SETTINGS -> "去配对"
         QuickFixAction.TEST_OFFLINE_TTS -> "试播"

@@ -23,6 +23,7 @@
 #include <USBHIDConsumerControl.h>
 #include <tusb.h>
 #include "abs_mouse.h"
+#include "audio.h"
 #include "ble_hid.h"
 #include "control_session.h"
 #include "dual_hid.h"
@@ -97,6 +98,7 @@ uint32_t lastStatus = 0;
 uint32_t lastNotifiedLink = 0;
 bool lastNotifiedBleReady = false;
 aiou::ActivePath lastNotifiedPath = aiou::ActivePath::kUsbAbs;
+String lastNotifiedMic = "";
 bool releasePending = false;
 bool usbReleasePending = false;
 // Set while a BLE GATT command runs, so shared input helpers do not require a
@@ -215,6 +217,9 @@ void releaseAll() {
   lastBleRelease = millis();
   releasePending = !bleHid.release();
   holdUntil = 0;
+#if ENABLE_VOICE
+  voice.setGestureActive(false);
+#endif
 }
 
 void refreshActivePath() {
@@ -268,6 +273,11 @@ String statusJson() {
   json += ",\"ble_abs\":true";
   json += ",\"path_guard\":true";
   json += ",\"keyboard\":false";
+#if ENABLE_VOICE
+  json += ",\"mic\":\"" + String(voice.micStatusName()) + "\"";
+#else
+  json += ",\"mic\":\"absent\"";
+#endif
   json += ",\"ble_paired\":" + String(bleHid.paired() ? "true" : "false");
   json += ",\"pairing_window_open\":" + String(bleHid.pairingWindowOpen() ? "true" : "false");
   json += ",\"pairing_window_remaining_sec\":" + String(bleHid.pairingWindowRemainingSec());
@@ -356,9 +366,24 @@ String executeRelativeClick() {
   return "ok";
 }
 
+#if ENABLE_VOICE
+namespace {
+// Marks a pointer gesture in flight so a short BOOT press becomes a hardware stop.
+struct VoiceGestureScope {
+  VoiceGestureScope() { voice.setGestureActive(true); }
+  // Derive the flag from the actual held pointer state: press_for keeps it set
+  // until holdUntil releases, and a bare press stays set until release.
+  ~VoiceGestureScope() { voice.setGestureActive(mouse.pressed()); }
+};
+}  // namespace
+#endif
+
 String runInputCommand(const aiou::Command &command) {
   using aiou::Kind;
   if (!aiou::commandAllowed(lastActivePath, command.kind)) return aiou::absolutePathError();
+#if ENABLE_VOICE
+  VoiceGestureScope gestureScope;
+#endif
   const long a = command.values[0];
   const long b = command.values[1];
   const long c = command.values[2];
@@ -750,6 +775,7 @@ void setup() {
   Serial.println(aiou::kFirmwareMeta);
 #if !ENABLE_VOICE
   pinMode(aiou::kPinResetButton, INPUT_PULLUP);
+  pinMode(aiou::audio::kPinBoot, INPUT_PULLUP);
 #endif
   ota.initBootState();
   bool gattOk = false;
@@ -872,7 +898,10 @@ void loop() {
   }
 #else
   ota.pollBootConfirm(subsystemsReady, true);
-  if (resetButton.poll(digitalRead(aiou::kPinResetButton) == LOW, false, false, millis())) {
+  if (resetButton.poll(
+          digitalRead(aiou::kPinResetButton) == LOW ||
+              digitalRead(aiou::audio::kPinBoot) == LOW,
+          false, false, millis())) {
     performControlledUnpair();
   }
 #endif
@@ -882,7 +911,22 @@ void loop() {
     abortReceivingOta();
     gatt.onDisconnect();
     controlLink = link;
+#if ENABLE_VOICE
+    if (!link) {
+      voice.setTaskRunning(false);
+      voice.setPhoneMicForced(false);
+    }
+#endif
   }
+#if ENABLE_VOICE
+  if (voice.consumeEmergencyStop()) {
+    voice.setTaskRunning(false);
+    releaseAll();
+    if (link) gatt.notifyStatus("{\"event\":\"button_stop\"}");
+  } else if (voice.consumeMicRequest()) {
+    if (link) gatt.notifyStatus("{\"event\":\"button_mic\"}");
+  }
+#endif
   if (gatt.session().timedOut(millis())) {
     abortReceivingOta();
     gatt.onDisconnect();
@@ -912,22 +956,33 @@ void loop() {
   if (holdUntil && (int32_t)(millis() - holdUntil) >= 0) {
     mouse.release(MOUSE_LEFT);
     holdUntil = 0;
+#if ENABLE_VOICE
+    voice.setGestureActive(mouse.pressed());
+#endif
   }
 
   const bool currentBleReady = bleHid.ready();
+#if ENABLE_VOICE
+  const String currentMic = String(voice.micStatusName());
+#else
+  const String currentMic = "absent";
+#endif
   const bool statusChanged = (link != lastNotifiedLink) ||
                              (currentBleReady != lastNotifiedBleReady) ||
-                             (lastActivePath != lastNotifiedPath);
+                             (lastActivePath != lastNotifiedPath) ||
+                             (currentMic != lastNotifiedMic);
   if (link && (statusChanged || millis() - lastStatus >= 1000)) {
     lastStatus = millis();
     lastNotifiedLink = link;
     lastNotifiedBleReady = currentBleReady;
     lastNotifiedPath = lastActivePath;
+    lastNotifiedMic = currentMic;
     const String json = statusJson();
     gatt.notifyStatus(json.c_str());
   } else if (!link) {
     lastNotifiedLink = 0;
     lastNotifiedBleReady = false;
+    lastNotifiedMic = "";
   }
 
 #if ENABLE_WIFI_DEBUG

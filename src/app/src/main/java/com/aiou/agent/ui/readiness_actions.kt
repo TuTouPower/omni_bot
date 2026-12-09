@@ -112,6 +112,8 @@ internal object ReadinessCollector {
         val bluetoothGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
             context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) ==
             PackageManager.PERMISSION_GRANTED
+        val recordAudioGranted = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
         val hasBondedPeripheral = if (!bluetoothGranted) {
             false
         } else {
@@ -148,6 +150,9 @@ internal object ReadinessCollector {
             activeWakeWord = peripheral.activeWakeWord,
             wakeWordsCount = peripheral.wakeWords.size,
             wakeCatalogError = peripheral.wakeCatalogError,
+            peripheralMicState = peripheral.micState,
+            voiceSourceMode = effectiveConfig.voiceSourceMode,
+            recordAudioGranted = recordAudioGranted,
             localStoreHealthy = localDataError == null && config != null,
             localDataError = localDataError,
             vlmBaseUrlConfigured = activeProfile?.baseUrl?.isNotBlank() == true,
@@ -163,6 +168,11 @@ internal object ReadinessNavigator {
     fun buildTtsSettingsIntents(packageName: String): List<Intent> = listOf(
         Intent("com.android.settings.TTS_SETTINGS"),
         Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA),
+        appDetailsIntent(packageName),
+        Intent(Settings.ACTION_SETTINGS),
+    )
+
+    fun buildRecordPermissionSettingsIntents(packageName: String): List<Intent> = listOf(
         appDetailsIntent(packageName),
         Intent(Settings.ACTION_SETTINGS),
     )
