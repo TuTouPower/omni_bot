@@ -28,7 +28,7 @@ object OtaImageValidator {
     private const val ESP_CHIP_ID_ESP32S3: Short = 0x0009
     private const val ESP_APP_DESC_OFFSET = 32
     private const val ESP_APP_DESC_MAGIC: Int = 0xABCD5432.toInt()
-    private val META_REGEX = Regex("""AIOU_FW_META:ver=([A-Za-z0-9._-]+);""")
+    private val META_REGEX = Regex("""AIOU_FW_META:ver=([A-Za-z0-9._+\-]+);""")
 
     fun validate(
         fileName: String,

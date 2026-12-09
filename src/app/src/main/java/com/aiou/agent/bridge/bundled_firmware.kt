@@ -154,7 +154,12 @@ class FirmwareVersion private constructor(
     }
 
     override fun equals(other: Any?): Boolean = other is FirmwareVersion && compareTo(other) == 0
-    override fun hashCode(): Int = core.hashCode() * 31 + prerelease.hashCode()
+
+    // 与 equals（compareTo 语义）一致：数值段按数值归一（如 alpha.01 与 alpha.1 等价且同哈希）。
+    override fun hashCode(): Int {
+        val normalizedPrerelease = prerelease.map { it.toIntOrNull()?.toString() ?: it }
+        return core.hashCode() * 31 + normalizedPrerelease.hashCode()
+    }
 
     companion object {
         private val REGEX = Regex("""^[vV]?([0-9]+)\.([0-9]+)\.([0-9]+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$""")
