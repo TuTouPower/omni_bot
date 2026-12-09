@@ -870,9 +870,7 @@ class AgentSettingsActivity : AppCompatActivity() {
     internal fun applyRiskGuardToggle(enabled: Boolean) {
         if (enabled == currentConfig.riskGuardEnabled) return
         if (enabled) {
-            saveOpenApiConfig(currentConfig.copy(riskGuardEnabled = true))
-            renderOpenApiSheet()
-            renderGroupedSummary()
+            persistRiskGuardToggle(enabled = true)
             return
         }
         val riskSwitch = findViewById<Switch>(R.id.swRiskGuard)
@@ -888,9 +886,7 @@ class AgentSettingsActivity : AppCompatActivity() {
                 renderingOpenApi = false
             }
             .setPositiveButton("确认关闭") { _, _ ->
-                saveOpenApiConfig(currentConfig.copy(riskGuardEnabled = false))
-                renderOpenApiSheet()
-                renderGroupedSummary()
+                persistRiskGuardToggle(enabled = false)
             }
             .setOnCancelListener {
                 renderingOpenApi = true
@@ -898,6 +894,22 @@ class AgentSettingsActivity : AppCompatActivity() {
                 renderingOpenApi = false
             }
             .show()
+    }
+
+    /**
+     * 风险拦截开关落盘：失败时明确提示并重绘回滚到已保存值（currentConfig 未变），
+     * 不得静默回弹让用户误以为已切换。
+     */
+    private fun persistRiskGuardToggle(enabled: Boolean) {
+        val status = findViewById<TextView>(R.id.tvOpenApiStatus)
+        if (!saveOpenApiConfig(currentConfig.copy(riskGuardEnabled = enabled))) {
+            status.text = "保存风险拦截开关失败，请重试。"
+            renderOpenApiSheet()
+            renderGroupedSummary()
+            return
+        }
+        renderOpenApiSheet()
+        renderGroupedSummary()
     }
 
     private fun saveApiPort() {

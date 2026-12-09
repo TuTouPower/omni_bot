@@ -1,6 +1,7 @@
 package com.aiou.agent.api
 
 import java.io.File
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -13,53 +14,70 @@ class OpenApiSkillContractTest {
         return File(dir, ".agents/skills/omni-bot-api/SKILL.md").readText(Charsets.UTF_8)
     }
 
+    /**
+     * 契约从服务端路由表 ROUTE_SPECS 派生且与具体路由绑定：
+     * 每种许可方法须出现在含该模板的行上；参数须以独立词形（非子串）出现在与该路由
+     * 相邻的文档片段中（片段 = 模板某次出现起到下一个不同模板首次出现为止，取参数覆盖最全者），
+     * 非 200 成功状态须出现在同一片段中。
+     */
     @Test
-    fun `skill document covers every route and shared contracts`() {
+    fun `skill document covers every registered route with methods params and success statuses`() {
         val doc = skillDoc()
-        val required = listOf(
-            "/v1/health",
-            "/v1/tasks",
-            "/v1/tasks/{task_id}",
-            "/v1/tasks/{task_id}/reply",
-            "/v1/tasks/{task_id}/stop",
-            "/v1/tasks/stop",
-            "/v1/observation",
-            "/v1/actions/tap",
-            "/v1/actions/long_press",
-            "/v1/actions/swipe",
-            "/v1/actions/type",
-            "/v1/actions/key",
-            "/v1/actions/launch",
-            "/v1/actions/back",
-            "/v1/actions/home",
-            "/v1/peripheral",
-            "/v1/peripheral/connect",
-            "/v1/peripheral/disconnect",
-            "/v1/peripheral/unpair",
-            "/v1/peripheral/firmware-upgrade",
-            "/v1/wake-words",
-            "/v1/wake-words/select",
-            "/v1/speech",
-            "/v1/voice/listen",
-            "/v1/history",
-            "/v1/settings",
-            "/v1/vlm-profiles",
-            "/v1/vlm-profiles/{id}/activate",
-            "/v1/vlm-profiles/{id}/probe",
-            "/v1/runtime-logs",
-            "/v1/runtime-logs/{task_id}",
-            "/v1/runtime-logs/{task_id}/screenshots/{step}",
-            "Authorization: Bearer",
-            "401",
-            "409",
-            "413",
-            "429",
-            "ask_user",
-            "任务级 vs 原子级",
-        )
-        required.forEach { fragment ->
-            assertTrue("Skill 缺少契约片段：$fragment", doc.contains(fragment))
+        val lines = doc.lines()
+        val firstIndexByTemplate = OpenApiController.ROUTE_SPECS
+            .map { it.template }
+            .distinct()
+            .mapNotNull { template -> doc.indexOf(template).takeIf { it >= 0 }?.let { template to it } }
+            .toMap()
+
+        fun sliceFrom(start: Int): String {
+            val end = firstIndexByTemplate.values.filter { it > start }.minOrNull() ?: doc.length
+            return doc.substring(start, end)
         }
+
+        fun occurrencesOf(template: String): List<Int> {
+            val out = mutableListOf<Int>()
+            var from = doc.indexOf(template)
+            while (from >= 0) {
+                out += from
+                from = doc.indexOf(template, from + template.length)
+            }
+            return out
+        }
+
+        fun boundaryContains(slice: String, param: String): Boolean =
+            Regex("""(?<![A-Za-z0-9_])${Regex.escape(param)}(?![A-Za-z0-9_])""").containsMatchIn(slice)
+
+        OpenApiController.ROUTE_SPECS.forEach { spec ->
+            val matching = lines.filter { it.contains(spec.template) }
+            assertTrue("Skill 缺少路由模板：${spec.template}", matching.isNotEmpty())
+            spec.methods.forEach { method ->
+                assertTrue(
+                    "Skill 路由 ${spec.template} 未在模板行记载方法 $method",
+                    matching.any { line -> line.contains(method) },
+                )
+            }
+            val slices = occurrencesOf(spec.template).map { sliceFrom(it) }
+            val best = slices.maxByOrNull { slice -> spec.params.count { param -> boundaryContains(slice, param) } }
+                ?: error("Skill 缺少路由模板：${spec.template}")
+            spec.params.forEach { param ->
+                assertTrue("Skill 路由 ${spec.template} 相邻片段缺少参数 $param", boundaryContains(best, param))
+            }
+            if (spec.successStatus != 200) {
+                assertTrue(
+                    "Skill 路由 ${spec.template} 相邻片段未记载成功状态码 ${spec.successStatus}",
+                    best.contains(spec.successStatus.toString()),
+                )
+            }
+        }
+        // 共享语义状态码必须齐全（含类型化 403 与方法不符 405）。
+        listOf("401", "403", "404", "405", "409", "413", "429", "Authorization: Bearer", "ask_user", "任务级 vs 原子级")
+            .forEach { fragment ->
+                assertTrue("Skill 缺少契约片段：$fragment", doc.contains(fragment))
+            }
+        // 已删除的远程日志清空端点不得在契约中出现。
+        assertFalse(doc.contains("/v1/runtime-logs/clear"))
+        assertFalse(doc.contains("DELETE /v1/runtime-logs"))
     }
 
     @Test

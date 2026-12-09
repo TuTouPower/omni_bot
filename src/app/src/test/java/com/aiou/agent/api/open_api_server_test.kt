@@ -47,7 +47,6 @@ class OpenApiServerTest {
         var stops = 0
         var saved: AgentConfig? = null
         var historyCleared = false
-        var logsCleared = false
         var observationCalls = 0
         var lastObservationIncludeScreenshot = false
         var unpairCalls = 0
@@ -56,6 +55,7 @@ class OpenApiServerTest {
         var speakCalls = 0
         var executeStarted: CountDownLatch? = null
         var executeGate: CountDownLatch? = null
+        var nextExecuteResult: ExecutionResult? = null
         val localTasks = mutableListOf<JSONObject>()
         val actions = mutableListOf<AgentAction>()
         val logReader = FakeLogReader()
@@ -102,7 +102,7 @@ class OpenApiServerTest {
             actions += action
             executeStarted?.countDown()
             executeGate?.await(5, TimeUnit.SECONDS)
-            return ExecutionResult(true, "已执行")
+            return nextExecuteResult ?: ExecutionResult(true, "已执行")
         }
 
         override fun peripheralJson(): JSONObject = JSONObject().put("connected", true).put("mode", "usb_abs")
@@ -137,8 +137,6 @@ class OpenApiServerTest {
             VlmProbeOutcome(VlmProbeStatus.PASSED, "通过")
 
         override fun runtimeLogReader(): RuntimeLogReader = logReader
-
-        override fun clearRuntimeLogs() { logsCleared = true }
 
         fun finish(status: String = "finished", reply: String = "完成") {
             busy = false
@@ -200,6 +198,8 @@ class OpenApiServerTest {
         maxBodyBytes: Int = OpenApiHttpServer.DEFAULT_MAX_BODY_BYTES,
         maxWorkers: Int = OpenApiHttpServer.DEFAULT_MAX_WORKERS,
         maxQueuedConnections: Int = OpenApiHttpServer.DEFAULT_MAX_QUEUED_CONNECTIONS,
+        maxRequestsPerWindow: Int = 1_000,
+        tokenProvider: (() -> String)? = null,
     ): Pair<Int, OpenApiHttpServer> {
         auditRoot = File.createTempFile("aiou-api-audit", "").let { file ->
             file.delete()
@@ -208,9 +208,9 @@ class OpenApiServerTest {
         val controller = OpenApiController(runtime)
         val created = OpenApiHttpServer(
             controller = controller,
-            tokenProvider = { token },
+            tokenProvider = { tokenProvider?.invoke() ?: token },
             auditLog = ApiAuditLog(auditRoot),
-            rateLimiter = ApiRateLimiter(maxRequests = 1_000),
+            rateLimiter = ApiRateLimiter(maxRequests = maxRequestsPerWindow),
             maxBodyBytes = maxBodyBytes,
             maxWorkers = maxWorkers,
             maxQueuedConnections = maxQueuedConnections,
@@ -249,13 +249,112 @@ class OpenApiServerTest {
     }
 
     @Test
-    fun `missing wrong and reset tokens are rejected while the active token works`() {
+    fun `missing and wrong tokens are rejected while the active token works`() {
         val (port, _) = startServer()
         assertEquals(401, request(port, "GET", "/v1/health", token = null).first)
         assertEquals(401, request(port, "GET", "/v1/health", token = "bad").first)
         val ok = request(port, "GET", "/v1/health")
         assertEquals(200, ok.first)
         assertTrue(ok.second.contains("aiou-open-api"))
+    }
+
+    @Test
+    fun `token rotation invalidates the old token at request level`() {
+        var currentToken = "a".repeat(43)
+        val runtime = FakeRuntime()
+        val (port, _) = startServer(runtime, tokenProvider = { currentToken })
+        assertEquals(200, request(port, "GET", "/v1/health", token = currentToken).first)
+
+        currentToken = "b".repeat(43)
+        assertEquals(401, request(port, "GET", "/v1/health", token = "a".repeat(43)).first)
+        assertEquals(200, request(port, "GET", "/v1/health", token = currentToken).first)
+    }
+
+    @Test
+    fun `http rate limit returns 429 and audits the limited request`() {
+        val (port, _) = startServer(maxRequestsPerWindow = 2)
+        assertEquals(200, request(port, "GET", "/v1/health").first)
+        assertEquals(200, request(port, "GET", "/v1/health").first)
+        assertEquals(429, request(port, "GET", "/v1/health").first)
+
+        val auditFile = File(auditRoot, ApiAuditLog.FILE_NAME)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (System.nanoTime() < deadline && (!auditFile.isFile || !auditFile.readText(Charsets.UTF_8).contains("\"status\":429"))) {
+            Thread.sleep(10)
+        }
+        assertTrue(auditFile.isFile)
+        assertTrue(auditFile.readText(Charsets.UTF_8).contains("\"status\":429"))
+    }
+
+    @Test
+    fun `typed busy and risk errors map to 409 and 403 regardless of reason wording`() {
+        val runtime = FakeRuntime()
+        val (port, _) = startServer(runtime)
+
+        // reason 文案故意不含旧前缀：仍须按类型化 BUSY 码回 409。
+        runtime.nextExecuteResult = ExecutionResult(
+            ok = false,
+            reason = "执行槽被占用",
+            error = com.aiou.agent.agent.ActionError(com.aiou.agent.agent.ActionErrorCode.BUSY, "执行槽被占用"),
+        )
+        val busy = request(port, "POST", "/v1/actions/tap", """{"x":10,"y":20}""")
+        assertEquals(409, busy.first)
+        assertEquals("BUSY", JSONObject(busy.second).getString("error_code"))
+
+        // reason 文案故意带旧 409 前缀：按类型化 RISK_BLOCKED 必须回 403 而非被文案误导。
+        runtime.nextExecuteResult = ExecutionResult(
+            ok = false,
+            reason = "已有任务或原子操作在执行，请先等待或急停",
+            error = com.aiou.agent.agent.ActionError(com.aiou.agent.agent.ActionErrorCode.RISK_BLOCKED, "风险拦截"),
+        )
+        val risk = request(port, "POST", "/v1/actions/tap", """{"x":10,"y":20}""")
+        assertEquals(403, risk.first)
+        assertEquals("RISK_BLOCKED", JSONObject(risk.second).getString("error_code"))
+    }
+
+    @Test
+    fun `runtime log clearing endpoints are removed and retained logs stay intact`() {
+        val runtime = FakeRuntime()
+        val (port, _) = startServer(runtime)
+        assertEquals(200, request(port, "GET", "/v1/runtime-logs/log-1").first)
+
+        assertEquals(404, request(port, "DELETE", "/v1/runtime-logs").first)
+        assertEquals(404, request(port, "POST", "/v1/runtime-logs/clear", "{}").first)
+        assertEquals(404, request(port, "DELETE", "/v1/runtime-logs/clear").first)
+
+        val after = request(port, "GET", "/v1/runtime-logs/log-1")
+        assertEquals(200, after.first)
+        assertTrue(after.second.contains("steps_jsonl"))
+    }
+
+    @Test
+    fun `every registered route rejects an unregistered method with 405`() {
+        val (port, _) = startServer()
+        OpenApiController.ROUTE_SPECS.forEach { spec ->
+            val concrete = spec.template.replace("{task_id}", "log-1").replace("{id}", "p1").replace("{step}", "1")
+            val response = request(port, "PUT", concrete, "{}")
+            assertEquals("PUT $concrete 应为 405，实际 ${response.first}", 405, response.first)
+        }
+        assertEquals(200, request(port, "GET", "/v1/tasks/current").first)
+    }
+
+    @Test
+    fun `token rotation through the server manager rebuild invalidates the old token`() {
+        val port = freePort()
+        val runtime = FakeRuntime()
+        val controller = OpenApiController(runtime)
+        manager = OpenApiServerManager()
+        auditRoot = File.createTempFile("aiou-api-rotate", "").also { it.delete(); it.mkdirs() }
+        val oldToken = "a".repeat(43)
+        val newToken = "b".repeat(43)
+
+        assertTrue(manager!!.apply(true, port, oldToken, controller, auditRoot))
+        assertEquals(200, request(port, "GET", "/v1/health", token = oldToken).first)
+
+        // 经生产链路 OpenApiServerManager.apply 轮换 Token（token 变化触发服务端重建）。
+        assertTrue(manager!!.apply(true, port, newToken, controller, auditRoot))
+        assertEquals(401, request(port, "GET", "/v1/health", token = oldToken).first)
+        assertEquals(200, request(port, "GET", "/v1/health", token = newToken).first)
     }
 
     @Test
@@ -677,10 +776,12 @@ class OpenApiServerTest {
     @Test
     fun `idle listener survives repeated accept timeouts and keeps serving`() {
         val (port, created) = startServer()
-        Thread.sleep(3_200L)
+        // 空闲 4.2s 覆盖至少 4 次 1s accept 超时心跳，慢机器也留足余量（旧实现约 3s 自停）。
+        Thread.sleep(4_200L)
         assertTrue("空闲超过 accept 超时必须继续监听", created.isRunning())
         assertEquals(200, request(port, "GET", "/v1/health").first)
         assertTrue(created.boundPort > 0)
+        assertEquals(200, request(port, "GET", "/v1/health").first)
     }
 
     @Test
@@ -699,10 +800,77 @@ class OpenApiServerTest {
         )
         server = created
         assertTrue(created.start(freePort(), "127.0.0.1"))
+        // 启动返回后 running/boundPort 应原子发布（先 boundPort 后 running），在失败累积前即可见。
+        assertTrue(created.isRunning())
+        assertTrue(created.boundPort > 0)
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
         while (created.isRunning() && System.nanoTime() < deadline) Thread.sleep(10)
         assertFalse("accept 持续失败后不得继续对外宣称监听中", created.isRunning())
         assertEquals(0, created.boundPort)
+    }
+
+    @Test
+    fun `accept failure counter resets on idle timeout heartbeat`() {
+        auditRoot = File.createTempFile("aiou-api-accept-reset", "").let { file ->
+            file.delete()
+            File(file.parentFile, file.name + "-dir")
+        }
+        val socket = ScriptedAcceptServerSocket()
+        val created = OpenApiHttpServer(
+            controller = OpenApiController(FakeRuntime()),
+            tokenProvider = { "t".repeat(43) },
+            auditLog = ApiAuditLog(auditRoot),
+            rateLimiter = ApiRateLimiter(maxRequests = 1_000),
+            serverSocketProvider = { socket },
+        )
+        server = created
+        assertTrue(created.start(freePort(), "127.0.0.1"))
+        // 脚本：fail,(timeout x3),fail,(timeout x3),fail —— 若空闲超时不归零计数，
+        // 第三次 fail 后即累计 3 次停监听；归零后全程仍在监听。
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!socket.scriptExhausted() && System.nanoTime() < deadline) Thread.sleep(10)
+        assertTrue(socket.scriptExhausted())
+        Thread.sleep(600L)
+        assertTrue("空闲心跳后历史瞬时故障不得累计停监听", created.isRunning())
+        assertTrue(created.boundPort > 0)
+        created.stop()
+        assertFalse(created.isRunning())
+    }
+
+    @Test
+    fun `global stop releases the gate while an atomic action is in flight`() {
+        val runtime = FakeRuntime()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        runtime.executeStarted = started
+        runtime.executeGate = release
+        val (port, _) = startServer(runtime)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val inFlight = executor.submit<Triple<Int, String, String>> {
+                request(port, "POST", "/v1/actions/tap", """{"x":10,"y":20}""")
+            }
+            assertTrue("原子操作应进入执行中", started.await(5, TimeUnit.SECONDS))
+
+            val stopped = request(port, "POST", "/v1/tasks/stop")
+            assertEquals(200, stopped.first)
+            assertEquals(1, runtime.stops)
+
+            // 原子仍在途时先探门闩：急停的 forceRelease 必须已释放执行槽，
+            // 新任务此时可受理（202）；删掉 forceRelease 则仍被在途原子占用而回 409。
+            val probe = request(port, "POST", "/v1/tasks", """{"goal":"停后新任务"}""")
+            assertEquals(202, probe.first)
+            val probeTaskId = JSONObject(probe.second).getString("task_id")
+
+            release.countDown()
+            assertEquals(200, inFlight.get(5, TimeUnit.SECONDS).first)
+            runtime.finish("finished", "探针任务完成")
+            assertEquals("finished", JSONObject(request(port, "GET", "/v1/tasks/$probeTaskId").second).getString("status"))
+            assertEquals(200, request(port, "POST", "/v1/actions/back").first)
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
     }
 
     @Test
@@ -728,7 +896,45 @@ class OpenApiServerTest {
     }
 
     private class FailingAcceptServerSocket : ServerSocket() {
-        override fun bind(endpoint: SocketAddress?, backlog: Int) = Unit
+        @Volatile private var bound: Int = 0
+        override fun bind(endpoint: SocketAddress?, backlog: Int) {
+            bound = (endpoint as? java.net.InetSocketAddress)?.port ?: 0
+        }
+        override fun getLocalPort(): Int = bound
         override fun accept(): Socket = throw SocketException("accept failure simulation")
+    }
+
+    private class ScriptedAcceptServerSocket : ServerSocket() {
+        @Volatile private var bound: Int = 0
+        private val script = ArrayDeque(
+            listOf(
+                "fail", "timeout", "timeout", "timeout",
+                "fail", "timeout", "timeout", "timeout",
+                "fail",
+            ),
+        )
+
+        override fun bind(endpoint: SocketAddress?, backlog: Int) {
+            bound = (endpoint as? java.net.InetSocketAddress)?.port ?: 0
+        }
+
+        override fun getLocalPort(): Int = bound
+
+        override fun accept(): Socket {
+            val step = synchronized(script) { if (script.isEmpty()) null else script.removeFirst() }
+            return when (step) {
+                "fail" -> throw SocketException("scripted accept failure")
+                "timeout" -> {
+                    Thread.sleep(30L)
+                    throw java.net.SocketTimeoutException("scripted idle heartbeat")
+                }
+                else -> {
+                    Thread.sleep(50L)
+                    throw java.net.SocketTimeoutException("idle")
+                }
+            }
+        }
+
+        fun scriptExhausted(): Boolean = synchronized(script) { script.isEmpty() }
     }
 }

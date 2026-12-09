@@ -1,0 +1,17 @@
+{
+  "create_status": 202,
+  "final": {
+    "task_id": "api-e8f2cc34-d4e5-4115-b2e2-e3abfa79a5f2",
+    "goal": "打开测试App",
+    "status": "finished",
+    "steps": 1,
+    "reply": "打开测试App",
+    "blocked_reason": "",
+    "notes": [],
+    "note_progress": null,
+    "pending_question": "",
+    "runtime_log_id": "f8d4e427-b707-4014-88f2-6064ec4a89e9",
+    "created_at_ms": 1796822527793,
+    "finished_at_ms": 1796822528343
+  }
+}

@@ -7,7 +7,6 @@ import com.aiou.agent.agent.ExecutionResult
 import com.aiou.agent.agent.SemanticSwipePlanner
 import com.aiou.agent.agent.SwipeDirection
 import com.aiou.agent.agent.SwipeMagnitude
-import com.aiou.agent.agent.VlmProbeOutcome
 import com.aiou.agent.agent.VlmProfile
 import com.aiou.agent.agent.VlmTemplate
 import java.util.UUID
@@ -93,7 +92,21 @@ internal class OpenApiController(
     private fun route(request: ApiHttpRequest): ApiHttpResponse {
         val segments = request.path.trim('/').split('/').filter { it.isNotEmpty() }
         if (segments.firstOrNull() != "v1") return ApiHttpResponse.error(404, "未知接口路径")
-        return when (val v1 = segments.drop(1)) {
+        val v1 = segments.drop(1)
+        if (v1.isNotEmpty()) {
+            // 已删除的运行日志清空端点显式 404（t0135 AC-0006），不落入 GET-only 路由的 405。
+            if ((v1 == listOf("runtime-logs") && request.method == "DELETE") || v1 == listOf("runtime-logs", "clear")) {
+                return ApiHttpResponse.error(404, "未知接口路径")
+            }
+            // 路由表是端点存在性与方法许可的单一事实来源：未登记路径 404，方法不符 405，
+            // 再进入下方 when 分发具体处理器；Skill 契约测试与 405 探针均从 ROUTE_SPECS 派生。
+            val spec = ROUTE_SPECS
+                .filter { matchesRouteTemplate(it.template, v1) }
+                .minByOrNull { it.template.count { ch -> ch == '{' } }
+                ?: return ApiHttpResponse.error(404, "未知接口路径")
+            if (request.method !in spec.methods) return methodNotAllowed()
+        }
+        return when (v1) {
             emptyList<String>(), listOf("health") -> health()
             listOf("tasks") -> when (request.method) {
                 "GET" -> listTasks()
@@ -150,17 +163,7 @@ internal class OpenApiController(
             listOf("history") -> history(request)
             listOf("settings") -> settings(request)
             listOf("vlm-profiles") -> vlmProfiles(request)
-            listOf("runtime-logs") -> if (request.method == "DELETE") {
-                runtime.clearRuntimeLogs()
-                ApiHttpResponse.ok()
-            } else {
-                runtimeLogs(request, emptyList())
-            }
-            listOf("runtime-logs", "clear") -> {
-                if (request.method != "POST" && request.method != "DELETE") return methodNotAllowed()
-                runtime.clearRuntimeLogs()
-                ApiHttpResponse.ok()
-            }
+            listOf("runtime-logs") -> runtimeLogs(request, emptyList())
             else -> when {
                 v1.size == 2 && v1[0] == "tasks" -> taskStatus(v1[1])
                 v1.size == 3 && v1[0] == "tasks" && v1[2] == "reply" -> replyTask(request, v1[1])
@@ -349,16 +352,25 @@ internal class OpenApiController(
             .put("action", actionType(action))
             .put("detail", result.reason)
             .put("text_committed", result.textCommitted)
+        result.error?.let { json.put("error_code", it.code.name) }
         result.textReceipt?.let { receipt ->
             json.put("route", receipt.route.name)
                 .put("verified", receipt.verified)
+                .put("masked_unverified", receipt.maskedUnverified)
                 .put("submitted", receipt.submitted)
                 .put("diagnostic", receipt.formatHonestSummary(""))
         }
         return if (result.ok) {
             ApiHttpResponse.ok(json)
         } else {
-            val status = if (result.reason.startsWith("已有任务或原子操作")) 409 else 400
+            // 状态码由类型化错误码决定，不再匹配 reason 中文文案：文案调整不会把 403/409 降级为 400。
+            val status = when (result.error?.code) {
+                com.aiou.agent.agent.ActionErrorCode.BUSY -> 409
+                com.aiou.agent.agent.ActionErrorCode.RISK_BLOCKED,
+                com.aiou.agent.agent.ActionErrorCode.PASSWORD_FIELD_RESTRICTED,
+                -> 403
+                else -> 400
+            }
             ApiHttpResponse.json(status, json)
         }
     }
@@ -396,7 +408,6 @@ internal class OpenApiController(
         if (text.contains('\n') || text.contains('\r')) throw ApiBadRequest("text 不支持换行符")
         val action = AgentAction.Type(
             text = text,
-            target = body.optString("target").takeIf { it.isNotBlank() },
             clearFirst = body.optBoolean("clear_first", false),
             submit = body.optBoolean("submit", false),
         )
@@ -648,9 +659,79 @@ internal class OpenApiController(
 
     private class ApiBadRequest(message: String) : Exception(message)
 
+    internal data class ApiRouteSpec(
+        val methods: Set<String>,
+        val template: String,
+        val params: List<String> = emptyList(),
+        val successStatus: Int = 200,
+    )
+
     companion object {
         const val MAX_GOAL_CHARS = 4_000
         const val MAX_TEXT_CHARS = 4_000
         const val MAX_TASKS = 100
+
+        /**
+         * 端点、许可方法、请求参数与成功状态的单一事实来源。
+         * [route] 先按本表做存在性/方法门禁再分发处理器；Skill 契约测试与
+         * 未注册方法 405 探针均从本表派生，新增端点必须先在此登记。
+         */
+        val ROUTE_SPECS: List<ApiRouteSpec> = listOf(
+            ApiRouteSpec(setOf("GET"), "/v1/health"),
+            ApiRouteSpec(setOf("GET", "POST"), "/v1/tasks", listOf("goal"), successStatus = 202),
+            ApiRouteSpec(setOf("GET"), "/v1/tasks/current"),
+            ApiRouteSpec(setOf("POST"), "/v1/tasks/stop"),
+            ApiRouteSpec(setOf("GET"), "/v1/tasks/{task_id}"),
+            ApiRouteSpec(setOf("POST"), "/v1/tasks/{task_id}/reply", listOf("answer"), successStatus = 202),
+            ApiRouteSpec(setOf("POST"), "/v1/tasks/{task_id}/stop"),
+            ApiRouteSpec(setOf("GET"), "/v1/observation", listOf("include_screenshot")),
+            ApiRouteSpec(setOf("POST"), "/v1/actions/tap", listOf("x", "y")),
+            ApiRouteSpec(setOf("POST"), "/v1/actions/long_press", listOf("x", "y", "duration_ms")),
+            ApiRouteSpec(
+                setOf("POST"), "/v1/actions/swipe",
+                listOf("direction", "magnitude", "duration_ms", "x1", "y1", "x2", "y2"),
+            ),
+            ApiRouteSpec(setOf("POST"), "/v1/actions/type", listOf("text", "clear_first", "submit", "x", "y")),
+            ApiRouteSpec(setOf("POST"), "/v1/actions/key", listOf("combo")),
+            ApiRouteSpec(setOf("POST"), "/v1/actions/launch", listOf("package")),
+            ApiRouteSpec(setOf("POST"), "/v1/actions/back"),
+            ApiRouteSpec(setOf("POST"), "/v1/actions/home"),
+            ApiRouteSpec(setOf("GET"), "/v1/peripheral"),
+            ApiRouteSpec(setOf("POST"), "/v1/peripheral/connect", listOf("token")),
+            ApiRouteSpec(setOf("POST"), "/v1/peripheral/disconnect"),
+            ApiRouteSpec(setOf("POST"), "/v1/peripheral/unpair"),
+            ApiRouteSpec(setOf("POST"), "/v1/peripheral/firmware-upgrade", listOf("token"), successStatus = 202),
+            ApiRouteSpec(setOf("GET"), "/v1/wake-words"),
+            ApiRouteSpec(setOf("POST"), "/v1/wake-words/select", listOf("word_id")),
+            ApiRouteSpec(setOf("POST"), "/v1/speech", listOf("text")),
+            ApiRouteSpec(setOf("POST"), "/v1/voice/listen"),
+            ApiRouteSpec(setOf("GET", "DELETE"), "/v1/history"),
+            ApiRouteSpec(
+                setOf("GET", "PATCH", "POST"), "/v1/settings",
+                listOf(
+                    "scope_mode", "announce_steps", "execution_limit_mode", "max_steps", "max_duration_sec",
+                    "stuck_threshold", "capture_short_side", "max_history", "history_max_age_days",
+                    "runtime_log_quota_mb",
+                ),
+            ),
+            ApiRouteSpec(
+                setOf("GET", "POST"), "/v1/vlm-profiles",
+                listOf("id", "display_name", "template", "base_url", "api_key", "model"),
+            ),
+            ApiRouteSpec(setOf("DELETE"), "/v1/vlm-profiles/{id}"),
+            ApiRouteSpec(setOf("POST"), "/v1/vlm-profiles/{id}/activate"),
+            ApiRouteSpec(setOf("POST"), "/v1/vlm-profiles/{id}/probe"),
+            ApiRouteSpec(setOf("GET"), "/v1/runtime-logs"),
+            ApiRouteSpec(setOf("GET"), "/v1/runtime-logs/{task_id}"),
+            ApiRouteSpec(setOf("GET"), "/v1/runtime-logs/{task_id}/screenshots/{step}"),
+        )
+
+        internal fun matchesRouteTemplate(template: String, v1Segments: List<String>): Boolean {
+            val templateSegments = template.trim('/').split('/').filter { it.isNotEmpty() }.drop(1)
+            if (templateSegments.size != v1Segments.size) return false
+            return templateSegments.zip(v1Segments).all { (expected, actual) ->
+                expected.startsWith("{") && expected.endsWith("}") || expected == actual
+            }
+        }
     }
 }

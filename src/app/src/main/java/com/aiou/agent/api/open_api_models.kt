@@ -1,6 +1,5 @@
 package com.aiou.agent.api
 
-import java.util.Base64
 import org.json.JSONObject
 
 /** 一次开放 API 请求解析结果；body 已按上限读入内存。 */
@@ -29,6 +28,7 @@ internal data class ApiHttpResponse(
         204 -> "No Content"
         400 -> "Bad Request"
         401 -> "Unauthorized"
+        403 -> "Forbidden"
         404 -> "Not Found"
         405 -> "Method Not Allowed"
         409 -> "Conflict"
@@ -50,7 +50,5 @@ internal data class ApiHttpResponse(
 
         fun jpeg(bytes: ByteArray): ApiHttpResponse =
             ApiHttpResponse(200, bytes = bytes, contentType = "image/jpeg")
-
-        fun base64(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
     }
 }

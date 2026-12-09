@@ -122,7 +122,7 @@ Token 是手机上的唯一凭据。不得写入仓库、示例或日志；泄�
 }
 ```
 
-- `elements` 使用 `@编号` 引用，可直接作为动作 `target`。
+- `elements` 中每个元素都带归一化坐标（如 `(500,420)`），把目标元素坐标作为动作的 `x`/`y` 传入。
 - `include_screenshot` 缺省为 false。截图受系统限频或受保护窗口时 `screenshot_error` 给出原因，其它字段仍返回。
 
 ### 点击与长按
@@ -155,7 +155,7 @@ Token 是手机上的唯一凭据。不得写入仓库、示例或日志；泄�
 
 - `x/y` 可选，用于先聚焦目标输入框。
 - `clear_first` 先清空，`submit` 在回读确认上屏后提交。
-- 输入复用免实体键盘四级路由；响应中的 `route`、`verified`、`submitted` 是诚实回执。
+- 输入复用免实体键盘四级路由；响应中的 `route`、`verified`、`submitted` 是诚实回执。密码框无法明文回读时 `verified=false`、`masked_unverified=true`（仅确认非空、未核验内容），此时仍可提交但不得当作已核验。
 
 ### 按键、启动、返回、回桌面
 
@@ -170,7 +170,7 @@ Token 是手机上的唯一凭据。不得写入仓库、示例或日志；泄�
 {"ok": true, "action": "tap", "detail": "", "text_committed": true}
 ```
 
-执行器拒绝或风险拦截时 `400`，`ok=false`，`detail` 给出原因。
+执行器拒绝时 `ok=false`，`detail` 给出原因，`error_code` 给出类型化错误码：占用中为 `BUSY`/`409`，风险拦截与密码框受限为 `RISK_BLOCKED`/`PASSWORD_FIELD_RESTRICTED`/`403`，其余参数或执行失败为 `400`。
 
 ## App 自身能力
 
@@ -202,7 +202,8 @@ Token 是手机上的唯一凭据。不得写入仓库、示例或日志；泄�
 - `GET /v1/runtime-logs` → `{"used_bytes","quota_bytes","tasks":[{task_id,goal,status,model,started_at_ms,ended_at_ms,step_count,bytes}]}`
 - `GET /v1/runtime-logs/{task_id}` → `{"task":{…},"steps_jsonl":"…","screenshot_steps":[1,2,3]}`
 - `GET /v1/runtime-logs/{task_id}/screenshots/{step}` → JPEG 字节，`Content-Type: image/jpeg`
-- `DELETE /v1/runtime-logs`（或 `POST /v1/runtime-logs/clear`）→ 清空本地留存日志与截图
+
+运行日志只读拉取，不提供远程清空；清理留存日志只能在手机设置页操作。
 
 日志按任务与步骤原样留存；密码框、支付页与高风险拦截步的截图同样保留，不做打码。请把日志视为敏感数据。
 
@@ -216,7 +217,7 @@ Token 是手机上的唯一凭据。不得写入仓库、示例或日志；泄�
 - 已知精确坐标或已从 `/v1/observation` 拿到 `@编号`，只做 1～3 步确定性操作：用 **原子级**。每步后重新观测，不要复用旧坐标。
 - 任务运行期间不要并发提交原子操作；先急停或等待任务终态。
 - 输密码、支付、删除等高风险动作：风险拦截开启时会被拒绝或停手；需要由手机持有人关闭风险拦截并在任务/动作说明中记录授权来源。
-- 遇到 `401`：检查 Token 是否被重置；`409`：退避并查询状态；`400`：按 `detail` 修正坐标、目标或文本；`413`：缩小请求体；`429`：降低频率。
+- 遇到 `401`：检查 Token 是否被重置；`403`：风险拦截或密码框受限，不要绕行重试，先让持有人确认；`404`：路径不存在；`405`：方法不被该路径接受；`409`：退避并查询状态；`400`：按 `detail` 修正坐标、目标或文本；`413`：缩小请求体；`429`：降低频率。
 
 ## curl 示例
 

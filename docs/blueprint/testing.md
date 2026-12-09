@@ -152,7 +152,7 @@ python3 tests/e2e/test_testapp.py
 
 ## 开放 API 与可关闭风险拦截验收
 
-离线侧由 `OpenApiServerTest`/`OpenApiSkillContractTest` 在本机回环真实 `ServerSocket` 上覆盖：开关关闭不监听、开启绑定与关闭释放端口、缺失/错误/重置后旧 Token 返回 `401`、全任务级/原子级/App 自身与运行日志截图路由、任务或原子占用时 `409`、只读与急停豁免、请求体上限、限流与审计日志不含 Token/请求体、有界连接池过载 `503` 与 accept 异常不再假报监听、运行日志详情只读元数据不加载截图字节，并核对 Skill 文档路径与契约片段。`RiskGuardToggleTest`/`OpenApiRiskConfigTest`/`OpenApiSettingsUiTest` 覆盖风险拦截双态、锁屏底线、开发测试模式包名围栏、密码框定位/输入/提交放行、提示词切换、配置与口令备份往返、设置页开关/Token 生成复制重置与关闭确认。
+离线侧由 `OpenApiServerTest`/`OpenApiSkillContractTest` 在本机回环真实 `ServerSocket` 上覆盖：开关关闭不监听、开启绑定与关闭释放端口、缺失/错误/重置后旧 Token 返回 `401`、全任务级/原子级/App 自身与运行日志截图路由、任务或原子占用时 `409`、只读与急停豁免、请求体上限、限流与审计日志不含 Token/请求体、有界连接池过载 `503` 与 accept 异常不再假报监听、运行日志详情只读元数据不加载截图字节，并核对 Skill 文档路径与契约片段。`t0135` 增补：`secure_frame` 真实捕获提供方双组合、密码框掩码三态回执、来电横幅提示词按风险开关分态、403/409 类型化错误码与文案无关性、日志清空端点删除后 404、HTTP 层 429 与审计行、Token 轮换请求级失效、路由表派生的 Skill 契约与逐路由 405 探针、accept 空闲心跳复位失败计数与原子在途急停、端点推荐地址过滤非 Wi-Fi 接口、风险开关保存失败提示回滚；真机证据链脱敏归档于 `t0135` task 目录 `evidence/`。`RiskGuardToggleTest`/`OpenApiRiskConfigTest`/`OpenApiSettingsUiTest` 覆盖风险拦截双态、锁屏底线、开发测试模式包名围栏、密码框定位/输入/提交放行、提示词切换、配置与口令备份往返、设置页开关/Token 生成复制重置与关闭确认。
 
 真机验收（魅族 20 + ESP32-S3，仅在设备空闲时执行，只操作本 App 与 `com.aiou.testapp`）：
 

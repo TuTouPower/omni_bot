@@ -16,6 +16,7 @@ import android.util.Base64
 import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 import com.aiou.agent.agent.AgentConfig
 import com.aiou.agent.agent.StandaloneAgentHost
 import kotlinx.coroutines.CoroutineScope
@@ -143,6 +144,30 @@ class AiOuAccessibilityService : AccessibilityService() {
 
     internal fun canCaptureNow(): Boolean = canCapture()
 
+    @Volatile
+    private var lastCaptureSecure: Boolean = false
+
+    @Volatile
+    private var lastCaptureSecurePackage: String? = null
+
+    /**
+     * 最近一次按需捕获是否为受保护窗口（FLAG_SECURE），供观测面独立布尔字段回读。
+     * 成功捕获后清除；且仅当当前前台包名仍与捕获时一致才算数，避免跨应用导航后的陈旧状态。
+     */
+    internal fun isLastCaptureSecure(): Boolean {
+        if (!lastCaptureSecure) return false
+        val capturedPackage = lastCaptureSecurePackage
+        val currentPackage = currentActivePackageName()
+        return capturedPackage == null || currentPackage == null || capturedPackage == currentPackage
+    }
+
+    private fun currentActivePackageName(): String? {
+        observedWindowsHook?.invoke()
+            ?.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }
+            ?.packageName?.takeIf { it.isNotEmpty() }?.let { return it }
+        return rootInActiveWindow?.packageName?.toString()?.takeIf { it.isNotEmpty() }
+    }
+
     internal fun isDeviceLocked(): Boolean = keyguard.isKeyguardLocked || !power.isInteractive
 
     internal fun onDemandCaptureCount(): Long = onDemandCaptureCounter.get()
@@ -171,6 +196,25 @@ class AiOuAccessibilityService : AccessibilityService() {
 
     /** 仅在本地任务步内显式调用的单次按需截图，按短边压缩但保留原始屏幕宽高元数据，不做轮询。 */
     internal fun captureOnDemandShot(
+        timeoutMs: Long = CAPTURE_TIMEOUT_MS,
+        maxShortSidePx: Int = AgentConfig.DEFAULT_CAPTURE_SHORT_SIDE,
+    ): CaptureShotResult {
+        val result = captureOnDemandShotInternal(timeoutMs, maxShortSidePx)
+        when (result) {
+            is CaptureShotResult.Success -> {
+                lastCaptureSecure = false
+                lastCaptureSecurePackage = null
+            }
+            CaptureShotResult.SecureBlocked -> {
+                lastCaptureSecure = true
+                lastCaptureSecurePackage = currentActivePackageName()
+            }
+            else -> Unit
+        }
+        return result
+    }
+
+    private fun captureOnDemandShotInternal(
         timeoutMs: Long = CAPTURE_TIMEOUT_MS,
         maxShortSidePx: Int = AgentConfig.DEFAULT_CAPTURE_SHORT_SIDE,
     ): CaptureShotResult {

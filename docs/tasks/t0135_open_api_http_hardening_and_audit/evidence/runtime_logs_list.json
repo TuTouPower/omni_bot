@@ -1,0 +1,20 @@
+{
+  "status": 200,
+  "body": {
+    "used_bytes": 6319812,
+    "quota_bytes": 104857600,
+    "task_count": 21,
+    "this_task": [
+      {
+        "task_id": "f8d4e427-b707-4014-88f2-6064ec4a89e9",
+        "goal": "打开测试App",
+        "status": "finished",
+        "model": "deepseek-flash",
+        "started_at_ms": 1796822527837,
+        "ended_at_ms": 1796822528171,
+        "step_count": 0,
+        "bytes": 695
+      }
+    ]
+  }
+}

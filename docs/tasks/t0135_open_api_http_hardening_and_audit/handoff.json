@@ -1,0 +1,18 @@
+{
+  "tid": "t0135",
+  "attempt": 1,
+  "execution_id": "f885ccf9f52243678f3c56db2ba5439c",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0135_open_api_http_hardening_and_audit",
+  "base_sha": "e75b908635d37fab3b80b2f77d318f3600715eca",
+  "spec_source_sha": "cbd4164ea81d5974fe8e63d5b345d5f73676aa34",
+  "tests": "定向六类（OpenApiServer/OpenApiSkillContract/OpenApiEndpoints/RiskGuardToggle/OnDemandCapture/OpenApiSettingsUi）全绿；全量 `:app:testDebugUnitTest :testapp:testDebugUnitTest :testapp:processReleaseMainManifest lintDebug` → BUILD SUCCESSFUL；`:app:assembleDebug` 构建成功供真机安装；`git diff --check` 通过",
+  "blackbox": "真机部署证据（AC-0011）已执行并脱敏归档于 `evidence/`：health 200/401、observation 200、任务 202→finished、运行日志列表/详情、删除端点 404 对照、本机前台截图；采集后已在设置页恢复开放 API 关闭状态。确定性设备回归 `test_testapp.py` 未跑（其用例不触本 task 端点行为，离线侧以回环 HTTP 服务实例与 Robolectric UI 全量覆盖）",
+  "review": "full 双路三轮，code/test 均 PASS（Round 3 `reviewed_scope: 4998500b1efa851a`）；遗留 minor `t0135_test_f0008` 已立草稿 t0142 承接，其余 finding 全部修复闭环",
+  "review_scope": "4998500b1efa851a",
+  "follow_up_tasks": [
+    "t0142"
+  ],
+  "findings": []
+}

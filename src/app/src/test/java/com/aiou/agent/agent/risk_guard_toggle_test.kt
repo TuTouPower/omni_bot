@@ -228,9 +228,97 @@ class RiskGuardToggleTest {
             options = TextInputOptions(clearFirst = true, submit = true),
         )
         assertEquals(InputRoute.NODE_SET_TEXT, receipt.route)
-        assertTrue(receipt.verified)
+        // AC-0002(t0135)：密码框掩码只能确认非空、不能核验内容，独立状态回执不得冒充 verified/回读一致。
+        assertFalse(receipt.verified)
+        assertTrue(receipt.maskedUnverified)
+        assertTrue(receipt.countsAsCommitted())
+        assertTrue(receipt.formatHonestSummary("secret-123").contains("仅确认非空"))
+        assertFalse(receipt.formatHonestSummary("secret-123").contains("回读一致"))
         assertTrue(receipt.submitted)
         assertEquals("secret-123", writer.text)
+    }
+
+    @Test
+    fun `masked password receipt distinguishes stale nonempty from empty mismatch`() {
+        var buffer = "old-secret"
+        val taps = mutableListOf<Pair<Int, Int>>()
+        val writer = object : NodeTextWriter {
+            override fun available(): Boolean = true
+            override fun write(text: String): Boolean = true // 静默丢弃：框内仍为旧值
+            override fun focusedInputCenter(): NormalizedPoint? = NormalizedPoint(500, 500)
+        }
+        val inspector = object : NodeFieldInspector {
+            override fun inspectTargetField(targetPoint: NormalizedPoint?): InputFieldSnapshot =
+                InputFieldSnapshot(true, null, isPassword = true)
+            override fun refreshAndReadback(targetPoint: NormalizedPoint?): InputFieldSnapshot =
+                InputFieldSnapshot(true, if (buffer.isEmpty()) "" else "••••••", isPassword = true)
+            override fun clearFocusedField(): Boolean = false
+        }
+        val router = TextInputRouter(
+            pointer = object : PointerTapper {
+                override fun tap(x: Int, y: Int) { taps += x to y }
+                override fun longPress(x: Int, y: Int, durationMs: Int) = Unit
+            },
+            nodeWriter = writer,
+            fieldInspector = inspector,
+            submitLocator = object : SubmitActionLocator {
+                override fun findPageSubmitButton(): NormalizedPoint = NormalizedPoint(100, 900)
+                override fun findSoftKeyboardActionKey(): NormalizedPoint? = null
+            },
+            passwordFieldsAllowed = { true },
+            sleeper = { },
+        )
+
+        // clear_first=false 且写入被静默丢弃：框内旧掩码非空，只算「非空未核验」，允许提交但不得谎报核验。
+        val stale = router.dispatchWithReceipt(
+            text = "new-secret",
+            options = TextInputOptions(clearFirst = false, submit = true),
+        )
+        assertFalse(stale.verified)
+        assertTrue(stale.maskedUnverified)
+        assertTrue(stale.submitted)
+        assertTrue(taps.contains(100 to 900))
+        assertFalse(stale.formatHonestSummary("new-secret").contains("回读一致"))
+
+        // 掩码为空则确实未写入：不一致态，不得提交。
+        taps.clear()
+        buffer = ""
+        val empty = router.dispatchWithReceipt(
+            text = "1234",
+            options = TextInputOptions(clearFirst = false, submit = true),
+        )
+        assertFalse(empty.verified)
+        assertFalse(empty.maskedUnverified)
+        assertFalse(empty.submitted)
+        assertTrue(empty.formatHonestSummary("1234").contains("回读不一致"))
+    }
+
+    @Test
+    fun `call banner hint follows the risk guard switch`() {
+        val bannerSnap = UiSnapshot(
+            AgentPackages.TEST_APP,
+            callBannerRegions = listOf(NormalizedRect(0, 0, 1000, 180)),
+        )
+        fun hint(enabled: Boolean): String? {
+            val runtime = AgentObservationRuntime(
+                config = AgentRunConfig(maxSteps = 3, stuckThreshold = 2, riskGuardEnabled = enabled),
+                frames = object : FrameSource {
+                    override fun latest(): AgentFrame = AgentFrame(1, "b64", "d1", 1)
+                    override fun waitNewerThan(seq: Long, timeoutMs: Long): AgentFrame? = null
+                },
+                observer = FakeObserver(bannerSnap),
+                feedback = FakeFeedback(),
+                stop = HardStopController(),
+                toolbox = object : HarnessToolbox {},
+            )
+            return runtime.buildObservation(bannerSnap, AgentLoopSession(enabled)).callBannerHint
+        }
+
+        assertTrue(hint(true)!!.contains("严禁点击"))
+        val open = hint(false)!!
+        assertTrue(open.contains("来电悬浮横幅"))
+        assertFalse("拦截关闭后提示词不得继续禁止点击来电横幅：$open", open.contains("严禁"))
+        assertTrue(open.contains("风险拦截已关闭"))
     }
 
     @Test

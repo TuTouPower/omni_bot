@@ -11,6 +11,8 @@ import com.aiou.agent.R
 import com.aiou.agent.agent.AgentConfig
 import com.aiou.agent.agent.InMemorySecretStore
 import com.aiou.agent.agent.LocalAgentStore
+import com.aiou.agent.agent.SecretStore
+import com.aiou.agent.api.OpenApiEndpoints
 import com.aiou.agent.api.OpenApiServiceHost
 import java.util.concurrent.TimeUnit
 import org.junit.After
@@ -182,6 +184,94 @@ class OpenApiSettingsUiTest {
         assertEquals(config.apiToken, restored.apiToken)
         assertFalse(restored.riskGuardEnabled)
         assertNotEquals("", restored.apiToken)
+    }
+
+    private class FailingWriteSecretStore : SecretStore {
+        private val delegate = InMemorySecretStore()
+        var failWrites = false
+        override fun read(key: String): String? = delegate.read(key)
+        override fun write(key: String, value: String) {
+            if (failWrites) throw IllegalStateException("simulated write failure")
+            delegate.write(key, value)
+        }
+    }
+
+    @Test
+    fun `risk guard save failure surfaces an error and rolls the switch back`() {
+        val secrets = FailingWriteSecretStore()
+        AgentSettingsActivity.secretStoreFactory = { secrets }
+        val store = LocalAgentStore(app(), secrets)
+        store.saveConfig(store.loadConfig().copy(riskGuardEnabled = false))
+
+        Robolectric.buildActivity(AgentSettingsActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            val storeInActivity = LocalAgentStore(app(), secrets)
+            activity.openSheet(SettingsSheetKind.OPEN_API_SECURITY)
+            val riskSwitch = activity.findViewById<Switch>(R.id.swRiskGuard)
+            val status = activity.findViewById<TextView>(R.id.tvOpenApiStatus)
+            assertFalse(riskSwitch.isChecked)
+
+            // 开启分支保存失败：提示错误、开关回滚到已保存值、持久化不变。
+            secrets.failWrites = true
+            riskSwitch.performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("保存风险拦截开关失败，请重试。", status.text.toString())
+            assertFalse(riskSwitch.isChecked)
+            assertFalse(storeInActivity.loadConfig().riskGuardEnabled)
+
+            // 先成功开启，再走关闭确认分支的保存失败：同样提示并回滚为开启。
+            secrets.failWrites = false
+            riskSwitch.performClick()
+            await { storeInActivity.loadConfig().riskGuardEnabled }
+            assertTrue(riskSwitch.isChecked)
+
+            secrets.failWrites = true
+            riskSwitch.performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("保存风险拦截开关失败，请重试。", status.text.toString())
+            assertTrue(riskSwitch.isChecked)
+            assertTrue(storeInActivity.loadConfig().riskGuardEnabled)
+        }
+    }
+
+    @Test
+    fun `endpoint sheet shows the real address and api switches stay independent`() {
+        val secrets = InMemorySecretStore()
+        AgentSettingsActivity.secretStoreFactory = { secrets }
+        Robolectric.buildActivity(AgentSettingsActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            val store = LocalAgentStore(app(), secrets)
+            activity.openSheet(SettingsSheetKind.OPEN_API_SECURITY)
+
+            activity.findViewById<Switch>(R.id.swOpenApi).performClick()
+            await { store.loadConfig().apiEnabled }
+            val port = store.loadConfig().apiPort
+            val endpoint = activity.findViewById<TextView>(R.id.tvOpenApiEndpoint)
+            assertTrue(
+                "端点展示应含按当前端口派生的实际地址 ${OpenApiEndpoints.display(port)}，实际为：${endpoint.text}",
+                endpoint.text.contains(OpenApiEndpoints.display(port)),
+            )
+            assertTrue(endpoint.text.contains(":$port"))
+
+            // 关闭风险拦截不联动关闭开放 API。
+            val riskSwitch = activity.findViewById<Switch>(R.id.swRiskGuard)
+            riskSwitch.performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            await { !store.loadConfig().riskGuardEnabled }
+            assertTrue(store.loadConfig().apiEnabled)
+            assertTrue(endpoint.text.contains(OpenApiEndpoints.display(port)))
+
+            // 关闭开放 API 不联动改动风险开关状态。
+            activity.findViewById<Switch>(R.id.swOpenApi).performClick()
+            await { !store.loadConfig().apiEnabled }
+            assertFalse(store.loadConfig().riskGuardEnabled)
+            assertFalse(riskSwitch.isChecked)
+        }
     }
 
     private fun await(predicate: () -> Boolean) {

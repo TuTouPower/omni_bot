@@ -59,5 +59,4 @@ internal interface OpenApiRuntime {
     fun probeVlm(profile: VlmProfile): VlmProbeOutcome
 
     fun runtimeLogReader(): RuntimeLogReader
-    fun clearRuntimeLogs()
 }
