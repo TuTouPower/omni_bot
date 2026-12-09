@@ -1,7 +1,10 @@
 package com.aiou.agent.agent
 
+import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothManager
+import android.content.Context
 import android.content.Intent
+import android.hardware.input.InputManager
 import com.aiou.agent.bridge.BleControlGatt
 import com.aiou.agent.bridge.BleHidClient
 import com.aiou.agent.bridge.BleVoiceGatt
@@ -42,6 +45,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -325,6 +330,301 @@ class StandaloneRuntimeWiringTest {
         } finally {
             Thread.setDefaultUncaughtExceptionHandler(prevHandler)
         }
+    }
+
+    @Test
+    fun `BleBridgeSession reconnect runs beforeReconnectAttempt before each connect attempt and ends reconnect_failed`() {
+        val app = RuntimeEnvironment.getApplication()
+        val adapter = app.getSystemService(BluetoothManager::class.java).adapter
+        val fakeDevice = adapter.getRemoteDevice("AA:BB:CC:DD:EE:FF")
+        val transport = com.aiou.agent.bridge.BleGattTransport(app)
+        val discovery = com.aiou.agent.bridge.BleDeviceDiscovery(app)
+        val order = CopyOnWriteArrayList<String>()
+        val hookDevices = CopyOnWriteArrayList<android.bluetooth.BluetoothDevice>()
+        val states = CopyOnWriteArrayList<String>()
+        val session = com.aiou.agent.bridge.BleBridgeSession(
+            transport = transport,
+            discovery = discovery,
+            token = "tok",
+            onStateChanged = { states.add(it) },
+            reconnectDelayMs = 10L,
+            resolveReconnectDevice = { fakeDevice },
+            connectTransport = {
+                order.add("connect")
+                false
+            },
+            beforeReconnectAttempt = { device ->
+                hookDevices.add(device)
+                order.add("before")
+            },
+        )
+        try {
+            transport.onDisconnected?.invoke()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (!states.contains("reconnect_failed") && System.nanoTime() < deadline) {
+                Thread.sleep(10)
+            }
+            assertEquals(listOf("disconnected", "reconnect_failed"), states.toList())
+            val expected = mutableListOf<String>()
+            repeat(BleControlGatt.MAX_RECONNECT_ATTEMPTS) {
+                expected += listOf("before", "connect")
+            }
+            assertEquals("每次重连尝试必须先执行 beforeReconnectAttempt 再建连", expected, order.toList())
+            assertEquals(
+                "beforeReconnectAttempt 必须且只能收到解析出的设备（回调内断言会被生产 runCatching 吞没，故在测试线程断言）",
+                List(BleControlGatt.MAX_RECONNECT_ATTEMPTS) { fakeDevice },
+                hookDevices.toList(),
+            )
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `handleLinkTransition wiring covers pending rejection retry and current-session disconnect`() {
+        val app = RuntimeEnvironment.getApplication()
+        val discovery = com.aiou.agent.bridge.BleDeviceDiscovery(app)
+        val ready = PeripheralStatusSnapshot(
+            connected = true,
+            mode = HidMode.BLE_ABS,
+            hidReady = true,
+            bleHidReady = true,
+        )
+
+        fun newSession(): Pair<com.aiou.agent.bridge.BleBridgeSession, com.aiou.agent.bridge.BleGattTransport> {
+            val transport = com.aiou.agent.bridge.BleGattTransport(app)
+            val session = com.aiou.agent.bridge.BleBridgeSession(transport, discovery, "tok") { }
+            return session to transport
+        }
+
+        fun markClientOnline(
+            session: com.aiou.agent.bridge.BleBridgeSession,
+            transport: com.aiou.agent.bridge.BleGattTransport,
+        ) {
+            ReflectionHelpers.getField<java.util.concurrent.atomic.AtomicBoolean>(
+                transport,
+                "connected",
+            ).set(true)
+            ReflectionHelpers.setField(
+                transport,
+                "writeCharacteristic",
+                BluetoothGattCharacteristic(
+                    BleControlGatt.WRITE_UUID,
+                    BluetoothGattCharacteristic.PROPERTY_WRITE,
+                    0,
+                ),
+            )
+            ReflectionHelpers.setField(session.client, "authenticated", true)
+        }
+
+        assertTrue(
+            StandaloneAgentHost.shouldRetryConnectAfterRefresh(
+                PeripheralStatusSnapshot(connected = true, hidReady = false, mode = HidMode.BLE_REL),
+                otaInProgress = false,
+            ),
+        )
+        assertFalse(
+            StandaloneAgentHost.shouldRetryConnectAfterRefresh(
+                PeripheralStatusSnapshot(connected = true, hidReady = true, mode = HidMode.BLE_REL),
+                otaInProgress = false,
+            ),
+        )
+        assertFalse(
+            StandaloneAgentHost.shouldRetryConnectAfterRefresh(
+                PeripheralStatusSnapshot(connected = true, hidReady = false, mode = HidMode.USB_ABS),
+                otaInProgress = false,
+            ),
+        )
+        assertFalse(
+            StandaloneAgentHost.shouldRetryConnectAfterRefresh(
+                PeripheralStatusSnapshot(connected = true, hidReady = false, mode = HidMode.BLE_REL),
+                otaInProgress = true,
+            ),
+        )
+
+        val (sessionA, transportA) = newSession()
+        val (sessionB, transportB) = newSession()
+        try {
+            // 阶段 A：当前会话重连先发布校验中 pending；随后会话被替换且 A 链路变在线，
+            // A 的异步刷新在任何时序下都必须被拒绝（离线或会话不匹配），pending 保持不变。
+            StandaloneAgentHost.installTestPeripheral(sessionA.client, snapshot = ready)
+            ReflectionHelpers.setField(StandaloneAgentHost, "session", sessionA)
+            StandaloneAgentHost.handleLinkTransition(sessionA, "reconnected")
+            val pending = StandaloneAgentHost.peripheralState.value
+            assertTrue(pending.connected)
+            assertFalse("重连后必须先进入校验中而非沿用绿色就绪", pending.hidReady || pending.bleHidReady)
+            assertEquals("正在校验外设输入通道…", pending.lastError)
+
+            ReflectionHelpers.setField(StandaloneAgentHost, "session", sessionB)
+            markClientOnline(sessionA, transportA)
+            var rejectionViolated = false
+            val settleDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1500)
+            while (System.nanoTime() < settleDeadline) {
+                if (StandaloneAgentHost.peripheralState.value.lastError != "正在校验外设输入通道…") {
+                    rejectionViolated = true
+                    break
+                }
+                Thread.sleep(25)
+            }
+            assertFalse("过期会话的异步刷新必须被拒绝，状态保持 pending", rejectionViolated)
+
+            // 阶段 B：B 为当前会话且链路在线，刷新回写后因未就绪经生产入口再次 connectPeripheral；
+            // 无已配对设备时终态为未连接并给出配对提示，与 pending 明确可区分。
+            ReflectionHelpers.setField(StandaloneAgentHost, "lastAppContext", app)
+            ReflectionHelpers.setField(StandaloneAgentHost, "connectedHidToken", "tok-1")
+            markClientOnline(sessionB, transportB)
+            StandaloneAgentHost.handleLinkTransition(sessionB, "reconnected")
+            assertEquals(
+                "正在校验外设输入通道…",
+                StandaloneAgentHost.peripheralState.value.lastError,
+            )
+            var retryDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (System.nanoTime() < retryDeadline) {
+                val now = StandaloneAgentHost.peripheralState.value
+                if (!now.connected && now.lastError?.contains("配对 AI Fei Bluetooth HID") == true) break
+                Thread.sleep(25)
+            }
+            val afterRetry = StandaloneAgentHost.peripheralState.value
+            assertTrue(
+                "刷新未就绪必须触发再次 connectPeripheral（终态应为配对提示），实际=${afterRetry.lastError}",
+                !afterRetry.connected && afterRetry.lastError?.contains("配对 AI Fei Bluetooth HID") == true,
+            )
+
+            // 阶段 C：当前会话 disconnected 接线发布断连快照；过期会话不污染。
+            val (sessionC, _) = newSession()
+            StandaloneAgentHost.installTestPeripheral(sessionC.client, snapshot = ready)
+            ReflectionHelpers.setField(StandaloneAgentHost, "session", sessionC)
+            StandaloneAgentHost.handleLinkTransition(sessionC, "disconnected")
+            val dropped = StandaloneAgentHost.peripheralState.value
+            assertFalse(dropped.connected)
+            assertFalse(dropped.hidReady || dropped.bleHidReady)
+            assertEquals("外设已断开（disconnected）", dropped.linkSummary)
+            StandaloneAgentHost.handleLinkTransition(sessionA, "disconnected")
+            assertEquals(
+                "外设已断开（disconnected）",
+                StandaloneAgentHost.peripheralState.value.linkSummary,
+            )
+            sessionC.close()
+        } finally {
+            sessionA.close()
+            sessionB.close()
+        }
+    }
+
+    @Test
+    fun `beforeReconnectHook yields for system HOGP only while input unmounted`() {
+        val app = RuntimeEnvironment.getApplication()
+        val adapter = app.getSystemService(BluetoothManager::class.java).adapter
+        val device = adapter.getRemoteDevice("AA:BB:CC:DD:EE:FF")
+        var mounted = false
+        var slept = 0L
+        val coordinator = com.aiou.agent.bridge.BleHogpCoordinator(
+            policy = com.aiou.agent.bridge.BleHogpPolicy(
+                hogpPriorityYieldMs = 120L,
+                pollIntervalMs = 100L,
+            ),
+            isHidInputMounted = { mounted },
+            sleeper = { slept += it },
+        )
+        val hook = StandaloneAgentHost.beforeReconnectHook(app, coordinator)
+        hook(device)
+        assertEquals("未挂载时生产钩子必须让出 HOGP 窗口", 120L, slept)
+        mounted = true
+        hook(device)
+        assertEquals("已挂载时生产钩子不得再等待", 120L, slept)
+    }
+
+    @Test
+    fun `registered InputDeviceListener drives system hid readiness refresh and unregisters on session close`() {
+        var mounted = true
+        StandaloneAgentHost.hidInputMountedChecker = { mounted }
+        val tx = RecordingTransport()
+        val client = BleHidClient(tx, "tok").apply { connect() }
+        val ready = PeripheralStatusSnapshot(
+            connected = true,
+            mode = HidMode.BLE_ABS,
+            hidReady = true,
+            bleHidReady = true,
+        )
+        StandaloneAgentHost.installTestPeripheral(client, snapshot = ready)
+
+        fun registeredInputListeners(): List<InputManager.InputDeviceListener> {
+            // InputManagerGlobal 的监听登记结构随版本变化（列表/稀疏数组/委托包装），
+            // 以对象图递归统一查找所有 InputDeviceListener 实例。
+            val found = mutableListOf<InputManager.InputDeviceListener>()
+            val visited = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
+            fun visit(value: Any?, depth: Int) {
+                if (value == null || depth > 6 || !visited.add(value)) return
+                when (value) {
+                    is InputManager.InputDeviceListener -> found += value
+                    is Map<*, *> -> {
+                        value.keys.forEach { visit(it, depth + 1) }
+                        value.values.forEach { visit(it, depth + 1) }
+                    }
+                    is Iterable<*> -> value.forEach { visit(it, depth + 1) }
+                    is Array<*> -> value.forEach { visit(it, depth + 1) }
+                    else -> {
+                        val pkg = value.javaClass.name
+                        if (pkg.startsWith("android.") || pkg.startsWith("com.android.")) {
+                            var cls: Class<*>? = value.javaClass
+                            while (cls != null && cls != Any::class.java) {
+                                for (field in cls.declaredFields) {
+                                    try {
+                                        field.isAccessible = true
+                                        visit(field.get(value), depth + 1)
+                                    } catch (_: Exception) {
+                                        // 跳过不可读字段
+                                    }
+                                }
+                                cls = cls.superclass
+                            }
+                        }
+                    }
+                }
+            }
+            val app = RuntimeEnvironment.getApplication()
+            visit(app.getSystemService(Context.INPUT_SERVICE), 0)
+            val globalClass = runCatching {
+                Class.forName("android.hardware.input.InputManagerGlobal")
+            }.getOrNull()
+            val globalInstance = globalClass?.getDeclaredMethod("getInstance")?.apply {
+                isAccessible = true
+            }?.invoke(null)
+            visit(globalInstance, 0)
+            return found
+        }
+
+        StandaloneAgentHost.registerInputDeviceMonitorLocked(RuntimeEnvironment.getApplication())
+        val listener = ReflectionHelpers.getField<Any>(StandaloneAgentHost, "registeredInputListener")
+        assertTrue("输入设备监听必须完成注册", listener is InputManager.InputDeviceListener)
+        val inputListener = listener as InputManager.InputDeviceListener
+        assertTrue(
+            "InputManager 层面必须登记该监听，实际=${registeredInputListeners()}",
+            registeredInputListeners().contains(inputListener),
+        )
+
+        mounted = false
+        inputListener.onInputDeviceRemoved(1)
+        assertFalse(
+            "系统输入设备移除回调必须刷新为未就绪",
+            StandaloneAgentHost.peripheralState.value.hidReady,
+        )
+        mounted = true
+        inputListener.onInputDeviceAdded(1)
+        assertTrue(
+            "系统输入设备添加回调必须恢复就绪",
+            StandaloneAgentHost.peripheralState.value.hidReady,
+        )
+
+        StandaloneAgentHost.installTestPeripheral(client, snapshot = ready)
+        assertTrue(
+            "会话关闭必须注销输入设备监听（字段）",
+            ReflectionHelpers.getField<Any?>(StandaloneAgentHost, "registeredInputListener") == null,
+        )
+        assertFalse(
+            "会话关闭必须从 InputManager 注销该监听，实际=${registeredInputListeners()}",
+            registeredInputListeners().contains(inputListener),
+        )
     }
 
     @Test

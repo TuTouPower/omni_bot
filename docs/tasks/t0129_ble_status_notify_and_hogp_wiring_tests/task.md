@@ -38,12 +38,12 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：`BleGattTransport` 的 `NOTIFY_UUID` 状态通知经 `onCharacteristicChanged` 到达 `StandaloneAgentHost.applyLiveStatusJson` 分发，通知载荷引起实时状态更新（接线测试断言）。
-- [ ] AC-0002：分裂态下顶栏徽章与设置页连接状态取非绿色值；BLE 路径恢复就绪后告警条隐藏（UI 状态测试断言三处一致）。
-- [ ] AC-0003：`BleHogpCoordinator.smpSettleDelayMs()` 在输入已挂载与未挂载两种状态下的返回值及 `nudgeHidHost` 调用次数符合既有契约（测试断言）。
-- [ ] AC-0004：`BleBridgeSession.beforeReconnectAttempt` 在重连前完成状态刷新，重连后经 `buildConnectedPeripheralSnapshot` 刷新并再次 `connectPeripheral`（接线测试断言）。
-- [ ] AC-0005：`handleLinkTransition` 的 `disconnected`/`reconnected` 接线与 `InputManager.InputDeviceListener` 注册及回调有测试断言；`PointerExecutor` 无 fail-open 的系统挂载默认值（构造必须显式注入，未挂载状态下指针动作被拒绝）。
-- [ ] [deploy] AC-0006：真机以语音触发「🎙️ 嗨小欧」并在分裂态关闭/重开「输入设备」后，留存可复核的 `dumpsys` 输出与截图 artifact。
+- [x] AC-0001：`BleGattTransport` 的 `NOTIFY_UUID` 状态通知经 `onCharacteristicChanged` 到达 `StandaloneAgentHost.applyLiveStatusJson` 分发，通知载荷引起实时状态更新（接线测试断言）。
+- [x] AC-0002：分裂态下顶栏徽章与设置页连接状态取非绿色值；BLE 路径恢复就绪后告警条隐藏（UI 状态测试断言三处一致）。
+- [x] AC-0003：`BleHogpCoordinator.smpSettleDelayMs()` 在输入已挂载与未挂载两种状态下的返回值及 `nudgeHidHost` 调用次数符合既有契约（测试断言）。
+- [x] AC-0004：`BleBridgeSession.beforeReconnectAttempt` 在重连前完成状态刷新，重连后经 `buildConnectedPeripheralSnapshot` 刷新并再次 `connectPeripheral`（接线测试断言）。
+- [x] AC-0005：`handleLinkTransition` 的 `disconnected`/`reconnected` 接线与 `InputManager.InputDeviceListener` 注册及回调有测试断言；`PointerExecutor` 无 fail-open 的系统挂载默认值（构造必须显式注入，未挂载状态下指针动作被拒绝）。
+- [x] [deploy] AC-0006：真机以语音触发「🎙️ 嗨小欧」并在分裂态关闭/重开「输入设备」后，留存可复核的 `dumpsys` 输出与截图 artifact。
 
 ### 可测试性声明
 
