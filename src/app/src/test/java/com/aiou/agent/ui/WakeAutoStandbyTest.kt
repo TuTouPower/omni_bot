@@ -7,12 +7,24 @@ import android.nfc.NfcAdapter
 import android.os.Looper
 import android.widget.TextView
 import com.aiou.agent.R
+import com.aiou.agent.agent.HardStopController
 import com.aiou.agent.agent.InMemorySecretStore
+import com.aiou.agent.agent.LocalAgentRuntime
 import com.aiou.agent.agent.LocalAgentStore
+import com.aiou.agent.agent.RunResult
+import com.aiou.agent.agent.StandaloneAgentHost
+import com.aiou.agent.agent.VoiceSourceMode
 import com.aiou.agent.agent.testAgentConfig
+import com.aiou.agent.bridge.HidMicState
 import com.aiou.agent.service.AiOuAccessibilityService
 import com.aiou.agent.service.StopSharingReceiver
+import com.aiou.agent.voice.PhoneMicCapture
+import com.aiou.agent.voice.PhoneMicPermission
+import com.aiou.agent.voice.PhoneMicResult
+import com.aiou.agent.voice.StandaloneVoiceRuntime
+import com.aiou.agent.voice.TtsEngine
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -25,6 +37,10 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32])
@@ -128,6 +144,135 @@ class WakeAutoStandbyTest {
         idle()
         assertFalse("Notification stop must end standby", AiOuAccessibilityService.state.value.sharing)
         activity.pause().stop().destroy()
+    }
+
+    private class CountingPhoneMic : PhoneMicCapture {
+        val calls = AtomicInteger(0)
+        val firstCall = CountDownLatch(1)
+        override fun capture(stop: HardStopController): PhoneMicResult {
+            calls.incrementAndGet()
+            firstCall.countDown()
+            return PhoneMicResult.Success(ByteArray(6400))
+        }
+    }
+
+    private fun installCountingRuntime(
+        mic: CountingPhoneMic,
+        mode: VoiceSourceMode,
+        micState: HidMicState = HidMicState.ABSENT,
+        writes: CopyOnWriteArrayList<Byte>? = null,
+    ) {
+        val runtime = StandaloneVoiceRuntime(
+            context = RuntimeEnvironment.getApplication(),
+            transportProvider = { null },
+            runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
+            onHardStop = {},
+            ttsEngine = object : TtsEngine {
+                override fun speak(text: String, onDone: () -> Unit, onError: (String) -> Unit) = onDone()
+                override fun stop() = Unit
+                override fun chineseOfflineAvailable(): Boolean = true
+            },
+            writeVoiceControl = { cmd ->
+                writes?.add(cmd)
+                true
+            },
+            phoneMic = mic,
+            phoneMicPermission = object : PhoneMicPermission {
+                override fun isGranted(): Boolean = true
+                override fun request(): Boolean = true
+            },
+            sourceMode = { mode },
+            peripheralMicState = { micState },
+            peripheralConnected = { true },
+        )
+        StandaloneAgentHost.installTestVoiceRuntime(runtime)
+    }
+
+    @Test
+    fun `nfc wake with forced phone mic opens detached phone capture`() {
+        val app = RuntimeEnvironment.getApplication()
+        val store = InMemorySecretStore()
+        MainActivity.secretStoreFactory = { store }
+        LocalAgentStore(app, store).saveConfig(
+            testAgentConfig().copy(voiceSourceMode = VoiceSourceMode.PHONE),
+        )
+        StandaloneAgentHost.resetForTest()
+        val mic = CountingPhoneMic()
+        installCountingRuntime(mic, VoiceSourceMode.PHONE)
+        try {
+            connectCaptureService()
+            val nfcIntent = Intent(NfcAdapter.ACTION_NDEF_DISCOVERED, Uri.parse("aiou://wake"))
+            val activity = Robolectric.buildActivity(MainActivity::class.java, nfcIntent).setup()
+            idle()
+            assertTrue("NFC 强制手机麦须触发 detached 手机麦采集", mic.firstCall.await(3, TimeUnit.SECONDS))
+            assertTrue("NFC 唤醒仍须进入待命", AiOuAccessibilityService.state.value.sharing)
+            activity.pause().stop().destroy()
+        } finally {
+            StandaloneAgentHost.resetForTest()
+        }
+    }
+
+    @Test
+    fun `nfc wake in auto mode without peripheral does not open phone capture`() {
+        StandaloneAgentHost.resetForTest()
+        val mic = CountingPhoneMic()
+        installCountingRuntime(mic, VoiceSourceMode.AUTO)
+        try {
+            connectCaptureService()
+            val nfcIntent = Intent(NfcAdapter.ACTION_NDEF_DISCOVERED, Uri.parse("aiou://wake"))
+            val activity = Robolectric.buildActivity(MainActivity::class.java, nfcIntent).setup()
+            idle()
+            Thread.sleep(600)
+            idle()
+            assertEquals("自动模式无外设时 NFC 不得抢弹手机麦", 0, mic.calls.get())
+            assertTrue("NFC 唤醒仍须进入待命", AiOuAccessibilityService.state.value.sharing)
+            activity.pause().stop().destroy()
+        } finally {
+            StandaloneAgentHost.resetForTest()
+        }
+    }
+
+    @Test
+    fun `nfc wake with connected peripheral opens board listen without phone capture`() {
+        StandaloneAgentHost.resetForTest()
+        val mic = CountingPhoneMic()
+        val writes = CopyOnWriteArrayList<Byte>()
+        installCountingRuntime(mic, VoiceSourceMode.AUTO, micState = HidMicState.READY, writes = writes)
+        val fakeClient = com.aiou.agent.bridge.BleHidClient(
+            object : com.aiou.agent.bridge.HidTransport {
+                override fun write(line: String): String = "ok hello"
+                override fun state(): com.aiou.agent.bridge.LinkState = com.aiou.agent.bridge.LinkState.CONNECTED
+                override fun close() = Unit
+            },
+            "tok",
+        ).apply { connect() }
+        StandaloneAgentHost.installTestPeripheral(
+            client = fakeClient,
+            snapshot = com.aiou.agent.agent.PeripheralStatusSnapshot(
+                connected = true,
+                micState = HidMicState.READY,
+            ),
+        )
+        try {
+            connectCaptureService()
+            val nfcIntent = Intent(NfcAdapter.ACTION_NDEF_DISCOVERED, Uri.parse("aiou://wake"))
+            val activity = Robolectric.buildActivity(MainActivity::class.java, nfcIntent).setup()
+            idle()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (!writes.contains(com.aiou.agent.bridge.BleVoiceGatt.CMD_LISTEN) && System.nanoTime() < deadline) {
+                idle()
+                Thread.sleep(10)
+            }
+            assertTrue(
+                "NFC 已连接外设须走板载免唤醒续听字节: $writes",
+                writes.contains(com.aiou.agent.bridge.BleVoiceGatt.CMD_LISTEN),
+            )
+            assertEquals("板载麦就绪时不得调用手机麦", 0, mic.calls.get())
+            assertTrue("NFC 唤醒仍须进入待命", AiOuAccessibilityService.state.value.sharing)
+            activity.pause().stop().destroy()
+        } finally {
+            StandaloneAgentHost.resetForTest()
+        }
     }
 
     private fun connectCaptureService() {

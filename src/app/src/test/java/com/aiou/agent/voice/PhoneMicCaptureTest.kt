@@ -187,6 +187,7 @@ class PhoneMicCaptureTest {
         val result = capture.capture(stop)
         assertTrue(result is PhoneMicResult.Failure)
         assertEquals("已急停", (result as PhoneMicResult.Failure).reason)
+        assertTrue("急停必须调用 stop() 释放录音通道", input.stopped)
         assertTrue(input.released)
     }
 
@@ -215,7 +216,8 @@ class PhoneMicCaptureTest {
         val result = capture.capture(HardStopController())
         assertTrue(result is PhoneMicResult.Failure)
         val reason = (result as PhoneMicResult.Failure).reason
-        assertTrue("前台服务切换失败必须映射为明确文案而非静音: $reason", reason.contains("前台服务不可用"))
+        assertTrue("服务未就绪必须映射为中性明确文案而非静音: $reason", reason.contains("麦克风收音服务未就绪"))
+        assertFalse("无障碍缺失不得误报为待命服务问题: $reason", reason.contains("待命"))
         assertTrue("前台服务未就绪时不得进入采集循环", !input.started)
         assertFalse("前台服务未就绪时不应先占用录音资源", input.released)
         assertEquals(listOf(true), foreground)

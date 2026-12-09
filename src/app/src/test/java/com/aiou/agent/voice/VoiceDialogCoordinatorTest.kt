@@ -1057,12 +1057,14 @@ class VoiceDialogCoordinatorTest {
         val permission = FakePhonePermission(granted = true)
         val statuses = CopyOnWriteArrayList<String>()
         var hardStops = 0
+        val tts = FakeTts()
+        val speech = SpeechCoordinator(
+            engine = tts,
+            mute = FakeVoiceControl(),
+            feedback = object : VoiceFeedback { override fun notify(message: String) = Unit },
+        )
         val coordinator = VoiceDialogCoordinator(
-            speech = SpeechCoordinator(
-                engine = FakeTts(),
-                mute = FakeVoiceControl(),
-                feedback = object : VoiceFeedback { override fun notify(message: String) = Unit },
-            ),
+            speech = speech,
             voiceControl = FakeVoiceControl(),
             transcribePcm = { _, _ -> AsrResult.Success("返回桌面") },
             runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
@@ -1081,8 +1083,12 @@ class VoiceDialogCoordinatorTest {
         assertEquals(1, phoneMic.calls)
         assertTrue(statuses.any { it.contains("外设按键已请求手机麦克风") })
 
+        // 播报进行中按 BOOT 急停：必须同时中止当前 TTS 播报（stop 被调用），不能只停任务。
+        assertTrue(speech.speak("正在播报的问题，请稍候") {})
+        assertEquals(0, tts.stoppedCount)
         coordinator.onPeripheralEvent(PeripheralControlEvent.BUTTON_STOP)
         assertEquals(1, hardStops)
+        assertEquals("BOOT 急停必须恰好中止一次正在进行的播报", 1, tts.stoppedCount)
         assertEquals(VoiceDialogState.IDLE, coordinator.state)
         assertTrue(statuses.any { it.contains("已按外设按键急停") })
     }

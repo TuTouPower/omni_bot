@@ -1731,6 +1731,92 @@ int main(int argc, char** argv) {
         button_pressed = false;
         clock_ms += 20;
         voice.captureStep(vs, mic, true, voicePrefs, true);
+
+        // 唤醒抑制：强制手机麦期间灌入同一唤醒命中帧不得启动板载录音（两路音频不得并存）。
+        CHECK(vs.current.load(aiou::audio::kWakeModels[0].name));
+        wake_stub::return_detected = true;
+        const int forcedDetectsBefore = wake_stub::detect_calls;
+        CHECK(voice.phoneMicForced());
+        CHECK(!vs.stream.recording());
+        push(600, 6);
+        for (int i = 0; i < 6; ++i) {
+            voice.captureStep(vs, mic, true, voicePrefs, true);
+            clock_ms += 10;
+        }
+        CHECK(wake_stub::detect_calls > forcedDetectsBefore);
+        CHECK(!vs.stream.recording());
+
+        // 对照：切回自动后同一唤醒命中帧可触发板载录音，证明上段帧确为可唤醒帧。
+        ble_sdk::control_value = "a";
+        ble_sdk::voice_control_write(voiceChar, ble_sdk::peer);
+        CHECK(!voice.phoneMicForced());
+        push(600, 6);
+        for (int i = 0; i < 6; ++i) {
+            voice.captureStep(vs, mic, true, voicePrefs, true);
+            clock_ms += 10;
+        }
+        CHECK(vs.stream.recording());
+        wake_stub::return_detected = false;
+
+        // 再切强制（中止在途板载录音）后断链：loop 检测 link 丢失必须复位强制态。
+        ble_sdk::control_value = "p";
+        ble_sdk::voice_control_write(voiceChar, ble_sdk::peer);
+        voice.captureStep(vs, mic, true, voicePrefs, true);
+        CHECK(!vs.stream.recording());
+        CHECK(voice.phoneMicForced());
+        CHECK(BLEServer{}.disconnect(1));
+        loop();
+        CHECK(!voice.phoneMicForced());
+        return 0;
+    }
+    if (scenario == "boot_gpio0_long_press_unpairs_at_8s_before_release") {
+        Preferences::phone = "";
+        usb_mounted = false;
+        setup();
+        pairPhone(1);
+        ble_sdk::subscribe(5, true);
+        loop();
+        I2SClass mic;
+        Preferences voicePrefs;
+        VoiceService::CaptureState vs;
+
+        // BOOT(GPIO0) 短按：不解绑，绑定与主人不变。
+        boot_button_pressed = true;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        clock_ms += 20;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        clock_ms += 100;
+        boot_button_pressed = false;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        clock_ms += 20;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        loop();
+        CHECK(bleHid.paired());
+        CHECK(Preferences::phone == phone);
+
+        // BOOT 长按：未满 8s 仍绑定；跨过 8s 的那一拍（仍按住、未释放）即解绑并重开配对窗。
+        boot_button_pressed = true;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        clock_ms += 20;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        clock_ms += 7979;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        loop();
+        CHECK(bleHid.paired());
+
+        clock_ms += 21;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        loop();
+        CHECK(!bleHid.paired());
+        CHECK(Preferences::phone.isEmpty());
+        CHECK(bleHid.pairingWindowOpen());
+        CHECK(ble_sdk::advertising);
+
+        boot_button_pressed = false;
+        clock_ms += 20;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        loop();
+        CHECK(!bleHid.paired());
         return 0;
     }
 #endif

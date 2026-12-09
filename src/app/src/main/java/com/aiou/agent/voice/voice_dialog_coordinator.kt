@@ -300,11 +300,8 @@ internal class VoiceDialogCoordinator(
 
     private enum class VoiceCaptureTrigger { MANUAL, BUTTON, FOLLOW_UP }
 
-    private fun shouldUsePhoneMic(): Boolean = when (sourceMode()) {
-        VoiceSourceMode.PHONE -> true
-        VoiceSourceMode.PERIPHERAL -> false
-        VoiceSourceMode.AUTO -> !peripheralConnected() || peripheralMicState() == HidMicState.ABSENT
-    }
+    private fun shouldUsePhoneMic(): Boolean =
+        VoiceRoutingPolicy.usePhoneMic(sourceMode(), peripheralConnected(), peripheralMicState())
 
     private fun openFollowUpChannel(): Boolean {
         if (shouldUsePhoneMic()) return startPhoneCapture(VoiceCaptureTrigger.FOLLOW_UP)

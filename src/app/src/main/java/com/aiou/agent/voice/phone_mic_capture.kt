@@ -195,7 +195,7 @@ internal class AudioRecordPhoneMicCapture(
             false
         }
         if (!foregroundReady) {
-            return PhoneMicResult.Failure("待命录音前台服务不可用，无法切换 microphone 类型；请在系统设置允许后台使用麦克风")
+            return PhoneMicResult.Failure("麦克风收音服务未就绪，无法开始收音；请检查无障碍服务状态后重试")
         }
         fun downgrade() {
             runCatching { onCaptureActive(false) }

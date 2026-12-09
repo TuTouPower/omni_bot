@@ -36,7 +36,6 @@ import com.aiou.agent.agent.TaskRecord
 import com.aiou.agent.agent.TaskSummaryFormatter
 import com.aiou.agent.bridge.BundledFirmwareComparator
 import com.aiou.agent.bridge.FirmwareUpdateAvailability
-import com.aiou.agent.bridge.HidMicState
 import com.aiou.agent.bridge.HidMode
 import com.aiou.agent.databinding.ActivityMainBinding
 import com.aiou.agent.service.AccessibilitySelfHeal
@@ -49,6 +48,7 @@ import com.aiou.agent.service.SelfHealRetryPolicy
 import com.aiou.agent.service.StandbyMode
 import com.aiou.agent.service.WakeIntentRouter
 import com.aiou.agent.service.WakeTrigger
+import com.aiou.agent.voice.VoiceRoutingPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -434,9 +434,7 @@ class MainActivity : AppCompatActivity() {
         reloadLocalSettings()
         val peripheral = StandaloneAgentHost.peripheralState.value
         val mode = loadedConfig?.voiceSourceMode ?: com.aiou.agent.agent.VoiceSourceMode.AUTO
-        val phoneAvailable = mode == com.aiou.agent.agent.VoiceSourceMode.PHONE ||
-            (mode == com.aiou.agent.agent.VoiceSourceMode.AUTO &&
-                (!peripheral.connected || peripheral.micState == HidMicState.ABSENT))
+        val phoneAvailable = VoiceRoutingPolicy.usePhoneMic(mode, peripheral.connected, peripheral.micState)
         if (!peripheral.connected && !phoneAvailable) {
             spotlightItem("peripheral_link")
             showMessage("请先连接 ESP32 外设麦克风，或直接在输入框打字发送")
@@ -652,12 +650,7 @@ class MainActivity : AppCompatActivity() {
             peripheral.connected -> "外设已连"
             else -> "未连接"
         }
-        val micSuffix = when {
-            !peripheral.connected -> ""
-            peripheral.micState == HidMicState.ABSENT -> " · 无麦"
-            peripheral.micState == HidMicState.READY -> " · 板载麦"
-            else -> ""
-        }
+        val micSuffix = VoiceRoutingPolicy.micBadgeLabel(peripheral.connected, peripheral.micState)
         val label = baseLabel + micSuffix
         val bgRes = when {
             splitBrain -> R.color.standby_idle_bg

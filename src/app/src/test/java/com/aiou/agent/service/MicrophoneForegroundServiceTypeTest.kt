@@ -1,7 +1,9 @@
 package com.aiou.agent.service
 
+import android.app.Notification
 import android.content.pm.ServiceInfo
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,6 +32,40 @@ class MicrophoneForegroundServiceTypeTest {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
                 applied,
             )
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun `non-standby capture end removes foreground and uses phone mic copy`() {
+        val controller = Robolectric.buildService(AiOuAccessibilityService::class.java).create()
+        val service = controller.get()
+        try {
+            service.stopSharing()
+            assertTrue(service.setMicrophoneForeground(true))
+            val during = shadowOf(service).lastForegroundNotification
+            assertEquals(
+                "欧宝手机麦收音中",
+                during.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+            )
+            assertTrue(service.setMicrophoneForeground(false))
+            assertTrue("非待命采集结束后必须退出前台服务", shadowOf(service).isForegroundStopped)
+            assertTrue("非待命采集结束后必须移除常驻通知", shadowOf(service).notificationShouldRemoved)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun `standby capture end keeps foreground service`() {
+        val controller = Robolectric.buildService(AiOuAccessibilityService::class.java).create()
+        val service = controller.get()
+        try {
+            service.startStandaloneStandby()
+            assertTrue(service.setMicrophoneForeground(true))
+            assertTrue(service.setMicrophoneForeground(false))
+            assertFalse("待命态采集结束后仍须保持待命前台服务", shadowOf(service).isForegroundStopped)
         } finally {
             controller.destroy()
         }

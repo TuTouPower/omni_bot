@@ -4,6 +4,9 @@ import android.bluetooth.BluetoothManager
 import android.content.Intent
 import com.aiou.agent.bridge.BleControlGatt
 import com.aiou.agent.bridge.BleHidClient
+import com.aiou.agent.bridge.BleBridgeSession
+import com.aiou.agent.bridge.BleDeviceDiscovery
+import com.aiou.agent.bridge.BleGattTransport
 import com.aiou.agent.bridge.BleVoiceGatt
 import com.aiou.agent.bridge.HidMode
 import com.aiou.agent.bridge.HidTransport
@@ -41,6 +44,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.util.ReflectionHelpers
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
@@ -722,6 +726,104 @@ class StandaloneRuntimeWiringTest {
             )
         } finally {
             runtime.shutdown()
+        }
+    }
+
+    private fun recordingVoiceRuntime(
+        writes: CopyOnWriteArrayList<Byte>,
+        latch: CountDownLatch,
+    ): StandaloneVoiceRuntime = StandaloneVoiceRuntime(
+        context = RuntimeEnvironment.getApplication(),
+        transportProvider = { null },
+        runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
+        onHardStop = {},
+        ttsEngine = object : TtsEngine {
+            override fun speak(text: String, onDone: () -> Unit, onError: (String) -> Unit) = onDone()
+            override fun stop() = Unit
+            override fun chineseOfflineAvailable(): Boolean = true
+        },
+        writeVoiceControl = { cmd ->
+            writes += cmd
+            latch.countDown()
+            true
+        },
+    )
+
+    @Test
+    fun `reconnect transition resyncs forced phone mic byte from saved config`() {
+        val app = RuntimeEnvironment.getApplication()
+        StandaloneAgentHost.voiceSourceModeResolver = { VoiceSourceMode.PHONE }
+        val writes = CopyOnWriteArrayList<Byte>()
+        val done = CountDownLatch(1)
+        val runtime = recordingVoiceRuntime(writes, done)
+        val transport = BleGattTransport(app)
+        val session = BleBridgeSession(transport, BleDeviceDiscovery(app), "tok") {}
+        try {
+            StandaloneAgentHost.installTestVoiceRuntime(runtime)
+            ReflectionHelpers.setField(StandaloneAgentHost, "session", session)
+            StandaloneAgentHost.lastAppContext = app
+            StandaloneAgentHost.handleLinkTransition(session, "reconnected")
+            assertTrue("重连必须按已保存配置下发收音源模式", done.await(3, TimeUnit.SECONDS))
+            assertEquals(listOf(BleVoiceGatt.CMD_PHONE_MIC_FORCED), writes.toList())
+
+            StandaloneAgentHost.voiceSourceModeResolver = { VoiceSourceMode.AUTO }
+            StandaloneAgentHost.handleLinkTransition(session, "reconnected")
+            val autoDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (writes.size < 2 && System.nanoTime() < autoDeadline) {
+                Thread.sleep(10)
+            }
+            assertEquals(
+                listOf(BleVoiceGatt.CMD_PHONE_MIC_FORCED, BleVoiceGatt.CMD_PHONE_MIC_AUTO),
+                writes.toList(),
+            )
+        } finally {
+            session.close()
+            runtime.shutdown()
+            StandaloneAgentHost.resetForTest()
+        }
+    }
+
+    @Test
+    fun `connection bind syncs forced phone mic byte from saved config`() {
+        val app = RuntimeEnvironment.getApplication()
+        StandaloneAgentHost.voiceSourceModeResolver = { VoiceSourceMode.PHONE }
+        val writes = CopyOnWriteArrayList<Byte>()
+        val done = CountDownLatch(1)
+        val runtime = recordingVoiceRuntime(writes, done)
+        val transport = BleGattTransport(app)
+        val session = BleBridgeSession(transport, BleDeviceDiscovery(app), "tok") {}
+        try {
+            StandaloneAgentHost.installTestVoiceRuntime(runtime)
+            ReflectionHelpers.callInstanceMethod<Any>(
+                StandaloneAgentHost,
+                "bindConnectedSessionLocked",
+                ReflectionHelpers.ClassParameter.from(android.content.Context::class.java, app),
+                ReflectionHelpers.ClassParameter.from(BleBridgeSession::class.java, session),
+                ReflectionHelpers.ClassParameter.from(BleGattTransport::class.java, transport),
+            )
+            assertTrue("连接建立必须按已保存配置下发收音源模式", done.await(3, TimeUnit.SECONDS))
+            assertEquals(listOf(BleVoiceGatt.CMD_PHONE_MIC_FORCED), writes.toList())
+
+            StandaloneAgentHost.voiceSourceModeResolver = { VoiceSourceMode.AUTO }
+            ReflectionHelpers.callInstanceMethod<Any>(
+                StandaloneAgentHost,
+                "bindConnectedSessionLocked",
+                ReflectionHelpers.ClassParameter.from(android.content.Context::class.java, app),
+                ReflectionHelpers.ClassParameter.from(BleBridgeSession::class.java, session),
+                ReflectionHelpers.ClassParameter.from(BleGattTransport::class.java, transport),
+            )
+            val autoDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (writes.size < 2 && System.nanoTime() < autoDeadline) {
+                Thread.sleep(10)
+            }
+            assertEquals(
+                listOf(BleVoiceGatt.CMD_PHONE_MIC_FORCED, BleVoiceGatt.CMD_PHONE_MIC_AUTO),
+                writes.toList(),
+            )
+        } finally {
+            session.close()
+            runtime.shutdown()
+            StandaloneAgentHost.resetForTest()
         }
     }
 

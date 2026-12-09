@@ -1,0 +1,16 @@
+{
+  "tid": "t0138",
+  "attempt": 1,
+  "execution_id": "5a719a5261324b9e85e32a5b0a3fa98d",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0138_dual_peripheral_route_copy_and_protocol_cleanup",
+  "base_sha": "cbd4164ea81d5974fe8e63d5b345d5f73676aa34",
+  "spec_source_sha": "cbd4164ea81d5974fe8e63d5b345d5f73676aa34",
+  "tests": "Python 单测 432 passed；固件会话/音频/配对相关 140 passed；Gradle 全量 `:app:testDebugUnitTest :testapp:testDebugUnitTest :testapp:processReleaseMainManifest assembleDebug lintDebug` BUILD SUCCESSFUL；模板 contract 415 passed、1 failed（既存 `omni-bot-api` 未登记 registry，主仓基线同现）",
+  "blackbox": "未执行真机黑盒；8 条 AC 全部由 JVM 单测与固件 host 用例自动覆盖（`task.md` 可测试性声明：全部 AC 可自动测试）",
+  "review": "Round 1 双轴 PASS（code 2 minor、test 3 minor 已修）；Round 2 双轴 PASS（code 新增 1 minor 已修）；Round 3 双轴 PASS，阻断 0",
+  "review_scope": "867c190e00d74292",
+  "follow_up_tasks": [],
+  "findings": []
+}

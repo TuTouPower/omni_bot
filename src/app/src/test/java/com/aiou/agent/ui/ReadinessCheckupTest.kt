@@ -29,7 +29,12 @@ import com.aiou.agent.bridge.HidMode
 import com.aiou.agent.bridge.HidTransport
 import com.aiou.agent.bridge.LinkState
 import com.aiou.agent.service.AiOuAccessibilityService
+import com.aiou.agent.agent.LocalAgentRuntime
+import com.aiou.agent.agent.RunResult
+import com.aiou.agent.bridge.BleVoiceGatt
 import com.aiou.agent.voice.OfflineTtsEngine
+import com.aiou.agent.voice.StandaloneVoiceRuntime
+import com.aiou.agent.voice.TtsEngine
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -645,6 +650,312 @@ class ReadinessCheckupTest {
             Thread.sleep(5)
         }
         assertEquals(VoiceSourceMode.PHONE, store.loadConfig().voiceSourceMode)
+        controller.pause().stop().destroy()
+        AgentSettingsActivity.secretStoreFactory = null
+    }
+
+    @Test
+    fun `settings voice source switch syncs forced phone mic byte to firmware`() {
+        val app = RuntimeEnvironment.getApplication()
+        val secrets = InMemorySecretStore()
+        AgentSettingsActivity.secretStoreFactory = { secrets }
+        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
+        val store = LocalAgentStore(app, secrets)
+        store.saveConfig(testAgentConfig(vlmBaseUrl = "https://vlm.example.com", vlmApiKey = "k", vlmModel = "m", hidToken = "tok"))
+        val writes = java.util.concurrent.CopyOnWriteArrayList<Byte>()
+        val done = java.util.concurrent.CountDownLatch(1)
+        val runtime = StandaloneVoiceRuntime(
+            context = app,
+            transportProvider = { null },
+            runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
+            onHardStop = {},
+            ttsEngine = object : TtsEngine {
+                override fun speak(text: String, onDone: () -> Unit, onError: (String) -> Unit) = onDone()
+                override fun stop() = Unit
+                override fun chineseOfflineAvailable(): Boolean = true
+            },
+            writeVoiceControl = { cmd ->
+                writes += cmd
+                done.countDown()
+                true
+            },
+        )
+        try {
+            StandaloneAgentHost.installTestVoiceRuntime(runtime)
+            val controller = Robolectric.buildActivity(AgentSettingsActivity::class.java).setup()
+            shadowOf(Looper.getMainLooper()).idle()
+            val activity = controller.get()
+            val row = activity.findViewById<LinearLayout>(R.id.llGroupPeripheral)
+                .findViewWithTag<View>(SettingsUiBuilder.TAG_ROW_VOICE_SOURCE)
+            row.performClick()
+            activity.findViewById<View>(R.id.rbVoiceSourcePhone).performClick()
+            var synced = false
+            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3)
+            while (!synced && System.nanoTime() < deadline) {
+                synced = done.await(50, java.util.concurrent.TimeUnit.MILLISECONDS)
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+            assertTrue("设置切换必须下发收音源模式字节", synced)
+            assertEquals(listOf(BleVoiceGatt.CMD_PHONE_MIC_FORCED), writes.toList())
+
+            activity.findViewById<View>(R.id.rbVoiceSourceAuto).performClick()
+            val autoDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3)
+            while (writes.size < 2 && System.nanoTime() < autoDeadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            assertEquals(
+                listOf(BleVoiceGatt.CMD_PHONE_MIC_FORCED, BleVoiceGatt.CMD_PHONE_MIC_AUTO),
+                writes.toList(),
+            )
+            controller.pause().stop().destroy()
+        } finally {
+            runtime.shutdown()
+            StandaloneAgentHost.resetForTest()
+            AgentSettingsActivity.secretStoreFactory = null
+        }
+    }
+
+    private fun rowTexts(root: View, tag: String): String {
+        val row = root.findViewWithTag<View>(tag) ?: return ""
+        val sb = StringBuilder()
+        fun visit(view: View) {
+            if (view is TextView) sb.append(view.text).append('\n')
+            if (view is android.view.ViewGroup) {
+                for (i in 0 until view.childCount) visit(view.getChildAt(i))
+            }
+        }
+        visit(row)
+        return sb.toString()
+    }
+
+    private fun installPeripheralMic(mic: HidMicState) {
+        val client = BleHidClient(object : HidTransport {
+            override fun write(line: String): String =
+                if (line.startsWith("hello ")) "ok hello" else "${line.substringBefore(' ')} ok"
+            override fun state(): LinkState = LinkState.CONNECTED
+            override fun close() = Unit
+        }, "tok").apply { connect() }
+        StandaloneAgentHost.installTestPeripheral(
+            client = client,
+            snapshot = PeripheralStatusSnapshot(
+                connected = true,
+                linkSummary = "外设已连接（模式：ble_abs）",
+                mode = HidMode.BLE_ABS,
+                hidReady = true,
+                bleHidReady = true,
+                micState = mic,
+            ),
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun `settings peripheral group shows unified mic suffix and micless wake row copy`() {
+        val app = RuntimeEnvironment.getApplication()
+        val secrets = InMemorySecretStore()
+        AgentSettingsActivity.secretStoreFactory = { secrets }
+        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
+        LocalAgentStore(app, secrets).saveConfig(
+            testAgentConfig(vlmBaseUrl = "https://vlm.example.com", vlmApiKey = "k", vlmModel = "m", hidToken = "tok"),
+        )
+        val controller = Robolectric.buildActivity(AgentSettingsActivity::class.java).setup()
+        shadowOf(Looper.getMainLooper()).idle()
+        val activity = controller.get()
+
+        installPeripheralMic(HidMicState.ABSENT)
+        val connAbsent = rowTexts(activity.findViewById<View>(R.id.llGroupPeripheral), SettingsUiBuilder.TAG_ROW_ESP_CONN)
+        assertTrue("设置页连接行须与主页徽章同后缀（无麦）: $connAbsent", connAbsent.contains("蓝牙直触 · 无麦"))
+        val wakeAbsent = rowTexts(activity.findViewById<View>(R.id.llGroupPeripheral), SettingsUiBuilder.TAG_ROW_WAKE_WORD)
+        assertTrue("无麦唤醒词行须提示无外接麦走手机麦: $wakeAbsent", wakeAbsent.contains("无外接麦 · 手机麦"))
+
+        installPeripheralMic(HidMicState.READY)
+        val connReady = rowTexts(activity.findViewById<View>(R.id.llGroupPeripheral), SettingsUiBuilder.TAG_ROW_ESP_CONN)
+        assertTrue("设置页连接行须与主页徽章同后缀（板载麦）: $connReady", connReady.contains("蓝牙直触 · 板载麦"))
+        val wakeReady = rowTexts(activity.findViewById<View>(R.id.llGroupPeripheral), SettingsUiBuilder.TAG_ROW_WAKE_WORD)
+        assertFalse("带麦唤醒词行不得误报无外接麦: $wakeReady", wakeReady.contains("无外接麦 · 手机麦"))
+
+        controller.pause().stop().destroy()
+        AgentSettingsActivity.secretStoreFactory = null
+    }
+
+    @Test
+    fun `settings voice source radio rolls back when saving fails`() {
+        val writeFailing = object : com.aiou.agent.agent.SecretStore {
+            override fun read(key: String): String? = null
+            override fun write(key: String, value: String): Unit = throw IllegalStateException("read only")
+        }
+        AgentSettingsActivity.secretStoreFactory = { writeFailing }
+        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
+        val controller = Robolectric.buildActivity(AgentSettingsActivity::class.java).setup()
+        shadowOf(Looper.getMainLooper()).idle()
+        val activity = controller.get()
+        val row = activity.findViewById<LinearLayout>(R.id.llGroupPeripheral)
+            .findViewWithTag<View>(SettingsUiBuilder.TAG_ROW_VOICE_SOURCE)
+        assertNotNull(row)
+        row.performClick()
+        val group = activity.findViewById<android.widget.RadioGroup>(R.id.rgVoiceSource)
+        activity.findViewById<View>(R.id.rbVoiceSourcePhone).performClick()
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3)
+        val status = activity.findViewById<TextView>(R.id.tvConfigStatus)
+        while (!status.text.toString().contains("已恢复原设置") && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        assertEquals("保存失败须回滚单选到已保存模式", R.id.rbVoiceSourceAuto, group.checkedRadioButtonId)
+        assertTrue("保存失败须提示已恢复原设置: ${status.text}", status.text.toString().contains("已恢复原设置"))
+        val rowValue = rowTexts(activity.findViewById<View>(R.id.llGroupPeripheral), SettingsUiBuilder.TAG_ROW_VOICE_SOURCE)
+        assertTrue("回滚后摘要须仍为自动模式: $rowValue", rowValue.contains("自动跟随外设"))
+        controller.pause().stop().destroy()
+        AgentSettingsActivity.secretStoreFactory = null
+    }
+
+    @Test
+    fun `settings rapid voice source switches roll back to last saved mode when saves fail`() {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val armBlocking = java.util.concurrent.atomic.AtomicBoolean(false)
+        val blockingStore = object : com.aiou.agent.agent.SecretStore {
+            override fun read(key: String): String? = null
+            override fun write(key: String, value: String) {
+                if (armBlocking.get()) {
+                    entered.countDown()
+                    release.await(3, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                throw IllegalStateException("read only")
+            }
+        }
+        AgentSettingsActivity.secretStoreFactory = { blockingStore }
+        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
+        val controller = Robolectric.buildActivity(AgentSettingsActivity::class.java).setup()
+        shadowOf(Looper.getMainLooper()).idle()
+        val activity = controller.get()
+        val group = activity.findViewById<android.widget.RadioGroup>(R.id.rgVoiceSource)
+        val row = activity.findViewById<LinearLayout>(R.id.llGroupPeripheral)
+            .findViewWithTag<View>(SettingsUiBuilder.TAG_ROW_VOICE_SOURCE)
+        row.performClick()
+
+        armBlocking.set(true)
+        activity.findViewById<View>(R.id.rbVoiceSourcePhone).performClick()
+        assertTrue("首个保存须进入阻塞写入", entered.await(3, java.util.concurrent.TimeUnit.SECONDS))
+        // 保存窗口内快速切到强制板载麦：首个保存失败不得回滚覆盖这次新选择。
+        activity.findViewById<View>(R.id.rbVoiceSourcePeripheral).performClick()
+        release.countDown()
+
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+        val status = activity.findViewById<TextView>(R.id.tvConfigStatus)
+        while (System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (status.text.toString().contains("已恢复原设置")) break
+            Thread.sleep(10)
+        }
+        assertTrue("两次保存失败后须提示恢复原设置: ${status.text}", status.text.toString().contains("已恢复原设置"))
+        assertEquals("回滚目标须为最后已保存模式（自动），而非中间模式", R.id.rbVoiceSourceAuto, group.checkedRadioButtonId)
+        val persisted = ReflectionHelpers.getField<AgentConfig>(activity, "currentConfig").voiceSourceMode
+        assertEquals(VoiceSourceMode.AUTO, persisted)
+        controller.pause().stop().destroy()
+        AgentSettingsActivity.secretStoreFactory = null
+    }
+
+    @Test
+    fun `settings rapid switch first save success second failure resyncs rolled back mode to firmware`() {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val armBlocking = java.util.concurrent.atomic.AtomicBoolean(false)
+        val failSubsequent = java.util.concurrent.atomic.AtomicBoolean(false)
+        val values = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val blockingStore = object : com.aiou.agent.agent.SecretStore {
+            override fun read(key: String): String? = values[key]
+            override fun write(key: String, value: String) {
+                if (armBlocking.getAndSet(false)) {
+                    entered.countDown()
+                    release.await(3, java.util.concurrent.TimeUnit.SECONDS)
+                    values[key] = value
+                    return
+                }
+                if (failSubsequent.get()) throw IllegalStateException("read only")
+                values[key] = value
+            }
+        }
+        AgentSettingsActivity.secretStoreFactory = { blockingStore }
+        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
+        val writes = java.util.concurrent.CopyOnWriteArrayList<Byte>()
+        val runtime = StandaloneVoiceRuntime(
+            context = RuntimeEnvironment.getApplication(),
+            transportProvider = { null },
+            runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
+            onHardStop = {},
+            ttsEngine = object : TtsEngine {
+                override fun speak(text: String, onDone: () -> Unit, onError: (String) -> Unit) = onDone()
+                override fun stop() = Unit
+                override fun chineseOfflineAvailable(): Boolean = true
+            },
+            writeVoiceControl = { cmd ->
+                writes += cmd
+                true
+            },
+        )
+        try {
+            StandaloneAgentHost.installTestVoiceRuntime(runtime)
+            val controller = Robolectric.buildActivity(AgentSettingsActivity::class.java).setup()
+            shadowOf(Looper.getMainLooper()).idle()
+            val activity = controller.get()
+            val group = activity.findViewById<android.widget.RadioGroup>(R.id.rgVoiceSource)
+            val row = activity.findViewById<LinearLayout>(R.id.llGroupPeripheral)
+                .findViewWithTag<View>(SettingsUiBuilder.TAG_ROW_VOICE_SOURCE)
+            row.performClick()
+
+            armBlocking.set(true)
+            activity.findViewById<View>(R.id.rbVoiceSourcePhone).performClick()
+            assertTrue("首个保存须进入阻塞写入", entered.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            activity.findViewById<View>(R.id.rbVoiceSourcePeripheral).performClick()
+            failSubsequent.set(true)
+            release.countDown()
+
+            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+            while (System.nanoTime() < deadline && writes.isEmpty()) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            assertEquals(
+                "次存失败回滚到首存模式后须补下发该模式字节",
+                listOf(BleVoiceGatt.CMD_PHONE_MIC_FORCED),
+                writes.toList(),
+            )
+            assertEquals(R.id.rbVoiceSourcePhone, group.checkedRadioButtonId)
+            val persisted = ReflectionHelpers.getField<AgentConfig>(activity, "currentConfig").voiceSourceMode
+            assertEquals(VoiceSourceMode.PHONE, persisted)
+            controller.pause().stop().destroy()
+        } finally {
+            runtime.shutdown()
+            StandaloneAgentHost.resetForTest()
+            AgentSettingsActivity.secretStoreFactory = null
+        }
+    }
+
+    @Test
+    fun `settings voice source radio rolls back when config store is unreadable`() {
+        val readFailing = object : com.aiou.agent.agent.SecretStore {
+            override fun read(key: String): String? = throw IllegalStateException("cannot decrypt")
+            override fun write(key: String, value: String) = Unit
+        }
+        AgentSettingsActivity.secretStoreFactory = { readFailing }
+        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
+        val controller = Robolectric.buildActivity(AgentSettingsActivity::class.java).setup()
+        shadowOf(Looper.getMainLooper()).idle()
+        val activity = controller.get()
+        val row = activity.findViewById<LinearLayout>(R.id.llGroupPeripheral)
+            .findViewWithTag<View>(SettingsUiBuilder.TAG_ROW_VOICE_SOURCE)
+        assertNotNull(row)
+        row.performClick()
+        val group = activity.findViewById<android.widget.RadioGroup>(R.id.rgVoiceSource)
+        activity.findViewById<View>(R.id.rbVoiceSourcePhone).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("配置不可写时单选须回滚到已保存模式", R.id.rbVoiceSourceAuto, group.checkedRadioButtonId)
+        val status = activity.findViewById<TextView>(R.id.tvConfigStatus)
+        assertTrue("配置不可写须给出提示: ${status.text}", status.text.toString().contains("配置不可写"))
+        val persisted = ReflectionHelpers.getField<AgentConfig>(activity, "currentConfig").voiceSourceMode
+        assertEquals("配置不可写时内存配置不得改写", VoiceSourceMode.AUTO, persisted)
         controller.pause().stop().destroy()
         AgentSettingsActivity.secretStoreFactory = null
     }
