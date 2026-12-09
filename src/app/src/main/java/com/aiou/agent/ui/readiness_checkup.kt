@@ -65,6 +65,8 @@ internal data class ReadinessInput(
     val vlmModelConfigured: Boolean = false,
     val vlmProfileCount: Int = 1,
     val vlmValidationError: String? = null,
+    val vlmProviderLabel: String = "",
+    val vlmModelName: String = "",
 )
 
 internal data class ReadinessLightState(
@@ -229,7 +231,14 @@ internal object ReadinessDiagnostics {
                 title = "多模态大模型接口",
                 ready = true,
                 severity = ReadinessSeverity.READY,
-                reason = "多模态接口地址、密钥与执行参数配置完整",
+                reason = buildString {
+                    append("多模态接口地址、密钥与执行参数配置完整")
+                    if (input.vlmProviderLabel.isNotBlank() || input.vlmModelName.isNotBlank()) {
+                        append("（")
+                        append(listOf(input.vlmProviderLabel, input.vlmModelName).filter { it.isNotBlank() }.joinToString(" · "))
+                        append("）")
+                    }
+                },
                 fixLabel = "",
                 fixAction = QuickFixAction.NONE,
             )

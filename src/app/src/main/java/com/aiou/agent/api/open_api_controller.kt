@@ -622,7 +622,9 @@ internal class OpenApiController(
         displayName = body.optString("display_name", "").trim(),
         template = body.optString("template").takeIf { it.isNotBlank() }?.let {
             runCatching { VlmTemplate.valueOf(it.uppercase()) }.getOrNull()
-                ?: throw ApiBadRequest("template 仅支持 DEEPSEEK_OFFICIAL/CUSTOM_OPENAI_COMPATIBLE")
+                ?: throw ApiBadRequest(
+                    "template 仅支持 " + com.aiou.agent.agent.VlmTemplate.entries.joinToString("/") { it.name },
+                )
         } ?: VlmTemplate.CUSTOM_OPENAI_COMPATIBLE,
         baseUrl = body.optString("base_url", "").trim(),
         apiKey = body.optString("api_key", ""),

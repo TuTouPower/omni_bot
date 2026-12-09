@@ -36,6 +36,7 @@ internal class VlmClient(
                     .url(profile.endpoint())
                     .header("Authorization", "Bearer ${profile.apiKey}"),
                 sessionId,
+                includeSession = profile.isOpenCodeGo(),
             )
                 .post(body.toRequestBody(JSON))
                 .build()

@@ -182,6 +182,7 @@ internal enum class VlmProbeStatus {
     NON_MULTIMODAL,
     HTTP_FAILED,
     INVALID_RESPONSE,
+    CANCELLED,
 }
 
 internal data class VlmProbeOutcome(
@@ -194,6 +195,19 @@ internal data class VlmProbeOutcome(
 /** 可注入的探测器接口，供设置页单测与真机共用同一判定语义。 */
 internal interface VlmMultimodalTester {
     fun probe(profile: VlmProfile): VlmProbeOutcome
+
+    /** 带在途 Call 注册的探测：调用方可在离开页面/关闭编辑器时主动取消在途请求。 */
+    fun probe(profile: VlmProfile, registerCall: (okhttp3.Call) -> Unit): VlmProbeOutcome = probe(profile)
+
+    /**
+     * 带用户取消信号的探测。[isUserCancelled] 为真时在途失败归类为取消，
+     * 与 OkHttp 自身超时内部标记的 canceled 状态严格区分。
+     */
+    fun probe(
+        profile: VlmProfile,
+        registerCall: (okhttp3.Call) -> Unit,
+        isUserCancelled: () -> Boolean,
+    ): VlmProbeOutcome = probe(profile, registerCall)
 }
 
 /**
@@ -205,7 +219,16 @@ internal class VlmMultimodalProbe(
     private val sessionId: String = VlmRequestHeaders.newSessionId(),
     private val random: Random = Random.Default,
 ) : VlmMultimodalTester {
-    override fun probe(profile: VlmProfile): VlmProbeOutcome {
+    override fun probe(profile: VlmProfile): VlmProbeOutcome = probe(profile) {}
+
+    override fun probe(profile: VlmProfile, registerCall: (okhttp3.Call) -> Unit): VlmProbeOutcome =
+        probe(profile, registerCall) { false }
+
+    override fun probe(
+        profile: VlmProfile,
+        registerCall: (okhttp3.Call) -> Unit,
+        isUserCancelled: () -> Boolean,
+    ): VlmProbeOutcome {
         profile.validationError()?.let {
             return VlmProbeOutcome(VlmProbeStatus.INVALID_RESPONSE, it)
         }
@@ -217,6 +240,7 @@ internal class VlmMultimodalProbe(
                     .url(profile.endpoint())
                     .header("Authorization", "Bearer ${profile.apiKey}"),
                 sessionId,
+                includeSession = profile.isOpenCodeGo(),
             ).post(body.toRequestBody(JSON)).build()
         } catch (_: IllegalArgumentException) {
             return VlmProbeOutcome(
@@ -224,8 +248,10 @@ internal class VlmMultimodalProbe(
                 "接口地址格式无效：请检查 Base URL 是否包含空格、非法端口或缺失主机名",
             )
         }
+        val call = client.newCall(request)
+        registerCall(call)
         return try {
-            client.newCall(request).execute().use { response ->
+            call.execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 when {
                     response.code == 401 || response.code == 403 -> VlmProbeOutcome(
@@ -242,10 +268,18 @@ internal class VlmMultimodalProbe(
                     else -> evaluateContent(raw, challenge)
                 }
             }
-        } catch (_: SocketTimeoutException) {
-            VlmProbeOutcome(VlmProbeStatus.NETWORK_FAILED, "请求超时：网络不稳定或接口响应过慢，请稍后重试")
-        } catch (_: IOException) {
-            VlmProbeOutcome(VlmProbeStatus.NETWORK_FAILED, "网络不可达：无法连接接口地址，请检查网络与 Base URL")
+        } catch (error: IOException) {
+            when {
+                isUserCancelled() -> VlmProbeOutcome(VlmProbeStatus.CANCELLED, "探测已取消")
+                error is SocketTimeoutException -> VlmProbeOutcome(
+                    VlmProbeStatus.NETWORK_FAILED,
+                    "请求超时：网络不稳定或接口响应过慢，请稍后重试",
+                )
+                else -> VlmProbeOutcome(
+                    VlmProbeStatus.NETWORK_FAILED,
+                    "网络不可达：无法连接接口地址，请检查网络与 Base URL",
+                )
+            }
         }
     }
 
@@ -258,7 +292,7 @@ internal class VlmMultimodalProbe(
                     JSONObject().put("url", challenge.imageDataUri()),
                 ),
             )
-        return JSONObject()
+        val body = JSONObject()
             .put("model", profile.model)
             .put(
                 "messages",
@@ -268,7 +302,8 @@ internal class VlmMultimodalProbe(
             )
             .put("temperature", 0)
             .put("max_tokens", MAX_TOKENS)
-            .toString()
+        profile.reasoningEffort()?.let { body.put("reasoning_effort", it) }
+        return body.toString()
     }
 
     private fun evaluateContent(raw: String, challenge: VlmProbeChallenge): VlmProbeOutcome {

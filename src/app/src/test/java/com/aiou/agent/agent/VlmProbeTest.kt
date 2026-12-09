@@ -19,6 +19,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32])
@@ -140,7 +141,7 @@ class VlmProbeTest {
             client = client(),
             sessionId = "session-fixed-11",
             random = Random(11),
-        ).probe(profile(baseUrl))
+        ).probe(profile(baseUrl).copy(template = VlmTemplate.OPENCODE_GO))
 
         assertTrue(outcome.message, outcome.passed)
         assertEquals(VlmProbeStatus.PASSED, outcome.status)
@@ -153,6 +154,45 @@ class VlmProbeTest {
         val content = json.getJSONArray("messages").getJSONObject(1).getJSONArray("content")
         val imageUrl = content.getJSONObject(1).getJSONObject("image_url").getString("url")
         assertTrue(imageUrl, imageUrl.startsWith("data:image/png;base64,"))
+    }
+
+    @Test
+    fun `Go hy4-flash probe sends session header and reasoning effort`() {
+        val challenge = VlmProbeChallenge.random(Random(11))
+        val (baseUrl, recorded) = startServer(
+            body = chatResponse("左${challenge.leftColor.name}，右${challenge.rightColor.name}"),
+        )
+        val outcome = VlmMultimodalProbe(
+            client = client(),
+            sessionId = "session-fixed-11",
+            random = Random(11),
+        ).probe(
+            profile(baseUrl).copy(
+                template = VlmTemplate.OPENCODE_GO,
+                model = "hy4-flash",
+            ),
+        )
+        assertTrue(outcome.message, outcome.passed)
+        val request = checkNotNull(recorded.get())
+        assertEquals("session-fixed-11", request.session)
+        assertTrue(request.body, request.body.contains("\"reasoning_effort\":\"no_think\""))
+    }
+
+    @Test
+    fun `custom profile probe sends no session header`() {
+        val challenge = VlmProbeChallenge.random(Random(11))
+        val (baseUrl, recorded) = startServer(
+            body = chatResponse("左${challenge.leftColor.name}，右${challenge.rightColor.name}"),
+        )
+        val outcome = VlmMultimodalProbe(
+            client = client(),
+            sessionId = "session-fixed-11",
+            random = Random(11),
+        ).probe(profile(baseUrl))
+        assertTrue(outcome.message, outcome.passed)
+        val request = checkNotNull(recorded.get())
+        assertEquals(null, request.session)
+        assertTrue("自定义接口不得携带 reasoning_effort", !request.body.contains("reasoning_effort"))
     }
 
     @Test
@@ -323,6 +363,36 @@ class VlmProbeTest {
                 flush()
             }
         }
+    }
+
+    @Test
+    fun `registered in-flight call cancellation converges probe immediately`() {
+        val (baseUrl, _) = startServer(body = chatResponse("左红，右蓝"), delayMs = 5_000)
+        val callRef = AtomicReference<okhttp3.Call?>()
+        val outcomeRef = AtomicReference<VlmProbeOutcome?>()
+        val entered = CountDownLatch(1)
+        val userCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val thread = Thread {
+            entered.countDown()
+            outcomeRef.set(
+                VlmMultimodalProbe(client = client(readTimeoutMs = 30_000), random = Random(3))
+                    .probe(profile(baseUrl), { call -> callRef.set(call) }) { userCancelled.get() },
+            )
+        }
+        thread.start()
+        assertTrue(entered.await(2, TimeUnit.SECONDS))
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (callRef.get() == null && System.nanoTime() < deadline) Thread.sleep(5)
+        val call = callRef.get()
+        assertTrue("探测必须先注册在途 Call", call != null)
+        val startedAt = System.nanoTime()
+        userCancelled.set(true)
+        call!!.cancel()
+        thread.join(3_000)
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+        assertTrue("取消后探测线程必须立即收敛", !thread.isAlive)
+        assertTrue("收敛耗时应远小于服务端 5s 延迟，实际=${elapsedMs}ms", elapsedMs < 2_000)
+        assertEquals("outcome=${outcomeRef.get()}", VlmProbeStatus.CANCELLED, outcomeRef.get()?.status)
     }
 
 }

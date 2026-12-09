@@ -35,6 +35,20 @@ class VlmClientTest {
         activeVlmProfileId = "p1",
     )
 
+    private fun goConfig(model: String) = AgentConfig(
+        vlmProfiles = listOf(
+            VlmProfile(
+                id = "go1",
+                displayName = "Go Flash",
+                template = VlmTemplate.OPENCODE_GO,
+                baseUrl = VlmTemplate.OPENCODE_GO.defaultBaseUrl,
+                apiKey = "go-key",
+                model = model,
+            ),
+        ),
+        activeVlmProfileId = "go1",
+    )
+
     private fun response(request: okhttp3.Request, content: String, code: Int = 200): Response = Response.Builder()
         .request(request)
         .protocol(Protocol.HTTP_1_1)
@@ -108,13 +122,15 @@ class VlmClientTest {
     }
 
     @Test
-    fun `requests carry the app user agent and a stable session header`() {
+    fun `Go requests carry the app user agent and a stable session header`() {
         val seen = mutableListOf<Pair<String?, String?>>()
+        val bodies = mutableListOf<String>()
         val client = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
             seen += chain.request().header("User-Agent") to chain.request().header("x-opencode-session")
+            bodies += Buffer().also { chain.request().body!!.writeTo(it) }.readUtf8()
             response(chain.request(), tapResponse)
         }).build()
-        val vlm = VlmClient(config(), client, sessionId = "session-stable-1")
+        val vlm = VlmClient(goConfig("hy4-flash"), client, sessionId = "session-stable-1")
         repeat(2) {
             vlm.decide(
                 "点击", AgentFrame(1, "QUJD", "d", 1), ObservationView("com.aiou.testapp"), emptyList(), 1, 1L,
@@ -122,6 +138,98 @@ class VlmClientTest {
         }
         assertTrue(seen.first().first!!.startsWith("AiOuAgent/"))
         assertEquals(listOf("session-stable-1", "session-stable-1"), seen.map { it.second })
+        assertTrue(bodies.all { it.contains("\"reasoning_effort\":\"no_think\"") })
+    }
+
+    @Test
+    fun `custom requests carry user agent without session header or reasoning effort`() {
+        val seen = mutableListOf<Pair<String?, String?>>()
+        var body = ""
+        val client = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            seen += chain.request().header("User-Agent") to chain.request().header("x-opencode-session")
+            body = Buffer().also { chain.request().body!!.writeTo(it) }.readUtf8()
+            response(chain.request(), tapResponse)
+        }).build()
+        VlmClient(config(), client, sessionId = "session-stable-1").decide(
+            "点击", AgentFrame(1, "QUJD", "d", 1), ObservationView("com.aiou.testapp"), emptyList(), 1, 1L,
+        )
+        assertTrue(seen.single().first!!.startsWith("AiOuAgent/"))
+        assertEquals(null, seen.single().second)
+        assertTrue(body, !body.contains("reasoning_effort"))
+    }
+
+    @Test
+    fun `DeepSeek official requests carry no Go session or reasoning effort`() {
+        var session: String? = "unset"
+        var body = ""
+        val client = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            session = chain.request().header("x-opencode-session")
+            body = Buffer().also { chain.request().body!!.writeTo(it) }.readUtf8()
+            response(chain.request(), tapResponse)
+        }).build()
+        val deepseek = AgentConfig(
+            vlmProfiles = listOf(
+                VlmProfile(
+                    id = "ds1",
+                    displayName = "DeepSeek",
+                    template = VlmTemplate.DEEPSEEK_OFFICIAL,
+                    baseUrl = VlmTemplate.DEEPSEEK_OFFICIAL.defaultBaseUrl,
+                    apiKey = "ds-key",
+                    model = "deepseek-chat",
+                ),
+            ),
+            activeVlmProfileId = "ds1",
+        )
+        VlmClient(deepseek, client, sessionId = "session-stable-3").decide(
+            "点击", AgentFrame(1, "QUJD", "d", 1), ObservationView("com.aiou.testapp"), emptyList(), 1, 1L,
+        )
+        assertEquals(null, session)
+        assertTrue(body, !body.contains("reasoning_effort"))
+    }
+
+    @Test
+    fun `custom template with Go gateway url still sends Go session and reasoning`() {
+        var session: String? = null
+        var body = ""
+        val client = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            session = chain.request().header("x-opencode-session")
+            body = Buffer().also { chain.request().body!!.writeTo(it) }.readUtf8()
+            response(chain.request(), tapResponse)
+        }).build()
+        val customGo = AgentConfig(
+            vlmProfiles = listOf(
+                VlmProfile(
+                    id = "cg1",
+                    displayName = "Custom Go",
+                    template = VlmTemplate.CUSTOM_OPENAI_COMPATIBLE,
+                    baseUrl = "https://opencode.ai/inference/go/openai/v1",
+                    apiKey = "go-key",
+                    model = "hy4-flash",
+                ),
+            ),
+            activeVlmProfileId = "cg1",
+        )
+        VlmClient(customGo, client, sessionId = "session-stable-4").decide(
+            "点击", AgentFrame(1, "QUJD", "d", 1), ObservationView("com.aiou.testapp"), emptyList(), 1, 1L,
+        )
+        assertEquals("session-stable-4", session)
+        assertTrue(body, body.contains("\"reasoning_effort\":\"no_think\""))
+    }
+
+    @Test
+    fun `Go non-flash model sends session without reasoning effort`() {
+        var session: String? = null
+        var body = ""
+        val client = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            session = chain.request().header("x-opencode-session")
+            body = Buffer().also { chain.request().body!!.writeTo(it) }.readUtf8()
+            response(chain.request(), tapResponse)
+        }).build()
+        VlmClient(goConfig("hy4"), client, sessionId = "session-stable-2").decide(
+            "点击", AgentFrame(1, "QUJD", "d", 1), ObservationView("com.aiou.testapp"), emptyList(), 1, 1L,
+        )
+        assertEquals("session-stable-2", session)
+        assertTrue(body, !body.contains("reasoning_effort"))
     }
 
     @Test

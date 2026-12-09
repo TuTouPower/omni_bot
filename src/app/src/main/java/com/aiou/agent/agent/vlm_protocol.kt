@@ -253,7 +253,7 @@ internal object VlmRequestBuilder {
             }
         }
         val profile = config.activeVlmProfile()
-        return JSONObject()
+        val body = JSONObject()
             .put("model", profile?.model.orEmpty())
             .put(
                 "messages", JSONArray()
@@ -262,7 +262,8 @@ internal object VlmRequestBuilder {
             )
             .put("temperature", 0)
             .put("max_tokens", 4096)
-            .toString()
+        profile?.reasoningEffort()?.let { body.put("reasoning_effort", it) }
+        return body.toString()
     }
 
     private fun StringBuilder.appendNotebookContext(nb: NotebookSnapshot) {

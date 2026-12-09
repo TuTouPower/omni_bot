@@ -1,0 +1,16 @@
+{
+  "tid": "t0133",
+  "attempt": 1,
+  "execution_id": "ce60b8d714ac43fca87dfd8121b5eddb",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0133_vlm_probe_cancel_and_profile_edit_ui_coverage",
+  "base_sha": "cbd4164ea81d5974fe8e63d5b345d5f73676aa34",
+  "spec_source_sha": "cbd4164ea81d5974fe8e63d5b345d5f73676aa34",
+  "tests": "`:app:testDebugUnitTest` 定向 VlmProbeTest + MultiVlmSettingsUiTest 全部通过（含新增取消/回填/竞态/零模型用例）",
+  "blackbox": "真机手输新增模型全流程（探测通过、保存、回填、删除恢复）见 device_evidence/",
+  "review": "Round1 代码 FAIL/测试 PASS → Round2 双轴 PASS（新增 2 minor 已修）→ Round3 双轴 PASS，overall PASS",
+  "review_scope": "b2133e38fd6f09c5",
+  "follow_up_tasks": [],
+  "findings": []
+}

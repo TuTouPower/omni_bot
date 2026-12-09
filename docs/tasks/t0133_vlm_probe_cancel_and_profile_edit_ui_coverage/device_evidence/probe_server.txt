@@ -1,0 +1,1 @@
+model=probe-model session_present=True reply=左白，右红

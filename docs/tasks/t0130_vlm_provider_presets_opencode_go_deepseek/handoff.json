@@ -1,0 +1,16 @@
+{
+  "tid": "t0130",
+  "attempt": 1,
+  "execution_id": "cb357eb748514641a9e3be945242f0f1",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0130_vlm_provider_presets_opencode_go_deepseek",
+  "base_sha": "cb9a8ffa40830ff48a7608413786bb412f6947f5",
+  "spec_source_sha": "cbd4164ea81d5974fe8e63d5b345d5f73676aa34",
+  "tests": "定向 VlmClientTest/VlmProbeTest/MultiVlmProfileTest/MultiVlmSettingsUiTest/ReadinessCheckupTest 全过；全量 `:app:testDebugUnitTest` BUILD SUCCESSFUL、0 failures",
+  "blackbox": "无独立黑盒（预设切换、请求头与请求体均离线可测，真实网络连通需用户密钥且不入仓）",
+  "review": "Round1 双轴 FAIL → Round2 双轴 FAIL → Round3 测试 PASS/代码 f0008 → Round4 双轴 PASS，overall PASS",
+  "review_scope": "9592b8da01addf86",
+  "follow_up_tasks": [],
+  "findings": []
+}

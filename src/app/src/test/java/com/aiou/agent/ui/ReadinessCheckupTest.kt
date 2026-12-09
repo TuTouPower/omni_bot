@@ -391,6 +391,11 @@ class ReadinessCheckupTest {
         val report = ReadinessDiagnostics.evaluate(input)
         assertTrue(report.light(ReadinessLightId.MODEL_API).ready)
         assertTrue(report.item("vlm_config")?.ready == true)
+        assertTrue(
+            "就绪摘要应呈现 provider 与模型，实际=${report.item("vlm_config")?.reason}",
+            report.item("vlm_config")!!.reason.contains("自定义 OpenAI 兼容接口") &&
+                report.item("vlm_config")!!.reason.contains("gpt-4o"),
+        )
         val voiceItem = report.item("asr_and_wake")!!
         assertFalse(voiceItem.ready)
         assertEquals(ReadinessLightId.VOICE_WAKE_AND_TTS, voiceItem.light)

@@ -23,14 +23,59 @@ class MultiVlmProfileTest {
     ) = VlmProfile(id, name, template, baseUrl, apiKey, model)
 
     @Test
-    fun `templates expose only public interfaces and no private gateway preset`() {
+    fun `templates expose public presets with defaults and no built-in keys`() {
+        // t0130 规格变更：新增 OpenCode Go 公开预设，取代此前「仅两模板」断言。
         assertEquals(
-            listOf(VlmTemplate.DEEPSEEK_OFFICIAL, VlmTemplate.CUSTOM_OPENAI_COMPATIBLE),
+            listOf(
+                VlmTemplate.DEEPSEEK_OFFICIAL,
+                VlmTemplate.CUSTOM_OPENAI_COMPATIBLE,
+                VlmTemplate.OPENCODE_GO,
+            ),
             VlmTemplate.entries,
         )
         assertEquals("https://api.deepseek.com/v1", VlmTemplate.DEEPSEEK_OFFICIAL.defaultBaseUrl)
+        assertEquals("deepseek-chat", VlmTemplate.DEEPSEEK_OFFICIAL.defaultModel)
         assertEquals("", VlmTemplate.CUSTOM_OPENAI_COMPATIBLE.defaultBaseUrl)
-        assertTrue(VlmTemplate.entries.none { it.defaultBaseUrl.contains("opencode") })
+        assertEquals("", VlmTemplate.CUSTOM_OPENAI_COMPATIBLE.defaultModel)
+        assertEquals("https://opencode.ai/inference/go/openai/v1", VlmTemplate.OPENCODE_GO.defaultBaseUrl)
+        assertEquals("hy4-flash", VlmTemplate.OPENCODE_GO.defaultModel)
+    }
+
+    @Test
+    fun `legacy or unknown template decodes as custom and Go profile round-trips`() {
+        val go = profile(
+            id = "go",
+            name = "Go Flash",
+            template = VlmTemplate.OPENCODE_GO,
+            baseUrl = VlmTemplate.OPENCODE_GO.defaultBaseUrl,
+            apiKey = "go-key",
+            model = "hy4-flash",
+        )
+        val config = AgentConfig().upsertVlmProfile(go).activateVlmProfile("go")
+        val encoded = AgentState(config = config).encode()
+        assertTrue(encoded, encoded.contains("OPENCODE_GO") && encoded.contains("hy4-flash"))
+        assertEquals(config, AgentState.decode(encoded).config)
+
+        val root = org.json.JSONObject(encoded)
+        val profiles = root.getJSONObject("config").getJSONArray("vlm_profiles")
+        profiles.getJSONObject(0).remove("template")
+        val legacyDecoded = AgentState.decode(root.toString()).config.activeVlmProfile()!!
+        assertEquals(VlmTemplate.CUSTOM_OPENAI_COMPATIBLE, legacyDecoded.template)
+        assertEquals("hy4-flash", legacyDecoded.model)
+        assertEquals(VlmTemplate.OPENCODE_GO.defaultBaseUrl, legacyDecoded.baseUrl)
+        assertEquals("go-key", legacyDecoded.apiKey)
+        assertEquals("go", legacyDecoded.id)
+        assertEquals("Go Flash", legacyDecoded.displayName)
+        // 以 Go 官方地址手填的自定义配置同样按 Go 契约识别
+        assertTrue(legacyDecoded.copy(baseUrl = "https://opencode.ai/inference/go/openai/v1").isOpenCodeGo())
+
+        val unknownRoot = org.json.JSONObject(encoded)
+        unknownRoot.getJSONObject("config").getJSONArray("vlm_profiles")
+            .getJSONObject(0).put("template", "FUTURE_TEMPLATE")
+        assertEquals(
+            VlmTemplate.CUSTOM_OPENAI_COMPATIBLE,
+            AgentState.decode(unknownRoot.toString()).config.activeVlmProfile()!!.template,
+        )
     }
 
     @Test
