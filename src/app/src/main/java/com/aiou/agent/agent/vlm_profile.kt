@@ -2,10 +2,15 @@ package com.aiou.agent.agent
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** 面向普通用户公开的接口模板；不内置任何私有网关或模型预设。 */
-internal enum class VlmTemplate(val label: String, val defaultBaseUrl: String) {
-    DEEPSEEK_OFFICIAL("DeepSeek 官方接口", "https://api.deepseek.com/v1"),
+/** 面向普通用户公开的接口预设；密钥始终由用户输入，不内置。 */
+internal enum class VlmTemplate(
+    val label: String,
+    val defaultBaseUrl: String,
+    val defaultModel: String = "",
+) {
+    DEEPSEEK_OFFICIAL("DeepSeek 官方接口", "https://api.deepseek.com/v1", "deepseek-chat"),
     CUSTOM_OPENAI_COMPATIBLE("自定义 OpenAI 兼容接口", ""),
+    OPENCODE_GO("OpenCode Go 接口", "https://opencode.ai/inference/go/openai/v1", "hy4-flash"),
 }
 
 /** 一条已保存的多模态视觉大模型配置。 */
@@ -29,6 +34,26 @@ internal data class VlmProfile(
 
     fun endpoint(): String = AgentConfig.endpoint(baseUrl, "/v1/chat/completions")
 
+    /** OpenCode Go 预设或已把官方 Go 网关地址填为自定义接口，都按 Go 契约发请求。 */
+    fun isOpenCodeGo(): Boolean {
+        if (template == VlmTemplate.OPENCODE_GO) return true
+        val url = baseUrl.trim().toHttpUrlOrNull() ?: return false
+        val segments = url.pathSegments
+        return url.host == "opencode.ai" &&
+            segments.size >= 2 && segments[0] == "inference" && segments[1] == "go"
+    }
+
+    fun providerLabel(): String =
+        if (isOpenCodeGo()) VlmTemplate.OPENCODE_GO.label else template.label
+
+    /** 仅 Go 的 hy4-flash 支持关闭思考；其余模型保持上游默认。 */
+    fun reasoningEffort(): String? =
+        if (isOpenCodeGo() && model.trim().equals("hy4-flash", ignoreCase = true)) {
+            "no_think"
+        } else {
+            null
+        }
+
     private fun isHttpUrl(raw: String): Boolean {
         val trimmed = raw.trim().lowercase()
         return trimmed.startsWith("http://") || trimmed.startsWith("https://")
@@ -42,7 +67,12 @@ internal object VlmRequestHeaders {
 
     fun newSessionId(): String = java.util.UUID.randomUUID().toString()
 
-    fun apply(builder: okhttp3.Request.Builder, sessionId: String): okhttp3.Request.Builder = builder
-        .header("User-Agent", USER_AGENT)
-        .header(SESSION_HEADER, sessionId)
+    fun apply(
+        builder: okhttp3.Request.Builder,
+        sessionId: String,
+        includeSession: Boolean,
+    ): okhttp3.Request.Builder {
+        val withAgent = builder.header("User-Agent", USER_AGENT)
+        return if (includeSession) withAgent.header(SESSION_HEADER, sessionId) else withAgent
+    }
 }

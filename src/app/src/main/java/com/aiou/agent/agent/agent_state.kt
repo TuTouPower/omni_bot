@@ -201,7 +201,8 @@ internal data class AgentState(
             VlmProfile(
                 id = profile.string("id"),
                 displayName = profile.string("display_name"),
-                template = VlmTemplate.valueOf(profile.string("template")),
+                template = VlmTemplate.entries.firstOrNull { it.name == profile.optString("template") }
+                    ?: VlmTemplate.CUSTOM_OPENAI_COMPATIBLE,
                 baseUrl = profile.string("base_url"),
                 apiKey = profile.string("api_key"),
                 model = profile.string("model"),

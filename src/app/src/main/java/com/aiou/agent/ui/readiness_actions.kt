@@ -160,6 +160,8 @@ internal object ReadinessCollector {
             vlmModelConfigured = activeProfile?.model?.isNotBlank() == true,
             vlmProfileCount = effectiveConfig.vlmProfiles.size,
             vlmValidationError = config?.vlmValidationError(),
+            vlmProviderLabel = activeProfile?.providerLabel().orEmpty(),
+            vlmModelName = activeProfile?.model.orEmpty(),
         )
     }
 }

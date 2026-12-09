@@ -35,11 +35,11 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：设置页可选择 OpenCode Go、DeepSeek 官方、自定义 OpenAI 三种 provider；选择预设后 base URL 与默认模型被自动填入，密钥始终由用户输入（UI 测试断言三态切换与填充结果）。
-- [ ] AC-0002：OpenCode Go 请求携带稳定的 `x-opencode-session`（同一任务内不变）、`hy4-flash` 时 `reasoning_effort: "no_think"` 与自定义 User-Agent（请求构建测试断言请求头/请求体）。
-- [ ] AC-0003：非 Go provider（DeepSeek 官方与自定义）不发送 Go 专属会话头与 `reasoning_effort`，既有 OpenAI 兼容行为不变（测试断言）。
-- [ ] AC-0004：旧配置升级后以自定义 provider 形态加载，原 base URL、模型与密钥保留且可发起请求；升级已加密备份的配置后 provider/model 字段完整还原（迁移测试断言）。
-- [ ] AC-0005：readiness 摘要与加密备份中同步呈现 provider 与模型标识（测试断言序列化结果）。
+- [x] AC-0001：设置页可选择 OpenCode Go、DeepSeek 官方、自定义 OpenAI 三种 provider；选择预设后 base URL 与默认模型被自动填入，密钥始终由用户输入（UI 测试断言三态切换与填充结果）。
+- [x] AC-0002：OpenCode Go 请求携带稳定的 `x-opencode-session`（同一任务内不变）、`hy4-flash` 时 `reasoning_effort: "no_think"` 与自定义 User-Agent（请求构建测试断言请求头/请求体）。
+- [x] AC-0003：非 Go provider（DeepSeek 官方与自定义）不发送 Go 专属会话头与 `reasoning_effort`，既有 OpenAI 兼容行为不变（测试断言）。
+- [x] AC-0004：旧配置升级后以自定义 provider 形态加载，原 base URL、模型与密钥保留且可发起请求；升级已加密备份的配置后 provider/model 字段完整还原（迁移测试断言）。
+- [x] AC-0005：readiness 摘要与加密备份中同步呈现 provider 与模型标识（测试断言序列化结果）。
 
 ### 可测试性声明
 

@@ -240,6 +240,7 @@ internal class VlmMultimodalProbe(
                     .url(profile.endpoint())
                     .header("Authorization", "Bearer ${profile.apiKey}"),
                 sessionId,
+                includeSession = profile.isOpenCodeGo(),
             ).post(body.toRequestBody(JSON)).build()
         } catch (_: IllegalArgumentException) {
             return VlmProbeOutcome(
@@ -291,7 +292,7 @@ internal class VlmMultimodalProbe(
                     JSONObject().put("url", challenge.imageDataUri()),
                 ),
             )
-        return JSONObject()
+        val body = JSONObject()
             .put("model", profile.model)
             .put(
                 "messages",
@@ -301,7 +302,8 @@ internal class VlmMultimodalProbe(
             )
             .put("temperature", 0)
             .put("max_tokens", MAX_TOKENS)
-            .toString()
+        profile.reasoningEffort()?.let { body.put("reasoning_effort", it) }
+        return body.toString()
     }
 
     private fun evaluateContent(raw: String, challenge: VlmProbeChallenge): VlmProbeOutcome {

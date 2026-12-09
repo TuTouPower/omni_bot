@@ -133,6 +133,9 @@ class AgentSettingsActivity : AppCompatActivity() {
     private var ttsProbe: TtsHealthProbe? = null
     private var pendingConnectAction: (() -> Unit)? = null
     private var editingVlmProfileId: String? = null
+    private var vlmFilledBaseUrl: String? = null
+    private var vlmFilledModelName: String? = null
+    private var vlmEditorHandledPosition: Int = -1
     private var vlmEditorGeneration = 0
     private var activeProbeJob: Job? = null
     private val activeProbeCall = AtomicReference<Call?>()
@@ -293,8 +296,28 @@ class AgentSettingsActivity : AppCompatActivity() {
         vlmTemplate.setOnItemSelectedListener(object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
                 val template = VlmTemplate.entries.getOrNull(position) ?: return
-                if (editingVlmProfileId == null && vlmBase.text.isNullOrBlank() && template.defaultBaseUrl.isNotBlank()) {
+                if (position == vlmEditorHandledPosition) return
+                vlmEditorHandledPosition = position
+                // 字段为空或仍等于基线（自动填充值/已知预设默认）时随预设切换覆盖；用户自填不覆盖。
+                // 经 CUSTOM 中转（其默认为空）不改字段，仅当当前值本身是已知默认时才记为基线。
+                val baseText = vlmBase.text.toString()
+                if (template.defaultBaseUrl.isNotBlank() && (baseText.isBlank() || baseText == vlmFilledBaseUrl)) {
                     vlmBase.setText(template.defaultBaseUrl)
+                    vlmFilledBaseUrl = template.defaultBaseUrl
+                } else if (template.defaultBaseUrl.isBlank()) {
+                    vlmFilledBaseUrl = baseText.takeIf { known ->
+                        VlmTemplate.entries.any { it.defaultBaseUrl == known }
+                    }
+                }
+                val modelField = findViewById<EditText>(R.id.etVlmModel)
+                val modelText = modelField.text.toString()
+                if (template.defaultModel.isNotBlank() && (modelText.isBlank() || modelText == vlmFilledModelName)) {
+                    modelField.setText(template.defaultModel)
+                    vlmFilledModelName = template.defaultModel
+                } else if (template.defaultModel.isBlank()) {
+                    vlmFilledModelName = modelText.takeIf { known ->
+                        VlmTemplate.entries.any { it.defaultModel == known }
+                    }
                 }
             }
 
@@ -1293,11 +1316,23 @@ class AgentSettingsActivity : AppCompatActivity() {
         val base = findViewById<EditText>(R.id.etVlmBase)
         editingVlmProfileId = profile?.id
         vlmEditorGeneration++
-        spinner.setSelection(VlmTemplate.entries.indexOf(profile?.template ?: VlmTemplate.DEEPSEEK_OFFICIAL))
+        val initialTemplate = profile?.template ?: VlmTemplate.DEEPSEEK_OFFICIAL
+        // 程序化选中当前模板位置：布局后分发的回调按已处理位置忽略，避免打开编辑器时覆写已存值。
+        vlmEditorHandledPosition = VlmTemplate.entries.indexOf(initialTemplate)
+        spinner.setSelection(vlmEditorHandledPosition)
         findViewById<EditText>(R.id.etVlmDisplayName).setText(profile?.displayName.orEmpty())
         base.setText(profile?.baseUrl ?: profile?.template?.defaultBaseUrl ?: VlmTemplate.DEEPSEEK_OFFICIAL.defaultBaseUrl)
         findViewById<EditText>(R.id.etVlmKey).setText(profile?.apiKey.orEmpty())
-        findViewById<EditText>(R.id.etVlmModel).setText(profile?.model.orEmpty())
+        findViewById<EditText>(R.id.etVlmModel).setText(
+            profile?.model ?: initialTemplate.defaultModel,
+        )
+        // 基线只认已知预设默认值：已存自定义端点/模型不记基线，切换预设不覆盖。
+        vlmFilledBaseUrl = base.text.toString().takeIf { known ->
+            VlmTemplate.entries.any { it.defaultBaseUrl == known }
+        }
+        vlmFilledModelName = findViewById<EditText>(R.id.etVlmModel).text.toString().takeIf { known ->
+            VlmTemplate.entries.any { it.defaultModel == known }
+        }
         findViewById<TextView>(R.id.tvVlmProbeStatus).text = ""
         findViewById<Button>(R.id.btnTestVlm).isEnabled = true
         findViewById<Button>(R.id.btnSaveVlmProfile).isEnabled = true

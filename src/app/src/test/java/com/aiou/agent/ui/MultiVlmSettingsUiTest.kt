@@ -7,6 +7,7 @@ import android.widget.EditText
 import android.widget.Spinner
 import android.widget.TextView
 import com.aiou.agent.R
+import com.aiou.agent.agent.AgentConfig
 import com.aiou.agent.agent.LocalAgentStore
 import com.aiou.agent.agent.SecretStore
 import com.aiou.agent.agent.StandaloneAgentHost
@@ -382,6 +383,118 @@ class MultiVlmSettingsUiTest {
         idleUntil { testButton.isEnabled }
         assertTrue(
             activity.findViewById<TextView>(R.id.tvVlmProbeStatus).text.toString().contains("第二轮通过结果"),
+        )
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `selecting a provider preset fills default base url and model for a new profile`() {
+        val controller = Robolectric.buildActivity(AgentSettingsActivity::class.java).setup()
+        val activity = controller.get()
+        activity.openModelSheet()
+        activity.findViewById<Button>(R.id.btnAddVlmProfile).performClick()
+        // 默认 DeepSeek 预设打开即填默认地址与模型，密钥框保持由用户填写
+        assertEquals(
+            VlmTemplate.DEEPSEEK_OFFICIAL.defaultBaseUrl,
+            activity.findViewById<EditText>(R.id.etVlmBase).text.toString(),
+        )
+        assertEquals(
+            VlmTemplate.DEEPSEEK_OFFICIAL.defaultModel,
+            activity.findViewById<EditText>(R.id.etVlmModel).text.toString(),
+        )
+        assertEquals("", activity.findViewById<EditText>(R.id.etVlmKey).text.toString())
+
+        // 主流路径：不清空已填 DeepSeek 默认值，经 CUSTOM 中转再切 Go 也应覆盖为 Go 默认值
+        activity.findViewById<Spinner>(R.id.spinnerVlmTemplate)
+            .setSelection(VlmTemplate.entries.indexOf(VlmTemplate.CUSTOM_OPENAI_COMPATIBLE))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(
+            VlmTemplate.DEEPSEEK_OFFICIAL.defaultBaseUrl,
+            activity.findViewById<EditText>(R.id.etVlmBase).text.toString(),
+        )
+        activity.findViewById<Spinner>(R.id.spinnerVlmTemplate)
+            .setSelection(VlmTemplate.entries.indexOf(VlmTemplate.OPENCODE_GO))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(
+            VlmTemplate.OPENCODE_GO.defaultBaseUrl,
+            activity.findViewById<EditText>(R.id.etVlmBase).text.toString(),
+        )
+        assertEquals(
+            VlmTemplate.OPENCODE_GO.defaultModel,
+            activity.findViewById<EditText>(R.id.etVlmModel).text.toString(),
+        )
+        // 用户自填内容不被后续预设切换覆盖
+        activity.findViewById<EditText>(R.id.etVlmBase).setText("https://my.gateway.example.com/v1")
+        activity.findViewById<Spinner>(R.id.spinnerVlmTemplate)
+            .setSelection(VlmTemplate.entries.indexOf(VlmTemplate.DEEPSEEK_OFFICIAL))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(
+            "https://my.gateway.example.com/v1",
+            activity.findViewById<EditText>(R.id.etVlmBase).text.toString(),
+        )
+
+        activity.findViewById<Spinner>(R.id.spinnerVlmTemplate)
+            .setSelection(VlmTemplate.entries.indexOf(VlmTemplate.OPENCODE_GO))
+        shadowOf(Looper.getMainLooper()).idle()
+        activity.fillEditor("Go Flash", VlmTemplate.OPENCODE_GO.defaultBaseUrl, "user-key", "hy4-flash")
+        activity.pressSaveProfile()
+        val store = LocalAgentStore(RuntimeEnvironment.getApplication(), secrets)
+        idleUntil { store.loadConfig().vlmProfiles.size == 1 }
+        val saved = store.loadConfig().vlmProfiles.single()
+        assertEquals(VlmTemplate.OPENCODE_GO, saved.template)
+
+        // 编辑已有配置时切换预设，基线值同样随切换更新
+        activity.findViewById<View>(R.id.llVlmProfileList)
+            .findViewWithTag<View>("vlm_edit_${saved.id}")
+            .performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(
+            VlmTemplate.OPENCODE_GO.defaultBaseUrl,
+            activity.findViewById<EditText>(R.id.etVlmBase).text.toString(),
+        )
+        activity.findViewById<Spinner>(R.id.spinnerVlmTemplate)
+            .setSelection(VlmTemplate.entries.indexOf(VlmTemplate.DEEPSEEK_OFFICIAL))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(
+            VlmTemplate.DEEPSEEK_OFFICIAL.defaultBaseUrl,
+            activity.findViewById<EditText>(R.id.etVlmBase).text.toString(),
+        )
+        assertEquals(
+            VlmTemplate.DEEPSEEK_OFFICIAL.defaultModel,
+            activity.findViewById<EditText>(R.id.etVlmModel).text.toString(),
+        )
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `opening an existing customised profile does not overwrite saved endpoint or model`() {
+        val store = LocalAgentStore(RuntimeEnvironment.getApplication(), secrets)
+        val saved = VlmProfile(
+            id = "custom-go",
+            displayName = "Custom Go",
+            template = VlmTemplate.OPENCODE_GO,
+            baseUrl = "https://my-go.example.com/v1",
+            apiKey = "user-key",
+            model = "my-go-model",
+        )
+        store.saveConfig(AgentConfig().upsertVlmProfile(saved))
+        val controller = Robolectric.buildActivity(AgentSettingsActivity::class.java).setup()
+        val activity = controller.get()
+        activity.openModelSheet()
+        activity.findViewById<View>(R.id.llVlmProfileList)
+            .findViewWithTag<View>("vlm_edit_${saved.id}")
+            .performClick()
+        repeat(10) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertEquals(
+            "https://my-go.example.com/v1",
+            activity.findViewById<EditText>(R.id.etVlmBase).text.toString(),
+        )
+        assertEquals(
+            "my-go-model",
+            activity.findViewById<EditText>(R.id.etVlmModel).text.toString(),
         )
         controller.pause().stop().destroy()
     }
