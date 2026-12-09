@@ -141,6 +141,7 @@ internal data class Decision(
     val actions: List<AgentAction> = emptyList(),
     val thought: String = "",
     val risk: Boolean = false,
+    val riskKind: RiskHandoffKind? = null,
     val reply: String? = null,
     val askUser: String? = null,
     val frameSeq: Long? = null,
@@ -149,6 +150,7 @@ internal data class Decision(
     val notes: List<String> = emptyList(),
     val progress: String? = null,
     val requestImage: Boolean = false,
+    val rawResponse: String? = null,
 ) {
     fun resolvedActions(): List<AgentAction> = when {
         actions.isNotEmpty() -> actions
@@ -161,7 +163,8 @@ internal object VlmRequestBuilder {
     fun systemPrompt(
         scopeMode: AgentScopeMode,
         enabledTools: Set<HarnessTool> = HarnessTool.DEFAULT_ALL,
-    ): String = PromptAssembler.assembleSystemPrompt(scopeMode, enabledTools)
+        riskGuardEnabled: Boolean = true,
+    ): String = PromptAssembler.assembleSystemPrompt(scopeMode, enabledTools, riskGuardEnabled)
 
     fun build(
         config: AgentConfig,
@@ -249,11 +252,12 @@ internal object VlmRequestBuilder {
                 )
             }
         }
+        val profile = config.activeVlmProfile()
         return JSONObject()
-            .put("model", config.vlmModel)
+            .put("model", profile?.model.orEmpty())
             .put(
                 "messages", JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", systemPrompt(config.scopeMode, enabledTools)))
+                    .put(JSONObject().put("role", "system").put("content", systemPrompt(config.scopeMode, enabledTools, config.riskGuardEnabled)))
                     .put(JSONObject().put("role", "user").put("content", content))
             )
             .put("temperature", 0)
@@ -310,6 +314,9 @@ internal object ActionParser {
         val risk = json.optBoolean("risk", false)
         val thought = json.optNonBlankString("thought").orEmpty()
         val actionObj = json.opt("action") as? JSONObject
+        val explicitRiskKind = listOf("risk_kind", "handoff_kind", "risk_type")
+            .firstNotNullOfOrNull { json.optNonBlankString(it) }
+            ?.let { RiskHandoffKind.fromWire(it) }
         val reply = listOfNotNull(
             json.optNonBlankString("reply"),
             actionObj?.optNonBlankString("reply"),
@@ -325,6 +332,7 @@ internal object ActionParser {
             return Decision(
                 askUser = it,
                 risk = risk,
+                riskKind = explicitRiskKind,
                 thought = thought,
                 frameSeq = frameSeq,
                 notes = notes,
@@ -334,7 +342,9 @@ internal object ActionParser {
         if (risk) {
             return Decision(
                 risk = true,
+                riskKind = explicitRiskKind ?: reply?.let { RiskHandoffKind.inferFromText(it) },
                 thought = thought,
+                reply = reply,
                 frameSeq = frameSeq,
                 notes = notes,
                 progress = progress,

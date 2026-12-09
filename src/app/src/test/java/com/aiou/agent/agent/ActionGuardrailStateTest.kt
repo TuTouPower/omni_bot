@@ -5,6 +5,47 @@ import org.junit.Test
 
 class ActionGuardrailStateTest {
     @Test
+    fun `unconfirmed input recovers on matching readback or a named list selection`() {
+        val chooseStation = AgentAction.Tap(200, 450)
+        val submit = AgentAction.Tap(850, 800)
+        val stale = UiSnapshot(
+            foregroundPackage = "com.aiou.testapp",
+            allowedPackage = true,
+            editableFields = listOf(EditableFieldState("旧站点", focused = true)),
+            clickableTargets = listOf(
+                ClickableTarget("北京站", NormalizedRect(100, 400, 300, 500)),
+                ClickableTarget("提交", NormalizedRect(800, 750, 900, 850)),
+            ),
+        )
+        val missed = ExecutionResult(ok = true, reason = "回读未确认", textCommitted = false)
+        val delayedGuard = ActionGuardrailState()
+        delayedGuard.recordExecuted(AgentAction.Type("北京"), missed, stale)
+        assertTrue(delayedGuard.evaluateBeforeExecute(submit, stale) is GuardOutcome.BlockRecoverable)
+        val landed = stale.copy(editableFields = listOf(EditableFieldState("北京", focused = true)))
+        assertTrue(delayedGuard.evaluateBeforeExecute(submit, landed) is GuardOutcome.Allow)
+
+        val selectionGuard = ActionGuardrailState()
+        selectionGuard.recordExecuted(AgentAction.Type("北京"), missed, stale)
+        assertTrue(selectionGuard.evaluateBeforeExecute(chooseStation, stale) is GuardOutcome.Allow)
+        selectionGuard.recordExecuted(chooseStation, ExecutionResult(ok = true), stale)
+        assertTrue(selectionGuard.evaluateBeforeExecute(submit, stale.copy(editableFields = emptyList())) is GuardOutcome.Allow)
+
+        val focusShiftGuard = ActionGuardrailState()
+        focusShiftGuard.recordExecuted(AgentAction.Type("北京"), missed, stale)
+        val focusShifted = stale.copy(
+            editableFields = listOf(
+                EditableFieldState("北京", focused = false),
+                EditableFieldState("", focused = true),
+            ),
+        )
+        focusShiftGuard.recordExecuted(AgentAction.Tap(500, 150), ExecutionResult(ok = true), focusShifted)
+        assertTrue(
+            "目标文本已落在前序输入框、改点焦点后提交不得误拦",
+            focusShiftGuard.evaluateBeforeExecute(submit, focusShifted) is GuardOutcome.Allow,
+        )
+    }
+
+    @Test
     fun `self-app allows home while blocking long press, swipe, key and self-launch`() {
         val selfGuard = ActionGuardrailState()
         val selfSnap = UiSnapshot(AgentPackages.SELF_APP, allowedPackage = true)

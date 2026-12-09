@@ -34,10 +34,17 @@ interface ImeInputConnectionAdapter {
     fun commitText(text: CharSequence, newCursorPosition: Int): Boolean
 }
 
+/** 输入法整段直交结果：区分失败、成功提交与成功替换清空，供诚实回执使用。 */
+enum class ImeCommitOutcome {
+    FAILED,
+    COMMITTED,
+    COMMITTED_WITH_CLEAR,
+}
+
 /** 第 1.5 级中间通道：在 `ACTION_SET_TEXT` 不可用且进入剪贴板长按粘贴前，通过系统输入法整段直交文本。 */
 interface ImeTextCommitter {
     fun isSupported(): Boolean
-    fun commitWholeText(text: String, clearFirst: Boolean = false): Boolean
+    fun commitWholeText(text: String, clearFirst: Boolean = false): ImeCommitOutcome
 }
 
 /**
@@ -56,16 +63,22 @@ class AccessibilityImeTextCommitter(
         return resolveConnection() != null
     }
 
-    override fun commitWholeText(text: String, clearFirst: Boolean): Boolean {
-        if (sdkIntProvider() < Build.VERSION_CODES.TIRAMISU) return false
-        val conn = resolveConnection() ?: return false
+    override fun commitWholeText(text: String, clearFirst: Boolean): ImeCommitOutcome {
+        if (sdkIntProvider() < Build.VERSION_CODES.TIRAMISU) return ImeCommitOutcome.FAILED
+        val conn = resolveConnection() ?: return ImeCommitOutcome.FAILED
         return runCatching {
             conn.finishComposingText()
-            if (clearFirst) {
+            val cleared = if (clearFirst) {
                 conn.deleteSurroundingText(MAX_CLEAR_CHARS, MAX_CLEAR_CHARS)
+            } else {
+                false
             }
-            conn.commitText(text, 1)
-        }.getOrDefault(false)
+            if (!conn.commitText(text, 1)) return@runCatching ImeCommitOutcome.FAILED
+            when {
+                clearFirst && cleared -> ImeCommitOutcome.COMMITTED_WITH_CLEAR
+                else -> ImeCommitOutcome.COMMITTED
+            }
+        }.getOrDefault(ImeCommitOutcome.FAILED)
     }
 
     private fun resolveConnection(): ImeInputConnectionAdapter? {
@@ -106,6 +119,7 @@ class AccessibilityImeTextCommitter(
 /** 基于 `AccessibilityService` 实时刷新目标输入框并执行回读（密码框严格拒绝明文回读）。 */
 class AccessibilityNodeFieldInspector(
     private val serviceProvider: () -> AccessibilityService?,
+    private val passwordFieldsAllowed: () -> Boolean = { false },
 ) : NodeFieldInspector {
 
     override fun inspectTargetField(targetPoint: NormalizedPoint?): InputFieldSnapshot? =
@@ -117,7 +131,7 @@ class AccessibilityNodeFieldInspector(
     override fun clearFocusedField(): Boolean {
         val node = findFocusedEditableNode() ?: return false
         return try {
-            if (node.isPassword) return false
+            if (node.isPassword && !passwordFieldsAllowed()) return false
             val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
             }
@@ -135,7 +149,7 @@ class AccessibilityNodeFieldInspector(
             }
             val isPwd = node.isPassword
             val hint = node.hintText?.toString()?.takeIf { it.isNotEmpty() }
-            val actualText = if (isPwd) {
+            val actualText = if (isPwd && !passwordFieldsAllowed()) {
                 null
             } else {
                 extractCommittedEditableText(node, hint)
@@ -162,33 +176,7 @@ class AccessibilityNodeFieldInspector(
 
     private fun findFocusedEditableNode(): AccessibilityNodeInfo? {
         val service = serviceProvider() ?: return null
-        val direct = service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        if (direct != null) {
-            if (direct.isEditable || direct.className?.toString()?.endsWith("EditText") == true || direct.isPassword) {
-                return direct
-            }
-            direct.safeRecycle()
-        }
-        val windows = service.windows.orEmpty()
-        for (window in windows) {
-            if (!window.isActive) continue
-            val root = window.root ?: continue
-            val queue = ArrayDeque<AccessibilityNodeInfo>()
-            queue.add(root)
-            while (queue.isNotEmpty()) {
-                val n = queue.removeFirst()
-                val editable = n.isEditable || n.className?.toString()?.endsWith("EditText") == true
-                if (editable && n.isFocused) {
-                    queue.forEach { it.safeRecycle() }
-                    return n
-                }
-                for (i in 0 until n.childCount) {
-                    n.getChild(i)?.let(queue::add)
-                }
-                n.safeRecycle()
-            }
-        }
-        return null
+        return findFocusedEditableInputNode(service)
     }
 }
 
@@ -201,14 +189,19 @@ data class TextInputReceipt(
     val submitRoute: SubmitRoute? = null,
     val clearedFirst: Boolean = false,
     val diagnosticNote: String = "",
+    /** 无任何可读编辑节点（纯自绘/画布框）：通道成功执行但无法回读，不禁止用户后续手动提交。 */
+    val unobservable: Boolean = false,
 ) {
+    /** 已核验上屏，或无节点但通道成功执行（沿用画布框凭成功回执放行的既有语义）。 */
+    fun countsAsCommitted(): Boolean = verified || unobservable
+
     fun formatHonestSummary(requestedText: String): String = buildString {
         append("通道=").append(routeLabel(route))
         if (clearedFirst) append("，已先清空原内容")
-        if (verified) {
-            append("，回读一致")
-        } else {
-            append("，回读不一致")
+        when {
+            verified -> append("，回读一致")
+            unobservable -> append("，无可读节点未核验")
+            else -> append("，回读不一致")
         }
         if (readbackPreview != null) {
             val preview = readbackPreview.replace('\n', ' ').take(MAX_PREVIEW_CHARS)

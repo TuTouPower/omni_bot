@@ -103,6 +103,8 @@ internal data class AgentRunConfig(
     val frameTimeoutMs: Long = 5_000L,
     val limitMode: ExecutionLimitMode = ExecutionLimitMode.STEPS,
     val maxDurationMs: Long = AgentConfig.DEFAULT_MAX_DURATION_SEC * 1_000L,
+    val riskGuardEnabled: Boolean = true,
+    val scopeMode: AgentScopeMode = AgentScopeMode.DAILY,
 )
 
 internal data class RunResult(
@@ -115,4 +117,6 @@ internal data class RunResult(
     val noteProgress: String? = null,
     val finishStatus: FinishStatus? = null,
     val noteEntries: List<NotebookEntry> = emptyList(),
+    val runtimeLogId: String? = null,
+    val handoffKind: RiskHandoffKind? = null,
 )

@@ -64,6 +64,7 @@ class PointerExecutorTest {
             config = config,
             sleeper = { },
             screenSizeProvider = screenSizeProvider,
+            systemBleHidReadyProvider = { true },
         )
         return Triple(transport, client, executor)
     }

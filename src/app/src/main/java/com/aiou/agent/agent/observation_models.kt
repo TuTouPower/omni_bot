@@ -8,6 +8,18 @@ internal enum class ScreenZone(val title: String) {
     BOTTOM_BAR("底栏"),
 }
 
+internal enum class HorizontalPosition(val label: String) {
+    LEFT("左"), CENTER("中"), RIGHT("右");
+
+    companion object {
+        fun fromScreenX(x: Int): HorizontalPosition = when {
+            x < 333 -> LEFT
+            x > 667 -> RIGHT
+            else -> CENTER
+        }
+    }
+}
+
 internal data class IndexedElement(
     val ref: String,
     val index: Int,
@@ -27,8 +39,10 @@ internal data class IndexedElement(
     val selected: Boolean = false,
     val fromOverlayWindow: Boolean = false,
     val scrollable: Boolean = false,
+    val horizontalPosition: HorizontalPosition? = null,
 ) {
     fun nonDefaultStates(): List<String> = buildList {
+        horizontalPosition?.let { add(it.label) }
         if (fromOverlayWindow) add("弹窗")
         if (scrollable) add("可滚")
         if (!enabled) add("禁用")
@@ -115,6 +129,13 @@ internal sealed class TargetResolution {
         val candidates: List<IndexedElement>,
         val diagnosticHint: String,
     ) : TargetResolution()
+
+    data class Ambiguous(val query: String, val candidates: List<IndexedElement>) : TargetResolution() {
+        fun candidateDescriptions(): List<String> = candidates.map { element ->
+            val position = element.horizontalPosition ?: HorizontalPosition.fromScreenX(element.centerX)
+            "${element.ref} ${element.zone.title}${position.label} (${element.centerX},${element.centerY})"
+        }
+    }
 }
 
 internal object ElementTargetResolver {
@@ -139,9 +160,13 @@ internal object ElementTargetResolver {
         return sb.toString().lowercase(Locale.ROOT)
     }
 
-    fun resolve(target: String, elements: List<IndexedElement>): TargetResolution {
+    fun resolve(
+        target: String,
+        elements: List<IndexedElement>,
+        allowPasswordFields: Boolean = false,
+    ): TargetResolution {
         val query = target.trim()
-        val usable = elements.filter { !it.password && it.enabled }
+        val usable = elements.filter { (allowPasswordFields || !it.password) && it.enabled }
         val interactive = usable.filter { it.clickable || it.editable }
         if (query.isEmpty()) {
             val top = interactive.take(MAX_CANDIDATES)
@@ -155,7 +180,7 @@ internal object ElementTargetResolver {
         REF_REGEX.matchEntire(query)?.let { m ->
             val refNum = m.groupValues[1].toIntOrNull()
             val byRef = if (refNum != null) elements.firstOrNull { it.index == refNum } else null
-            if (byRef != null && !byRef.password && byRef.enabled) {
+            if (byRef != null && (allowPasswordFields || !byRef.password) && byRef.enabled) {
                 return TargetResolution.Matched(byRef, byRef.centerX, byRef.centerY, matchedBy = "ref")
             }
             val top = interactive.take(MAX_CANDIDATES)
@@ -176,7 +201,11 @@ internal object ElementTargetResolver {
             )
         }
 
-        // 2) 文本或 viewId 精确匹配（同屏唯一命中时优先可交互节点；若存在多个同名可交互节点且按纯文本查，仍优先首个并兼容旧语义）
+        val foldedQuery = foldText(query)
+        val matchingLabels = interactive.filter { foldText(it.label) == foldedQuery }
+        if (matchingLabels.size > 1) return TargetResolution.Ambiguous(query, matchingLabels)
+
+        // 2) 文本或 viewId 精确匹配
         val exactMatch = interactive.firstOrNull { it.label == query }
             ?: usable.firstOrNull { it.label == query }
             ?: interactive.firstOrNull { matchesViewIdExact(it.viewId, query) }
@@ -186,9 +215,8 @@ internal object ElementTargetResolver {
         }
 
         // 3) 大小写、空白与全角半角折叠后的等值匹配
-        val foldedQuery = foldText(query)
         if (foldedQuery.isNotEmpty()) {
-            val foldedMatch = interactive.firstOrNull { foldText(it.label) == foldedQuery }
+            val foldedMatch = matchingLabels.firstOrNull()
                 ?: usable.firstOrNull { foldText(it.label) == foldedQuery }
                 ?: interactive.firstOrNull { matchesViewIdFolded(it.viewId, foldedQuery) }
                 ?: usable.firstOrNull { matchesViewIdFolded(it.viewId, foldedQuery) }

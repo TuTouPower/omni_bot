@@ -7,14 +7,22 @@ internal data class AgentState(
     val config: AgentConfig = AgentConfig(),
     val records: List<TaskRecord> = emptyList(),
     val memory: Map<String, String> = emptyMap(),
-    val pairing: String? = null,
 ) {
     fun encode(): String = JSONObject()
         .put("version", VERSION)
         .put("config", JSONObject()
-            .put("vlm_base_url", config.vlmBaseUrl)
-            .put("vlm_api_key", config.vlmApiKey)
-            .put("vlm_model", config.vlmModel)
+            .put("vlm_profiles", JSONArray().apply {
+                config.vlmProfiles.forEach { profile ->
+                    put(JSONObject()
+                        .put("id", profile.id)
+                        .put("display_name", profile.displayName)
+                        .put("template", profile.template.name)
+                        .put("base_url", profile.baseUrl)
+                        .put("api_key", profile.apiKey)
+                        .put("model", profile.model))
+                }
+            })
+            .put("active_vlm_profile_id", config.activeVlmProfileId ?: JSONObject.NULL)
             .put("hid_token", config.hidToken)
             .put("scope_mode", config.scopeMode.name)
             .put("announce_steps", config.announceSteps)
@@ -24,7 +32,13 @@ internal data class AgentState(
             .put("stuck_threshold", config.stuckThreshold)
             .put("capture_short_side", config.captureMaxShortSide)
             .put("max_history", config.maxHistory)
-            .put("history_days", config.historyMaxAgeDays))
+            .put("history_days", config.historyMaxAgeDays)
+            .put("runtime_log_quota_mb", config.runtimeLogQuotaMb)
+            .put("api_enabled", config.apiEnabled)
+            .put("api_port", config.apiPort)
+            .put("api_token", config.apiToken)
+            .put("risk_guard_enabled", config.riskGuardEnabled)
+            .put("voice_source_mode", config.voiceSourceMode.name))
         .put("task_records", JSONArray().apply {
             records.forEach { record ->
                 put(JSONObject()
@@ -43,25 +57,29 @@ internal data class AgentState(
                     .put("note_progress", record.noteProgress ?: JSONObject.NULL)
                     .put("source", record.source)
                     .put("wake_word", record.wakeWord)
-                    .put("blocked_reason", record.blockedReason))
+                    .put("blocked_reason", record.blockedReason)
+                    .put("handoff_kind", record.handoffKind?.name?.lowercase() ?: JSONObject.NULL))
             }
         })
         .put("user_memory", JSONObject(memory))
-        .put("pairing", pairing ?: JSONObject.NULL)
         .toString()
 
     companion object {
-        private const val VERSION = 1
+        private const val VERSION = 3
 
         fun decode(raw: String): AgentState {
             val root = JSONObject(raw)
-            require(root.get("version") == VERSION) { "此版本无法读取存储格式" }
+            val version = root.get("version") as Int
+            require(version in 2..VERSION) { "此版本无法读取存储格式" }
             val config = root.getJSONObject("config")
             return AgentState(
                 config = AgentConfig(
-                    vlmBaseUrl = config.string("vlm_base_url"),
-                    vlmApiKey = config.string("vlm_api_key"),
-                    vlmModel = config.string("vlm_model"),
+                    vlmProfiles = readProfiles(config.getJSONArray("vlm_profiles")),
+                    activeVlmProfileId = if (config.isNull("active_vlm_profile_id")) {
+                        null
+                    } else {
+                        config.string("active_vlm_profile_id")
+                    },
                     hidToken = config.string("hid_token"),
                     scopeMode = AgentScopeMode.valueOf(config.string("scope_mode")),
                     announceSteps = config.get("announce_steps") as Boolean,
@@ -86,10 +104,33 @@ internal data class AgentState(
                     },
                     maxHistory = config.int("max_history").also { require(it > 0) },
                     historyMaxAgeDays = config.int("history_days").also { require(it > 0) },
+                    runtimeLogQuotaMb = if (config.has("runtime_log_quota_mb")) {
+                        config.int("runtime_log_quota_mb").also {
+                            require(it in AgentConfig.MIN_RUNTIME_LOG_QUOTA_MB..AgentConfig.MAX_RUNTIME_LOG_QUOTA_MB)
+                        }
+                    } else {
+                        AgentConfig.DEFAULT_RUNTIME_LOG_QUOTA_MB
+                    },
+                    apiEnabled = if (config.has("api_enabled")) config.getBoolean("api_enabled") else false,
+                    apiPort = if (config.has("api_port")) {
+                        config.int("api_port").also { require(it in AgentConfig.MIN_API_PORT..AgentConfig.MAX_API_PORT) }
+                    } else {
+                        AgentConfig.DEFAULT_API_PORT
+                    },
+                    apiToken = if (config.has("api_token")) config.string("api_token") else "",
+                    riskGuardEnabled = if (config.has("risk_guard_enabled")) {
+                        config.getBoolean("risk_guard_enabled")
+                    } else {
+                        true
+                    },
+                    voiceSourceMode = if (config.has("voice_source_mode")) {
+                        VoiceSourceMode.valueOf(config.string("voice_source_mode"))
+                    } else {
+                        VoiceSourceMode.AUTO
+                    },
                 ),
                 records = readRecords(root.getJSONArray("task_records")),
                 memory = readMemory(root.getJSONObject("user_memory")),
-                pairing = if (root.isNull("pairing")) null else root.string("pairing"),
             )
         }
 
@@ -121,6 +162,11 @@ internal data class AgentState(
             } else {
                 ""
             }
+            val handoffKind = if (record.has("handoff_kind") && !record.isNull("handoff_kind")) {
+                RiskHandoffKind.fromWire(record.optString("handoff_kind"))
+            } else {
+                null
+            }
             val parsedEntries = if (record.has("note_entries") && !record.isNull("note_entries")) {
                 val arr = record.getJSONArray("note_entries")
                 (0 until arr.length()).mapNotNull { idx ->
@@ -143,11 +189,24 @@ internal data class AgentState(
                 source = source,
                 wakeWord = wakeWord,
                 blockedReason = blockedReason,
+                handoffKind = handoffKind,
             ).withNoteEntries(parsedEntries)
         }
 
         fun readMemory(memory: JSONObject): Map<String, String> =
             memory.keys().asSequence().associateWith { memory.string(it) }
+
+        fun readProfiles(array: JSONArray): List<VlmProfile> = (0 until array.length()).map { index ->
+            val profile = array.getJSONObject(index)
+            VlmProfile(
+                id = profile.string("id"),
+                displayName = profile.string("display_name"),
+                template = VlmTemplate.valueOf(profile.string("template")),
+                baseUrl = profile.string("base_url"),
+                apiKey = profile.string("api_key"),
+                model = profile.string("model"),
+            )
+        }
 
         private fun JSONObject.string(key: String): String = get(key) as String
 

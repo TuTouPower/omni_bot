@@ -41,3 +41,4 @@ docs/tasks_index.json
 # repo-template:end
 /src/app/src/main/jniLibs/
 /src/app/src/main/assets/asr/
+/src/app/src/main/assets/firmware/

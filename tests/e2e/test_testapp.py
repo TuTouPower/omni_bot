@@ -11,8 +11,8 @@ SCRIPTS_DIR = SCRIPT_DIR.parents[1] / "scripts"
 for _path in (SCRIPTS_DIR, SCRIPT_DIR):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
-from agent_runtime_common import TEST_APP
-from e2e_agent import Adb
+from adb_common import TEST_APP
+from device_adb import DeviceAdb as Adb
 
 TESTS = []
 

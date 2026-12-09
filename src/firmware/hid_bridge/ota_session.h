@@ -12,7 +12,7 @@
 #include "protocol.h"
 
 #ifndef AIOU_FW_VERSION
-#define AIOU_FW_VERSION "0.4.0"
+#define AIOU_FW_VERSION "0.5.0"
 #endif
 
 namespace aiou {

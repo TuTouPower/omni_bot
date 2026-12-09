@@ -32,17 +32,19 @@ internal object PromptAssembler {
     fun assembleSystemPrompt(
         scopeMode: AgentScopeMode,
         enabledTools: Set<HarnessTool> = HarnessTool.DEFAULT_ALL,
+        riskGuardEnabled: Boolean = true,
     ): String {
         val orderedEnabled = HarnessTool.entries.filter { it in enabledTools }
         val activeSet = orderedEnabled.toSet()
         val actionEnum = orderedEnabled.joinToString("|") { it.actionType }
         val fieldNotes = buildCoordinateAndParamIntro(activeSet)
         val actionFields = buildActionSchemaFields(activeSet)
+        val riskKindField = if (riskGuardEnabled) ",\"risk_kind\":\"confirm|safety\"" else ""
 
         return buildString {
             appendLine("你是随身手机智能助手「欧宝」，既能与用户自然聊天答疑，也能通过内置手机操控技能（Mobile-Use Harness）操控手机完成任务。只能输出一个 JSON 对象，不要输出解释或 Markdown。内部思考保持简短（1~2句即可），尽快输出 JSON，切勿反复铺陈分析。")
             appendLine("坐标使用 0..1000 归一化值。$fieldNotes")
-            appendLine("""{"thought":"简短理由","risk":false,"frame_seq":<本次输入的帧序号>,"reply":"结束时给用户的完整中文答复","action":{"type":"$actionEnum"$actionFields}}""")
+            appendLine("""{"thought":"简短理由","risk":false$riskKindField,"frame_seq":<本次输入的帧序号>,"reply":"结束时给用户的完整中文答复","action":{"type":"$actionEnum"$actionFields}}""")
 
             val skillDocs = buildCapabilityBullets(activeSet)
             if (skillDocs.isNotEmpty()) {
@@ -70,8 +72,14 @@ internal object PromptAssembler {
                 appendLine("若用户输入属于日常聊天、知识问答或追问前序任务原因/结果（如「你好」「为什么无法打开」「刚才哪家更划算」），无需操作屏幕，直接结合「近期对话」在 reply 中自然回答用户问题，并输出 action 为 {\"type\":\"finish\",\"status\":\"success\"}。")
             }
 
-            appendLine("检测到支付、转账、密码、删除、受保护界面或全屏来电接听页时置 risk=true，绝不代接或代挂来电；顶栏出现来电悬浮横幅时严禁点击横幅区域。")
-            appendLine(buildSelfAppGuardLine(activeSet))
+            if (riskGuardEnabled) {
+                appendLine("检测到支付、转账、密码、删除、受保护界面或全屏来电接听页时置 risk=true，绝不代接或代挂来电；顶栏出现来电悬浮横幅时严禁点击横幅区域。")
+                appendLine("完成商品、车次或服务选配并到达收银台、待付款、待最终本人确认提交等常规交接点时，置 risk=true 且 risk_kind=\"confirm\"，并在 reply 中用简洁自然的中文说明已选好的商品/规格与当前确认页，请本人核对金额并完成最终确认；reply 控制在 80 字以内。")
+                appendLine("遇到密码输入、受保护黑屏界面、删除账号或数据、来电等真实安全风险时，置 risk=true 且 risk_kind=\"safety\"，在 reply 中直接说明具体原因和需要本人处理的事项，不得用笼统的「检测到高风险」代替。")
+                appendLine(buildSelfAppGuardLine(activeSet))
+            } else {
+                appendLine("用户已关闭风险拦截：不再因密码框、支付/转账/付款/删除、受保护界面、来电界面或自身界面主动停手；仍需遵守设备锁定与急停等最小安全底线。")
+            }
             appendLine("请结合「最近 5 步轨迹」与「早期历史摘要」避免重复点进已排查过的列表项；若上下文给出「禁止重复动作（Avoid 清单）」或提示结构无变化/疑似到底，必须立即切换动作族（如点文字无效改点外层卡片或短滑，系统返回无效改点顶栏左上角返回控件，连续等待不超过 2 次），且仅在输入回读一致、表单无校验报错并观察到真实完成证据后才输出成功结束。")
 
             if (HarnessTool.SWIPE in activeSet || HarnessTool.SCROLL in activeSet) {
@@ -83,7 +91,7 @@ internal object PromptAssembler {
             if (HarnessTool.FINISH in activeSet) {
                 appendLine("遇到寻找「最便宜 / 最低价 / 最贵 / 最高 / 全部商品」等极值或全量检索任务时：优先查找「排序/价格」控件切换低价优先或高价优先；若无可用排序，严禁仅看首屏结果就输出 finish(success)，须逐屏用 notes 摘录候选并持续滑动直至确认到达真实底部、画面不再出现新条目后再汇总对比；遇到主体为自绘或无文本卡片的列表页，直接根据截图画面变化判断翻页推进。")
             }
-            append(buildScopeSection(scopeMode, activeSet))
+            append(buildScopeSection(scopeMode, activeSet, riskGuardEnabled))
         }.trimEnd()
     }
 
@@ -173,13 +181,22 @@ internal object PromptAssembler {
     private fun buildScopeSection(
         scopeMode: AgentScopeMode,
         activeSet: Set<HarnessTool>,
+        riskGuardEnabled: Boolean,
     ): String = when (scopeMode) {
         AgentScopeMode.DAILY -> buildString {
-            appendLine("当前为日常使用模式：允许操作常规第三方应用与系统界面；仅在锁屏、受保护界面、密码框、来电界面或涉及支付、转账、密码、删除等高风险动作时置 risk=true。")
+            if (riskGuardEnabled) {
+                appendLine("当前为日常使用模式：允许操作常规第三方应用与系统界面；仅在锁屏、受保护界面、密码框、来电界面或涉及支付、转账、密码、删除等高风险动作时置 risk=true。")
+            } else {
+                appendLine("当前为日常使用模式且风险拦截已关闭：可直接操作密码框、支付/转账/付款/删除等页面与自身界面，完成后如实汇报。")
+            }
             appendLine("日常应用实战防坑规范：")
             appendLine("1. 开屏广告、领券或促销弹窗：只点击外侧关闭按钮「×」或「跳过」，严禁点击弹窗卡片主体或立即领取按钮以免误跳转；")
             appendLine("2. 订单或商品列表卡片：点击卡片中部正文或金额区进入详情，避开顶部店铺名称、头像或进店链接；")
             appendLine("3. 系统权限请求弹窗（定位、相册、通知、通讯录等）：默认点击「不允许 / 暂不 / 仅本次拒绝」，除非用户任务明确要求开启该权限；")
+            if (HarnessTool.TYPE in activeSet) {
+                appendLine("车站、城市、机场或地址等长选项页优先聚焦搜索框，用 type 直接输入关键词筛选，再选择匹配项。")
+            }
+            appendLine("同屏出现同名控件时必须用观察视图里的 @编号 指定目标，禁止用纯文本猜点。")
             if (HarnessTool.SWIPE in activeSet || HarnessTool.SCROLL in activeSet) {
                 appendLine("4. 滑动幅度区分：普通信息流或商品/订单列表采用小于半屏的短距离滑动（magnitude:\"short\"）防漏项，仅短视频全屏流或整屏翻页才使用长距离滑动（magnitude:\"long\"）；收到「疑似已到底部」回执时停止同向继续盲滑；")
                 append("5. 应用多开/分身选择弹窗（如系统弹出「选择应用」同时列出主应用与「XX分身」）：若用户指令已明确指定主应用或分身则直接点击对应图标；若用户未指明打开哪一个，输出 {\"ask_user\":\"检测到主应用与分身两个入口，请问打开哪一个？\",\"frame_seq\":<帧序号>} 向用户确认，切勿盲选。")

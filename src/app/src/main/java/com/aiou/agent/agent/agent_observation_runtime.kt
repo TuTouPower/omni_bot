@@ -1,0 +1,222 @@
+package com.aiou.agent.agent
+
+import com.aiou.agent.agent.LocalAgentRuntime.Companion.STATUS_BLOCKED_RISK
+import com.aiou.agent.agent.LocalAgentRuntime.Companion.STATUS_BLOCKED_STALE
+import com.aiou.agent.agent.LocalAgentRuntime.Companion.STATUS_STOPPED
+import com.aiou.agent.agent.LocalAgentRuntime.Companion.STATUS_STOPPED_STUCK
+
+/** Builds decision context and settles each executed action chain against a fresh frame. */
+internal class AgentObservationRuntime(
+    private val config: AgentRunConfig,
+    private val frames: FrameSource,
+    private val observer: UiObserver,
+    private val feedback: AgentFeedback,
+    private val stop: HardStopController,
+    private val toolbox: HarnessToolbox,
+) {
+    fun acquireStepFrame(preSnap: UiSnapshot, preSig: String?, session: AgentLoopSession): AgentFrame? {
+        val cached = session.cachedFrame
+        val samePackage = session.cachedPackage == preSnap.foregroundPackage
+        val sameSignature = session.cachedSignature == null || preSig == session.cachedSignature
+        if (!session.forceFreshCapture && cached != null && samePackage && sameSignature) return cached
+        val fresh = frames.latest() ?: return null
+        session.cacheFrame(fresh, preSnap.foregroundPackage, preSig)
+        return fresh
+    }
+
+    fun buildObservation(before: UiSnapshot, session: AgentLoopSession): ObservationView {
+        val typeWarning = session.guardrails.describeTypeWarningIfUnlanded(before)
+        val previousSummary = session.lastActionSummary
+        val effectiveSummary = if (typeWarning != null && previousSummary != null && !previousSummary.contains(typeWarning)) {
+            "$previousSummary（$typeWarning）"
+        } else {
+            previousSummary
+        }
+        val callBannerHint = if (before.callBannerRegions.isNotEmpty()) {
+            "顶栏存在来电悬浮横幅（禁点区域：${before.callBannerRegions.joinToString()}），严禁点击或滑动该区域"
+        } else {
+            null
+        }
+        val indexed = observer.observeIndexed()
+        session.preActionIndexed = indexed
+        session.preActionPackage = before.foregroundPackage
+
+        val appLabel = toolbox.resolveForegroundAppLabel(before.foregroundPackage).ifBlank { before.foregroundPackage }
+        val topTitle = indexed?.elements
+            ?.firstOrNull { it.zone == ScreenZone.TOP_BAR && !it.password && it.label.isNotBlank() }
+            ?.label?.trim()?.take(18).orEmpty()
+        session.currentSourceLabel = if (topTitle.isNotBlank()) "$appLabel·$topTitle" else appLabel
+
+        val rawElements = indexed?.elements?.map { it.formatCompactLine() } ?: observer.elements()
+        val elemCount = indexed?.elements?.size ?: rawElements.size
+        val labeledCount = indexed?.elements?.count { !it.password && it.label.isNotBlank() } ?: rawElements.count { it.isNotBlank() }
+        val visualHeavy = indexed?.imageOrCanvasHeavy ?: (elemCount < ObservationTriage.MIN_TEXT_SUFFICIENT_ELEMENTS)
+        val selfForeground = AgentPackages.isSelfPackage(before.foregroundPackage)
+        val enteredNewPkg = before.foregroundPackage.isNotBlank() && before.foregroundPackage !in session.visitedPackages
+        val tier = ObservationTriage.selectTier(
+            justRanPureQueryTool = session.lastStepWasPureQueryTool,
+            explicitImageRequested = session.explicitImageRequested,
+            screenChangedSinceLastAction = session.lastScreenChanged,
+            elementCount = elemCount,
+            labeledElementCount = labeledCount,
+            imageOrCanvasHeavy = visualHeavy,
+            enteredNewPackage = enteredNewPkg,
+            selfAppForeground = selfForeground,
+            incompleteOrTransitionedView = session.majorViewChange || (indexed?.omittedCount ?: 0) > 0,
+        )
+        if (before.foregroundPackage.isNotBlank()) session.visitedPackages.add(before.foregroundPackage)
+        session.explicitImageRequested = false
+        session.lastStepWasPureQueryTool = false
+        session.majorViewChange = false
+
+        val stagWarn = session.ledger.stagnationWarningIfAny(StepMemoryLedger.DEFAULT_STAGNATION_WARN_STEPS)
+        return ObservationView(
+            foregroundPackage = before.foregroundPackage,
+            foregroundLabel = appLabel,
+            elements = rawElements,
+            locked = before.locked,
+            secureFrame = before.secureFrame,
+            passwordField = before.passwordField,
+            lastActionSummary = effectiveSummary,
+            screenChangedSinceLastAction = session.lastScreenChanged,
+            lastReceiptSummary = session.lastReceiptSummary,
+            callBannerPresent = before.callBannerRegions.isNotEmpty(),
+            callBannerHint = callBannerHint,
+            selfAppForeground = selfForeground,
+            notebook = session.notebook.snapshot(),
+            toolOutput = session.lastToolOutput,
+            currentTime = toolbox.currentTimeSummary(),
+            tier = tier,
+            imeVisible = indexed?.imeVisible ?: false,
+            windowSummary = indexed?.windowSummary().orEmpty(),
+            indexedViewText = indexed?.formattedText.orEmpty(),
+            omittedElementCount = indexed?.omittedCount ?: 0,
+            recentSteps = session.ledger.recentSteps(),
+            earlyHistoryCapsule = session.ledger.earlyCapsule(),
+            avoidActions = session.avoidGuard.activeAvoidPrompts(before.foregroundPackage),
+            stagnationWarning = stagWarn,
+            lastOutcomeTier = session.lastOutcomeTier,
+        )
+    }
+
+    fun checkRiskPause(snapshot: UiSnapshot, session: AgentLoopSession?): RunResult? {
+        val notice = riskNotice(snapshot) ?: return null
+        feedback.notify(notice.message, FeedbackCategory.RISK_PAUSE)
+        return session?.finishWith(
+            STATUS_BLOCKED_RISK,
+            reply = notice.message,
+            blockedReason = notice.reason,
+            handoffKind = notice.kind,
+        ) ?: RunResult(
+            status = STATUS_BLOCKED_RISK,
+            stepsExecuted = 0,
+            reply = notice.message,
+            blockedReason = notice.reason,
+            handoffKind = notice.kind,
+        )
+    }
+
+    /** 风险拦截关闭后仍保留锁屏底线；DEV_TEST 模式的应用围栏不随风险开关放开。 */
+    private fun riskNotice(snapshot: UiSnapshot): RiskHandoffNotice? = when {
+        snapshot.locked -> RiskGuard.notice(snapshot, riskGuardEnabled = true)
+        config.scopeMode == AgentScopeMode.DEV_TEST && !snapshot.allowedPackage -> RiskHandoffNotice(
+            kind = RiskHandoffKind.SAFETY,
+            reason = "前台不在允许清单：${snapshot.foregroundPackage}",
+            message = "当前应用不在测试允许范围，已暂停，请本人确认后我再继续",
+        )
+        !config.riskGuardEnabled -> null
+        else -> RiskGuard.notice(snapshot, riskGuardEnabled = true)
+    }
+
+    fun terminateMissingFrame(session: AgentLoopSession, staleReason: String): RunResult {
+        if (stop.isStopped()) return session.finishWith(STATUS_STOPPED)
+        val latestSnap = observer.snapshot()
+        checkRiskPause(latestSnap, session)?.let { return it }
+        feedback.notify("任务受阻：$staleReason", FeedbackCategory.ERROR)
+        return session.finishWith(STATUS_BLOCKED_STALE, blockedReason = staleReason)
+    }
+
+    fun waitAndCheckStuck(frame: AgentFrame, session: AgentLoopSession): AgentStepResolution {
+        val newer = frames.waitNewerThan(frame.seq, config.frameTimeoutMs)
+            ?: return AgentStepResolution.Terminate(terminateMissingFrame(session, "执行后无新帧回读"))
+        val postSnap = observer.snapshot()
+        val postSig = observer.contentSignature()
+        val postIndexed = observer.observeIndexed()
+        session.cacheFrame(newer, postSnap.foregroundPackage, postSig)
+
+        val diff = recordReadback(frame, newer, postSnap.foregroundPackage, postIndexed, session)
+        return checkStagnation(diff.effectiveChanged, postIndexed != null, session)
+    }
+
+    private fun recordReadback(
+        frame: AgentFrame,
+        newer: AgentFrame,
+        postPackage: String,
+        postIndexed: IndexedObservation?,
+        session: AgentLoopSession,
+    ): ObservationDiff {
+        val tail = session.lastChainTailAction
+        val diff = ObservationDiffer.compute(
+            action = tail,
+            beforePkg = session.preActionPackage,
+            before = session.preActionIndexed,
+            beforeDigest = frame.digest,
+            afterPkg = postPackage,
+            after = postIndexed,
+            afterDigest = newer.digest,
+            beforeSample = frame.contentSample,
+            afterSample = newer.contentSample,
+        )
+        val outcomeTier = StepOutcomeClassifier.classify(tail, session.preActionPackage, postPackage, postIndexed, diff, session.lastChainTextUnverified)
+        session.lastOutcomeTier = outcomeTier
+        session.lastStepSwipeBoundary = diff.swipeBoundarySuspected
+        val visualProgressed = diff.kind == StructuralChangeKind.VISUAL_CONTENT_CHANGED ||
+            (diff.kind == StructuralChangeKind.EMPTY_TREE_VISUAL_FALLBACK && diff.effectiveChanged)
+        session.lastStepVisualProgressed = visualProgressed
+        session.majorViewChange = diff.kind == StructuralChangeKind.APP_OR_PAGE_SWITCH ||
+            diff.kind == StructuralChangeKind.NEW_OVERLAY_OR_DIALOG
+        session.lastStepDigestChanged = newer.digest != frame.digest
+
+        when {
+            tail is AgentAction.Swipe ->
+                session.hasUnconfirmedScroll = outcomeTier == StepOutcomeTier.PROGRESSED && !diff.swipeBoundarySuspected
+            session.hasSortedOrFiltered ||
+                diff.kind == StructuralChangeKind.APP_OR_PAGE_SWITCH ||
+                diff.kind == StructuralChangeKind.NEW_OVERLAY_OR_DIALOG ->
+                session.hasUnconfirmedScroll = false
+        }
+        val rawTail = session.lastChainRawTailAction ?: tail
+        if (tail != null && rawTail != null && (postIndexed != null || tail is AgentAction.Wait)) {
+            session.avoidGuard.recordStepOutcome(rawTail, tail, postPackage, outcomeTier)
+        }
+
+        session.ledger.recordStep(rawTail, session.currentSourceLabel, session.lastActionSummary.orEmpty(), diff.summaryText, outcomeTier, session.pendingStepAddedNotes)
+        session.pendingStepAddedNotes = emptyList()
+
+        session.lastReceiptSummary = diff.summaryText.takeIf { diff.kind != StructuralChangeKind.LEGACY_DIGEST_ONLY }
+        session.lastScreenChanged = diff.effectiveChanged
+        return diff
+    }
+
+    private fun checkStagnation(changed: Boolean, hasStructure: Boolean, session: AgentLoopSession): AgentStepResolution {
+        session.stuck = if (changed) 0 else session.stuck + 1
+        // A rejected Finish needs one decision with the fresh receipt and the reason for rejection.
+        if (session.pendingPrematureFinishReason != null) return AgentStepResolution.Continue
+
+        if (hasStructure && config.stuckThreshold >= 4) {
+            val stagCap = (config.stuckThreshold - 1).coerceAtLeast(3)
+            if (session.ledger.stagnantWithoutNotebookStreak >= stagCap) {
+                val reason = "连续 ${session.ledger.stagnantWithoutNotebookStreak} 步页面结构无推进且小账本无新增"
+                feedback.notify("任务停滞：$reason，已停止", FeedbackCategory.ERROR)
+                return AgentStepResolution.Terminate(session.finishWith(STATUS_STOPPED_STUCK, blockedReason = reason))
+            }
+        }
+
+        if (session.stuck >= config.stuckThreshold) {
+            feedback.notify("连续无变化，已停止", FeedbackCategory.ERROR)
+            return AgentStepResolution.Terminate(session.finishWith(STATUS_STOPPED_STUCK))
+        }
+        return AgentStepResolution.Continue
+    }
+
+}

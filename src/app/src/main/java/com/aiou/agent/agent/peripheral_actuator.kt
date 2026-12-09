@@ -219,17 +219,26 @@ internal fun launchAllowedTarget(
     }.getOrDefault(false)
 }
 
-internal fun buildStandaloneTextRouter(context: Context, executor: PointerExecutor): TextInputRouter {
+internal fun buildStandaloneTextRouter(
+    context: Context,
+    executor: PointerExecutor,
+    riskGuardEnabledProvider: () -> Boolean = { true },
+): TextInputRouter {
     val tapper = PointerExecutorTapper(executor)
     val serviceProvider = { AiOuAccessibilityService.instance }
     val nodeWriter = AccessibilityNodeTextWriter(serviceProvider = serviceProvider)
     val imeCommitter = AccessibilityImeTextCommitter(serviceProvider = serviceProvider)
-    val fieldInspector = AccessibilityNodeFieldInspector(serviceProvider = serviceProvider)
+    val passwordFieldsAllowed = { !riskGuardEnabledProvider() }
+    val fieldInspector = AccessibilityNodeFieldInspector(
+        serviceProvider = serviceProvider,
+        passwordFieldsAllowed = passwordFieldsAllowed,
+    )
     val clipboardPaster = MouseMenuClipboardPaster(
         clipboardWriter = AndroidClipboardWriter(context),
         pointer = tapper,
         pasteMenuLocator = AccessibilityPasteMenuLocator(serviceProvider = serviceProvider),
         inputAnchorProvider = { nodeWriter.focusedInputCenter() },
+        fieldClearer = { fieldInspector.clearFocusedField() },
     )
     return TextInputRouter(
         pointer = tapper,
@@ -239,8 +248,25 @@ internal fun buildStandaloneTextRouter(context: Context, executor: PointerExecut
         keypadLocator = AccessibilityKeypadLocator(serviceProvider = serviceProvider),
         submitLocator = AccessibilitySubmitActionLocator(serviceProvider = serviceProvider),
         fieldInspector = fieldInspector,
+        passwordFieldsAllowed = passwordFieldsAllowed,
     )
 }
+
+/** 开放 API 原子观察结果：@编号控件树文本与可选截图原文。 */
+internal data class HostObservation(
+    val ok: Boolean = false,
+    val error: String = "",
+    val foregroundPackage: String = "",
+    val locked: Boolean = false,
+    val secureFrame: Boolean = false,
+    val passwordField: Boolean = false,
+    val elementsText: String = "",
+    val elementCount: Int = 0,
+    val screenshotBase64: String? = null,
+    val screenshotError: String? = null,
+    val width: Int = 0,
+    val height: Int = 0,
+)
 
 /** 外设连接与板载唤醒词状态快照，供设置页与主界面观察。 */
 internal data class PeripheralStatusSnapshot(
@@ -252,6 +278,7 @@ internal data class PeripheralStatusSnapshot(
     val wakeWords: List<String> = emptyList(),
     val activeWakeWord: String = "",
     val wakeCatalogError: String? = null,
+    val micState: com.aiou.agent.bridge.HidMicState = com.aiou.agent.bridge.HidMicState.UNKNOWN,
     val lastError: String? = null,
     val blePaired: Boolean? = null,
     val pairingWindowOpen: Boolean? = null,
@@ -399,7 +426,7 @@ internal class PeripheralActuator(
             target = target,
             options = TextInputOptions(clearFirst = action.clearFirst, submit = action.submit),
         )
-        val committed = receipt.verified && (receipt.route != InputRoute.EMPTY || action.clearFirst)
+        val committed = receipt.countsAsCommitted() && (receipt.route != InputRoute.EMPTY || action.clearFirst)
         return ExecutionResult(
             ok = true,
             reason = receipt.formatHonestSummary(action.text),

@@ -47,7 +47,15 @@ def test_voice_gatt_uuids_match_between_app_and_firmware():
         assert fw_val and app_val, f"缺少帧标志定义 {fw_flag}/{app_flag}"
         assert int(fw_val.group(1), 0) == int(app_val.group(1), 0), f"{app_flag} 与 audio.h 不一致"
 
-    for fw_char, app_cmd in (("'m'", "CMD_MUTE"), ("'u'", "CMD_UNMUTE"), ("'l'", "CMD_LISTEN")):
+    for fw_char, app_cmd in (
+        ("'m'", "CMD_MUTE"),
+        ("'u'", "CMD_UNMUTE"),
+        ("'l'", "CMD_LISTEN"),
+        ("'s'", "CMD_TASK_START"),
+        ("'i'", "CMD_TASK_IDLE"),
+        ("'p'", "CMD_PHONE_MIC_FORCED"),
+        ("'a'", "CMD_PHONE_MIC_AUTO"),
+    ):
         assert fw_char in firmware, f"voice_service.h 缺少语音控制字节 {fw_char}"
         assert re.search(rf"const val {app_cmd}: Byte = {re.escape(fw_char)}\.code\.toByte\(\)", app), (
             f"ble_voice_gatt.kt 缺少或不一致 {app_cmd}"

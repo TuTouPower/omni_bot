@@ -107,6 +107,7 @@ class BleAbsFallbackExecutorTest {
                 probeCalls++
                 true
             },
+            systemBleHidReadyProvider = { true },
         )
 
         executor.tap(500, 250)
@@ -136,6 +137,7 @@ class BleAbsFallbackExecutorTest {
                 probeCalls++
                 false
             },
+            systemBleHidReadyProvider = { true },
         )
 
         executor.tap(500, 500)
@@ -158,6 +160,7 @@ class BleAbsFallbackExecutorTest {
                 probeCalls++
                 true
             },
+            systemBleHidReadyProvider = { true },
         )
         nextExecutor.tap(400, 400)
         assertEquals(1, probeCalls)
@@ -176,6 +179,7 @@ class BleAbsFallbackExecutorTest {
             preferenceStore = store,
             deviceKey = "touch-not-ready",
             bleAbsProbe = BleAbsProbe { true },
+            systemBleHidReadyProvider = { true },
         )
 
         executor.tap(500, 500)
@@ -191,7 +195,7 @@ class BleAbsFallbackExecutorTest {
         val client = BleHidClient(transport, "tok", 8).apply { connect() }
         val store = InMemoryBlePointerPreferenceStore()
         store.savePolicy(BlePointerPolicy.FORCE_REL)
-        val executor = PointerExecutor(client = client, sleeper = {}, preferenceStore = store)
+        val executor = PointerExecutor(client = client, sleeper = {}, preferenceStore = store, systemBleHidReadyProvider = { true })
         executor.tap(500, 500)
         assertTrue(transport.sent.contains("in_mode ble_rel home"))
         transport.sent.clear()
@@ -212,7 +216,7 @@ class BleAbsFallbackExecutorTest {
         val client = BleHidClient(transport, "tok").apply { connect() }
         val store = InMemoryBlePointerPreferenceStore()
         store.savePolicy(BlePointerPolicy.FORCE_REL)
-        val executor = PointerExecutor(client = client, sleeper = {}, preferenceStore = store)
+        val executor = PointerExecutor(client = client, sleeper = {}, preferenceStore = store, systemBleHidReadyProvider = { true })
 
         val error = runCatching { executor.tap(500, 500) }.exceptionOrNull()
 
@@ -232,7 +236,7 @@ class BleAbsFallbackExecutorTest {
                 client.emergencyStop()
             }
         }
-        val executor = PointerExecutor(client = client, sleeper = {})
+        val executor = PointerExecutor(client = client, sleeper = {}, systemBleHidReadyProvider = { true })
 
         val error = runCatching { executor.tap(500, 500) }.exceptionOrNull()
 
@@ -256,6 +260,7 @@ class BleAbsFallbackExecutorTest {
             sleeper = {},
             preferenceStore = store,
             deviceKey = "meizu-20",
+            systemBleHidReadyProvider = { true },
         )
         executor.tap(500, 500)
         assertTrue(transport.sent.contains("ble_mode rel"))
@@ -282,6 +287,7 @@ class BleAbsFallbackExecutorTest {
             sleeper = {},
             preferenceStore = store,
             deviceKey = "legacy-board",
+            systemBleHidReadyProvider = { true },
         )
         try {
             executor.tap(500, 500)
@@ -303,6 +309,7 @@ class BleAbsFallbackExecutorTest {
             preferenceStore = store,
             deviceKey = "meizu-20",
             bleAbsProbe = BleAbsProbe { true },
+            systemBleHidReadyProvider = { true },
         )
 
         executor.tap(500, 500)

@@ -8,12 +8,18 @@ import android.hardware.input.InputManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.aiou.agent.bridge.AssetBundledFirmwareSource
 import com.aiou.agent.bridge.BleBridgeSession
 import com.aiou.agent.bridge.BleDeviceDiscovery
 import com.aiou.agent.bridge.BleGattTransport
 import com.aiou.agent.bridge.BleHidClient
 import com.aiou.agent.bridge.BleHogpCoordinator
 import com.aiou.agent.bridge.BleHogpPolicy
+import com.aiou.agent.bridge.BundledFirmwareImage
+import com.aiou.agent.bridge.BundledFirmwareLoader
+import com.aiou.agent.bridge.BundledFirmwareManifest
+import com.aiou.agent.bridge.BundledFirmwareManifestParser
+import com.aiou.agent.bridge.BundledFirmwareSource
 import com.aiou.agent.bridge.HidProtocol
 import com.aiou.agent.bridge.BleOtaClient
 import com.aiou.agent.bridge.BleOtaGatt
@@ -35,9 +41,14 @@ import com.aiou.agent.service.AutoRecoveryPreferences
 import com.aiou.agent.service.CaptureShotResult
 import com.aiou.agent.service.OnDemandFrameSource
 import com.aiou.agent.ui.MainActivity
+import com.aiou.agent.voice.AudioRecordPhoneMicCapture
 import com.aiou.agent.voice.FilteredVoiceFeedback
+import com.aiou.agent.voice.PhoneMicCapture
+import com.aiou.agent.voice.PhoneMicPermission
+import com.aiou.agent.voice.RecordPermissionActivity
 import com.aiou.agent.voice.StandaloneVoiceRuntime
 import com.aiou.agent.voice.VoiceDialogState
+import com.aiou.agent.voice.VoiceNotice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -47,6 +58,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import java.io.ByteArrayInputStream
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -70,6 +83,8 @@ internal data class OtaUiState(
     val progressPercent: Int = 0,
     val statusMessage: String = "",
     val errorMessage: String? = null,
+    val bundledManifest: BundledFirmwareManifest? = null,
+    val bundledError: String? = null,
 )
 
 /** 生产入口总装：管理蓝牙执行桥、按需取屏画面源、语音交互、无线固件升级、跨应用胶囊状态与全局急停。 */
@@ -81,6 +96,7 @@ internal object StandaloneAgentHost {
         Thread(runnable, "aiou-hard-stop").apply { isDaemon = true }
     }
     private val taskRunning = AtomicBoolean(false)
+    private val atomicRunning = AtomicBoolean(false)
     private val otaRunning = AtomicBoolean(false)
     private val executionLock = Any()
     private val otaCancelled = AtomicBoolean(false)
@@ -96,6 +112,8 @@ internal object StandaloneAgentHost {
     val recordVersion: StateFlow<Long> = recordVersionFlow.asStateFlow()
 
     @Volatile private var otaTransportFactory: ((Context, String) -> OtaTransport)? = null
+    @Volatile internal var bundledFirmwareSourceFactory: ((Context) -> BundledFirmwareSource)? = null
+    @Volatile private var testBundledFirmwareSource: BundledFirmwareSource? = null
 
     private val reconnectExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "aiou-ble-autoreconnect").apply { isDaemon = true }
@@ -104,7 +122,8 @@ internal object StandaloneAgentHost {
     private var pendingReconnectCancel: (() -> Unit)? = null
     private var reconnectGeneration: Long = 0L
 
-    @Volatile private var lastAppContext: Context? = null
+    @Volatile internal var lastAppContext: Context? = null
+    @Volatile private var runtimeLogs: RuntimeLogStore? = null
     @Volatile private var session: BleBridgeSession? = null
     @Volatile private var transport: BleGattTransport? = null
     @Volatile private var clientOverride: BleHidClient? = null
@@ -119,6 +138,11 @@ internal object StandaloneAgentHost {
     @Volatile internal var savedTokenResolver: ((Context) -> String)? = null
     @Volatile internal var hogpPolicy: BleHogpPolicy = BleHogpPolicy.DEFAULT
     @Volatile internal var hidInputMountedChecker: (() -> Boolean)? = null
+    @Volatile internal var phoneMicCaptureProvider: (Context) -> PhoneMicCapture = { defaultPhoneMicCapture() }
+    @Volatile internal var recordPermissionChecker: (Context) -> Boolean = { ctx ->
+        ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    }
+    @Volatile internal var recordPermissionRequester: () -> Boolean = defaultRecordPermissionRequester()
     @Volatile private var lastFirmwareHidReady: Boolean = false
     @Volatile private var lastFirmwareBleHidReady: Boolean = false
     @Volatile private var registeredInputManager: InputManager? = null
@@ -127,7 +151,47 @@ internal object StandaloneAgentHost {
 
     internal fun activeHidToken(): String = connectedHidToken
 
+    internal fun isRecordPermissionGranted(): Boolean =
+        lastAppContext?.let { recordPermissionChecker(it) } ?: false
+
+    private fun defaultPhoneMicCapture(): PhoneMicCapture =
+        AudioRecordPhoneMicCapture(
+            onCaptureActive = { active ->
+                AiOuAccessibilityService.instance?.setMicrophoneForeground(active) ?: false
+            },
+        )
+
+    /**
+     * 待命态录音权限入口：主界面可能已 finish，改由透明 Activity 承载系统请求，
+     * 并同时投递带 PendingIntent 的通知，避免后台拉起 Activity 被系统拦截时静默失败。
+     */
+    private fun defaultRecordPermissionRequester(): () -> Boolean = {
+        val context = lastAppContext
+        if (context == null) {
+            false
+        } else {
+            VoiceNotice.showPermissionRequest(context)
+            RecordPermissionActivity.request(context)
+        }
+    }
+
+    /** 系统录音权限结果：允许后补开被拦下的收音，拒绝时给出通知+文案引导。 */
+    internal fun onRecordPermissionResult(granted: Boolean) {
+        val context = lastAppContext ?: return
+        if (granted) VoiceNotice.clearPermission(context) else VoiceNotice.showPermissionDenied(context)
+        voiceRuntime?.onPhonePermissionResult(granted)
+    }
+
+    /** 主界面销毁后释放其状态观察者，待命态语音状态改走通知兜底。 */
+    internal fun clearUiVoiceStatusObserver() {
+        uiVoiceStatusObserver = null
+    }
+
     fun isTaskRunning(): Boolean = taskRunning.get()
+
+    fun isExecutionBusy(): Boolean = taskRunning.get() || atomicRunning.get() || otaRunning.get()
+
+    internal fun isAtomicRunning(): Boolean = atomicRunning.get()
 
     fun ensureInitialized() {
         synchronized(lock) {
@@ -220,6 +284,7 @@ internal object StandaloneAgentHost {
         val appContext = context.applicationContext
         lastAppContext = appContext
         ensureInitialized()
+        refreshBundledFirmware(appContext)
         val trimmed = token.trim()
         if (trimmed.isEmpty()) {
             return updatePeripheral {
@@ -273,6 +338,9 @@ internal object StandaloneAgentHost {
         newTransport.onAudioPacket = { packet -> voiceRuntime?.onBleAudioPacket(packet) }
         newTransport.onStatusJson = { rawJson ->
             if (transport === newTransport) applyLiveStatusJson(rawJson)
+        }
+        newTransport.onControlEvent = { event ->
+            if (transport === newTransport) handlePeripheralControlEvent(event)
         }
         val discovery = BleDeviceDiscovery(appContext)
         var created: BleBridgeSession? = null
@@ -331,13 +399,22 @@ internal object StandaloneAgentHost {
         return ok
     }
 
+    /** 把当前收音源策略同步给固件（强制手机麦 `p` / 自动跟随 `a`）。 */
+    fun syncVoiceSourceMode(mode: VoiceSourceMode) {
+        voiceRuntime?.syncVoiceSourceMode(mode)
+    }
+
     /** 通过聊天框底部麦克风或悬浮胶囊主动通知外置 ESP32 开启免唤醒收音窗（追问态保留上下文，绝不接管手机内置麦克风）。 */
     fun triggerManualVoiceListen(
         context: Context,
         store: LocalAgentStore,
-        onStatus: (String) -> Unit = {},
+        onStatus: ((String) -> Unit)? = null,
     ): Boolean {
-        if (!peripheralFlow.value.connected) return false
+        val peripheral = peripheralFlow.value
+        val mode = runCatching { store.loadConfig().voiceSourceMode }.getOrDefault(VoiceSourceMode.AUTO)
+        val phoneAvailable = mode == VoiceSourceMode.PHONE ||
+            (mode == VoiceSourceMode.AUTO && (!peripheral.connected || peripheral.micState == com.aiou.agent.bridge.HidMicState.ABSENT))
+        if (!peripheral.connected && !phoneAvailable) return false
         if (sessionFlow.value.speaking || sessionFlow.value.phase == CapsulePhase.SPEAKING) {
             stopSpeaking()
         }
@@ -360,6 +437,198 @@ internal object StandaloneAgentHost {
         }
         recordVersionFlow.value = recordVersionFlow.value + 1
     }
+
+    /** 应用私有目录中的运行日志与逐步截图留存，按用户配置的容量上限滚动裁剪。 */
+    internal fun runtimeLogStore(context: Context, agentStore: LocalAgentStore): RuntimeLogStore {
+        val root = File(context.applicationContext.filesDir, RuntimeLogStore.DIRECTORY)
+        synchronized(lock) {
+            runtimeLogs?.let { existing -> if (existing.root == root) return existing }
+            return RuntimeLogStore(
+                root = root,
+                quotaBytes = { agentStore.loadConfig().runtimeLogQuotaMb.toLong() * RuntimeLogStore.MB },
+            ).also { runtimeLogs = it }
+        }
+    }
+
+    fun clearRuntimeLogs(context: Context, store: LocalAgentStore) {
+        runtimeLogStore(context, store).clearAll()
+    }
+
+    /** 后续开放 API（t0125）只读查询入口。 */
+    internal fun runtimeLogReader(context: Context, store: LocalAgentStore): RuntimeLogReader =
+        runtimeLogStore(context, store)
+
+    /** 开放 API 异步任务：同步抢占全机执行槽，终态回调一次。 */
+    internal fun startGoalForApi(
+        context: Context,
+        goal: String,
+        store: LocalAgentStore,
+        displayGoal: String = goal,
+        onFinished: (RunResult) -> Unit,
+    ): Boolean {
+        ensureInitialized()
+        val appContext = context.applicationContext
+        val config = store.loadConfig()
+        if (config.validationError() != null) return false
+        synchronized(executionLock) {
+            if (otaRunning.get() || taskRunning.get() || atomicRunning.get()) return false
+            taskRunning.set(true)
+        }
+        scope.launch {
+            val result = try {
+                runManagedGoal(
+                    appContext = appContext,
+                    goal = goal,
+                    store = store,
+                    onStatus = {},
+                    notifyVoiceFollowUp = false,
+                    reportTerminalOnStatus = false,
+                    source = TaskRecord.SOURCE_TYPED,
+                    displayGoal = displayGoal,
+                    presetExecutionClaim = true,
+                )
+            } catch (error: Exception) {
+                Log.w(TAG, "open api task failed: ${error.message}")
+                RunResult(
+                    LocalAgentRuntime.STATUS_BLOCKED_EXECUTION,
+                    0,
+                    blockedReason = error.message ?: error.javaClass.simpleName,
+                )
+            }
+            runCatching { onFinished(result) }
+        }
+        return true
+    }
+
+    /** 开放 API 追问续跑：与聊天框、语音续答共享同一上下文合并语义。 */
+    internal fun submitFollowUpForApi(
+        context: Context,
+        answer: String,
+        store: LocalAgentStore,
+        onFinished: (RunResult) -> Unit,
+    ): Boolean {
+        val snap = sessionFlow.value
+        val cleanAnswer = answer.trim()
+        if (cleanAnswer.isEmpty()) return false
+        voiceRuntime?.cancelAll()
+        val combinedGoal = if (snap.phase == CapsulePhase.ASKING && !snap.pendingQuestion.isNullOrBlank()) {
+            val base = snap.activeGoal.ifBlank { snap.displayGoal }
+            "$base\n（上一步向用户确认：${snap.pendingQuestion}；用户补充回答：$cleanAnswer）"
+        } else {
+            cleanAnswer
+        }
+        return startGoalForApi(
+            context = context,
+            goal = combinedGoal,
+            store = store,
+            displayGoal = cleanAnswer,
+            onFinished = onFinished,
+        )
+    }
+
+    /** 开放 API 原子操作：与本地任务共用全机执行槽，动作统一走 PeripheralActuator 外设边界。 */
+    internal fun executeAtomicAction(action: AgentAction, riskGuardEnabled: Boolean): ExecutionResult {
+        ensureInitialized()
+        synchronized(executionLock) {
+            if (otaRunning.get() || taskRunning.get() || atomicRunning.get()) {
+                return ExecutionResult(
+                    ok = false,
+                    reason = "已有任务或原子操作在执行，请先等待或急停",
+                )
+            }
+            atomicRunning.set(true)
+        }
+        val stop = AgentStopHub.controller().apply { reset() }
+        val appContext = lastAppContext
+        val scopeMode = appContext?.let {
+            runCatching { LocalAgentStore(it, AndroidKeystoreSecretStore(it)).loadConfig().scopeMode }.getOrDefault(AgentScopeMode.DAILY)
+        } ?: AgentScopeMode.DAILY
+        if (riskGuardEnabled) {
+            val service = AiOuAccessibilityService.instance
+            if (service != null) {
+                val snapshot = AccessibilityUiObserver(
+                    serviceProvider = { service },
+                    packageAllowed = { pkg -> AgentPackages.isPackageAllowed(pkg, scopeMode) },
+                ).snapshot()
+                val reason = RiskGuard.reason(snapshot, riskGuardEnabled = true)
+                if (reason != null) {
+                    releaseExecutionClaim(task = false)
+                    return ExecutionResult(false, "风险拦截：$reason")
+                }
+                if (AgentPackages.isSelfPackage(snapshot.foregroundPackage) &&
+                    !ActionGuardrailState.isAllowedOnSelfApp(action)
+                ) {
+                    releaseExecutionClaim(task = false)
+                    return ExecutionResult(false, "风险拦截：禁止对助手自身界面执行原子操作")
+                }
+            }
+        } else if (scopeMode == AgentScopeMode.DEV_TEST) {
+            val service = AiOuAccessibilityService.instance
+            if (service != null) {
+                val snapshot = AccessibilityUiObserver(serviceProvider = { service }).snapshot()
+                if (!snapshot.locked && !AgentPackages.isPackageAllowed(snapshot.foregroundPackage, scopeMode)) {
+                    releaseExecutionClaim(task = false)
+                    return ExecutionResult(false, "开发测试模式仅允许测试靶场与系统界面：${snapshot.foregroundPackage}")
+                }
+            }
+        }
+        val actuator = PeripheralActuator(
+            clientProvider = { activeClient() },
+            pointerProvider = { pointerExecutor },
+            textRouterProvider = { textRouter },
+            launcher = { target -> appContext != null && launchAllowedTarget(appContext, target, scopeMode) },
+            stop = stop,
+        )
+        return try {
+            actuator.execute(action)
+        } finally {
+            releaseExecutionClaim(task = false)
+        }
+    }
+
+    internal fun captureObservation(includeScreenshot: Boolean, allowProtectedFields: Boolean): HostObservation {
+        val service = AiOuAccessibilityService.instance
+            ?: return HostObservation(error = "无障碍服务未就绪")
+        val metrics = service.resources.displayMetrics
+        val observer = AccessibilityUiObserver(
+            serviceProvider = { service },
+            protectedFieldsAllowed = { allowProtectedFields },
+        )
+        val indexed = observer.observeIndexed()
+            ?: return HostObservation(error = "当前无可读应用窗口")
+        var screenshotBase64: String? = null
+        var screenshotError: String? = null
+        var width = 0
+        var height = 0
+        if (includeScreenshot) {
+            when (val shot = service.captureOnDemandShot()) {
+                is CaptureShotResult.Success -> {
+                    screenshotBase64 = shot.jpegBase64
+                    width = shot.width
+                    height = shot.height
+                }
+                CaptureShotResult.RateLimited -> screenshotError = "截图被系统限频，请稍后重试"
+                CaptureShotResult.SecureBlocked -> screenshotError = "受保护窗口禁止截图"
+                is CaptureShotResult.Failed -> screenshotError = shot.reason
+            }
+        }
+        return HostObservation(
+            ok = true,
+            foregroundPackage = indexed.foregroundPackage,
+            locked = service.isDeviceLocked(),
+            secureFrame = screenshotError == "受保护窗口禁止截图",
+            passwordField = indexed.elements.any { it.password },
+            elementsText = indexed.formattedText,
+            elementCount = indexed.elements.size,
+            screenshotBase64 = screenshotBase64,
+            screenshotError = screenshotError,
+            width = width.takeIf { it > 0 } ?: metrics.widthPixels,
+            height = height.takeIf { it > 0 } ?: metrics.heightPixels,
+        )
+    }
+
+    internal fun speakText(context: Context, text: String, store: LocalAgentStore): Boolean =
+        ensureVoiceRuntime(context.applicationContext, store).speech.speak(text)
 
     fun startGoal(
         context: Context,
@@ -445,7 +714,19 @@ internal object StandaloneAgentHost {
     fun hardStop(): Long {
         ensureInitialized()
         otaCancelled.set(true)
+        voiceRuntime?.notifyTaskRunning(false)
         return AgentStopHub.hardStop()
+    }
+
+    /** 外设主动事件：BOOT 短按开麦请求在端侧按需短时开启手机麦，急停事件立即中止任务与播报。 */
+    internal fun handlePeripheralControlEvent(event: com.aiou.agent.bridge.PeripheralControlEvent) {
+        val ctx = lastAppContext ?: return
+        val store = LocalAgentStore(ctx, AndroidKeystoreSecretStore(ctx))
+        runCatching { ensureVoiceRuntime(ctx, store).onPeripheralEvent(event) }
+            .onFailure { err ->
+                Log.w(TAG, "peripheral event ${event.name} failed: ${err.message}")
+                if (event == com.aiou.agent.bridge.PeripheralControlEvent.BUTTON_STOP) hardStop()
+            }
     }
 
     fun selectOtaFirmware(fileName: String, input: java.io.InputStream): Result<ValidatedOtaImage> {
@@ -496,19 +777,118 @@ internal object StandaloneAgentHost {
         otaFlow.update { it.copy(statusMessage = "正在中止无线升级…") }
     }
 
+    /** 读取 APK 内置配套固件清单；缺失或损坏时不阻断现有手动升级入口。 */
+    fun refreshBundledFirmware(context: Context) {
+        val source = testBundledFirmwareSource
+        if (source != null) {
+            val loaded = runCatching { source.loadManifest() }
+            otaFlow.update {
+                it.copy(
+                    bundledManifest = loaded.getOrNull(),
+                    bundledError = loaded.exceptionOrNull()?.let { error ->
+                        "内置固件资产不可用：${error.message ?: error.javaClass.simpleName}"
+                    },
+                )
+            }
+            return
+        }
+        val loaded = runCatching {
+            (bundledFirmwareSourceFactory ?: { ctx -> AssetBundledFirmwareSource(ctx) })(
+                context.applicationContext,
+            ).loadManifest()
+        }
+        otaFlow.update {
+            it.copy(
+                bundledManifest = loaded.getOrNull(),
+                bundledError = loaded.exceptionOrNull()?.let { error ->
+                    "内置固件资产不可用：${error.message ?: error.javaClass.simpleName}"
+                },
+            )
+        }
+    }
+
+    private fun resolveBundledFirmwareSource(context: Context): BundledFirmwareSource =
+        testBundledFirmwareSource
+            ?: (bundledFirmwareSourceFactory ?: { ctx -> AssetBundledFirmwareSource(ctx) })(context.applicationContext)
+
+    internal fun installTestBundledFirmware(manifestJson: String, imageBytes: ByteArray) {
+        installTestBundledFirmware(BundledFirmwareManifestParser.parse(manifestJson), imageBytes)
+    }
+
+    internal fun installTestBundledFirmware(manifest: BundledFirmwareManifest, imageBytes: ByteArray) {
+        testBundledFirmwareSource = object : BundledFirmwareSource {
+            override fun loadManifest(): BundledFirmwareManifest = manifest
+            override fun openImage(fileName: String): java.io.InputStream = ByteArrayInputStream(imageBytes)
+        }
+        otaFlow.update { it.copy(bundledManifest = manifest, bundledError = null) }
+    }
+
+    /** 免选文件的一键内置固件升级；资产校验全部通过后才进入 OTA 状态机。 */
+    fun startBundledOtaUpgrade(
+        context: Context,
+        token: String,
+        windowBytes: Int = BleOtaGatt.DEFAULT_WINDOW_BYTES,
+        useWriteWithoutResponse: Boolean = true,
+    ): Boolean {
+        val appContext = context.applicationContext
+        val loaded = runCatching { BundledFirmwareLoader.load(resolveBundledFirmwareSource(appContext)) }
+        val bundle: BundledFirmwareImage = loaded.getOrElse { error ->
+            val reason = error.message ?: error.javaClass.simpleName
+            val message = if (reason.startsWith("内置")) reason else "内置固件不可用：$reason"
+            otaFlow.update {
+                it.copy(
+                    active = false,
+                    phase = OtaPhase.FAILED,
+                    progressPercent = 0,
+                    statusMessage = "",
+                    errorMessage = message,
+                    bundledError = message,
+                )
+            }
+            return false
+        }
+        otaFlow.update { it.copy(bundledManifest = bundle.manifest, bundledError = null) }
+        return launchOtaUpgrade(
+            context = appContext,
+            token = token,
+            image = bundle.image,
+            startMessage = "准备内置配套固件 v${bundle.manifest.version} 无线升级…",
+            windowBytes = windowBytes,
+            useWriteWithoutResponse = useWriteWithoutResponse,
+        )
+    }
+
     fun startOtaUpgrade(
         context: Context,
         token: String,
         windowBytes: Int = BleOtaGatt.DEFAULT_WINDOW_BYTES,
         useWriteWithoutResponse: Boolean = true,
-    ) {
+    ): Boolean {
         val image = otaFlow.value.selectedImage ?: run {
             otaFlow.update { it.copy(errorMessage = "请先选择并校验有效的 ESP32-S3 固件包") }
-            return
+            return false
         }
+        return launchOtaUpgrade(
+            context = context,
+            token = token,
+            image = image,
+            startMessage = "准备无线升级所选固件…",
+            windowBytes = windowBytes,
+            useWriteWithoutResponse = useWriteWithoutResponse,
+        )
+    }
+
+    private fun launchOtaUpgrade(
+        context: Context,
+        token: String,
+        image: ValidatedOtaImage,
+        startMessage: String,
+        windowBytes: Int,
+        useWriteWithoutResponse: Boolean,
+    ): Boolean {
         val rejection = synchronized(executionLock) {
             when {
-                taskRunning.get() -> "当前有任务正在执行，请先停止后再升级固件"
+                taskRunning.get() || atomicRunning.get() -> "当前有任务或原子操作正在执行，请先停止后再升级固件"
                 otaRunning.get() -> ""
                 else -> {
                     otaRunning.set(true)
@@ -520,7 +900,7 @@ internal object StandaloneAgentHost {
             if (rejection.isNotEmpty()) {
                 otaFlow.update { it.copy(errorMessage = rejection) }
             }
-            return
+            return false
         }
         val appContext = context.applicationContext
         val trimmedToken = token.trim().ifEmpty { connectedHidToken }
@@ -530,7 +910,7 @@ internal object StandaloneAgentHost {
                 active = true,
                 phase = OtaPhase.PREPARING,
                 progressPercent = 0,
-                statusMessage = "准备无线升级…",
+                statusMessage = startMessage,
                 errorMessage = null,
             )
         }
@@ -543,6 +923,7 @@ internal object StandaloneAgentHost {
                 useWriteWithoutResponse = useWriteWithoutResponse,
             )
         }
+        return true
     }
 
     internal fun runOtaUpgradeBlocking(
@@ -969,11 +1350,19 @@ internal object StandaloneAgentHost {
             voiceRuntime = null
             uiVoiceStatusObserver = null
             connectedHidToken = ""
+            runtimeLogs = null
             closeSessionLocked()
             taskRunning.set(false)
             otaRunning.set(false)
             otaCancelled.set(false)
             otaTransportFactory = null
+            bundledFirmwareSourceFactory = null
+            testBundledFirmwareSource = null
+            phoneMicCaptureProvider = { defaultPhoneMicCapture() }
+            recordPermissionChecker = { ctx ->
+                ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            }
+            recordPermissionRequester = defaultRecordPermissionRequester()
             otaFlow.value = OtaUiState()
             sessionFlow.value = LiveSessionState()
             peripheralFlow.value = PeripheralStatusSnapshot()
@@ -989,8 +1378,7 @@ internal object StandaloneAgentHost {
         appContext: Context,
         store: LocalAgentStore,
         uiObserver: ((String) -> Unit)? = null,
-    ): StandaloneVoiceRuntime = synchronized(lock) {
-        if (uiObserver != null) uiVoiceStatusObserver = uiObserver
+    ): StandaloneVoiceRuntime = synchronized(lock) {        if (uiObserver != null) uiVoiceStatusObserver = uiObserver
         voiceRuntime ?: StandaloneVoiceRuntime(
             context = appContext,
             transportProvider = { transport },
@@ -1002,7 +1390,8 @@ internal object StandaloneAgentHost {
                         if (cur.phase == CapsulePhase.ASKING) cur.copy(voiceListening = true) else cur
                     }
                 }
-                uiVoiceStatusObserver?.invoke(msg)
+                val observer = uiVoiceStatusObserver
+                if (observer != null) observer.invoke(msg) else VoiceNotice.showStatus(appContext, msg)
             },
             onFollowUpListeningChanged = { listening ->
                 sessionFlow.update { cur ->
@@ -1010,6 +1399,14 @@ internal object StandaloneAgentHost {
                 }
             },
             onSpeakingChanged = ::onVoiceSpeakingChanged,
+            phoneMic = phoneMicCaptureProvider(appContext),
+            phoneMicPermission = object : PhoneMicPermission {
+                override fun isGranted(): Boolean = recordPermissionChecker(appContext)
+                override fun request(): Boolean = recordPermissionRequester()
+            },
+            sourceMode = { store.loadConfig().voiceSourceMode },
+            peripheralMicState = { peripheralFlow.value.micState },
+            peripheralConnected = { peripheralFlow.value.connected },
         ).also { voiceRuntime = it }
     }
 
@@ -1049,20 +1446,27 @@ internal object StandaloneAgentHost {
         displayGoal: String = goal,
         connectIfNeeded: (Context, String) -> PeripheralStatusSnapshot = ::connectPeripheral,
         runner: ((Context, String, LocalAgentStore, AgentConfig, HardStopController, (String) -> Unit, Boolean) -> RunResult)? = null,
+        presetExecutionClaim: Boolean = false,
     ): RunResult {
         ensureInitialized()
         val config = store.loadConfig()
         config.validationError()?.let { err ->
+            if (presetExecutionClaim) releaseExecutionClaim(task = true)
             onStatus(err)
             return RunResult(LocalAgentRuntime.STATUS_BLOCKED_EXECUTION, 0, blockedReason = err)
         }
-        val blockedReason = synchronized(executionLock) {
-            when {
-                otaRunning.get() -> "外设正在无线升级固件，请等待完成或中止后再启动任务"
-                taskRunning.get() -> "已有本地任务在执行，请先急停或等待结束"
-                else -> {
-                    taskRunning.set(true)
-                    null
+        val blockedReason = if (presetExecutionClaim) {
+            null
+        } else {
+            synchronized(executionLock) {
+                when {
+                    otaRunning.get() -> "外设正在无线升级固件，请等待完成或中止后再启动任务"
+                    taskRunning.get() -> "已有本地任务在执行，请先急停或等待结束"
+                    atomicRunning.get() -> "已有原子操作在执行，请先急停或等待结束"
+                    else -> {
+                        taskRunning.set(true)
+                        null
+                    }
                 }
             }
         }
@@ -1071,6 +1475,7 @@ internal object StandaloneAgentHost {
             return RunResult(LocalAgentRuntime.STATUS_BLOCKED_EXECUTION, 0, blockedReason = blockedReason)
         }
         voiceRuntime?.speech?.cancel()
+        voiceRuntime?.notifyTaskRunning(true)
         val stop = AgentStopHub.controller().apply { reset() }
         val shownGoal = displayGoal.ifBlank { goal }
         sessionFlow.value = LiveSessionState(
@@ -1157,9 +1562,14 @@ internal object StandaloneAgentHost {
             onStatus("任务异常：$reason")
             RunResult(LocalAgentRuntime.STATUS_BLOCKED_EXECUTION, 0, blockedReason = reason)
         } finally {
-            synchronized(executionLock) {
-                taskRunning.set(false)
-            }
+            voiceRuntime?.notifyTaskRunning(false)
+            releaseExecutionClaim(task = true)
+        }
+    }
+
+    private fun releaseExecutionClaim(task: Boolean) {
+        synchronized(executionLock) {
+            if (task) taskRunning.set(false) else atomicRunning.set(false)
         }
     }
 
@@ -1211,18 +1621,22 @@ internal object StandaloneAgentHost {
                 )
             }
             LocalAgentRuntime.STATUS_BLOCKED_RISK -> {
-                val reason = result.blockedReason.ifBlank { "检测到支付或密码页面" }
+                val kind = result.handoffKind
+                    ?: RiskHandoffKind.inferFromText(result.reply.ifBlank { result.blockedReason })
+                val reason = result.reply.ifBlank { result.blockedReason }
+                    .ifBlank { "请本人核对当前页面后继续" }
                 sessionFlow.value = LiveSessionState(
                     activeGoal = fullGoal,
                     displayGoal = shownGoal,
                     source = source,
                     wakeWord = wakeWord,
                     phase = CapsulePhase.HANDOFF,
-                    stepText = "已停手 · 请本人处理",
+                    stepText = if (kind == RiskHandoffKind.SAFETY) "安全风险已停手" else "待本人确认",
                     stepsCompleted = result.stepsExecuted,
                     liveNotes = result.notes,
                     liveProgress = result.noteProgress,
                     handoffReason = reason,
+                    handoffKind = kind,
                     speaking = willSpeak,
                     speakingText = if (willSpeak) cleanSpeech else "",
                 )
@@ -1295,6 +1709,7 @@ internal object StandaloneAgentHost {
             serviceProvider = { AiOuAccessibilityService.instance },
             secureFrameProvider = { frameSource.lastFrameSecure },
             packageAllowed = { pkg -> AgentPackages.isPackageAllowed(pkg, config.scopeMode) },
+            protectedFieldsAllowed = { !config.riskGuardEnabled },
         )
         val actuator = PeripheralActuator(
             clientProvider = { activeClient() },
@@ -1345,6 +1760,7 @@ internal object StandaloneAgentHost {
                 }
             },
             extraContext = { buildExtraContext(store, config.scopeMode) },
+            runtimeLog = RuntimeLogSinkAdapter(runtimeLogStore(appContext, store)) { store.loadConfig() },
             toolbox = object : HarnessToolbox {
                 override fun listApps(query: String): String =
                     if (config.scopeMode == AgentScopeMode.DAILY) {
@@ -1431,6 +1847,13 @@ internal object StandaloneAgentHost {
                     lastFirmwareHidReady = false
                     lastFirmwareBleHidReady = false
                     updatePeripheral { reconnectedPendingSnapshot(it) }
+                    lastAppContext?.let { ctx ->
+                        runCatching {
+                            voiceRuntime?.syncVoiceSourceMode(
+                                LocalAgentStore(ctx, AndroidKeystoreSecretStore(ctx)).loadConfig().voiceSourceMode,
+                            )
+                        }.onFailure { Log.w(TAG, "resync voice source mode failed: ${it.message}") }
+                    }
                     scope.launch {
                         val refreshed = runCatching { buildConnectedPeripheralSnapshot(origin.client) }.getOrNull()
                         if (refreshed == null) return@launch
@@ -1478,7 +1901,9 @@ internal object StandaloneAgentHost {
         session = newSession
         transport = newTransport
         registerInputDeviceMonitorLocked(appContext)
-        ensureVoiceRuntime(appContext, LocalAgentStore(appContext, AndroidKeystoreSecretStore(appContext)))
+        val agentStore = LocalAgentStore(appContext, AndroidKeystoreSecretStore(appContext))
+        ensureVoiceRuntime(appContext, agentStore)
+        voiceRuntime?.syncVoiceSourceMode(agentStore.loadConfig().voiceSourceMode)
         val prefs = SharedPrefsBlePointerPreferenceStore(appContext)
         val deviceKey = SharedPrefsBlePointerPreferenceStore.currentDeviceKey(
             newTransport.peripheralIdentity()?.address
@@ -1495,7 +1920,9 @@ internal object StandaloneAgentHost {
             },
         )
         pointerExecutor = executor
-        textRouter = buildStandaloneTextRouter(appContext, executor)
+        textRouter = buildStandaloneTextRouter(appContext, executor) {
+            agentStore.loadConfig().riskGuardEnabled
+        }
 
         return updatePeripheral {
             buildConnectedPeripheralSnapshot(newSession.client)
@@ -1547,6 +1974,7 @@ internal object StandaloneAgentHost {
             wakeWords = words,
             activeWakeWord = active,
             wakeCatalogError = wakeError,
+            micState = status?.micState ?: com.aiou.agent.bridge.HidMicState.UNKNOWN,
             lastError = statusError ?: hidWarning ?: wakeError ?: rollbackWarning,
             blePaired = status?.blePaired,
             pairingWindowOpen = status?.pairingWindowOpen,
@@ -1595,6 +2023,7 @@ internal object StandaloneAgentHost {
                     hidReady = hidOk,
                     bleHidReady = bleHidOk,
                     mode = parsed.mode,
+                    micState = parsed.micState,
                     linkSummary = if (hidOk) {
                         "外设已连接（模式：${parsed.mode.name.lowercase()}）"
                     } else {
@@ -1656,6 +2085,7 @@ internal object StandaloneAgentHost {
         lastFirmwareBleHidReady = false
         transport?.onAudioPacket = null
         transport?.onStatusJson = null
+        transport?.onControlEvent = null
         session?.close()
         session = null
         transport = null

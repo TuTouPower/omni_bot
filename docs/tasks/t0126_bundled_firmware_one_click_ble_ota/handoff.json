@@ -1,0 +1,18 @@
+{
+  "tid": "t0126",
+  "attempt": 1,
+  "execution_id": "835ace536668459e8f4668b6c725d1c1",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0126_bundled_firmware_one_click_ble_ota",
+  "base_sha": "aea05bf94f308f07888aa446d8a1315107a7f8d1",
+  "spec_source_sha": "01d3370d5ca3c11264387b4f5c19e75c659c7b62",
+  "tests": "`pytest tests/unit -q` 通过（423 + 新增同步门禁 4 项）；Gradle 单测/构建/lint 通过；模板 contract 408 passed / 1 skipped；`./src/firmware/build.sh` 通过",
+  "blackbox": "魅族 20 + ESP32-S3 真机：低版本 v0.4.0 自动提示可升级至内置 v0.5.0；中途发现首版内置镜像构建环境缺 `secrets.h`、令牌为空导致回连鉴权失败，已串口全盘备份（`local/esp32_backup_t0126_recovery.bin`，verify 通过、NVS 兼容）后保留 NVS 刷入修正镜像恢复鉴权，再用「重新刷写内置固件」一键 OTA 成功切换至 app1 并自检（`当前固件：v0.5.0 ｜ 分区 app1 ｜ valid`），配对与唤醒词（嗨小欧）保留",
+  "review": "Round 1 双轴 PASS，全部 minor 转 `t0139`",
+  "review_scope": "9b26ef7f121a0b46",
+  "follow_up_tasks": [
+    "t0139"
+  ],
+  "findings": []
+}

@@ -44,6 +44,9 @@ class DualMouse {
     else ble_.release(buttons);
   }
 
+  /** 当前活动路径是否仍有指针按下（按住未释放或 press_for 未到期）。 */
+  bool pressed() const { return abs_.held() || bleTouch_.pressed() || ble_.pressed(); }
+
   void pressAtPosition() {
     if (usb()) {
       abs_.press();

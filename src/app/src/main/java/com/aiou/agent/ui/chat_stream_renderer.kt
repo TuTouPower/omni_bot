@@ -24,6 +24,7 @@ import com.aiou.agent.agent.AgentScopeMode
 import com.aiou.agent.agent.CapsulePhase
 import com.aiou.agent.agent.LiveSessionState
 import com.aiou.agent.agent.LocalAgentRuntime
+import com.aiou.agent.agent.RiskHandoffKind
 import com.aiou.agent.agent.TaskRecord
 import com.aiou.agent.agent.TaskSummaryFormatter
 import java.time.Instant
@@ -37,6 +38,7 @@ internal object ChatStreamRenderer {
     const val TAG_COPY_BTN_PREFIX = "copy_record_"
     const val TAG_STOP_SPEAKING_BTN = "chat_stop_speaking_btn"
     const val TAG_RESUME_HANDOFF_BTN = "chat_resume_handoff_btn"
+    const val TAG_RETURN_APP_BTN = "chat_return_app_btn"
     const val TAG_RESUME_STOP_BTN = "chat_resume_stop_btn"
     const val TAG_DISMISS_SESSION_BTN = "chat_dismiss_session_btn"
     const val TAG_SUGGESTION_PREFIX = "suggestion_chip_"
@@ -149,6 +151,7 @@ internal object ChatStreamRenderer {
         onQuickSuggestion: (String) -> Unit,
         onResumeHandoff: () -> Unit,
         onResumeStop: () -> Unit = {},
+        onReturnToApp: () -> Unit = {},
         onDismissSession: () -> Unit = {},
         onStopSpeaking: () -> Unit = {},
     ) {
@@ -234,14 +237,19 @@ internal object ChatStreamRenderer {
                 container.addView(buildSystemHintPill(context, hint))
             }
             CapsulePhase.HANDOFF -> {
+                val safety = liveSession.effectiveHandoffKind() == RiskHandoffKind.SAFETY
                 container.addView(
                     buildSessionActionBar(
                         context = context,
-                        primaryLabel = "我已完成人工操作，继续收尾",
+                        primaryLabel = "我已处理，继续",
                         primaryTag = TAG_RESUME_HANDOFF_BTN,
-                        primaryBgRes = R.color.amber_accent,
-                        primaryFgRes = R.color.amber_button_text,
+                        primaryBgRes = if (safety) R.color.danger_accent else R.color.amber_accent,
+                        primaryFgRes = if (safety) android.R.color.white else R.color.amber_button_text,
                         onPrimary = onResumeHandoff,
+                        secondaryLabel = "返回欧宝",
+                        secondaryTag = TAG_RETURN_APP_BTN,
+                        onSecondary = onReturnToApp,
+                        dismissLabel = "收起",
                         onDismiss = onDismissSession,
                     )
                 )
@@ -530,7 +538,7 @@ internal object ChatStreamRenderer {
         }
         row.addView(buildAvatar(context, "欧", R.color.avatar_bot_bg))
 
-        val variant = classifyVariant(record.status)
+        val variant = classifyVariant(record)
         val accentColor = when (variant) {
             CardVariant.READY -> ContextCompat.getColor(context, R.color.brand_emerald)
             CardVariant.AMBER -> ContextCompat.getColor(context, R.color.amber_accent)
@@ -595,7 +603,12 @@ internal object ChatStreamRenderer {
         // 2) Main Title / Reply
         val mainTitle = when {
             record.reply.isNotBlank() -> record.reply
-            record.status == LocalAgentRuntime.STATUS_BLOCKED_RISK -> "${record.goal} · 已停手待本人操作"
+            record.status == LocalAgentRuntime.STATUS_BLOCKED_RISK ->
+                if (recordHandoffKind(record) == RiskHandoffKind.SAFETY) {
+                    "${record.goal} · 安全风险已停手"
+                } else {
+                    "${record.goal} · 待本人确认"
+                }
             record.status == LocalAgentRuntime.STATUS_STOPPED -> "${record.goal} · 已急停中止"
             else -> record.goal
         }
@@ -862,6 +875,10 @@ internal object ChatStreamRenderer {
         primaryBgRes: Int,
         primaryFgRes: Int,
         onPrimary: () -> Unit,
+        secondaryLabel: String? = null,
+        secondaryTag: String? = null,
+        onSecondary: () -> Unit = {},
+        dismissLabel: String = "结束本次任务",
         onDismiss: () -> Unit,
     ): View {
         val row = LinearLayout(context).apply {
@@ -899,10 +916,35 @@ internal object ChatStreamRenderer {
                 setOnClickListener { onPrimary() }
             }
         )
+        if (secondaryLabel != null && secondaryTag != null) {
+            row.addView(
+                TextView(context).apply {
+                    tag = secondaryTag
+                    text = secondaryLabel
+                    textSize = 12f
+                    setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(context, 999).toFloat()
+                        setColor(ContextCompat.getColor(context, R.color.compare_bg))
+                    }
+                    setPadding(dp(context, 12), dp(context, 7), dp(context, 12), dp(context, 7))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        marginEnd = dp(context, 8)
+                    }
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { onSecondary() }
+                }
+            )
+        }
         row.addView(
             TextView(context).apply {
                 tag = TAG_DISMISS_SESSION_BTN
-                text = "结束本次任务"
+                text = dismissLabel
                 textSize = 12f
                 setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
                 background = GradientDrawable().apply {
@@ -936,28 +978,40 @@ internal object ChatStreamRenderer {
 
     private enum class CardVariant { READY, AMBER, RED }
 
-    private fun classifyVariant(status: String): CardVariant = when (status) {
+    private fun classifyVariant(record: TaskRecord): CardVariant = when (record.status) {
         LocalAgentRuntime.STATUS_FINISHED -> CardVariant.READY
-        LocalAgentRuntime.STATUS_BLOCKED_RISK, LocalAgentRuntime.STATUS_ASK_USER, LocalAgentRuntime.STATUS_FINISHED_PARTIAL -> CardVariant.AMBER
+        LocalAgentRuntime.STATUS_BLOCKED_RISK ->
+            if (recordHandoffKind(record) == RiskHandoffKind.SAFETY) CardVariant.RED else CardVariant.AMBER
+        LocalAgentRuntime.STATUS_ASK_USER, LocalAgentRuntime.STATUS_FINISHED_PARTIAL -> CardVariant.AMBER
         else -> CardVariant.RED
     }
 
     private fun friendlyCardStatus(record: TaskRecord): String = when {
         record.status == LocalAgentRuntime.STATUS_FINISHED && record.notes.size >= 2 -> "汇总完成"
         record.status == LocalAgentRuntime.STATUS_ASK_USER -> "待你回答"
-        record.status == LocalAgentRuntime.STATUS_BLOCKED_RISK -> "已停手接管"
+        record.status == LocalAgentRuntime.STATUS_BLOCKED_RISK ->
+            if (recordHandoffKind(record) == RiskHandoffKind.SAFETY) "安全风险已停手" else "待本人确认"
         else -> TaskSummaryFormatter.statusLabel(record.status)
     }
 
     private fun buildCardNoteDetail(record: TaskRecord): String? = when (record.status) {
         LocalAgentRuntime.STATUS_BLOCKED_RISK -> {
-            val reason = record.blockedReason.ifBlank { "支付或密码验证界面" }
-            "识别到$reason，已立即停止鼠标操作并转交本人处理。"
+            val reason = record.blockedReason.ifBlank { "当前页面需要本人确认" }
+            if (recordHandoffKind(record) == RiskHandoffKind.SAFETY) {
+                "安全风险：$reason。为保护你的账户与隐私，已立即停止操作并转交你本人处理。"
+            } else {
+                "当前环节：$reason。处理完成后点「我已处理，继续」，我会核对当前页面并完成收尾。"
+            }
         }
         LocalAgentRuntime.STATUS_STOPPED -> "已手动触发急停并立即释放外设鼠标。"
         LocalAgentRuntime.STATUS_FINISHED -> null
         else -> record.blockedReason.takeIf { it.isNotBlank() }
     }
+
+    private fun recordHandoffKind(record: TaskRecord): RiskHandoffKind =
+        record.handoffKind ?: RiskHandoffKind.inferFromText(
+            listOf(record.reply, record.blockedReason).joinToString(" "),
+        )
 
     private fun splitKeyValueNote(entry: String): Pair<String, String>? {
         for (sep in listOf("：", ":")) {
@@ -988,7 +1042,7 @@ internal object ChatStreamRenderer {
                 item.reason.contains("HID Token") -> "ESP32 外设鉴权口令未填写"
                 else -> "ESP32 外设未连接"
             }
-            "vlm_config" -> "多模态大模型密钥未配置"
+            "vlm_config" -> "多模态大模型未配置"
             "storage" -> "本机加密存储异常，请恢复备份"
             "asr_and_wake" -> if (item.reason.contains("离线语音模型")) "离线语音模型未就绪" else item.title
             "offline_tts" -> "系统离线中文语音包待就绪"
@@ -1002,6 +1056,7 @@ internal object ChatStreamRenderer {
         QuickFixAction.REQUEST_NOTIFICATION_PERMISSION -> "允许通知"
         QuickFixAction.OPEN_NOTIFICATION_SETTINGS -> "去开启"
         QuickFixAction.REQUEST_BLUETOOTH_PERMISSION -> "去授权"
+        QuickFixAction.REQUEST_RECORD_PERMISSION -> "允许麦克风"
         QuickFixAction.RECONNECT_PERIPHERAL -> if (item.reason.contains("输入通道未就绪")) "恢复输入" else "重连"
         QuickFixAction.OPEN_BLUETOOTH_SETTINGS -> "去配对"
         QuickFixAction.TEST_OFFLINE_TTS -> "试播"

@@ -2,6 +2,7 @@ package com.aiou.agent.agent
 
 import com.aiou.agent.input.AccessibilityImeTextCommitter
 import com.aiou.agent.input.ClipboardWriter
+import com.aiou.agent.input.ImeCommitOutcome
 import com.aiou.agent.input.ImeInputConnectionAdapter
 import com.aiou.agent.input.InputFieldSnapshot
 import com.aiou.agent.input.InputRoute
@@ -25,6 +26,21 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class HarnessTextInputReceiptTest {
+
+    @Test
+    fun `ime commit reports clear separately so receipts stay honest when deletion fails`() {
+        val conn = object : ImeInputConnectionAdapter {
+            override fun finishComposingText(): Boolean = true
+            override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean = false
+            override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean = true
+        }
+        val committer = AccessibilityImeTextCommitter(
+            sdkIntProvider = { 33 },
+            connectionProvider = { conn },
+        )
+
+        assertEquals(ImeCommitOutcome.COMMITTED, committer.commitWholeText("北京", clearFirst = true))
+    }
 
     @Test
     fun `AC-002 text input supports clear_first, submit, password protection, IME intermediate commit fallback chain, and honest readback receipt`() {
@@ -208,6 +224,8 @@ class HarnessTextInputReceiptTest {
             text = "未上屏文字",
             options = TextInputOptions(clearFirst = false, submit = true),
         )
+        // 新三态级联语义下这里表示「最后可读通道」：IME 不支持、粘贴不可用、中文不满足软键盘资格，
+        // 因此降级尝试后仍诚实回报 NODE_SET_TEXT 未核验，而非旧语义的「静默丢弃后不降级」。
         assertEquals(InputRoute.NODE_SET_TEXT, unlandedReceipt.route)
         assertFalse("回读未匹配时必须诚实报告 verified=false", unlandedReceipt.verified)
         assertFalse("回读未匹配时严禁盲点提交按钮", unlandedReceipt.submitted)

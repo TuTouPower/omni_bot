@@ -30,7 +30,7 @@ internal data class JpegFrame(
     }
 }
 
-/** 端侧模型按需截图与开发期共享推流的分辨率缩放与 JPEG 编码策略（只缩不放，保持原始屏幕宽高元数据）。 */
+/** 端侧模型按需截图的分辨率缩放与 JPEG 编码策略（只缩不放，保持原始屏幕宽高元数据）。 */
 internal object ScreenshotScalePolicy {
     private const val JPEG_QUALITY = 75
     private const val SAMPLE_COLS = 8
@@ -43,16 +43,8 @@ internal object ScreenshotScalePolicy {
     fun scaleByShortSide(width: Int, height: Int, maxShortSidePx: Int): Pair<Int, Int> =
         scaleByReferenceEdge(width, height, minOf(width, height), maxShortSidePx)
 
-    fun scaleByLongSide(width: Int, height: Int, maxLongSidePx: Int): Pair<Int, Int> =
-        scaleByReferenceEdge(width, height, maxOf(width, height), maxLongSidePx)
-
     fun encodeByShortSide(bitmap: Bitmap, maxShortSidePx: Int): JpegFrame? {
         val (targetWidth, targetHeight) = scaleByShortSide(bitmap.width, bitmap.height, maxShortSidePx)
-        return encodeWithTargetSize(bitmap, targetWidth, targetHeight)
-    }
-
-    fun encodeByLongSide(bitmap: Bitmap, maxLongSidePx: Int): JpegFrame? {
-        val (targetWidth, targetHeight) = scaleByLongSide(bitmap.width, bitmap.height, maxLongSidePx)
         return encodeWithTargetSize(bitmap, targetWidth, targetHeight)
     }
 

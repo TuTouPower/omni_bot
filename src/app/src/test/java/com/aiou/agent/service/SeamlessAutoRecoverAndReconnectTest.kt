@@ -1,5 +1,6 @@
 package com.aiou.agent.service
 
+import com.aiou.agent.agent.testAgentConfig
 import android.Manifest
 import android.content.Intent
 import android.os.Looper
@@ -81,7 +82,7 @@ class SeamlessAutoRecoverAndReconnectTest {
         MainActivity.secretStoreFactory = { secrets }
         MainActivity.ttsProbeFactory = { _, _ -> ReadyTtsProbe() }
         LocalAgentStore(app, secrets).saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "vlm-key",
                 vlmModel = "gpt-4o",

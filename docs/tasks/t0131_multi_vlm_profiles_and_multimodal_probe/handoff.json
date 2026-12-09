@@ -1,0 +1,18 @@
+{
+  "tid": "t0131",
+  "attempt": 1,
+  "execution_id": "dbd4460b46e04b24afed5ea9876835ab",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0131_multi_vlm_profiles_and_multimodal_probe",
+  "base_sha": "0025037a9d6b1e0d9dabf76a0873eac21922ecbf",
+  "spec_source_sha": "01d3370d5ca3c11264387b4f5c19e75c659c7b62",
+  "tests": "`python3 -m py_compile scripts/*.py tests/e2e/*.py` 通过；`pytest tests/unit -q` 552 passed；`./src/gradlew -p src :app:testDebugUnitTest :testapp:testDebugUnitTest :testapp:processReleaseMainManifest assembleDebug lintDebug` BUILD SUCCESSFUL（app 单测 355 项含新增多模型/探测/门禁用例）；`pytest .repo_template/tests -q -m contract` 408 passed, 1 skipped",
+  "blackbox": "魅族 20（`adb-381QYFF4223B3-0zCFN2._adb-tls-connect._tcp`）安装 debug APK；两套真实 Flash 模型均通过独立测试按钮与保存探测（状态依次显示“连接成功，已确认真实看图能力（左紫，右橙）”）；模型摘要从 `当前 DeepSeek-Flash` 切换为 `当前 OpenCode-Go-Flash` 再切回；两套模型各执行一次看屏任务并完成：`reply=屏幕顶部标题是：欧宝测试 App / steps=2` 与 `reply=欧宝测试 App / steps=1`；本地回环模拟 HTTP 200 `无图` 端点保存时返回中文非多模态诊断并停留在编辑态。日志仅记录脱敏摘要，未输出 API Key",
+  "review": "Round 1 code FAIL（2 important + 6 minor）、test FAIL（1 important + 4 minor）；Round 2 双轴 PASS（code 2 minor 已修）；Round 3 双轴 PASS，阻断 0；剩余非阻断探测取消、编辑 UI、真机留证与 generation 边界统一转 `t0133`",
+  "review_scope": "352e7d51ad839d10",
+  "follow_up_tasks": [
+    "t0133"
+  ],
+  "findings": []
+}

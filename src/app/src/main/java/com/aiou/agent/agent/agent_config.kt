@@ -11,11 +11,17 @@ internal enum class ExecutionLimitMode {
     BOTH,
 }
 
+/** 收音源路由：自动跟随外设能力 / 强制板载麦 / 强制手机麦。 */
+internal enum class VoiceSourceMode {
+    AUTO,
+    PERIPHERAL,
+    PHONE,
+}
+
 /** Local, on-device configuration. API keys are never kept in plain values here. */
 internal data class AgentConfig(
-    val vlmBaseUrl: String = "",
-    val vlmApiKey: String = "",
-    val vlmModel: String = "",
+    val vlmProfiles: List<VlmProfile> = emptyList(),
+    val activeVlmProfileId: String? = null,
     val hidToken: String = "",
     val scopeMode: AgentScopeMode = AgentScopeMode.DAILY,
     val announceSteps: Boolean = false,
@@ -26,13 +32,48 @@ internal data class AgentConfig(
     val captureMaxShortSide: Int = DEFAULT_CAPTURE_SHORT_SIDE,
     val maxHistory: Int = DEFAULT_MAX_HISTORY,
     val historyMaxAgeDays: Int = DEFAULT_HISTORY_MAX_AGE_DAYS,
+    val runtimeLogQuotaMb: Int = DEFAULT_RUNTIME_LOG_QUOTA_MB,
+    val apiEnabled: Boolean = false,
+    val apiPort: Int = DEFAULT_API_PORT,
+    val apiToken: String = "",
+    val riskGuardEnabled: Boolean = true,
+    val voiceSourceMode: VoiceSourceMode = VoiceSourceMode.AUTO,
 ) {
     fun isStandaloneReady(): Boolean = validationError() == null
 
-    fun vlmValidationError(): String? = when {
-        vlmBaseUrl.isBlank() || vlmApiKey.isBlank() || vlmModel.isBlank() -> "缺少多模态模型配置"
-        !isHttpUrl(vlmBaseUrl) -> "多模态接口地址须以 http:// 或 https:// 开头"
-        else -> null
+    /** 当前激活模型；激活 ID 失效时回退到首个已保存模型。 */
+    fun activeVlmProfile(): VlmProfile? =
+        vlmProfiles.firstOrNull { it.id == activeVlmProfileId } ?: vlmProfiles.firstOrNull()
+
+    fun upsertVlmProfile(profile: VlmProfile): AgentConfig {
+        val replaced = vlmProfiles.any { it.id == profile.id }
+        val next = if (replaced) {
+            vlmProfiles.map { if (it.id == profile.id) profile else it }
+        } else {
+            vlmProfiles + profile
+        }
+        val nextActive = activeVlmProfileId?.takeIf { id -> next.any { it.id == id } }
+            ?: next.firstOrNull()?.id
+        return copy(vlmProfiles = next, activeVlmProfileId = nextActive)
+    }
+
+    fun activateVlmProfile(id: String): AgentConfig =
+        if (vlmProfiles.any { it.id == id }) copy(activeVlmProfileId = id) else this
+
+    fun removeVlmProfile(id: String): AgentConfig {
+        val next = vlmProfiles.filterNot { it.id == id }
+        val nextActive = when {
+            next.isEmpty() -> null
+            activeVlmProfileId == id || next.none { it.id == activeVlmProfileId } -> next.first().id
+            else -> activeVlmProfileId
+        }
+        return copy(vlmProfiles = next, activeVlmProfileId = nextActive)
+    }
+
+    fun vlmValidationError(): String? {
+        if (vlmProfiles.isEmpty()) return "尚未添加多模态大模型配置"
+        val profile = activeVlmProfile() ?: return "尚未添加多模态大模型配置"
+        return profile.validationError()
     }
 
     fun validationError(): String? = vlmValidationError() ?: when {
@@ -44,15 +85,15 @@ internal data class AgentConfig(
             "模型截图短边上限需在 $MIN_CAPTURE_SHORT_SIDE..$MAX_CAPTURE_SHORT_SIDE 像素"
         maxHistory < 1 -> "历史条数上限须为正数"
         historyMaxAgeDays < 1 -> "清理天数须为正数"
+        runtimeLogQuotaMb !in MIN_RUNTIME_LOG_QUOTA_MB..MAX_RUNTIME_LOG_QUOTA_MB ->
+            "运行日志容量上限需在 $MIN_RUNTIME_LOG_QUOTA_MB..$MAX_RUNTIME_LOG_QUOTA_MB MB"
+        apiPort !in MIN_API_PORT..MAX_API_PORT -> "开放 API 端口需在 $MIN_API_PORT..$MAX_API_PORT"
+        apiEnabled && apiToken.length < API_TOKEN_MIN_LENGTH -> "开放 API 已开启时必须生成至少 $API_TOKEN_MIN_LENGTH 位的 Bearer Token"
         else -> null
     }
 
-    private fun isHttpUrl(raw: String): Boolean {
-        val trimmed = raw.trim().lowercase()
-        return trimmed.startsWith("http://") || trimmed.startsWith("https://")
-    }
-
-    fun vlmEndpoint(): String = endpoint(vlmBaseUrl, "/v1/chat/completions")
+    fun withGeneratedApiToken(force: Boolean = false): AgentConfig =
+        if (!force && apiToken.length >= API_TOKEN_MIN_LENGTH) this else copy(apiToken = ApiTokenGenerator.generate())
 
     companion object {
         const val DEFAULT_MAX_STEPS = 256
@@ -66,6 +107,13 @@ internal data class AgentConfig(
         const val DEFAULT_MAX_HISTORY = 50
         const val DEFAULT_HISTORY_MAX_AGE_DAYS = 30
         const val MAX_STEPS_LIMIT = 1024
+        const val DEFAULT_RUNTIME_LOG_QUOTA_MB = 100
+        const val MIN_RUNTIME_LOG_QUOTA_MB = 10
+        const val MAX_RUNTIME_LOG_QUOTA_MB = 1000
+        const val DEFAULT_API_PORT = 8765
+        const val MIN_API_PORT = 1024
+        const val MAX_API_PORT = 65535
+        const val API_TOKEN_MIN_LENGTH = 32
 
         internal fun endpoint(baseUrl: String, path: String): String {
             val trimmed = baseUrl.trim().trimEnd('/')
@@ -87,6 +135,7 @@ internal data class TaskRecord(
     val source: String = SOURCE_TYPED,
     val wakeWord: String = "",
     val blockedReason: String = "",
+    val handoffKind: RiskHandoffKind? = null,
 ) {
     var noteEntries: List<NotebookEntry> = emptyList()
         internal set

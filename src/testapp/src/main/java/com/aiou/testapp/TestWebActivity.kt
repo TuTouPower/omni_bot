@@ -81,6 +81,9 @@ class TestWebActivity : TestBaseActivity() {
                 <p>这是 WebView 内的 HTML 页面。</p>
                 <input id="name" placeholder="输入文字（WebView 输入框）">
                 <button onclick="submitName()">提交网页表单</button>
+                <input id="pwd" type="password" placeholder="密码输入（WebView 密码框）">
+                <button onclick="submitPwd()">提交密码表单</button>
+                <p id="pwdResult">等待密码提交</p>
                 <button onclick="alert('这是网页 JS 弹窗')">打开网页弹窗</button>
                 <p id="result">等待提交</p>
               </div>
@@ -98,6 +101,10 @@ class TestWebActivity : TestBaseActivity() {
                 function submitName() {
                   const value = document.getElementById('name').value || '（空）';
                   document.getElementById('result').textContent = '网页提交成功：' + value;
+                }
+                function submitPwd() {
+                  const value = document.getElementById('pwd').value || '';
+                  document.getElementById('pwdResult').textContent = '密码提交成功：' + (value ? '已输入' : '空');
                 }
                 document.getElementById('file').addEventListener('change', function () {
                   const name = this.files && this.files[0] ? this.files[0].name : '未选择文件';

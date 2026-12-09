@@ -35,6 +35,7 @@ def session_probe(tmp_path_factory, request):
         "ble_hid.h",
         "dual_hid.h",
         "gatt_control.h",
+        "mic_probe.h",
         "ota_session.h",
         "ota_service.h",
         "pairing_window.h",
@@ -142,6 +143,14 @@ UNIFIED_GATT_CASES = (
 )
 VOICE_CASES = (
     "pairing_voice_service_button_unpair_respects_speech_and_resets_after_abort",
+    "mic_probe_reports_present_absent_and_suspends_wake",
+    "button_short_press_absent_requests_phone_mic",
+    "boot_pin_short_press_requests_phone_mic",
+    "button_short_press_task_running_emits_stop_and_releases",
+    "button_short_press_task_running_never_emits_mic_request",
+    "gesture_flags_track_press_for_expiry_and_bare_press_release",
+    "button_short_press_ready_starts_board_capture",
+    "button_short_press_forced_phone_mic_routes_to_phone_even_with_board_mic",
 )
 
 

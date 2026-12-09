@@ -50,6 +50,7 @@ private:
 
 inline uint32_t clock_ms;
 inline bool button_pressed = false;
+inline bool boot_button_pressed = false;
 inline std::function<void()> on_delay;
 inline uint32_t millis() { return clock_ms; }
 inline void delay(int ms) {
@@ -57,10 +58,14 @@ inline void delay(int ms) {
     if (on_delay) on_delay();
 }
 inline constexpr int INPUT_PULLUP = 0x05;
+inline constexpr int INPUT_PULLDOWN = 0x09;
 inline constexpr int LOW = 0;
 inline constexpr int HIGH = 1;
 inline void pinMode(int, int) {}
-inline int digitalRead(int) { return button_pressed ? LOW : HIGH; }
+inline int digitalRead(int pin) {
+    if (pin == 0) return boot_button_pressed ? LOW : HIGH;
+    return button_pressed ? LOW : HIGH;
+}
 template <typename T, typename U>
 auto max(T a, U b) { return a < b ? b : a; }
 template <typename T, typename U>
@@ -304,7 +309,8 @@ inline model_iface_data_t* create_fn(const char*, int) { return &model_instance;
 inline int chunk_fn(model_iface_data_t*) { return 320; }
 inline int rate_fn(model_iface_data_t*) { return 16000; }
 inline int channel_fn(model_iface_data_t*) { return 1; }
-inline wakenet_state_t detect_fn(model_iface_data_t*, int16_t*) { return WAKENET_NO_DETECT; }
+inline int detect_calls = 0;
+inline wakenet_state_t detect_fn(model_iface_data_t*, int16_t*) { ++detect_calls; return WAKENET_NO_DETECT; }
 inline const esp_wn_iface_t iface{destroy_fn, create_fn, chunk_fn, rate_fn, channel_fn, detect_fn};
 }
 inline const esp_wn_iface_t* esp_wn_handle_from_name(const char*) { return &wake_stub::iface; }

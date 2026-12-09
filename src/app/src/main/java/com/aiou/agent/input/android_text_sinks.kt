@@ -211,20 +211,6 @@ internal fun findSoftKeyboardActionKeyPoint(
     )
 }
 
-internal fun findFocusedEditablePoint(
-    windows: List<WindowSnapshot>,
-    screenWidth: Int,
-    screenHeight: Int,
-): NormalizedPoint? {
-    val active = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }
-        ?: return null
-    val focusedEditable = active.nodes.firstOrNull { node ->
-        node.enabled && node.editable && node.focused &&
-            boundsToNormalizedCenter(node.bounds, screenWidth, screenHeight) != null
-    } ?: return null
-    return boundsToNormalizedCenter(focusedEditable.bounds, screenWidth, screenHeight)
-}
-
 internal fun captureWindowSnapshots(service: AccessibilityService): List<WindowSnapshot> {
     val result = mutableListOf<WindowSnapshot>()
     val windows = service.windows.orEmpty()
@@ -277,10 +263,40 @@ internal fun isSelfOrParentClickable(node: AccessibilityNodeInfo): Boolean {
     }
 }
 
-private fun isEditableInputNode(node: AccessibilityNodeInfo): Boolean {
+internal fun isEditableInputNode(node: AccessibilityNodeInfo): Boolean {
     if (node.isEditable) return true
     val className = node.className?.toString().orEmpty()
     return className.endsWith("EditText")
+}
+
+/**
+ * 定位当前真正可编辑且可操作的输入节点：
+ * `findFocus(FOCUS_INPUT)` 在 WebView/自绘容器上可能返回不可编辑的外层容器，此时回退扫描活跃窗口子树中的聚焦 EditText。
+ */
+internal fun findFocusedEditableInputNode(service: AccessibilityService): AccessibilityNodeInfo? {
+    val focused = service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+    if (focused != null) {
+        if ((isEditableInputNode(focused) || focused.isPassword) && focused.isEnabled) return focused
+        focused.safeRecycle()
+    }
+    for (window in service.windows.orEmpty()) {
+        if (!window.isActive) continue
+        val root = window.root ?: continue
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            if ((isEditableInputNode(node) || node.isPassword) && node.isFocused && node.isEnabled) {
+                queue.forEach { it.safeRecycle() }
+                return node
+            }
+            for (index in 0 until node.childCount) {
+                node.getChild(index)?.let(queue::add)
+            }
+            node.safeRecycle()
+        }
+    }
+    return null
 }
 
 private fun defaultScreenSize(service: AccessibilityService): Pair<Int, Int> {
@@ -322,28 +338,23 @@ class AccessibilityNodeTextWriter(
     override fun focusedInputCenter(): NormalizedPoint? {
         val service = serviceProvider() ?: return null
         val (width, height) = screenSizeProvider?.invoke(service) ?: defaultScreenSize(service)
-        val focused = service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        if (focused != null) {
-            try {
-                if (isEditableInputNode(focused) && focused.isEnabled) {
-                    val rect = Rect()
-                    focused.getBoundsInScreen(rect)
-                    return boundsToNormalizedCenter(rect, width, height)
-                }
-            } finally {
-                focused.safeRecycle()
-            }
+        // 与写入/回读共用同一回退语义：findFocus 命中外层 WebView 容器时扫描活跃窗口内真实聚焦 EditText。
+        val focused = findFocusedEditableInputNode(service) ?: return null
+        return try {
+            val rect = Rect()
+            focused.getBoundsInScreen(rect)
+            boundsToNormalizedCenter(rect, width, height)
+        } finally {
+            focused.safeRecycle()
         }
-        // WebView 等容器下 findFocus(FOCUS_INPUT) 可能返回非可编辑外层容器，改从活跃窗口节点中找真实聚焦输入框
-        return findFocusedEditablePoint(captureWindowSnapshots(service), width, height)
     }
 
     private fun editableNode(): AccessibilityNodeInfo? {
         val service = serviceProvider() ?: return null
-        val node = service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return null
+        val node = findFocusedEditableInputNode(service) ?: return null
         val supportsSetText = node.actionList.isEmpty() ||
             node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
-        if (!node.isEditable || !node.isEnabled || !supportsSetText) {
+        if (!node.isEnabled || !supportsSetText) {
             node.safeRecycle()
             return null
         }

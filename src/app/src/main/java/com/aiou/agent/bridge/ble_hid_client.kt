@@ -19,6 +19,7 @@ data class HidStatus(
     val blePaired: Boolean? = null,
     val pairingWindowOpen: Boolean? = null,
     val pairingWindowRemainingSec: Int? = null,
+    val micState: HidMicState = HidMicState.UNKNOWN,
 )
 
 interface HidTransport {

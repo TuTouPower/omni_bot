@@ -34,9 +34,11 @@ import com.aiou.agent.agent.SecretStore
 import com.aiou.agent.agent.StandaloneAgentHost
 import com.aiou.agent.agent.TaskRecord
 import com.aiou.agent.agent.TaskSummaryFormatter
+import com.aiou.agent.bridge.BundledFirmwareComparator
+import com.aiou.agent.bridge.FirmwareUpdateAvailability
+import com.aiou.agent.bridge.HidMicState
 import com.aiou.agent.bridge.HidMode
 import com.aiou.agent.databinding.ActivityMainBinding
-import com.aiou.agent.net.ReceiverPairing
 import com.aiou.agent.service.AccessibilitySelfHeal
 import com.aiou.agent.service.AiOuAccessibilityService
 import com.aiou.agent.service.AutoRecoveryPreferences
@@ -50,17 +52,17 @@ import com.aiou.agent.service.WakeTrigger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val prefs by lazy { getSharedPreferences("screen_receiver", MODE_PRIVATE) }
+    private val prefs by lazy { getSharedPreferences("aiou_recovery", MODE_PRIVATE) }
     private val agentStore by lazy {
         val secrets = secretStoreFactory?.invoke(this) ?: AndroidKeystoreSecretStore(this)
         LocalAgentStore(this, secrets)
     }
 
-    private var pairing: ReceiverPairing? = null
     private var loadedConfig: AgentConfig? = null
     private var taskRecords: List<TaskRecord> = emptyList()
     private var localConfigReady = false
@@ -159,6 +161,7 @@ class MainActivity : AppCompatActivity() {
         ThemePreferences.applySaved(this)
         super.onCreate(savedInstanceState)
         StandaloneAgentHost.ensureInitialized()
+        StandaloneAgentHost.refreshBundledFirmware(applicationContext)
         binding = ActivityMainBinding.inflate(layoutInflater)
         binding.root.applyEdgeToEdgeInsets()
         setContentView(binding.root)
@@ -185,7 +188,6 @@ class MainActivity : AppCompatActivity() {
         binding.btnStandbyBadge.setOnClickListener {
             when (AiOuAccessibilityService.state.value.standbyMode) {
                 StandbyMode.STANDALONE -> openSettingsSection(ReadinessDiagnostics.SECTION_STANDBY)
-                StandbyMode.MAC_SHARE -> openSettingsSection(ReadinessDiagnostics.SECTION_DEBUG)
                 StandbyMode.NONE -> startStandaloneStandby()
             }
         }
@@ -231,6 +233,9 @@ class MainActivity : AppCompatActivity() {
                 }
                 launch {
                     StandaloneAgentHost.peripheralState.collect { render() }
+                }
+                launch {
+                    StandaloneAgentHost.otaState.collect { render() }
                 }
                 launch {
                     StandaloneAgentHost.sessionState.collect { render() }
@@ -301,6 +306,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         activityDestroyed = true
         EdgeCapsuleOverlayController.setMainActivityVisible(false)
+        StandaloneAgentHost.clearUiVoiceStatusObserver()
         mainHandler.removeCallbacks(clearToastRunnable)
         mainHandler.removeCallbacks(clearCopyRunnable)
         ttsProbe?.shutdown()
@@ -319,12 +325,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleWakeIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(EXTRA_OPEN_DEBUG_SHARE, false) == true) {
-            intent.removeExtra(EXTRA_OPEN_DEBUG_SHARE)
-            openSettingsSection(ReadinessDiagnostics.SECTION_DEBUG)
-            return
-        }
-        if (WakeIntentRouter.from(intent) == WakeTrigger.NONE) return
+        val trigger = WakeIntentRouter.from(intent)
+        if (trigger == WakeTrigger.NONE) return
         val component = AccessibilitySelfHeal.componentName(this)
         val enabled = Settings.Secure.getString(
             contentResolver,
@@ -349,33 +351,43 @@ class MainActivity : AppCompatActivity() {
             }
             SelfHealAction.NONE -> Unit
         }
+        // NFC/USB 拉起在已连接外设时顺手开启一轮按需收音；无外设时保持仅待命，
+        // 避免在配置缺失或未授权场景抢弹录音权限。
+        // 收音走与 Activity 生命周期无关的执行器：autoStandby() 的 finish() 不会取消它。
+        val phoneMicForced = loadedConfig?.voiceSourceMode == com.aiou.agent.agent.VoiceSourceMode.PHONE
+        if (localConfigReady && trigger == WakeTrigger.NFC &&
+            (StandaloneAgentHost.peripheralState.value.connected || phoneMicForced)
+        ) {
+            triggerDetachedVoiceCapture()
+        }
         autoStandby()
+    }
+
+    private fun triggerDetachedVoiceCapture() {
+        val appContext = applicationContext
+        val store = agentStore
+        wakeVoiceExecutor.execute {
+            runCatching { StandaloneAgentHost.triggerManualVoiceListen(appContext, store) }
+        }
     }
 
     private fun autoStandby() {
         val service = AiOuAccessibilityService.instance
         val localReady = localConfigReady
-        val macPairing = pairing
         when {
             service == null -> {
                 awaitingStandby = true
                 showMessage("正在恢复无障碍服务绑定，就绪后自动进入待命…")
             }
-            !localReady && macPairing == null ->
-                showMessage("请先在设置中完成模型密钥配置（或导入开发调试配对文件）")
+            !localReady ->
+                showMessage("请先在设置中完成模型密钥配置")
             !notificationGranted() -> {
                 pendingAutoStandby = true
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
             !service.canShowControls() -> showMessage("请在系统通知设置中启用欧宝待命通知。")
-            localReady -> {
-                service.startStandaloneStandby()
-                prefs.edit().putInt(SELF_HEAL_ATTEMPTS, 0).apply()
-                showMessage(null)
-                finish()
-            }
             else -> {
-                service.startSharing(macPairing!!)
+                service.startStandaloneStandby()
                 prefs.edit().putInt(SELF_HEAL_ATTEMPTS, 0).apply()
                 showMessage(null)
                 finish()
@@ -421,7 +433,11 @@ class MainActivity : AppCompatActivity() {
     private fun handleManualVoiceWakeClick() {
         reloadLocalSettings()
         val peripheral = StandaloneAgentHost.peripheralState.value
-        if (!peripheral.connected) {
+        val mode = loadedConfig?.voiceSourceMode ?: com.aiou.agent.agent.VoiceSourceMode.AUTO
+        val phoneAvailable = mode == com.aiou.agent.agent.VoiceSourceMode.PHONE ||
+            (mode == com.aiou.agent.agent.VoiceSourceMode.AUTO &&
+                (!peripheral.connected || peripheral.micState == HidMicState.ABSENT))
+        if (!peripheral.connected && !phoneAvailable) {
             spotlightItem("peripheral_link")
             showMessage("请先连接 ESP32 外设麦克风，或直接在输入框打字发送")
             return
@@ -437,9 +453,16 @@ class MainActivity : AppCompatActivity() {
                 binding.btnVoiceWake.isEnabled = true
                 render()
                 if (opened) {
-                    showMessage("🎙️ ESP32 麦克风已开启免唤醒收听，请直接说话…")
+                    showMessage(
+                        when {
+                            phoneAvailable && !StandaloneAgentHost.isRecordPermissionGranted() ->
+                                "已请求麦克风录音权限；允许后将自动开始手机麦短时收音"
+                            phoneAvailable -> "🎙️ 手机麦克风已开启短时收音，请直接说话…"
+                            else -> "🎙️ ESP32 麦克风已开启免唤醒收听，请直接说话…"
+                        }
+                    )
                 } else {
-                    showMessage("外设语音通道繁忙或未就绪，请稍后重试或直接打字")
+                    showMessage("语音通道繁忙、缺少权限或未就绪，请稍后重试或直接打字")
                 }
             }
         }
@@ -508,13 +531,8 @@ class MainActivity : AppCompatActivity() {
         localConfigReady = snapshot?.config?.isStandaloneReady() == true
         if (snapshotResult.isFailure) {
             localDataError = "无法读取本机配置，请在设置中验证并恢复备份。"
-            pairing = null
             taskRecords = emptyList()
             return
-        }
-        pairing = runCatching { snapshot?.pairing?.let(ReceiverPairing::fromJson) }.getOrElse {
-            localDataError = "无法读取调试配对，请重新导入有效配对文件。"
-            null
         }
         taskRecords = snapshot?.records.orEmpty()
     }
@@ -544,7 +562,7 @@ class MainActivity : AppCompatActivity() {
         val liveSession = StandaloneAgentHost.sessionState.value
         val report = evaluateCurrentReport(serviceState, peripheral)
 
-        renderTopEspBadge(serviceState.standbyMode, peripheral)
+        renderTopEspBadge(peripheral)
         renderTopStandbyBadge(serviceState.standbyMode)
 
         ChatStreamRenderer.renderAlertStack(
@@ -597,7 +615,19 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val bannerText = message ?: localDataError
+        val firmwareUpdate = BundledFirmwareComparator.compare(
+            peripheral.fwVersion,
+            StandaloneAgentHost.otaState.value.bundledManifest,
+        )
+        val firmwareHint = if (
+            peripheral.connected &&
+            firmwareUpdate.availability == FirmwareUpdateAvailability.UPDATE_AVAILABLE
+        ) {
+            "外设可升级至配套固件 v${firmwareUpdate.bundledVersion}，不影响当前使用"
+        } else {
+            null
+        }
+        val bannerText = message ?: localDataError ?: firmwareHint
         if (!bannerText.isNullOrBlank()) {
             binding.tvStatus.text = bannerText
             binding.tvStatus.visibility = View.VISIBLE
@@ -610,20 +640,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderTopEspBadge(
-        standbyMode: StandbyMode,
         peripheral: PeripheralStatusSnapshot,
     ) {
         val splitBrain = peripheral.connected && !peripheral.hidReady
-        val online = (peripheral.connected && peripheral.hidReady) || standbyMode == StandbyMode.MAC_SHARE
-        val label = when {
+        val online = peripheral.connected && peripheral.hidReady
+        val baseLabel = when {
             splitBrain -> "输入未就绪"
             peripheral.connected && peripheral.mode == HidMode.USB_ABS -> "USB 直连"
             peripheral.connected && peripheral.mode == HidMode.BLE_ABS -> "蓝牙直触"
             peripheral.connected && peripheral.mode == HidMode.BLE_REL -> "蓝牙鼠标"
             peripheral.connected -> "外设已连"
-            standbyMode == StandbyMode.MAC_SHARE -> "调试共享"
             else -> "未连接"
         }
+        val micSuffix = when {
+            !peripheral.connected -> ""
+            peripheral.micState == HidMicState.ABSENT -> " · 无麦"
+            peripheral.micState == HidMicState.READY -> " · 板载麦"
+            else -> ""
+        }
+        val label = baseLabel + micSuffix
         val bgRes = when {
             splitBrain -> R.color.standby_idle_bg
             online -> R.color.esp_online_bg
@@ -660,7 +695,6 @@ class MainActivity : AppCompatActivity() {
     private fun renderTopStandbyBadge(standbyMode: StandbyMode) {
         val style = when (standbyMode) {
             StandbyMode.STANDALONE -> BadgeStyle("闭眼待命", R.color.esp_online_bg, R.color.esp_online_fg, R.color.brand_emerald)
-            StandbyMode.MAC_SHARE -> BadgeStyle("调试共享", R.color.standby_mac_bg, R.color.standby_mac_fg, R.color.cyan_accent)
             StandbyMode.NONE -> BadgeStyle("开启待命", R.color.standby_idle_bg, R.color.standby_idle_fg, R.color.amber_accent)
         }
         binding.btnStandbyBadge.background = GradientDrawable().apply {
@@ -725,6 +759,13 @@ class MainActivity : AppCompatActivity() {
                     afterManualHandoff = false,
                 ) { statusMsg ->
                     runOnUiThread { showTransientIfErrorOrDone(statusMsg) }
+                }
+            },
+            onReturnToApp = {
+                binding.svChatStream.post {
+                    if (!activityDestroyed && !isDestroyed) {
+                        binding.svChatStream.fullScroll(View.FOCUS_DOWN)
+                    }
                 }
             },
             onDismissSession = { StandaloneAgentHost.dismissSessionOverlay() },
@@ -808,6 +849,13 @@ class MainActivity : AppCompatActivity() {
                 ReadinessNavigator.buildNotificationSettingsIntents(packageName),
                 "无法直达通知设置，已打开应用或系统设置。",
             )
+            QuickFixAction.REQUEST_RECORD_PERMISSION -> {
+                val requested = runCatching { StandaloneAgentHost.recordPermissionRequester() }
+                    .getOrDefault(false)
+                if (!requested) {
+                    showMessage("无法发起录音权限请求，请在系统设置中允许麦克风权限")
+                }
+            }
             QuickFixAction.REQUEST_BLUETOOTH_PERMISSION -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBluetoothConnectPermission()) {
                     pendingBluetoothReconnect = true
@@ -916,12 +964,14 @@ class MainActivity : AppCompatActivity() {
     internal fun highlightedCheckupItemId(): String? = highlightedCheckupId
 
     companion object {
-        const val EXTRA_OPEN_DEBUG_SHARE = "open_debug_share"
         private const val SELF_HEAL_ATTEMPTS = "self_heal_attempts"
         private const val SELF_HEAL_LAST_MS = "self_heal_last_ms"
         internal var secretStoreFactory: ((Context) -> SecretStore)? = null
         internal var ttsProbeFactory: ((Context, () -> Unit) -> TtsHealthProbe)? = null
         internal var accessibilityRebindRunner: ((Context, String) -> Unit)? = null
         internal var peripheralReconnectRunner: (suspend (Context, String) -> PeripheralStatusSnapshot)? = null
+        private val wakeVoiceExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "aiou-wake-voice").apply { isDaemon = true }
+        }
     }
 }

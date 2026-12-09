@@ -3,8 +3,11 @@ package com.aiou.agent.voice
 import android.content.Context
 import android.util.Log
 import com.aiou.agent.agent.RunResult
+import com.aiou.agent.agent.VoiceSourceMode
 import com.aiou.agent.bridge.BleGattTransport
 import com.aiou.agent.bridge.BleVoiceGatt
+import com.aiou.agent.bridge.HidMicState
+import com.aiou.agent.bridge.PeripheralControlEvent
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -30,6 +33,11 @@ internal class StandaloneVoiceRuntime(
     tailGuardMs: Long = SpeechCoordinator.DEFAULT_TAIL_GUARD_MS,
     onFollowUpListeningChanged: (Boolean) -> Unit = {},
     onSpeakingChanged: (Boolean, String) -> Unit = { _, _ -> },
+    phoneMic: PhoneMicCapture? = null,
+    phoneMicPermission: PhoneMicPermission? = null,
+    sourceMode: () -> VoiceSourceMode = { VoiceSourceMode.AUTO },
+    peripheralMicState: () -> HidMicState = { HidMicState.UNKNOWN },
+    peripheralConnected: () -> Boolean = { true },
 ) {
     private val bleControlExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "aiou-voice-ble").apply { isDaemon = true }
@@ -84,6 +92,11 @@ internal class StandaloneVoiceRuntime(
         onHardStop = onHardStop,
         onStatus = onStatus,
         onFollowUpListeningChanged = onFollowUpListeningChanged,
+        phoneMic = phoneMic,
+        phoneMicPermission = phoneMicPermission,
+        sourceMode = sourceMode,
+        peripheralMicState = peripheralMicState,
+        peripheralConnected = peripheralConnected,
     )
 
     fun onBleAudioPacket(raw: ByteArray) {
@@ -98,8 +111,45 @@ internal class StandaloneVoiceRuntime(
     fun openManualVoiceListen(): Boolean =
         coordinator.openManualVoiceListen()
 
+    fun onPeripheralEvent(event: PeripheralControlEvent) = coordinator.onPeripheralEvent(event)
+
+    fun onPhonePermissionResult(granted: Boolean) = coordinator.onPhonePermissionResult(granted)
+
+    /** 端侧任务运行态标记，供外设 BOOT 短按区分急停与开麦（尽力而为，不阻塞任务）。 */
+    fun notifyTaskRunning(running: Boolean) {
+        if (bleControlExecutor.isShutdown) return
+        runCatching {
+            bleControlExecutor.execute {
+                runCatching {
+                    writeVoiceControl(
+                        if (running) BleVoiceGatt.CMD_TASK_START else BleVoiceGatt.CMD_TASK_IDLE,
+                    )
+                }
+            }
+        }
+    }
+
     fun reopenFollowUpListen(accumulatedGoal: String, question: String): Boolean =
         coordinator.reopenFollowUpListen(accumulatedGoal, question)
+
+    /**
+     * 把端侧收音源策略同步给固件：强制手机麦下发 `p`，自动/强制外设下发 `a`。
+     * 连接建立、重连与设置变更时调用；断链由固件自行回落到自动跟随。
+     */
+    fun syncVoiceSourceMode(mode: VoiceSourceMode) {
+        if (bleControlExecutor.isShutdown) return
+        val cmd = if (mode == VoiceSourceMode.PHONE) {
+            BleVoiceGatt.CMD_PHONE_MIC_FORCED
+        } else {
+            BleVoiceGatt.CMD_PHONE_MIC_AUTO
+        }
+        runCatching {
+            bleControlExecutor.execute {
+                runCatching { writeVoiceControl(cmd) }
+                    .onFailure { Log.w(TAG, "writeVoiceControl(sourceMode=$mode) failed: ${it.message}") }
+            }
+        }
+    }
 
     fun cancelAll() = coordinator.cancelAll()
 

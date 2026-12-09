@@ -1,5 +1,6 @@
 package com.aiou.agent.ui
 
+import com.aiou.agent.agent.testAgentConfig
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Looper
@@ -119,7 +120,7 @@ class TaskNotebookUiTest {
             nowMs = 20_000L,
         )
         store.saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "vlm-k",
                 vlmModel = "gpt-4o",

@@ -1,7 +1,11 @@
 package com.aiou.agent.ui
 
+import com.aiou.agent.agent.testAgentConfig
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.app.Notification
+import android.app.NotificationManager
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Looper
@@ -26,9 +30,11 @@ import com.aiou.agent.service.HardStopReceiver
 import com.aiou.agent.service.SharingNotification
 import com.aiou.agent.service.StandbyMode
 import com.aiou.agent.service.StopSharingReceiver
+import com.aiou.agent.voice.RecordPermissionActivity
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -96,16 +102,16 @@ class StandaloneStandbyUiTest {
     }
 
     @Test
-    fun `settings standby sheet starts standalone standby without mac pairing or wifi and builds stop and hard-stop notification`() {
+    fun `settings standby sheet starts standalone standby without retired mac pairing or wifi and builds stop and hard-stop notification`() {
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecrets()
         AgentSettingsActivity.secretStoreFactory = { secrets }
 
-        app.getSharedPreferences("screen_receiver", Context.MODE_PRIVATE).edit().clear().commit()
+        app.getSharedPreferences("aiou_recovery", Context.MODE_PRIVATE).edit().clear().commit()
         val cm = app.getSystemService(ConnectivityManager::class.java)
         shadowOf(cm).setDefaultNetworkActive(false)
         LocalAgentStore(app, secrets).saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "test-key",
                 vlmModel = "vlm-1",
@@ -138,14 +144,14 @@ class StandaloneStandbyUiTest {
     }
 
     @Test
-    fun `physical wake enters standalone standby without mac pairing and yields screen`() {
+    fun `physical wake enters standalone standby without retired mac pairing and yields screen`() {
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecrets()
         MainActivity.secretStoreFactory = { secrets }
 
-        app.getSharedPreferences("screen_receiver", Context.MODE_PRIVATE).edit().clear().commit()
+        app.getSharedPreferences("aiou_recovery", Context.MODE_PRIVATE).edit().clear().commit()
         LocalAgentStore(app, secrets).saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "test-key",
                 vlmModel = "vlm-1",
@@ -189,7 +195,7 @@ class StandaloneStandbyUiTest {
         val secrets = InMemorySecrets()
         AgentSettingsActivity.secretStoreFactory = { secrets }
         val store = LocalAgentStore(RuntimeEnvironment.getApplication(), secrets)
-        val settings = AgentConfig(vlmModel = "model", hidToken = "tok")
+        val settings = testAgentConfig(vlmModel = "model", hidToken = "tok")
         store.saveConfig(settings)
         val released = CountDownLatch(1)
         val transport = StubTransport { released.countDown() }
@@ -436,5 +442,94 @@ class StandaloneStandbyUiTest {
             assertTrue(unpairButton.isEnabled)
             assertTrue(configStatus.text.contains("解除绑定失败"))
         }
+    }
+
+    @Test
+    fun `foreground app microphone capture upgrades the service without standby`() {
+        connectService()
+        val service = AiOuAccessibilityService.instance!!
+        assertFalse("非待命前台也应允许手机麦采集", AiOuAccessibilityService.state.value.sharing)
+
+        assertTrue(service.setMicrophoneForeground(true))
+        assertTrue(ReflectionHelpers.getField<Boolean>(service, "microphoneForeground"))
+        assertTrue(service.setMicrophoneForeground(false))
+        assertFalse(ReflectionHelpers.getField<Boolean>(service, "microphoneForeground"))
+    }
+
+    @Test
+    fun `standby microphone capture toggles the microphone foreground service type`() {
+        val app = RuntimeEnvironment.getApplication()
+        val secrets = InMemorySecrets()
+        AgentSettingsActivity.secretStoreFactory = { secrets }
+        LocalAgentStore(app, secrets).saveConfig(
+            testAgentConfig(
+                vlmBaseUrl = "https://vlm.example.com",
+                vlmApiKey = "test-key",
+                vlmModel = "vlm-1",
+            )
+        )
+        connectService()
+        val service = AiOuAccessibilityService.instance!!
+        service.startStandaloneStandby()
+        assertTrue(AiOuAccessibilityService.state.value.sharing)
+        assertEquals(
+            "待命保活 + 手机麦采集必须叠加 microphone 类型",
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+            AiOuAccessibilityService.foregroundServiceType(microphone = true),
+        )
+        assertEquals(
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            AiOuAccessibilityService.foregroundServiceType(microphone = false),
+        )
+        service.setMicrophoneForeground(true)
+        assertTrue(ReflectionHelpers.getField<Boolean>(service, "microphoneForeground"))
+        service.setMicrophoneForeground(false)
+        assertFalse(ReflectionHelpers.getField<Boolean>(service, "microphoneForeground"))
+    }
+
+    @Test
+    fun `standby record permission uses a standalone transparent activity and visible denied guidance`() {
+        val app = RuntimeEnvironment.getApplication()
+        StandaloneAgentHost.lastAppContext = app
+
+        assertTrue(RecordPermissionActivity.request(app))
+        assertEquals(
+            RecordPermissionActivity::class.java.name,
+            shadowOf(app).nextStartedActivity?.component?.className,
+        )
+
+        StandaloneAgentHost.onRecordPermissionResult(granted = false)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val notification = shadowOf(manager).getNotification(1301)
+        assertNotNull("拒绝录音权限必须在待命态给出可见引导", notification)
+        assertEquals("录音权限被拒绝", notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertTrue(notification.actions.any { it.title.toString().contains("系统设置") })
+    }
+
+    @Test
+    fun `startup and standby never request record permission proactively`() {
+        val app = RuntimeEnvironment.getApplication()
+        val secrets = InMemorySecrets()
+        MainActivity.secretStoreFactory = { secrets }
+        LocalAgentStore(app, secrets).saveConfig(
+            testAgentConfig(
+                vlmBaseUrl = "https://vlm.example.com",
+                vlmApiKey = "test-key",
+                vlmModel = "vlm-1",
+            )
+        )
+        var requests = 0
+        StandaloneAgentHost.recordPermissionRequester = {
+            requests++
+            true
+        }
+        connectService()
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        shadowOf(Looper.getMainLooper()).idle()
+        AiOuAccessibilityService.instance?.startStandaloneStandby()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals("启动与待命期不得主动索取录音权限", 0, requests)
+        controller.pause().stop().destroy()
     }
 }

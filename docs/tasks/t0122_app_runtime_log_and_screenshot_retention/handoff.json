@@ -1,0 +1,18 @@
+{
+  "tid": "t0122",
+  "attempt": 1,
+  "execution_id": "04760dc7aeeb4ef6811555a2a46beca5",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0122_app_runtime_log_and_screenshot_retention",
+  "base_sha": "315d208cd7d3f881e259c4294ef4eb97f4618524",
+  "spec_source_sha": "01d3370d5ca3c11264387b4f5c19e75c659c7b62",
+  "tests": "`pytest tests/unit -q` 552 passed；`:app:testDebugUnitTest :testapp:testDebugUnitTest :testapp:processReleaseMainManifest assembleDebug lintDebug` BUILD SUCCESSFUL；`pytest .repo_template/tests -q -m contract` 408 passed / 1 skipped",
+  "blackbox": "魅族 20（`adb-381QYFF4223B3`）安装 debug APK，主页进入设置后 uiautomator 核验「运行日志与逐步截图」行、已用/上限展示、容量输入、清空与 ZIP 导出入口；未变更输入法与系统开关",
+  "review": "Round 1 code FAIL（1 important）、test FAIL（3 important）；Round 2 code PASS（新增 f0008 minor 转 `t0134`）、test 待 Round 3 复核 f0003；非阻断收尾语义、重试命名、导出性能与剩余覆盖统一转 `t0134`",
+  "review_scope": "6589b7c10348b564",
+  "follow_up_tasks": [
+    "t0134"
+  ],
+  "findings": []
+}

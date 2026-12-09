@@ -21,6 +21,7 @@ std::string serial_output;
 bool usb_mounted = true;
 bool usb_suspended = false;
 bool button_pressed = false;
+bool boot_button_pressed = false;
 int usb_wakeups = 0;
 std::vector<std::shared_ptr<TestClientState>> clients;
 }  // namespace firmware_test

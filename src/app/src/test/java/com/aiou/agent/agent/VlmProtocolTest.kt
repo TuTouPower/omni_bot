@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,7 +20,7 @@ class VlmProtocolTest {
         )
     ).toString()
 
-    private fun config() = AgentConfig(
+    private fun config() = testAgentConfig(
         vlmBaseUrl = "https://api.example.com",
         vlmApiKey = "key",
         vlmModel = "vlm-1",
@@ -85,6 +86,14 @@ class VlmProtocolTest {
         assertTrue(dailyPrompt, dailyPrompt.contains("短距离") && dailyPrompt.contains("半屏") && dailyPrompt.contains("长距离") && dailyPrompt.contains("短视频"))
         assertTrue(dailyPrompt, dailyPrompt.contains("来电"))
         assertTrue(dailyPrompt, dailyPrompt.contains("com.aiou.agent"))
+        assertTrue(
+            "长选项页应优先提示搜索框 type 直输: $dailyPrompt",
+            dailyPrompt.contains("车站") && dailyPrompt.contains("搜索框") && dailyPrompt.contains("type"),
+        )
+        assertTrue(
+            "同屏同名控件必须强制 @编号: $dailyPrompt",
+            dailyPrompt.contains("同名") && dailyPrompt.contains("@编号"),
+        )
 
         // DEV_TEST 白名单限制保持不退化
         assertFalse(AgentPackages.isPackageAllowed("com.tencent.mm", AgentScopeMode.DEV_TEST))
@@ -175,6 +184,52 @@ class VlmProtocolTest {
         )
         assertTrue(decision.risk)
         assertTrue(decision.action == null)
+        assertNull(decision.reply)
+        assertNull(decision.riskKind)
+    }
+
+    @Test
+    fun `risk response preserves contextual reply and explicit confirm kind`() {
+        val reply = "已选好热奶茶并来到支付页，请本人核对金额后完成付款"
+        val decision = ActionParser.parse(
+            response(
+                JSONObject()
+                    .put("risk", true)
+                    .put("risk_kind", "confirm")
+                    .put("thought", "已到收银台")
+                    .put("reply", reply)
+            )
+        )
+        assertTrue(decision.risk)
+        assertEquals(reply, decision.reply)
+        assertEquals(RiskHandoffKind.CONFIRM, decision.riskKind)
+        assertTrue(decision.action == null)
+    }
+
+    @Test
+    fun `risk response infers safety kind from contextual reply without explicit kind`() {
+        val decision = ActionParser.parse(
+            response(
+                JSONObject()
+                    .put("risk", true)
+                    .put("thought", "密码输入页面")
+                    .put("reply", "检测到密码输入框，请本人输入密码后继续")
+            )
+        )
+        assertEquals(RiskHandoffKind.SAFETY, decision.riskKind)
+    }
+
+    @Test
+    fun `prompt guides checkout handoff only when risk guard is enabled`() {
+        val guarded = PromptAssembler.assembleSystemPrompt(AgentScopeMode.DAILY, riskGuardEnabled = true)
+        assertTrue(guarded.contains("待付款"))
+        assertTrue(guarded.contains("risk_kind"))
+        assertTrue(guarded.contains("confirm"))
+        assertTrue(guarded.contains("reply"))
+
+        val open = PromptAssembler.assembleSystemPrompt(AgentScopeMode.DAILY, riskGuardEnabled = false)
+        assertFalse(open.contains("risk_kind"))
+        assertFalse(open.contains("待付款"))
     }
 
     @Test

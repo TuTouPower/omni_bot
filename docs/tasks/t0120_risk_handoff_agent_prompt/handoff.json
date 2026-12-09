@@ -1,0 +1,18 @@
+{
+  "tid": "t0120",
+  "attempt": 1,
+  "execution_id": "cb1c9e6c9dc943519d021e365aa20af1",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0120_risk_handoff_agent_prompt",
+  "base_sha": "58f056e585fb3b936c5117cfcdfcb962a871d355",
+  "spec_source_sha": "01d3370d5ca3c11264387b4f5c19e75c659c7b62",
+  "tests": "`python3 -m py_compile scripts/*.py tests/e2e/*.py`、`pytest tests/unit -q`（552 passed）、Gradle `:app:testDebugUnitTest`/`:testapp:testDebugUnitTest`/`:testapp:processReleaseMainManifest`/`assembleDebug`/`lintDebug`（BUILD SUCCESSFUL）、`pytest .repo_template/tests -q -m contract`（408 passed, 1 skipped）全部通过。",
+  "blackbox": "真机 `adb-381QYFF4223B3-0zCFN2._adb-tls-connect._tcp` 安装 debug APK，核验设置页开放 API 弹窗风险提示新文案；停手卡片与胶囊的操作路径由 Robolectric UI 用例覆盖（`RiskHandoffChatCardUiTest`、`TtsReplyVisibilityAndStopUiTest`、`OmniVisualAndEndToEndTest`）。",
+  "review": "Round 1 code PASS（4 minor）、test FAIL（1 important 宽度断言恒真，已修）；其余分级边界与测试补强转 `t0136`；Round 2 复核中。",
+  "review_scope": "b06d3fae13c069c8",
+  "follow_up_tasks": [
+    "t0136"
+  ],
+  "findings": []
+}

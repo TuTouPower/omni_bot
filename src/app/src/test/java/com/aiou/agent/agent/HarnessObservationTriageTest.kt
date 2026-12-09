@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicLong
 @Config(sdk = [32], qualifiers = "w1080dp-h2400dp-mdpi")
 class HarnessObservationTriageTest {
 
-    private fun testConfig(scopeMode: AgentScopeMode = AgentScopeMode.DAILY) = AgentConfig(
+    private fun testConfig(scopeMode: AgentScopeMode = AgentScopeMode.DAILY) = testAgentConfig(
         vlmBaseUrl = "https://api.example.com",
         vlmApiKey = "test-key",
         vlmModel = "vlm-test",

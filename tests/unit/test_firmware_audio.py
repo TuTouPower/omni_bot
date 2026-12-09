@@ -50,6 +50,7 @@ def test_wiring_uses_offline_compatible_pins(probe):
     assert "bits=16" in output
     assert "frame=160" in output
     assert "pins=4,5,6,7" in output
+    assert "boot=0" in output
     assert "reserved=0" in output
 
 
@@ -152,3 +153,34 @@ def test_audio_framer_null_payload_declares_zero_length(probe):
     fields = dict(field.split("=") for field in output.split())
     assert int(fields["bytes"]) == 8
     assert fields["hex"].endswith("0000")
+
+
+def run_mic(probe, scenario):
+    result = subprocess.run(
+        [str(probe), "mic", scenario], capture_output=True, check=True, timeout=10
+    )
+    output = result.stdout.decode("ascii")
+    return dict(field.split("=") for field in output.split())
+
+
+def test_mic_probe_reports_absent_for_floating_zero_and_constant_dc(probe):
+    for scenario in ("floating_zero", "constant_dc", "constant_max", "constant_min"):
+        assert run_mic(probe, scenario)["state"] == "absent", scenario
+
+
+def test_mic_probe_reports_ready_for_live_acoustic_stream(probe):
+    assert run_mic(probe, "live_speech")["state"] == "ready"
+
+
+def test_mic_probe_stays_unknown_before_confirmation(probe):
+    assert run_mic(probe, "unknown_until_confirmed")["state"] == "unknown"
+
+
+def test_mic_probe_hot_recovers_from_absent_to_ready(probe):
+    fields = run_mic(probe, "hot_recovery")
+    assert fields["before"] == "absent"
+    assert fields["state"] == "ready"
+
+
+def test_mic_probe_ignores_short_flat_glitch_after_ready(probe):
+    assert run_mic(probe, "short_glitch_keeps_ready")["state"] == "ready"

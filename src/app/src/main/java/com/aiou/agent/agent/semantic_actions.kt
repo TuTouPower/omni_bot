@@ -69,6 +69,7 @@ enum class ActionErrorCode {
     EMPTY_PACKAGE,
     EMPTY_MEMORY,
     TARGET_NOT_FOUND,
+    TARGET_AMBIGUOUS,
     PASSWORD_FIELD_RESTRICTED,
     TEXT_INPUT_FAILED,
     LAUNCH_FAILED,
@@ -265,6 +266,7 @@ internal object SemanticActionResolver {
         buildResolved: (Int, Int) -> AgentAction,
     ): SemanticResolution {
         val resolution = toolbox.resolveTarget(target)
+        if (resolution is TargetResolution.Ambiguous) return ambiguousTarget(resolution)
         if (resolution is TargetResolution.Matched) {
             return SemanticResolution.Resolved(
                 action = buildResolved(resolution.centerX, resolution.centerY),
@@ -311,6 +313,7 @@ internal object SemanticActionResolver {
             )
         }
         return when (val resolution = toolbox.resolveTarget(container)) {
+            is TargetResolution.Ambiguous -> ambiguousTarget(resolution)
             is TargetResolution.Matched -> {
                 val planned = SemanticSwipePlanner.plan(dir, mag, containerBounds = resolution.element.bounds)
                 SemanticResolution.Resolved(
@@ -344,6 +347,7 @@ internal object SemanticActionResolver {
             return SemanticResolution.Resolved(action)
         }
         return when (val resolution = toolbox.resolveTarget(rawTarget)) {
+            is TargetResolution.Ambiguous -> ambiguousTarget(resolution)
             is TargetResolution.Matched -> SemanticResolution.Resolved(
                 action = action.withResolvedPoint(resolution.centerX, resolution.centerY),
                 matchedRef = resolution.element.ref,
@@ -362,5 +366,15 @@ internal object SemanticActionResolver {
                 )
             }
         }
+    }
+
+    private fun ambiguousTarget(resolution: TargetResolution.Ambiguous): SemanticResolution.Failed {
+        val candidates = resolution.candidateDescriptions()
+        return SemanticResolution.Failed(ActionError(
+            code = ActionErrorCode.TARGET_AMBIGUOUS,
+            message = "当前画面有多个同名控件「${resolution.query}」",
+            hint = "请用 @编号 指定目标：${candidates.joinToString("、")}",
+            candidates = candidates,
+        ))
     }
 }

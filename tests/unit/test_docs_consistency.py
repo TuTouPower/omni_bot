@@ -86,7 +86,8 @@ def test_handoff_distinguishes_delivered_work_from_pending_device_verification()
 
     assert "esp32:esp32@4.0.0" in done
     assert "离线" in done
-    assert "agent_runtime.py" in done
+    assert "端侧开放 API" in done
+    assert "agent_runtime.py" not in done
     assert "未烧录" in pending
     assert "3.3" not in done + pending
     assert "未编译" not in pending

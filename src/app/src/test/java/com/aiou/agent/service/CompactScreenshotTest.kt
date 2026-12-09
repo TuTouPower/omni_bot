@@ -1,5 +1,6 @@
 package com.aiou.agent.service
 
+import com.aiou.agent.agent.testAgentConfig
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -116,7 +117,7 @@ class CompactScreenshotTest {
         val app = RuntimeEnvironment.getApplication()
         val store = LocalAgentStore(app, InMemorySecretStore())
         store.saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "k",
                 vlmModel = "vlm-1",
@@ -132,6 +133,7 @@ class CompactScreenshotTest {
             client = client,
             sleeper = {},
             screenSizeProvider = { 1080 to 1920 },
+            systemBleHidReadyProvider = { true },
         )
         StandaloneAgentHost.installTestPeripheral(client = client, pointer = executor)
 
@@ -190,7 +192,6 @@ class CompactScreenshotTest {
         assertEquals(720 to 1560, ScreenshotScalePolicy.scaleByShortSide(1440, 3120, 720))
         assertEquals(480 to 800, ScreenshotScalePolicy.scaleByShortSide(480, 800, 720))
         assertEquals(540 to 960, ScreenshotScalePolicy.scaleByShortSide(540, 960, 720))
-        assertEquals(900 to 1600, ScreenshotScalePolicy.scaleByLongSide(1080, 1920, 1600))
     }
 
     @Test
@@ -245,14 +246,9 @@ class CompactScreenshotTest {
             assertTrue("540px 紧凑模式体积应严格小于 720px 模式", compact540.jpeg.size < defaultOnDemand.jpeg.size)
             decoded540.recycle()
 
-            val macFrame = service.encodeBitmapForMacShare(bitmap)!!
-            val decodedMac = BitmapFactory.decodeByteArray(macFrame.jpeg, 0, macFrame.jpeg.size)
-            assertEquals(900, decodedMac.width)
-            assertEquals(1600, decodedMac.height)
-            decodedMac.recycle()
             bitmap.recycle()
 
-            // 横屏截图同样按短边压缩并保持 Mac 长边 1600 策略
+            // 横屏截图同样按短边压缩
             val landscape = drawTestBitmap(1920, 1080)
             val landscape540 = service.encodeBitmapForOnDemand(landscape, 540)!!
             val decodedLand = BitmapFactory.decodeByteArray(landscape540.jpeg, 0, landscape540.jpeg.size)

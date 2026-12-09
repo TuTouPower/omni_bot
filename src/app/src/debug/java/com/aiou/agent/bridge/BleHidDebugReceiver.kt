@@ -22,6 +22,7 @@ import com.aiou.agent.agent.ObservationView
 import com.aiou.agent.agent.PeripheralActuator
 import com.aiou.agent.agent.StandaloneAgentHost
 import com.aiou.agent.agent.launchAllowedTarget
+import com.aiou.agent.bridge.BleHogpCoordinator
 import com.aiou.agent.voice.OfflineTtsEngine
 import com.aiou.agent.voice.SpeechCoordinator
 import com.aiou.agent.voice.VoiceFeedback
@@ -118,6 +119,9 @@ class BleHidDebugReceiver : BroadcastReceiver() {
                     screenSizeProvider = {
                         val metrics = context.applicationContext.resources.displayMetrics
                         metrics.widthPixels to metrics.heightPixels
+                    },
+                    systemBleHidReadyProvider = {
+                        BleHogpCoordinator.isPeripheralInputDeviceMounted()
                     },
                 )
                 val pointerTapper = PointerExecutorTapper(executor)
@@ -383,9 +387,23 @@ class BleHidDebugReceiver : BroadcastReceiver() {
                     val limitMode = json.optString("executionLimitMode", base.executionLimitMode.name)
                         .let { runCatching { com.aiou.agent.agent.ExecutionLimitMode.valueOf(it) }.getOrDefault(base.executionLimitMode) }
                     val updated = base.copy(
-                        vlmBaseUrl = json.optString("vlmBaseUrl", base.vlmBaseUrl),
-                        vlmApiKey = json.optString("vlmApiKey", base.vlmApiKey),
-                        vlmModel = json.optString("vlmModel", base.vlmModel),
+                        vlmProfiles = json.optJSONArray("vlmProfiles")?.let { array ->
+                            (0 until array.length()).map { index ->
+                                val item = array.getJSONObject(index)
+                                com.aiou.agent.agent.VlmProfile(
+                                    id = item.optString("id"),
+                                    displayName = item.optString("displayName"),
+                                    template = runCatching {
+                                        com.aiou.agent.agent.VlmTemplate.valueOf(item.optString("template"))
+                                    }.getOrDefault(com.aiou.agent.agent.VlmTemplate.CUSTOM_OPENAI_COMPATIBLE),
+                                    baseUrl = item.optString("baseUrl"),
+                                    apiKey = item.optString("apiKey"),
+                                    model = item.optString("model"),
+                                )
+                            }
+                        } ?: base.vlmProfiles,
+                        activeVlmProfileId = json.optString("activeVlmProfileId", base.activeVlmProfileId.orEmpty())
+                            .takeIf { it.isNotBlank() } ?: base.activeVlmProfileId,
                         hidToken = json.optString("hidToken", base.hidToken),
                         scopeMode = scope,
                         executionLimitMode = limitMode,

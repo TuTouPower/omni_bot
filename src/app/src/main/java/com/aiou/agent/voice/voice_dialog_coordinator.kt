@@ -6,7 +6,10 @@ import com.aiou.agent.agent.FeedbackCategory
 import com.aiou.agent.agent.HardStopController
 import com.aiou.agent.agent.LocalAgentRuntime
 import com.aiou.agent.agent.RunResult
+import com.aiou.agent.agent.VoiceSourceMode
 import com.aiou.agent.bridge.BleVoiceGatt
+import com.aiou.agent.bridge.HidMicState
+import com.aiou.agent.bridge.PeripheralControlEvent
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -84,6 +87,12 @@ internal class VoiceDialogCoordinator(
     private val asrExecutor: Executor = defaultAsrExecutor,
     private val taskExecutor: Executor = defaultTaskExecutor,
     private val onFollowUpListeningChanged: (Boolean) -> Unit = {},
+    private val phoneMic: PhoneMicCapture? = null,
+    private val phoneMicPermission: PhoneMicPermission? = null,
+    private val sourceMode: () -> VoiceSourceMode = { VoiceSourceMode.AUTO },
+    private val peripheralMicState: () -> HidMicState = { HidMicState.UNKNOWN },
+    private val peripheralConnected: () -> Boolean = { true },
+    private val phoneCaptureExecutor: Executor = defaultCaptureExecutor,
 ) {
     private data class PendingFollowUp(
         val accumulatedGoal: String,
@@ -102,6 +111,8 @@ internal class VoiceDialogCoordinator(
     private var manualListenRequested = false
     private var cancelFollowUpTimer: (() -> Unit)? = null
     private var activeAsrStop: HardStopController? = null
+    private var activePhoneCaptureStop: HardStopController? = null
+    private var pendingPhoneCaptureRetry: (() -> Boolean)? = null
     private var followUpToken = 0L
 
     /** 接收来自 BleGattTransport 的原始 BLE 语音通知包。 */
@@ -184,11 +195,10 @@ internal class VoiceDialogCoordinator(
                 }
             }
             if (shouldOpen) {
-                val opened = runCatching { voiceControl.openFollowUpListen() }.getOrDefault(false)
+                val opened = openFollowUpChannel()
                 if (!opened) {
                     clearIfTokenMatches(currentTurn)
                 } else {
-                    onFollowUpListeningChanged(true)
                     onStatus("请直接回答：$question")
                 }
             }
@@ -198,8 +208,9 @@ internal class VoiceDialogCoordinator(
         }
     }
 
-    /** 用户在 App 内主动点击语音输入按钮开启一轮有超时保护的外设免唤醒收音。 */
+    /** 用户在 App 内主动点击语音输入按钮开启一轮有超时保护的收音。 */
     fun openManualVoiceListen(): Boolean {
+        if (shouldUsePhoneMic()) return startPhoneCapture(VoiceCaptureTrigger.MANUAL)
         val token = synchronized(lock) {
             if (state == VoiceDialogState.RUNNING_TASK) return false
             cancelFollowUpTimerLocked()
@@ -241,33 +252,185 @@ internal class VoiceDialogCoordinator(
             }
             targetToken
         }
-        val opened = runCatching { voiceControl.openFollowUpListen() }.getOrDefault(false)
+        val opened = openFollowUpChannel()
         if (!opened) {
             clearIfTokenMatches(token)
             return false
         }
-        onFollowUpListeningChanged(true)
         onStatus("请直接回答：$cleanQuestion")
+        return true
+    }
+
+    /** 板载 BOOT 短按通知：运行态立即急停，空闲态按需开启手机麦。 */
+    fun onPeripheralEvent(event: PeripheralControlEvent) {
+        when (event) {
+            PeripheralControlEvent.BUTTON_STOP -> {
+                cancelAll()
+                onHardStop()
+                onStatus("已按外设按键急停并中止当前任务")
+            }
+            PeripheralControlEvent.BUTTON_MIC_REQUEST -> {
+                when (state) {
+                    VoiceDialogState.RUNNING_TASK -> {
+                        cancelAll()
+                        onHardStop()
+                    }
+                    // 播报提问时开麦会录进 TTS 自身并清空追问上下文，直接忽略。
+                    VoiceDialogState.SPEAKING_QUESTION ->
+                        onStatus("正在播报问题，请等播报结束后再按 BOOT 或直接打字回答")
+                    else -> startPhoneCapture(VoiceCaptureTrigger.BUTTON, force = true)
+                }
+            }
+        }
+    }
+
+    /** 系统录音权限结果回调：允许后自动补开被权限拦下的那一次收音。 */
+    fun onPhonePermissionResult(granted: Boolean) {
+        val retry = synchronized(lock) {
+            pendingPhoneCaptureRetry.also { pendingPhoneCaptureRetry = null }
+        }
+        if (!granted) {
+            onStatus("未授予麦克风录音权限，请在系统设置中允许后重试；打字与外设点按不受影响")
+            return
+        }
+        if (retry == null || !retry()) {
+            onStatus("麦克风录音权限已允许，请再次短按 BOOT 或点击 🎙️ 开麦")
+        }
+    }
+
+    private enum class VoiceCaptureTrigger { MANUAL, BUTTON, FOLLOW_UP }
+
+    private fun shouldUsePhoneMic(): Boolean = when (sourceMode()) {
+        VoiceSourceMode.PHONE -> true
+        VoiceSourceMode.PERIPHERAL -> false
+        VoiceSourceMode.AUTO -> !peripheralConnected() || peripheralMicState() == HidMicState.ABSENT
+    }
+
+    private fun openFollowUpChannel(): Boolean {
+        if (shouldUsePhoneMic()) return startPhoneCapture(VoiceCaptureTrigger.FOLLOW_UP)
+        val opened = runCatching { voiceControl.openFollowUpListen() }.getOrDefault(false)
+        if (opened) onFollowUpListeningChanged(true)
+        return opened
+    }
+
+    /**
+     * 按需短时手机麦采集：未授权时才发起运行时权限请求；采集结束立即释放句柄。
+     */
+    private fun startPhoneCapture(trigger: VoiceCaptureTrigger, force: Boolean = false): Boolean {
+        if (!force && !shouldUsePhoneMic()) return false
+        if (synchronized(lock) { activePhoneCaptureStop != null }) {
+            onStatus("正在使用手机麦克风收音，请直接说话…")
+            return false
+        }
+        val capture = phoneMic
+        if (capture == null) {
+            onStatus("当前手机麦克风不可用，请改用打字或外设按键")
+            return false
+        }
+        val permission = phoneMicPermission
+        if (permission != null && !permission.isGranted()) {
+            val requested = runCatching { permission.request() }.getOrDefault(false)
+            if (requested) {
+                synchronized(lock) {
+                    pendingPhoneCaptureRetry = { startPhoneCapture(trigger, force) }
+                }
+            }
+            onStatus(
+                if (requested) "首次使用手机麦克风收音，请允许录音权限"
+                else "未授予麦克风录音权限，请在系统设置中允许后重试；打字与外设点按不受影响",
+            )
+            return requested
+        }
+        val start: Pair<Long, HardStopController>? = synchronized(lock) {
+            // Single-flight: a duplicate trigger must never overwrite the stop
+            // controller of the capture that is still holding AudioRecord.
+            if (state == VoiceDialogState.RUNNING_TASK || activePhoneCaptureStop != null) {
+                null
+            } else {
+                cancelFollowUpTimerLocked()
+                val continueFollowUp =
+                    trigger == VoiceCaptureTrigger.FOLLOW_UP ||
+                        (state == VoiceDialogState.AWAITING_FOLLOW_UP && pendingFollowUp != null)
+                if (continueFollowUp) {
+                    manualListenRequested = false
+                } else {
+                    pendingFollowUp = null
+                    manualListenRequested = true
+                }
+                followUpToken += 1
+                val controller = HardStopController()
+                activePhoneCaptureStop = controller
+                pendingPhoneCaptureRetry = null
+                followUpToken to controller
+            }
+        }
+        if (start == null) {
+            val taskBusy = synchronized(lock) { state == VoiceDialogState.RUNNING_TASK }
+            onStatus(
+                if (taskBusy) "已有任务在执行中，可说「取消」中止"
+                else "正在使用手机麦克风收音，请直接说话…",
+            )
+            return false
+        }
+        val (token, stop) = start
+        onFollowUpListeningChanged(true)
+        onStatus(
+            when (trigger) {
+                VoiceCaptureTrigger.BUTTON -> "外设按键已请求手机麦克风收音，请直接说话…"
+                VoiceCaptureTrigger.FOLLOW_UP -> "请直接回答"
+                VoiceCaptureTrigger.MANUAL -> "正在使用手机麦克风收音，请直接说话…"
+            },
+        )
+        phoneCaptureExecutor.execute {
+            val result = try {
+                capture.capture(stop)
+            } catch (error: Throwable) {
+                PhoneMicResult.Failure("手机麦克风采集异常：${error.message ?: error.javaClass.simpleName}")
+            }
+            val stillActive = synchronized(lock) {
+                if (activePhoneCaptureStop === stop) activePhoneCaptureStop = null
+                followUpToken == token
+            }
+            // A cancelled capture must not clear the listening badge of the newer
+            // session that replaced it; only the current generation owns the state.
+            if (stillActive) onFollowUpListeningChanged(false)
+            if (!stillActive) return@execute
+            when (result) {
+                is PhoneMicResult.Success ->
+                    handleCapturedSpeech(VoiceCapture(result.pcm16le), token, fromPhoneMic = true)
+                is PhoneMicResult.Failure -> {
+                    resetToIdleIfTokenMatches(token)
+                    onStatus("手机麦克风${result.reason}，请改用打字或检查系统麦克风权限")
+                }
+            }
+        }
         return true
     }
 
     /** 手动急停或断开时取消所有语音播报、在途 ASR 请求与待续听状态。 */
     fun cancelAll() {
-        val asrToCancel = synchronized(lock) {
+        val (asrToCancel, phoneCaptureToCancel) = synchronized(lock) {
             followUpToken += 1
             cancelFollowUpTimerLocked()
             pendingFollowUp = null
             manualListenRequested = false
+            pendingPhoneCaptureRetry = null
             assembler.discard()
             state = VoiceDialogState.IDLE
-            activeAsrStop.also { activeAsrStop = null }
+            val asr = activeAsrStop.also { activeAsrStop = null }
+            asr to activePhoneCaptureStop.also { activePhoneCaptureStop = null }
         }
         onFollowUpListeningChanged(false)
         asrToCancel?.trigger()
+        phoneCaptureToCancel?.trigger()
         speech.cancel()
     }
 
-    private fun handleCapturedSpeech(capture: VoiceCapture?, captureToken: Long) {
+    private fun handleCapturedSpeech(
+        capture: VoiceCapture?,
+        captureToken: Long,
+        fromPhoneMic: Boolean = false,
+    ) {
         var wasManualListen = false
         val (followUpContext, asrStop) = synchronized(lock) {
             if (followUpToken != captureToken) return
@@ -286,11 +449,23 @@ internal class VoiceDialogCoordinator(
             if (followUpContext != null) {
                 resetToIdleIfTokenMatches(captureToken)
                 if (wasManualListen) {
-                    onStatus("未检测到外设麦克风有效声音，请检查麦克风连接或改用打字回复")
+                    onStatus(
+                        if (fromPhoneMic) {
+                            "未检测到手机麦克风有效声音，请检查系统麦克风或改用打字回复"
+                        } else {
+                            "未检测到外设麦克风有效声音，请检查麦克风连接或改用打字回复"
+                        },
+                    )
                 }
             } else {
                 resetToIdleIfTokenMatches(captureToken)
-                onStatus("未检测到外设麦克风有效声音，请检查麦克风连接或改用打字输入")
+                onStatus(
+                    if (fromPhoneMic) {
+                        "未检测到手机麦克风有效声音，请检查系统麦克风或改用打字输入"
+                    } else {
+                        "未检测到外设麦克风有效声音，请检查麦克风连接或改用打字输入"
+                    },
+                )
             }
             return
         }
@@ -369,10 +544,12 @@ internal class VoiceDialogCoordinator(
 
     private fun onFollowUpTimeout(expectedToken: Long) {
         var notifyManualTimeout = false
-        val expired = synchronized(lock) {
+        var expired = false
+        val capture = synchronized(lock) {
             if (followUpToken != expectedToken || (state != VoiceDialogState.AWAITING_FOLLOW_UP && !manualListenRequested)) {
-                false
+                null
             } else {
+                expired = true
                 notifyManualTimeout = manualListenRequested
                 manualListenRequested = false
                 followUpToken += 1
@@ -380,46 +557,49 @@ internal class VoiceDialogCoordinator(
                 pendingFollowUp = null
                 assembler.discard()
                 state = VoiceDialogState.IDLE
-                true
+                activePhoneCaptureStop.also { activePhoneCaptureStop = null }
             }
         }
+        capture?.trigger()
         if (expired) {
             onFollowUpListeningChanged(false)
             if (notifyManualTimeout) {
-                onStatus("未收到外设麦克风语音，请检查麦克风是否接好或改用打字输入")
+                onStatus("未收到外设麦克风语音，请检查麦克风是否接好（或改用手机麦/打字输入）")
             }
         }
     }
 
     private fun clearIfTokenMatches(expectedToken: Long) {
-        val cleared = synchronized(lock) {
+        val capture = synchronized(lock) {
             if (followUpToken != expectedToken) {
-                false
+                null
             } else {
                 cancelFollowUpTimerLocked()
                 pendingFollowUp = null
                 manualListenRequested = false
                 state = VoiceDialogState.IDLE
-                true
+                activePhoneCaptureStop.also { activePhoneCaptureStop = null }
             }
         }
-        if (cleared) onFollowUpListeningChanged(false)
+        capture?.trigger()
+        if (capture != null) onFollowUpListeningChanged(false)
     }
 
     private fun resetToIdleIfTokenMatches(expectedToken: Long) {
-        val reset = synchronized(lock) {
+        val capture = synchronized(lock) {
             if (followUpToken != expectedToken) {
-                false
+                null
             } else {
                 followUpToken += 1
                 cancelFollowUpTimerLocked()
                 pendingFollowUp = null
                 manualListenRequested = false
                 state = VoiceDialogState.IDLE
-                true
+                activePhoneCaptureStop.also { activePhoneCaptureStop = null }
             }
         }
-        if (reset) onFollowUpListeningChanged(false)
+        capture?.trigger()
+        if (capture != null) onFollowUpListeningChanged(false)
     }
 
     private fun cancelFollowUpTimerLocked() {
@@ -447,6 +627,9 @@ internal class VoiceDialogCoordinator(
         }
         private val defaultTaskExecutor = Executors.newSingleThreadExecutor { r ->
             Thread(r, "aiou-voice-task").apply { isDaemon = true }
+        }
+        private val defaultCaptureExecutor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "aiou-voice-phone-mic").apply { isDaemon = true }
         }
 
         private fun defaultFollowUpTimer(delayMs: Long, task: () -> Unit): () -> Unit {

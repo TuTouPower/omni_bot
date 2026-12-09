@@ -1,6 +1,9 @@
 {
   "version": 1,
   "skills": {
+    "omni-bot-api": {
+      "role": "public"
+    },
     "repo-cleanup": {
       "role": "public"
     },

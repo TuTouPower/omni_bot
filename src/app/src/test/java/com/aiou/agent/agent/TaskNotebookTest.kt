@@ -96,7 +96,7 @@ class TaskNotebookTest {
 
         val truncReq = JSONObject(
             VlmRequestBuilder.build(
-                config = AgentConfig(vlmModel = "qwen-vl"),
+                config = testAgentConfig(vlmModel = "qwen-vl"),
                 goal = "统计超长列表",
                 frame = AgentFrameView("b64", 1080, 2400),
                 observation = ObservationView(foregroundPackage = "com.shop.demo", notebook = defaultSnap),
@@ -171,7 +171,7 @@ class TaskNotebookTest {
 
         val requestJson = JSONObject(
             VlmRequestBuilder.build(
-                config = AgentConfig(vlmModel = "qwen-vl"),
+                config = testAgentConfig(vlmModel = "qwen-vl"),
                 goal = "对比三家咖啡",
                 frame = AgentFrameView("b64", 1080, 2400),
                 observation = ObservationView(
@@ -393,7 +393,7 @@ class TaskNotebookTest {
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecretStore()
         val store = LocalAgentStore(app, secrets)
-        val config = AgentConfig(
+        val config = testAgentConfig(
             vlmBaseUrl = "https://vlm.example.com",
             vlmApiKey = "secret-vlm",
             vlmModel = "gpt-4o",
@@ -546,12 +546,12 @@ class TaskNotebookTest {
         // 不允许将小账本写入未加密 SharedPreferences
         val plainPrefs = app.getSharedPreferences("local_agent", Context.MODE_PRIVATE).all
         assertTrue(plainPrefs.isEmpty())
-        val screenPrefs = app.getSharedPreferences("screen_receiver", Context.MODE_PRIVATE).all
-        assertFalse(screenPrefs.values.toString().contains("美团外卖"))
+        val retiredSharePrefs = app.getSharedPreferences("screen_receiver", Context.MODE_PRIVATE).all
+        assertTrue(retiredSharePrefs.isEmpty())
 
-        // 旧格式快照（缺 notes / note_progress 字段）须无缝反序列化，加密备份恢复需完整保真
+        // 任务记录缺 notes / note_progress 字段时须无缝反序列化，加密备份恢复需完整保真
         val legacyJson = """
-            {"version":1,"config":{"asr_base_url":"","asr_api_key":"","asr_model":"","vlm_base_url":"https://vlm.example.com","vlm_api_key":"secret-vlm","vlm_model":"gpt-4o","hid_token":"","scope_mode":"DAILY","announce_steps":false,"max_steps":40,"stuck_threshold":3,"capture_short_side":720,"max_history":30,"history_days":7},"task_records":[{"id":"legacy-1","goal":"旧任务","status":"finished","reply":"ok","steps":1,"createdAtMs":123}],"user_memory":{},"pairing":null}
+            {"version":2,"config":{"vlm_profiles":[{"id":"p","display_name":"gpt-4o","template":"CUSTOM_OPENAI_COMPATIBLE","base_url":"https://vlm.example.com","api_key":"secret-vlm","model":"gpt-4o"}],"active_vlm_profile_id":"p","hid_token":"","scope_mode":"DAILY","announce_steps":false,"max_steps":40,"stuck_threshold":3,"capture_short_side":720,"max_history":30,"history_days":7},"task_records":[{"id":"legacy-1","goal":"旧任务","status":"finished","reply":"ok","steps":1,"createdAtMs":123}],"user_memory":{},"pairing":null}
         """.trimIndent()
         val legacyDecoded = AgentState.decode(legacyJson)
         assertEquals(1, legacyDecoded.records.size)

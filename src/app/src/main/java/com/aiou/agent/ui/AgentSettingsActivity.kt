@@ -2,6 +2,8 @@ package com.aiou.agent.ui
 
 import android.Manifest
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -19,15 +21,18 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.RadioGroup
 import android.widget.Spinner
+import android.widget.Switch
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.aiou.agent.R
+import com.aiou.agent.agent.ApiTokenGenerator
 import com.aiou.agent.agent.AgentBackup
 import com.aiou.agent.agent.AgentConfig
 import com.aiou.agent.agent.AgentScopeMode
@@ -35,13 +40,22 @@ import com.aiou.agent.agent.AndroidKeystoreSecretStore
 import com.aiou.agent.agent.ExecutionLimitMode
 import com.aiou.agent.agent.LocalAgentStore
 import com.aiou.agent.agent.PeripheralStatusSnapshot
+import com.aiou.agent.agent.RuntimeLogStore
 import com.aiou.agent.agent.SecretStore
 import com.aiou.agent.agent.StandaloneAgentHost
+import com.aiou.agent.agent.VlmMultimodalProbe
+import com.aiou.agent.agent.VlmMultimodalTester
+import com.aiou.agent.agent.VlmProbeOutcome
+import com.aiou.agent.agent.VlmProfile
+import com.aiou.agent.agent.VlmTemplate
+import com.aiou.agent.bridge.BundledFirmwareComparator
+import com.aiou.agent.bridge.FirmwareUpdateAvailability
 import com.aiou.agent.bridge.HidMode
+import com.aiou.agent.api.OpenApiEndpoints
+import com.aiou.agent.api.OpenApiServiceHost
 import com.aiou.agent.executor.BlePointerPolicy
 import com.aiou.agent.executor.BlePointerPreferenceStore
 import com.aiou.agent.executor.SharedPrefsBlePointerPreferenceStore
-import com.aiou.agent.net.ReceiverPairing
 import com.aiou.agent.service.AiOuAccessibilityService
 import com.aiou.agent.service.AutoRecoveryPreferences
 import com.aiou.agent.service.SeamlessRecoveryCoordinator
@@ -52,6 +66,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okio.buffer
 import okio.source
+import java.util.zip.ZipInputStream
 
 internal fun bindBlePointerPolicy(
     pointerGroup: RadioGroup,
@@ -87,13 +102,16 @@ internal fun bindBlePointerPolicy(
 internal enum class SettingsSheetKind(val title: String) {
     ESP_CONN("ESP32 连接与配对"),
     POINTER_MODE("指针与触控策略"),
+    VOICE_SOURCE("收音源策略"),
     OTA("固件无线升级（BLE OTA）"),
     MODEL_KEYS("模型与密钥"),
     EXECUTION_LIMIT("执行上限"),
     RUN_SCOPE("运行模式"),
     STANDBY_CHECKUP("后台待命与四项体检"),
+    RUNTIME_LOG("运行日志与截图"),
+    OPEN_API_SECURITY("开放 API 与风险拦截"),
     BACKUP("本机口令加密备份"),
-    DEBUG("电脑画面共享与硬急停"),
+    HARD_STOP("硬急停"),
 }
 
 class AgentSettingsActivity : AppCompatActivity() {
@@ -106,11 +124,17 @@ class AgentSettingsActivity : AppCompatActivity() {
     private var currentConfig: AgentConfig = AgentConfig()
     private var storeReadable = true
     private var historyCount: Int = 0
-    private var pairing: ReceiverPairing? = null
     private var activeSheet: SettingsSheetKind? = null
     private var inWakeWordsSubpage = false
     private var ttsProbe: TtsHealthProbe? = null
     private var pendingConnectAction: (() -> Unit)? = null
+    private var editingVlmProfileId: String? = null
+    private var vlmEditorGeneration = 0
+    private var runtimeLogUsedBytes: Long = 0L
+    private var renderingOpenApi: Boolean = false
+    private val vlmTester: VlmMultimodalTester by lazy {
+        vlmTesterFactory?.invoke(this) ?: VlmMultimodalProbe()
+    }
 
     private val exportBackup = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream")
@@ -127,10 +151,10 @@ class AgentSettingsActivity : AppCompatActivity() {
     ) { uri ->
         uri?.let { importOtaFirmware(it) }
     }
-    private val importDebugPairing = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
+    private val exportRuntimeLogs = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
-        uri?.let { importMacPairingFile(it) }
+        uri?.let { exportRuntimeLogsTo(it) }
     }
     private val bluetoothConnectPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -152,6 +176,7 @@ class AgentSettingsActivity : AppCompatActivity() {
         val activeTheme = ThemePreferences.applySaved(this)
         super.onCreate(savedInstanceState)
         StandaloneAgentHost.ensureInitialized()
+        StandaloneAgentHost.refreshBundledFirmware(applicationContext)
         setContentView(R.layout.activity_agent_settings)
         findViewById<View>(android.R.id.content).applyEdgeToEdgeInsets()
 
@@ -170,8 +195,6 @@ class AgentSettingsActivity : AppCompatActivity() {
         val btnCloseSheet = findViewById<Button>(R.id.btnCloseSheet)
 
         val vlmBase = findViewById<EditText>(R.id.etVlmBase)
-        val vlmKey = findViewById<EditText>(R.id.etVlmKey)
-        val vlmModel = findViewById<EditText>(R.id.etVlmModel)
         val maxSteps = findViewById<EditText>(R.id.etMaxSteps)
         val captureShortSide = findViewById<EditText>(R.id.etCaptureShortSide)
         val limitModeGroup = findViewById<RadioGroup>(R.id.rgExecutionLimitMode)
@@ -184,7 +207,9 @@ class AgentSettingsActivity : AppCompatActivity() {
         val applyWakeButton = findViewById<Button>(R.id.btnApplyWakeWord)
         val unpairButton = findViewById<Button>(R.id.btnUnpairPeripheral)
         val otaFirmwareInfo = findViewById<TextView>(R.id.tvOtaFirmwareInfo)
+        val otaUpgradeBanner = findViewById<TextView>(R.id.tvOtaUpgradeBanner)
         val otaPackageStatus = findViewById<TextView>(R.id.tvOtaPackageStatus)
+        val oneClickOtaBtn = findViewById<Button>(R.id.btnOneClickOta)
         val selectOtaBtn = findViewById<Button>(R.id.btnSelectOtaFirmware)
         val startOtaBtn = findViewById<Button>(R.id.btnStartOta)
         val abortOtaBtn = findViewById<Button>(R.id.btnAbortOta)
@@ -195,6 +220,20 @@ class AgentSettingsActivity : AppCompatActivity() {
         val announceStepsCheck = findViewById<CheckBox>(R.id.cbAnnounceSteps)
         val status = findViewById<TextView>(R.id.tvConfigStatus)
         val saveButton = findViewById<Button>(R.id.btnSaveConfig)
+        val vlmTemplate = findViewById<Spinner>(R.id.spinnerVlmTemplate)
+        val testVlmButton = findViewById<Button>(R.id.btnTestVlm)
+        val saveVlmButton = findViewById<Button>(R.id.btnSaveVlmProfile)
+        val deleteVlmButton = findViewById<Button>(R.id.btnDeleteVlmProfile)
+        val addVlmButton = findViewById<Button>(R.id.btnAddVlmProfile)
+
+        vlmTemplate.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            VlmTemplate.entries.map { it.label },
+        ).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        vlmTemplate.setSelection(0)
 
         SettingsUiBuilder.bindThemeSegment(this, activeTheme, btnThemeSystem, btnThemeLight, btnThemeDark)
         val onPickTheme: (ThemeMode) -> Unit = { chosen ->
@@ -232,18 +271,29 @@ class AgentSettingsActivity : AppCompatActivity() {
             saveButton.isEnabled = false
             currentConfig = AgentConfig()
             historyCount = 0
-            pairing = null
         } else {
             val snap = snapshotResult.getOrThrow()
             storeReadable = true
             currentConfig = snap.config
             historyCount = snap.records.size
-            pairing = runCatching { snap.pairing?.let(ReceiverPairing::fromJson) }.getOrNull()
         }
 
-        vlmBase.setText(currentConfig.vlmBaseUrl)
-        vlmKey.setText(currentConfig.vlmApiKey)
-        vlmModel.setText(currentConfig.vlmModel)
+        renderVlmProfiles()
+        bindVoiceSourceGroup()
+        addVlmButton.setOnClickListener { openVlmEditor(null) }
+        testVlmButton.setOnClickListener { probeEditorProfile(saveOnPass = false) }
+        saveVlmButton.setOnClickListener { probeEditorProfile(saveOnPass = true) }
+        deleteVlmButton.setOnClickListener { deleteEditingProfile() }
+        vlmTemplate.setOnItemSelectedListener(object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val template = VlmTemplate.entries.getOrNull(position) ?: return
+                if (editingVlmProfileId == null && vlmBase.text.isNullOrBlank() && template.defaultBaseUrl.isNotBlank()) {
+                    vlmBase.setText(template.defaultBaseUrl)
+                }
+            }
+
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        })
         maxSteps.setText(currentConfig.maxSteps.toString())
         captureShortSide.setText(currentConfig.captureMaxShortSide.toString())
         limitMaxSteps.setText(currentConfig.maxSteps.toString())
@@ -263,6 +313,8 @@ class AgentSettingsActivity : AppCompatActivity() {
             }
         )
         announceStepsCheck.isChecked = currentConfig.announceSteps
+        val runtimeQuotaInput = findViewById<EditText>(R.id.etRuntimeLogQuotaMb)
+        runtimeQuotaInput.setText(currentConfig.runtimeLogQuotaMb.toString())
 
         scopeGroup.setOnCheckedChangeListener { _, checkedId ->
             val selectedScope = if (checkedId == R.id.rbScopeDevTest) {
@@ -283,6 +335,20 @@ class AgentSettingsActivity : AppCompatActivity() {
                 renderGroupedSummary()
             }
         }
+
+        val openApiSwitch = findViewById<Switch>(R.id.swOpenApi)
+        val riskGuardSwitch = findViewById<Switch>(R.id.swRiskGuard)
+        openApiSwitch.setOnCheckedChangeListener { _, checked ->
+            if (renderingOpenApi) return@setOnCheckedChangeListener
+            applyOpenApiToggle(checked)
+        }
+        riskGuardSwitch.setOnCheckedChangeListener { _, checked ->
+            if (renderingOpenApi) return@setOnCheckedChangeListener
+            applyRiskGuardToggle(checked)
+        }
+        findViewById<Button>(R.id.btnSaveApiPort).setOnClickListener { saveApiPort() }
+        findViewById<Button>(R.id.btnCopyApiToken).setOnClickListener { copyApiToken() }
+        findViewById<Button>(R.id.btnRegenerateApiToken).setOnClickListener { confirmRegenerateApiToken() }
 
         val wakeWords = mutableListOf<String>()
         val wakeDisplayLabels = mutableListOf<String>()
@@ -346,6 +412,7 @@ class AgentSettingsActivity : AppCompatActivity() {
                 words = snap.wakeWords,
                 activeWord = desired,
                 catalogError = snap.wakeCatalogError,
+                micAbsent = snap.micState == com.aiou.agent.bridge.HidMicState.ABSENT,
                 onSelectWord = { chosenWord -> applyBoardWakeWord(chosenWord, status, closeSubpageOnSuccess = true) },
                 onOpenConnectSheet = {
                     closeWakeWordsSubpage()
@@ -358,7 +425,32 @@ class AgentSettingsActivity : AppCompatActivity() {
         fun renderOta() {
             val otaSnap = StandaloneAgentHost.otaState.value
             val peripheral = StandaloneAgentHost.peripheralState.value
+            val comparison = BundledFirmwareComparator.compare(
+                peripheral.fwVersion,
+                otaSnap.bundledManifest,
+            )
             otaPackageStatus.text = otaSnap.selectedSummary
+            otaUpgradeBanner.text = when {
+                otaSnap.bundledError != null -> otaSnap.bundledError
+                otaSnap.bundledManifest == null -> "内置配套固件清单尚未生成，请重新安装完整 App"
+                else -> comparison.message
+            }
+            otaUpgradeBanner.setTextColor(
+                ContextCompat.getColor(
+                    this,
+                    if (comparison.availability == FirmwareUpdateAvailability.UPDATE_AVAILABLE) {
+                        R.color.amber_accent
+                    } else {
+                        R.color.text_primary
+                    },
+                )
+            )
+            oneClickOtaBtn.isEnabled = !otaSnap.active && peripheral.connected
+            oneClickOtaBtn.text = if (comparison.availability == FirmwareUpdateAvailability.UPDATE_AVAILABLE) {
+                "一键蓝牙无线升级"
+            } else {
+                "重新刷写内置固件"
+            }
             selectOtaBtn.isEnabled = !otaSnap.active
             startOtaBtn.isEnabled = !otaSnap.active && otaSnap.selectedImage != null && peripheral.connected
             abortOtaBtn.isEnabled = otaSnap.active
@@ -452,6 +544,7 @@ class AgentSettingsActivity : AppCompatActivity() {
             hidToken = hidToken,
             otaProgressText = otaProgressText,
             status = status,
+            oneClickOtaBtn = oneClickOtaBtn,
             selectOtaBtn = selectOtaBtn,
             startOtaBtn = startOtaBtn,
             abortOtaBtn = abortOtaBtn,
@@ -473,9 +566,6 @@ class AgentSettingsActivity : AppCompatActivity() {
                 AgentScopeMode.DAILY
             }
             val updated = currentConfig.copy(
-                vlmBaseUrl = vlmBase.text.toString(),
-                vlmApiKey = vlmKey.text.toString(),
-                vlmModel = vlmModel.text.toString(),
                 hidToken = hidToken.text.toString().trim(),
                 scopeMode = selectedScope,
                 announceSteps = announceStepsCheck.isChecked,
@@ -550,8 +640,45 @@ class AgentSettingsActivity : AppCompatActivity() {
             }
         }
 
-        findViewById<Button>(R.id.btnSheetToggleStandby).setOnClickListener {
-            val service = AiOuAccessibilityService.instance
+        val saveRuntimeLogQuota = findViewById<Button>(R.id.btnSaveRuntimeLogQuota)
+        saveRuntimeLogQuota.setOnClickListener {
+            val parsed = runtimeQuotaInput.text.toString().trim().toIntOrNull() ?: -1
+            if (parsed !in AgentConfig.MIN_RUNTIME_LOG_QUOTA_MB..AgentConfig.MAX_RUNTIME_LOG_QUOTA_MB) {
+                status.text = "运行日志容量上限需在 " +
+                    "${AgentConfig.MIN_RUNTIME_LOG_QUOTA_MB}..${AgentConfig.MAX_RUNTIME_LOG_QUOTA_MB} MB"
+                return@setOnClickListener
+            }
+            val updated = currentConfig.copy(runtimeLogQuotaMb = parsed)
+            saveRuntimeLogQuota.isEnabled = false
+            lifecycleScope.launch {
+                try {
+                    withContext(Dispatchers.IO) { store.saveConfig(updated) }
+                    currentConfig = updated
+                    withContext(Dispatchers.IO) {
+                        StandaloneAgentHost.runtimeLogStore(this@AgentSettingsActivity, store).enforceQuota()
+                    }
+                    status.text = "运行日志容量上限已保存：$parsed MB"
+                    refreshRuntimeLogUsage()
+                    renderGroupedSummary()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    status.text = "保存运行日志容量上限失败，请重试。"
+                } finally {
+                    saveRuntimeLogQuota.isEnabled = true
+                }
+            }
+        }
+
+        findViewById<Button>(R.id.btnClearRuntimeLogs).setOnClickListener {
+            confirmAndClearRuntimeLogs(status)
+        }
+
+        findViewById<Button>(R.id.btnExportRuntimeLogs).setOnClickListener {
+            exportRuntimeLogs.launch("aiou-runtime-logs.zip")
+        }
+
+        findViewById<Button>(R.id.btnSheetToggleStandby).setOnClickListener {            val service = AiOuAccessibilityService.instance
             if (service == null) {
                 ReadinessNavigator.launchWithFallback(
                     this,
@@ -588,37 +715,14 @@ class AgentSettingsActivity : AppCompatActivity() {
             if (hint != null) status.text = hint
         }
 
-        findViewById<Button>(R.id.btnDebugImportPairing).setOnClickListener {
-            importDebugPairing.launch(arrayOf("*/*"))
-        }
-        findViewById<Button>(R.id.btnDebugMacShare).setOnClickListener {
-            val service = AiOuAccessibilityService.instance
-            val currentPairing = pairing
-            when {
-                AiOuAccessibilityService.state.value.standbyMode == StandbyMode.MAC_SHARE -> {
-                    service?.stopSharing()
-                    status.text = "已停止电脑调试共享"
-                }
-                service == null -> status.text = "请先开启系统无障碍画面采集服务"
-                currentPairing == null -> status.text = "请先导入 Mac 接收端配对文件"
-                !service.canShowControls() -> status.text = "请先允许系统通知权限"
-                else -> {
-                    service.startSharing(currentPairing)
-                    status.text = "已开启电脑调试画面共享"
-                }
-            }
-            renderDebugSheet()
-            renderGroupedSummary()
-        }
-
         findViewById<Button>(R.id.btnHardStop).setOnClickListener {
             val elapsed = StandaloneAgentHost.hardStop()
             status.text = "已下发急停并释放外设（${elapsed}ms）。"
-            renderDebugSheet()
         }
 
         renderPeripheralAndWake()
         renderOta()
+        refreshRuntimeLogUsage()
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -635,7 +739,6 @@ class AgentSettingsActivity : AppCompatActivity() {
                     AiOuAccessibilityService.state.collect {
                         renderGroupedSummary()
                         if (activeSheet == SettingsSheetKind.STANDBY_CHECKUP) renderStandbyCheckupSheet()
-                        if (activeSheet == SettingsSheetKind.DEBUG) renderDebugSheet()
                     }
                 }
                 launch {
@@ -661,6 +764,7 @@ class AgentSettingsActivity : AppCompatActivity() {
         if (activeSheet == SettingsSheetKind.STANDBY_CHECKUP) {
             renderStandbyCheckupSheet()
         }
+        refreshRuntimeLogUsage()
     }
 
     override fun onDestroy() {
@@ -705,6 +809,156 @@ class AgentSettingsActivity : AppCompatActivity() {
         }
     }
 
+    private fun renderOpenApiSheet() {
+        val endpoint = findViewById<TextView>(R.id.tvOpenApiEndpoint)
+        val riskState = findViewById<TextView>(R.id.tvRiskGuardState)
+        val switch = findViewById<Switch>(R.id.swOpenApi)
+        val riskSwitch = findViewById<Switch>(R.id.swRiskGuard)
+        val token = findViewById<EditText>(R.id.etApiToken)
+        val port = findViewById<EditText>(R.id.etApiPort)
+        renderingOpenApi = true
+        try {
+            switch.isChecked = currentConfig.apiEnabled
+            riskSwitch.isChecked = currentConfig.riskGuardEnabled
+            port.setText(currentConfig.apiPort.toString())
+            token.setText(currentConfig.apiToken)
+        } finally {
+            renderingOpenApi = false
+        }
+        endpoint.text = when {
+            !currentConfig.apiEnabled -> "未开启（不监听任何端口）"
+            OpenApiServiceHost.isRunning() -> {
+                "监听中 · ${OpenApiEndpoints.display(currentConfig.apiPort)}\nBearer Token 鉴权，仅受控客户端可用"
+            }
+            else -> "已开启，等待无障碍前台服务启动监听；地址 ${OpenApiEndpoints.display(currentConfig.apiPort)}"
+        }
+        // 只回填风险状态；操作结果提示（tvOpenApiStatus）不得在重绘中被覆盖。
+        riskState.text = if (currentConfig.riskGuardEnabled) {
+            "风险拦截开启：密码框与危险操作会立即停手；下单待支付等确认环节会自然提醒本人完成。"
+        } else {
+            "风险拦截已关闭：软件层不再拦截；锁屏与硬急停仍是安全底线。"
+        }
+    }
+
+    internal fun applyOpenApiToggle(enabled: Boolean) {
+        val status = findViewById<TextView>(R.id.tvOpenApiStatus)
+        val next = if (enabled) {
+            currentConfig.withGeneratedApiToken().copy(apiEnabled = true)
+        } else {
+            currentConfig.copy(apiEnabled = false)
+        }
+        if (!saveOpenApiConfig(next)) {
+            status.text = "保存开放 API 开关失败，请重试。"
+            renderOpenApiSheet()
+            return
+        }
+        if (enabled) {
+            val running = OpenApiServiceHost.sync(this, store)
+            status.text = if (running) {
+                "已开启：${OpenApiEndpoints.display(next.apiPort)}"
+            } else {
+                "已保存开启状态；请确认无障碍服务已启用后自动开始监听。"
+            }
+        } else {
+            OpenApiServiceHost.stop()
+            status.text = "已关闭，端口已停止监听。"
+        }
+        renderOpenApiSheet()
+        renderGroupedSummary()
+    }
+
+    internal fun applyRiskGuardToggle(enabled: Boolean) {
+        if (enabled == currentConfig.riskGuardEnabled) return
+        if (enabled) {
+            saveOpenApiConfig(currentConfig.copy(riskGuardEnabled = true))
+            renderOpenApiSheet()
+            renderGroupedSummary()
+            return
+        }
+        val riskSwitch = findViewById<Switch>(R.id.swRiskGuard)
+        AlertDialog.Builder(this)
+            .setTitle("关闭风险拦截？")
+            .setMessage(
+                "关闭后软件层将不再拦截密码框、支付、转账、付款、删除、来电界面、受保护界面与自身界面操作，" +
+                    "外部 Agent 可执行这些动作。设备锁定与硬急停仍保留为最小安全底线。确定关闭？",
+            )
+            .setNegativeButton("保持开启") { _, _ ->
+                renderingOpenApi = true
+                riskSwitch.isChecked = true
+                renderingOpenApi = false
+            }
+            .setPositiveButton("确认关闭") { _, _ ->
+                saveOpenApiConfig(currentConfig.copy(riskGuardEnabled = false))
+                renderOpenApiSheet()
+                renderGroupedSummary()
+            }
+            .setOnCancelListener {
+                renderingOpenApi = true
+                riskSwitch.isChecked = true
+                renderingOpenApi = false
+            }
+            .show()
+    }
+
+    private fun saveApiPort() {
+        val status = findViewById<TextView>(R.id.tvOpenApiStatus)
+        val input = findViewById<EditText>(R.id.etApiPort).text.toString().trim().toIntOrNull()
+        if (input == null || input !in AgentConfig.MIN_API_PORT..AgentConfig.MAX_API_PORT) {
+            status.text = "端口需在 ${AgentConfig.MIN_API_PORT}..${AgentConfig.MAX_API_PORT}"
+            return
+        }
+        val next = currentConfig.copy(apiPort = input)
+        if (!saveOpenApiConfig(next)) {
+            status.text = "保存端口失败，请重试。"
+            return
+        }
+        if (next.apiEnabled) {
+            val running = OpenApiServiceHost.sync(this, store)
+            status.text = if (running) "端口已保存并重新监听。" else "端口已保存；等待无障碍服务启动监听。"
+        } else {
+            status.text = "端口已保存。"
+        }
+        renderOpenApiSheet()
+        renderGroupedSummary()
+    }
+
+    private fun copyApiToken() {
+        val status = findViewById<TextView>(R.id.tvOpenApiStatus)
+        val token = currentConfig.apiToken
+        if (token.isEmpty()) {
+            status.text = "尚未生成 Token，请先开启开放 API。"
+            return
+        }
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(ClipData.newPlainText("欧宝开放 API Token", token))
+        status.text = "Token 已复制到剪贴板，请仅在受控设备间传递。"
+    }
+
+    private fun confirmRegenerateApiToken() {
+        AlertDialog.Builder(this)
+            .setTitle("重新生成并吊销旧 Token？")
+            .setMessage("旧 Token 会立即失效，所有已挂载的外部 Agent 必须更新配置后才能继续访问。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("重新生成") { _, _ ->
+                val next = currentConfig.withGeneratedApiToken(force = true)
+                if (!saveOpenApiConfig(next)) {
+                    findViewById<TextView>(R.id.tvOpenApiStatus).text = "重新生成 Token 失败，请重试。"
+                    return@setPositiveButton
+                }
+                if (next.apiEnabled) OpenApiServiceHost.sync(this, store)
+                renderOpenApiSheet()
+                renderGroupedSummary()
+                findViewById<TextView>(R.id.tvOpenApiStatus).text = "已生成新 Token，旧 Token 立即失效。"
+            }
+            .show()
+    }
+
+    private fun saveOpenApiConfig(next: AgentConfig): Boolean = runCatching {
+        store.saveConfig(next)
+        currentConfig = next
+        true
+    }.getOrDefault(false)
+
     private fun renderGroupedSummary() {
         val peripheral = StandaloneAgentHost.peripheralState.value
         val ota = StandaloneAgentHost.otaState.value
@@ -715,12 +969,10 @@ class AgentSettingsActivity : AppCompatActivity() {
         val groupPeripheral = findViewById<LinearLayout>(R.id.llGroupPeripheral)
         val groupModel = findViewById<LinearLayout>(R.id.llGroupModel)
         val groupDataRows = findViewById<LinearLayout>(R.id.llGroupDataRows)
-        val groupDebug = findViewById<LinearLayout>(R.id.llGroupDebug)
         groupGuard.removeAllViews()
         groupPeripheral.removeAllViews()
         groupModel.removeAllViews()
         groupDataRows.removeAllViews()
-        groupDebug.removeAllViews()
 
         // 1. 运行守护分组
         val checkupInput = ReadinessCollector.collect(
@@ -732,28 +984,32 @@ class AgentSettingsActivity : AppCompatActivity() {
             ttsProbe = ttsProbe ?: DisabledTtsHealthProbe,
         )
         val report = ReadinessDiagnostics.evaluate(checkupInput)
+        val guardFirmwareComparison = BundledFirmwareComparator.compare(
+            peripheral.fwVersion,
+            ota.bundledManifest,
+        )
+        val firmwareHint = if (guardFirmwareComparison.availability == FirmwareUpdateAvailability.UPDATE_AVAILABLE) {
+            " · 固件可升级"
+        } else {
+            ""
+        }
         val guardValue: String
         val guardValueColorRes: Int
         val guardDotColorRes: Int?
         if (!report.allReady) {
-            guardValue = "${report.abnormalCount} 项待处理"
+            guardValue = "${report.abnormalCount} 项待处理$firmwareHint"
             guardValueColorRes = R.color.amber_accent
             guardDotColorRes = if (serviceState.sharing) R.color.brand_emerald else R.color.amber_accent
         } else {
             val totalLights = report.lights.size
             when (serviceState.standbyMode) {
                 StandbyMode.STANDALONE -> {
-                    guardValue = "独立待命 · $totalLights/$totalLights 就绪"
+                    guardValue = "独立待命 · $totalLights/$totalLights 就绪$firmwareHint"
                     guardValueColorRes = R.color.esp_online_fg
                     guardDotColorRes = R.color.brand_emerald
                 }
-                StandbyMode.MAC_SHARE -> {
-                    guardValue = "调试共享 · $totalLights/$totalLights 就绪"
-                    guardValueColorRes = R.color.standby_mac_fg
-                    guardDotColorRes = R.color.cyan_accent
-                }
                 StandbyMode.NONE -> {
-                    guardValue = "未开启 · $totalLights/$totalLights 就绪"
+                    guardValue = "未开启 · $totalLights/$totalLights 就绪$firmwareHint"
                     guardValueColorRes = R.color.text_muted
                     guardDotColorRes = null
                 }
@@ -767,8 +1023,17 @@ class AgentSettingsActivity : AppCompatActivity() {
             valueText = guardValue,
             valueColorRes = guardValueColorRes,
             leadingDotColorRes = guardDotColorRes,
-            addBottomDivider = false,
             onClick = { openSheet(SettingsSheetKind.STANDBY_CHECKUP) },
+        )
+        SettingsUiBuilder.addChevronRow(
+            context = this,
+            group = groupGuard,
+            tagValue = SettingsUiBuilder.TAG_ROW_HARD_STOP,
+            label = "硬急停与紧急释放",
+            valueText = "立即中止并释放外设",
+            valueColorRes = R.color.danger_accent,
+            addBottomDivider = false,
+            onClick = { openSheet(SettingsSheetKind.HARD_STOP) },
         )
 
         // 2. ESP32 外设分组
@@ -780,6 +1045,11 @@ class AgentSettingsActivity : AppCompatActivity() {
             peripheral.connected && peripheral.mode == HidMode.BLE_REL -> "蓝牙鼠标"
             peripheral.connected -> "已连接"
             else -> "未连接"
+        } + when {
+            !peripheral.connected -> ""
+            peripheral.micState == com.aiou.agent.bridge.HidMicState.ABSENT -> " · 无麦"
+            peripheral.micState == com.aiou.agent.bridge.HidMicState.READY -> " · 板载麦"
+            else -> ""
         }
         SettingsUiBuilder.addChevronRow(
             context = this,
@@ -797,6 +1067,7 @@ class AgentSettingsActivity : AppCompatActivity() {
 
         val wakeLabel = when {
             !peripheral.connected -> "未连接"
+            peripheral.micState == com.aiou.agent.bridge.HidMicState.ABSENT -> "无外接麦 · 手机麦"
             !peripheral.wakeCatalogError.isNullOrBlank() -> "读取异常"
             peripheral.activeWakeWord.isNotBlank() -> WakeWordLabels.displayName(peripheral.activeWakeWord)
             else -> "${peripheral.wakeWords.size} 个"
@@ -823,30 +1094,52 @@ class AgentSettingsActivity : AppCompatActivity() {
             valueText = pointerVal,
             onClick = { openSheet(SettingsSheetKind.POINTER_MODE) },
         )
+        SettingsUiBuilder.addChevronRow(
+            context = this,
+            group = groupPeripheral,
+            tagValue = SettingsUiBuilder.TAG_ROW_VOICE_SOURCE,
+            label = "收音源策略",
+            valueText = voiceSourceLabel(currentConfig.voiceSourceMode),
+            onClick = { openSheet(SettingsSheetKind.VOICE_SOURCE) },
+        )
 
+        val firmwareComparison = BundledFirmwareComparator.compare(
+            peripheral.fwVersion,
+            ota.bundledManifest,
+        )
         val otaVal = when {
             ota.active -> "升级中 ${ota.progressPercent}%"
-            peripheral.connected && peripheral.fwVersion.isNotBlank() -> "v${peripheral.fwVersion}"
+            firmwareComparison.availability == FirmwareUpdateAvailability.UPDATE_AVAILABLE ->
+                "v${peripheral.fwVersion.removePrefix("v")} → v${firmwareComparison.bundledVersion} 可升级"
+            peripheral.connected && peripheral.fwVersion.isNotBlank() -> "v${peripheral.fwVersion} · 已最新"
             peripheral.connected -> "已连接"
             else -> "未连接"
         }
-        val showOtaDot = peripheral.otaRollbackDetected || ota.selectedImage != null
+        val showOtaDot = peripheral.otaRollbackDetected ||
+            ota.selectedImage != null ||
+            firmwareComparison.availability == FirmwareUpdateAvailability.UPDATE_AVAILABLE
         SettingsUiBuilder.addChevronRow(
             context = this,
             group = groupPeripheral,
             tagValue = SettingsUiBuilder.TAG_ROW_FIRMWARE_OTA,
             label = "固件更新",
             valueText = otaVal,
-            trailingDotColorRes = if (showOtaDot) R.color.danger_accent else null,
+            valueColorRes = if (firmwareComparison.availability == FirmwareUpdateAvailability.UPDATE_AVAILABLE) {
+                R.color.amber_accent
+            } else {
+                R.color.text_muted
+            },
+            trailingDotColorRes = if (showOtaDot) R.color.amber_accent else null,
             addBottomDivider = false,
             onClick = { openSheet(SettingsSheetKind.OTA) },
         )
 
         // 3. 模型与执行分组
-        val vlmReady = currentConfig.vlmValidationError() == null
+        val activeVlm = currentConfig.activeVlmProfile()
         val (keyLabel, keyColorRes) = when {
-            !vlmReady -> "未配置" to R.color.amber_accent
-            else -> "已配置 · ${currentConfig.vlmModel}" to R.color.text_muted
+            activeVlm == null -> "未配置 · 请添加模型" to R.color.amber_accent
+            currentConfig.vlmValidationError() != null -> "配置异常" to R.color.amber_accent
+            else -> "${currentConfig.vlmProfiles.size} 个模型 · 当前 ${activeVlm.displayName}" to R.color.text_muted
         }
         SettingsUiBuilder.addChevronRow(
             context = this,
@@ -896,11 +1189,44 @@ class AgentSettingsActivity : AppCompatActivity() {
             tagValue = SettingsUiBuilder.TAG_ROW_RUN_SCOPE,
             label = "运行模式",
             valueText = scopeLabel,
-            addBottomDivider = false,
             onClick = { openSheet(SettingsSheetKind.RUN_SCOPE) },
         )
 
+        val apiLabel = if (currentConfig.apiEnabled) {
+            "已开启 · ${OpenApiEndpoints.display(currentConfig.apiPort)}"
+        } else {
+            "已关闭"
+        }
+        SettingsUiBuilder.addChevronRow(
+            context = this,
+            group = groupModel,
+            tagValue = SettingsUiBuilder.TAG_ROW_OPEN_API,
+            label = "开放 API",
+            valueText = apiLabel,
+            valueColorRes = if (currentConfig.apiEnabled) R.color.brand_primary else R.color.text_muted,
+            onClick = { openSheet(SettingsSheetKind.OPEN_API_SECURITY) },
+        )
+        SettingsUiBuilder.addChevronRow(
+            context = this,
+            group = groupModel,
+            tagValue = SettingsUiBuilder.TAG_ROW_RISK_GUARD,
+            label = "风险拦截",
+            valueText = if (currentConfig.riskGuardEnabled) "开启（默认）" else "已关闭",
+            valueColorRes = if (currentConfig.riskGuardEnabled) R.color.text_muted else R.color.danger_accent,
+            addBottomDivider = false,
+            onClick = { openSheet(SettingsSheetKind.OPEN_API_SECURITY) },
+        )
+
         // 4. 外观与数据分组
+        SettingsUiBuilder.addChevronRow(
+            context = this,
+            group = groupDataRows,
+            tagValue = SettingsUiBuilder.TAG_ROW_RUNTIME_LOG,
+            label = "运行日志与逐步截图",
+            valueText = runtimeLogUsageLabel(),
+            onClick = { openSheet(SettingsSheetKind.RUNTIME_LOG) },
+        )
+
         val historyLabel = if (historyCount > 0) "$historyCount 条" else "暂无记录"
         SettingsUiBuilder.addChevronRow(
             context = this,
@@ -920,18 +1246,150 @@ class AgentSettingsActivity : AppCompatActivity() {
             onClick = { openSheet(SettingsSheetKind.BACKUP) },
         )
 
-        // 5. 开发调试分组
-        val debugLabel = if (serviceState.standbyMode == StandbyMode.MAC_SHARE) "共享中" else ""
-        SettingsUiBuilder.addChevronRow(
+    }
+
+    private fun renderVlmProfiles() {
+        SettingsUiBuilder.renderVlmProfiles(
             context = this,
-            group = groupDebug,
-            tagValue = SettingsUiBuilder.TAG_ROW_DEBUG,
-            label = "电脑画面共享与硬急停",
-            valueText = debugLabel,
-            leadingDotColorRes = if (serviceState.standbyMode == StandbyMode.MAC_SHARE) R.color.cyan_accent else null,
-            addBottomDivider = false,
-            onClick = { openSheet(SettingsSheetKind.DEBUG) },
+            group = findViewById(R.id.llVlmProfileList),
+            profiles = currentConfig.vlmProfiles,
+            activeId = currentConfig.activeVlmProfile()?.id,
+            onActivate = { profile -> activateVlmProfile(profile) },
+            onEdit = { profile -> openVlmEditor(profile) },
         )
+    }
+
+    private fun activateVlmProfile(profile: VlmProfile) {
+        if (!storeReadable) return
+        val previous = currentConfig
+        val updated = previous.activateVlmProfile(profile.id)
+        if (updated == previous) return
+        currentConfig = updated
+        renderVlmProfiles()
+        renderGroupedSummary()
+        findViewById<TextView>(R.id.tvConfigStatus).text = "已切换当前模型：${profile.displayName}"
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { store.saveConfig(updated) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                currentConfig = previous
+                renderVlmProfiles()
+                renderGroupedSummary()
+                findViewById<TextView>(R.id.tvConfigStatus).text = "切换模型保存失败，已恢复原模型。"
+            }
+        }
+    }
+
+    private fun openVlmEditor(profile: VlmProfile?) {
+        val spinner = findViewById<Spinner>(R.id.spinnerVlmTemplate)
+        val base = findViewById<EditText>(R.id.etVlmBase)
+        editingVlmProfileId = profile?.id
+        vlmEditorGeneration++
+        spinner.setSelection(VlmTemplate.entries.indexOf(profile?.template ?: VlmTemplate.DEEPSEEK_OFFICIAL))
+        findViewById<EditText>(R.id.etVlmDisplayName).setText(profile?.displayName.orEmpty())
+        base.setText(profile?.baseUrl ?: profile?.template?.defaultBaseUrl ?: VlmTemplate.DEEPSEEK_OFFICIAL.defaultBaseUrl)
+        findViewById<EditText>(R.id.etVlmKey).setText(profile?.apiKey.orEmpty())
+        findViewById<EditText>(R.id.etVlmModel).setText(profile?.model.orEmpty())
+        findViewById<TextView>(R.id.tvVlmProbeStatus).text = ""
+        findViewById<View>(R.id.llVlmEditor).visibility = View.VISIBLE
+        findViewById<View>(R.id.btnDeleteVlmProfile).visibility = if (profile == null) View.GONE else View.VISIBLE
+    }
+
+    private fun closeVlmEditor() {
+        editingVlmProfileId = null
+        vlmEditorGeneration++
+        findViewById<View>(R.id.llVlmEditor).visibility = View.GONE
+        findViewById<TextView>(R.id.tvVlmProbeStatus).text = ""
+    }
+
+    private fun readEditorProfile(): VlmProfile = VlmProfile(
+        id = editingVlmProfileId ?: java.util.UUID.randomUUID().toString(),
+        displayName = findViewById<EditText>(R.id.etVlmDisplayName).text.toString().trim(),
+        template = VlmTemplate.entries.getOrElse(
+            findViewById<Spinner>(R.id.spinnerVlmTemplate).selectedItemPosition,
+        ) { VlmTemplate.CUSTOM_OPENAI_COMPATIBLE },
+        baseUrl = findViewById<EditText>(R.id.etVlmBase).text.toString().trim(),
+        apiKey = findViewById<EditText>(R.id.etVlmKey).text.toString(),
+        model = findViewById<EditText>(R.id.etVlmModel).text.toString().trim(),
+    )
+
+    private fun probeEditorProfile(saveOnPass: Boolean) {
+        val profile = readEditorProfile()
+        val probeStatus = findViewById<TextView>(R.id.tvVlmProbeStatus)
+        profile.validationError()?.let {
+            probeStatus.text = it
+            return
+        }
+        val testButton = findViewById<Button>(R.id.btnTestVlm)
+        val saveButton = findViewById<Button>(R.id.btnSaveVlmProfile)
+        testButton.isEnabled = false
+        saveButton.isEnabled = false
+        probeStatus.text = "正在测试连接与多模态看图能力…"
+        val generation = vlmEditorGeneration
+        lifecycleScope.launch {
+            val outcome = withContext(Dispatchers.IO) { vlmTester.probe(profile) }
+            if (generation != vlmEditorGeneration) {
+                testButton.isEnabled = true
+                saveButton.isEnabled = true
+                return@launch
+            }
+            probeStatus.text = outcome.message
+            if (outcome.passed && saveOnPass) {
+                persistVlmProfile(profile, outcome)
+            }
+            testButton.isEnabled = true
+            saveButton.isEnabled = true
+        }
+    }
+
+    private suspend fun persistVlmProfile(profile: VlmProfile, outcome: VlmProbeOutcome) {
+        val updated = currentConfig.upsertVlmProfile(profile)
+        try {
+            withContext(Dispatchers.IO) { store.saveConfig(updated) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            findViewById<TextView>(R.id.tvVlmProbeStatus).text = "模型测试通过，但保存失败；请核对本机存储后重试。"
+            return
+        }
+        currentConfig = updated
+        renderVlmProfiles()
+        renderGroupedSummary()
+        findViewById<TextView>(R.id.tvVlmProbeStatus).text = outcome.message + "，已保存。"
+        closeVlmEditor()
+        findViewById<TextView>(R.id.tvConfigStatus).text =
+            "已保存模型：${profile.displayName}（当前激活：${currentConfig.activeVlmProfile()?.displayName ?: "无"}）"
+    }
+
+    private fun deleteEditingProfile() {
+        val id = editingVlmProfileId ?: return
+        if (!storeReadable) return
+        val updated = currentConfig.removeVlmProfile(id)
+        val deleteButton = findViewById<Button>(R.id.btnDeleteVlmProfile)
+        deleteButton.isEnabled = false
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { store.saveConfig(updated) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                findViewById<TextView>(R.id.tvVlmProbeStatus).text = "删除失败，请重试。"
+                deleteButton.isEnabled = true
+                return@launch
+            }
+            currentConfig = updated
+            closeVlmEditor()
+            renderVlmProfiles()
+            renderGroupedSummary()
+            findViewById<TextView>(R.id.tvConfigStatus).text = if (updated.vlmProfiles.isEmpty()) {
+                "已删除模型；请添加多模态视觉大模型后再执行任务。"
+            } else {
+                "已删除模型，当前激活：${updated.activeVlmProfile()?.displayName.orEmpty()}"
+            }
+            deleteButton.isEnabled = true
+        }
     }
 
     private fun confirmAndClearHistory(status: TextView) {
@@ -960,8 +1418,93 @@ class AgentSettingsActivity : AppCompatActivity() {
             .show()
     }
 
-    internal fun openWakeWordsSubpage() {
-        closeSheet()
+    private fun runtimeLogUsageLabel(): String =
+        "${RuntimeLogStore.formatBytes(runtimeLogUsedBytes)} / ${currentConfig.runtimeLogQuotaMb} MB"
+
+    private fun renderRuntimeLogSheet() {
+        findViewById<TextView>(R.id.tvRuntimeLogUsage).text = runtimeLogUsageLabel()
+    }
+
+    private fun refreshRuntimeLogUsage() {
+        if (!storeReadable) return
+        lifecycleScope.launch {
+            val used = withContext(Dispatchers.IO) {
+                runCatching {
+                    StandaloneAgentHost.runtimeLogStore(this@AgentSettingsActivity, store).usage().usedBytes
+                }.getOrDefault(runtimeLogUsedBytes)
+            }
+            if (isDestroyed) return@launch
+            runtimeLogUsedBytes = used
+            renderRuntimeLogSheet()
+            renderGroupedSummary()
+        }
+    }
+
+    private fun confirmAndClearRuntimeLogs(status: TextView) {
+        if (!storeReadable) {
+            status.text = "本机存储未就绪，请先恢复加密备份。"
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("清空运行日志与截图")
+            .setMessage("确定删除本机留存的全部任务运行日志与步骤截图吗？密钥、任务对话记录与设置都会保留。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("清空") { _, _ ->
+                lifecycleScope.launch {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            StandaloneAgentHost.clearRuntimeLogs(this@AgentSettingsActivity, store)
+                        }
+                        runtimeLogUsedBytes = 0L
+                        renderRuntimeLogSheet()
+                        renderGroupedSummary()
+                        status.text = "已清空本机运行日志与截图"
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        status.text = "清空运行日志失败，请重试。"
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun exportRuntimeLogsTo(uri: Uri) {
+        val status = findViewById<TextView>(R.id.tvConfigStatus)
+        status.text = "正在后台打包运行日志与截图…"
+        lifecycleScope.launch {
+            try {
+                val entryCount = withContext(Dispatchers.IO) {
+                    val logs = StandaloneAgentHost.runtimeLogStore(this@AgentSettingsActivity, store)
+                    val stream = checkNotNull(contentResolver.openOutputStream(uri))
+                    stream.use { logs.exportZip(it) }
+                    var count = 0
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        ZipInputStream(input).use { zip ->
+                            var entry = zip.nextEntry
+                            while (entry != null) {
+                                count++
+                                zip.closeEntry()
+                                entry = zip.nextEntry
+                            }
+                        }
+                    }
+                    count
+                }
+                status.text = if (entryCount > 0) {
+                    "运行日志与截图已打包导出（$entryCount 个文件）"
+                } else {
+                    "当前暂无可导出的运行日志与截图"
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                status.text = "导出运行日志失败，请核对保存位置后重试。"
+            }
+        }
+    }
+
+    internal fun openWakeWordsSubpage() {        closeSheet()
         inWakeWordsSubpage = true
         findViewById<View>(R.id.llSettingsMainView).visibility = View.GONE
         findViewById<View>(R.id.llWakeWordsView).visibility = View.VISIBLE
@@ -979,17 +1522,29 @@ class AgentSettingsActivity : AppCompatActivity() {
         val panels = mapOf(
             SettingsSheetKind.ESP_CONN to findViewById<View>(R.id.panelEspConn),
             SettingsSheetKind.POINTER_MODE to findViewById<View>(R.id.panelPointerMode),
+            SettingsSheetKind.VOICE_SOURCE to findViewById<View>(R.id.panelVoiceSource),
             SettingsSheetKind.OTA to findViewById<View>(R.id.panelOta),
             SettingsSheetKind.MODEL_KEYS to findViewById<View>(R.id.panelModelKeys),
             SettingsSheetKind.EXECUTION_LIMIT to findViewById<View>(R.id.panelExecutionLimit),
             SettingsSheetKind.RUN_SCOPE to findViewById<View>(R.id.panelRunScope),
             SettingsSheetKind.STANDBY_CHECKUP to findViewById<View>(R.id.panelStandbyCheckup),
+            SettingsSheetKind.RUNTIME_LOG to findViewById<View>(R.id.panelRuntimeLog),
+            SettingsSheetKind.OPEN_API_SECURITY to findViewById<View>(R.id.panelOpenApi),
             SettingsSheetKind.BACKUP to findViewById<View>(R.id.panelBackup),
-            SettingsSheetKind.DEBUG to findViewById<View>(R.id.panelDebug),
+            SettingsSheetKind.HARD_STOP to findViewById<View>(R.id.panelHardStop),
         )
         panels.forEach { (k, v) -> v.visibility = if (k == kind) View.VISIBLE else View.GONE }
+        if (kind == SettingsSheetKind.MODEL_KEYS) {
+            renderVlmProfiles()
+            if (currentConfig.vlmProfiles.isEmpty()) openVlmEditor(null)
+        }
         if (kind == SettingsSheetKind.STANDBY_CHECKUP) renderStandbyCheckupSheet()
-        if (kind == SettingsSheetKind.DEBUG) renderDebugSheet()
+        if (kind == SettingsSheetKind.RUNTIME_LOG) {
+            findViewById<EditText>(R.id.etRuntimeLogQuotaMb).setText(currentConfig.runtimeLogQuotaMb.toString())
+            renderRuntimeLogSheet()
+            refreshRuntimeLogUsage()
+        }
+        if (kind == SettingsSheetKind.OPEN_API_SECURITY) renderOpenApiSheet()
         findViewById<View>(R.id.flSheetBackdrop).visibility = View.VISIBLE
     }
 
@@ -1047,6 +1602,11 @@ class AgentSettingsActivity : AppCompatActivity() {
                         ReadinessNavigator.buildNotificationSettingsIntents(packageName),
                         "请在系统设置中允许欧宝通知。",
                     )
+                    QuickFixAction.REQUEST_RECORD_PERMISSION -> ReadinessNavigator.launchWithFallback(
+                        this,
+                        ReadinessNavigator.buildRecordPermissionSettingsIntents(packageName),
+                        "请在系统设置 → 应用 → 欧宝 中允许麦克风权限。",
+                    )
                     QuickFixAction.OPEN_BLUETOOTH_SETTINGS,
                     QuickFixAction.REQUEST_BLUETOOTH_PERMISSION -> ReadinessNavigator.launchWithFallback(
                         this,
@@ -1076,47 +1636,6 @@ class AgentSettingsActivity : AppCompatActivity() {
         )
     }
 
-    private fun renderDebugSheet() {
-        val serviceState = AiOuAccessibilityService.state.value
-        val peripheral = StandaloneAgentHost.peripheralState.value
-        val receiverInfo = pairing?.url?.let { "${it.host}:${it.port}" } ?: "未导入"
-        findViewById<TextView>(R.id.tvDebugRuntimeLog).text = buildString {
-            appendLine("[A11Y] bound=${serviceState.connected} mode=${serviceState.standbyMode}")
-            appendLine("[SHOT] on_demand_captures=${serviceState.onDemandCaptures}")
-            appendLine("[ESP32] connected=${peripheral.connected} mode=${peripheral.mode}")
-            append("[MAC_DBG] receiver=$receiverInfo")
-        }
-        val shareBtn = findViewById<Button>(R.id.btnDebugMacShare)
-        shareBtn.isEnabled = serviceState.connected && pairing != null
-        shareBtn.text = if (serviceState.standbyMode == StandbyMode.MAC_SHARE) {
-            "停止共享画面"
-        } else {
-            "共享画面至电脑"
-        }
-    }
-
-    private fun importMacPairingFile(uri: Uri) {
-        val status = findViewById<TextView>(R.id.tvConfigStatus)
-        lifecycleScope.launch {
-            try {
-                val parsed = withContext(Dispatchers.IO) {
-                    val content = contentResolver.openInputStream(uri)?.source()?.buffer()?.use {
-                        require(!it.request(8193))
-                        it.readUtf8()
-                    } ?: error("无法读取配对文件")
-                    store.savePairing(content)
-                }
-                pairing = parsed
-                status.text = "已导入电脑调试配对：${parsed.url.host}:${parsed.url.port}"
-                renderDebugSheet()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                status.text = "无法导入，请选择有效的电脑接收端配对文件。"
-            }
-        }
-    }
-
     private fun routeInitialFocusSection(
         focusSection: String?,
         vlmBase: EditText,
@@ -1127,7 +1646,6 @@ class AgentSettingsActivity : AppCompatActivity() {
             ReadinessDiagnostics.SECTION_PERIPHERAL -> SettingsSheetKind.ESP_CONN to hidToken
             ReadinessDiagnostics.SECTION_STANDBY -> SettingsSheetKind.STANDBY_CHECKUP to findViewById<Button>(R.id.btnSheetToggleStandby)
             ReadinessDiagnostics.SECTION_BACKUP -> SettingsSheetKind.BACKUP to findViewById<Button>(R.id.btnRestoreAgentBackup)
-            ReadinessDiagnostics.SECTION_DEBUG -> SettingsSheetKind.DEBUG to findViewById<Button>(R.id.btnDebugMacShare)
             else -> return
         }
         openSheet(sheet)
@@ -1135,6 +1653,42 @@ class AgentSettingsActivity : AppCompatActivity() {
             if (!isDestroyed) {
                 if (!targetView.requestFocus()) targetView.requestFocusFromTouch()
                 targetView.parent?.requestChildFocus(targetView, targetView)
+            }
+        }
+    }
+
+    private fun voiceSourceLabel(mode: com.aiou.agent.agent.VoiceSourceMode): String = when (mode) {
+        com.aiou.agent.agent.VoiceSourceMode.AUTO -> "自动跟随外设"
+        com.aiou.agent.agent.VoiceSourceMode.PERIPHERAL -> "强制板载麦"
+        com.aiou.agent.agent.VoiceSourceMode.PHONE -> "强制手机麦"
+    }
+
+    private fun bindVoiceSourceGroup() {
+        val group = findViewById<RadioGroup>(R.id.rgVoiceSource)
+        val selected = when (currentConfig.voiceSourceMode) {
+            com.aiou.agent.agent.VoiceSourceMode.AUTO -> R.id.rbVoiceSourceAuto
+            com.aiou.agent.agent.VoiceSourceMode.PERIPHERAL -> R.id.rbVoiceSourcePeripheral
+            com.aiou.agent.agent.VoiceSourceMode.PHONE -> R.id.rbVoiceSourcePhone
+        }
+        group.check(selected)
+        group.setOnCheckedChangeListener { _, checkedId ->
+            val mode = when (checkedId) {
+                R.id.rbVoiceSourcePeripheral -> com.aiou.agent.agent.VoiceSourceMode.PERIPHERAL
+                R.id.rbVoiceSourcePhone -> com.aiou.agent.agent.VoiceSourceMode.PHONE
+                else -> com.aiou.agent.agent.VoiceSourceMode.AUTO
+            }
+            if (mode == currentConfig.voiceSourceMode) return@setOnCheckedChangeListener
+            currentConfig = currentConfig.copy(voiceSourceMode = mode)
+            if (!storeReadable) {
+                findViewById<TextView>(R.id.tvConfigStatus).text = "配置不可写，无法保存收音源策略"
+                return@setOnCheckedChangeListener
+            }
+            lifecycleScope.launch {
+                val ok = runCatching { withContext(Dispatchers.IO) { store.saveConfig(currentConfig) } }.isSuccess
+                findViewById<TextView>(R.id.tvConfigStatus).text =
+                    if (ok) "收音源策略已保存：${voiceSourceLabel(mode)}" else "保存收音源策略失败，请重试"
+                if (ok) StandaloneAgentHost.syncVoiceSourceMode(mode)
+                renderGroupedSummary()
             }
         }
     }
@@ -1221,18 +1775,32 @@ class AgentSettingsActivity : AppCompatActivity() {
         hidToken: EditText,
         otaProgressText: TextView,
         status: TextView,
+        oneClickOtaBtn: Button,
         selectOtaBtn: Button,
         startOtaBtn: Button,
         abortOtaBtn: Button,
     ) {
+        fun currentToken(): String = hidToken.text.toString().trim().ifEmpty {
+            StandaloneAgentHost.activeHidToken()
+        }
+
+        oneClickOtaBtn.setOnClickListener {
+            val token = currentToken()
+            if (token.isEmpty()) {
+                val msg = "请先填写外设鉴权口令（HID Token）"
+                otaProgressText.text = msg
+                status.text = msg
+                return@setOnClickListener
+            }
+            StandaloneAgentHost.startBundledOtaUpgrade(applicationContext, token)
+        }
+
         selectOtaBtn.setOnClickListener {
             pickOtaFirmware.launch(arrayOf("application/octet-stream", "*/*"))
         }
 
         startOtaBtn.setOnClickListener {
-            val token = hidToken.text.toString().trim().ifEmpty {
-                StandaloneAgentHost.activeHidToken()
-            }
+            val token = currentToken()
             if (token.isEmpty()) {
                 val msg = "请先填写外设鉴权口令（HID Token）"
                 otaProgressText.text = msg
@@ -1291,5 +1859,6 @@ class AgentSettingsActivity : AppCompatActivity() {
     companion object {
         internal const val EXTRA_FOCUS_SECTION = "aiou.extra.FOCUS_SECTION"
         internal var secretStoreFactory: ((Context) -> SecretStore)? = null
+        internal var vlmTesterFactory: ((Context) -> VlmMultimodalTester)? = null
     }
 }

@@ -108,7 +108,7 @@ class StandaloneRuntimeWiringTest {
     fun `peripheral actuator routes gestures, keyboardless text, submit and emergency reset with zero hid keyboard commands`() {
         val transport = RecordingTransport()
         val client = BleHidClient(transport, "tok").apply { connect() }
-        val executor = PointerExecutor(client = client, sleeper = { })
+        val executor = PointerExecutor(client = client, sleeper = { }, systemBleHidReadyProvider = { true })
         val writtenNodes = mutableListOf<String>()
         val nodeWriter = object : NodeTextWriter {
             override fun available(): Boolean = true
@@ -162,7 +162,7 @@ class StandaloneRuntimeWiringTest {
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecretStore()
         val store = LocalAgentStore(app, secrets)
-        val config = AgentConfig(vlmModel = "model", hidToken = "tok")
+        val config = testAgentConfig(vlmModel = "model", hidToken = "tok")
         store.saveConfig(config)
         val stateBefore = secrets.values.toMap()
         val transport = RecordingTransport()
@@ -188,7 +188,7 @@ class StandaloneRuntimeWiringTest {
     fun `starting a goal without capture reports the stopped result`() {
         val app = RuntimeEnvironment.getApplication()
         val store = LocalAgentStore(app, InMemorySecretStore())
-        store.saveConfig(AgentConfig(
+        store.saveConfig(testAgentConfig(
             vlmBaseUrl = "https://vlm.example.com",
             vlmApiKey = "vlm-secret",
             vlmModel = "vlm-1",
@@ -226,6 +226,19 @@ class StandaloneRuntimeWiringTest {
         assertTrue(manifest.contains("android.intent.action.MAIN"))
         assertTrue(manifest.contains("android.intent.category.LAUNCHER"))
         assertTrue("通知栏急停广播接收器必须在清单注册", manifest.contains(".service.HardStopReceiver"))
+        assertTrue("手机麦按需收音必须在清单声明 RECORD_AUDIO", manifest.contains("android.permission.RECORD_AUDIO"))
+        assertTrue(
+            "待命态后台采集必须声明 FOREGROUND_SERVICE_MICROPHONE",
+            manifest.contains("android.permission.FOREGROUND_SERVICE_MICROPHONE"),
+        )
+        assertTrue(
+            "无障碍前台服务必须允许 microphone 类型",
+            manifest.contains("android:foregroundServiceType=\"specialUse|microphone\""),
+        )
+        assertTrue(
+            "待命态懒权限必须有不依赖 MainActivity 的承载 Activity",
+            manifest.contains(".voice.RecordPermissionActivity"),
+        )
     }
 
     @Test
@@ -319,7 +332,7 @@ class StandaloneRuntimeWiringTest {
         val app = RuntimeEnvironment.getApplication()
         val store = LocalAgentStore(app, InMemorySecretStore())
         store.saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "vlm-secret",
                 vlmModel = "vlm-1",
@@ -393,7 +406,7 @@ class StandaloneRuntimeWiringTest {
     fun `LocalAgentController reuses a single OkHttpClient across multiple model steps`() {
         val app = RuntimeEnvironment.getApplication()
         val store = LocalAgentStore(app, InMemorySecretStore())
-        val config = AgentConfig(
+        val config = testAgentConfig(
             vlmBaseUrl = "https://vlm.example.com",
             vlmApiKey = "key",
             vlmModel = "vlm-1",
@@ -465,7 +478,7 @@ class StandaloneRuntimeWiringTest {
         val app = RuntimeEnvironment.getApplication()
         val store = LocalAgentStore(app, InMemorySecretStore())
         store.saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "vlm-secret",
                 vlmModel = "vlm-1",
@@ -540,7 +553,7 @@ class StandaloneRuntimeWiringTest {
         }
         assertTrue(errLatch.await(2, TimeUnit.SECONDS))
         Thread.sleep(50)
-        assertEquals(listOf("缺少多模态模型配置"), configErrors.toList())
+        assertEquals(listOf("尚未添加多模态大模型配置"), configErrors.toList())
     }
 
     @Test
@@ -572,7 +585,7 @@ class StandaloneRuntimeWiringTest {
         val app = RuntimeEnvironment.getApplication()
         val store = LocalAgentStore(app, InMemorySecretStore())
         store.saveConfig(
-            AgentConfig(
+            testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",
                 vlmApiKey = "vlm-secret",
                 vlmModel = "vlm-1",
@@ -642,6 +655,71 @@ class StandaloneRuntimeWiringTest {
                 Thread.sleep(10)
             }
             assertTrue("FLAG_START 必须触发离线 ASR 预热", engine.isLoaded())
+        } finally {
+            runtime.shutdown()
+        }
+    }
+
+    @Test
+    fun `voice runtime marks endpoint task running with s and i bytes`() {
+        val app = RuntimeEnvironment.getApplication()
+        val writes = CopyOnWriteArrayList<Byte>()
+        val done = CountDownLatch(2)
+        val runtime = StandaloneVoiceRuntime(
+            context = app,
+            transportProvider = { null },
+            runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
+            onHardStop = {},
+            ttsEngine = object : TtsEngine {
+                override fun speak(text: String, onDone: () -> Unit, onError: (String) -> Unit) = onDone()
+                override fun stop() = Unit
+                override fun chineseOfflineAvailable(): Boolean = true
+            },
+            writeVoiceControl = { cmd ->
+                writes += cmd
+                done.countDown()
+                true
+            },
+        )
+        try {
+            runtime.notifyTaskRunning(true)
+            runtime.notifyTaskRunning(false)
+            assertTrue("任务运行标记必须通过语音控制通道下发", done.await(2, TimeUnit.SECONDS))
+            assertEquals(listOf(BleVoiceGatt.CMD_TASK_START, BleVoiceGatt.CMD_TASK_IDLE), writes)
+        } finally {
+            runtime.shutdown()
+        }
+    }
+
+    @Test
+    fun `voice runtime syncs forced phone mic mode with p and auto with a`() {
+        val app = RuntimeEnvironment.getApplication()
+        val writes = CopyOnWriteArrayList<Byte>()
+        val done = CountDownLatch(2)
+        val runtime = StandaloneVoiceRuntime(
+            context = app,
+            transportProvider = { null },
+            runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
+            onHardStop = {},
+            ttsEngine = object : TtsEngine {
+                override fun speak(text: String, onDone: () -> Unit, onError: (String) -> Unit) = onDone()
+                override fun stop() = Unit
+                override fun chineseOfflineAvailable(): Boolean = true
+            },
+            writeVoiceControl = { cmd ->
+                writes += cmd
+                done.countDown()
+                true
+            },
+        )
+        try {
+            runtime.syncVoiceSourceMode(VoiceSourceMode.PHONE)
+            runtime.syncVoiceSourceMode(VoiceSourceMode.AUTO)
+            assertTrue("收音源模式必须经语音控制通道下发", done.await(2, TimeUnit.SECONDS))
+            assertEquals(
+                listOf(BleVoiceGatt.CMD_PHONE_MIC_FORCED, BleVoiceGatt.CMD_PHONE_MIC_AUTO),
+                writes,
+            )
         } finally {
             runtime.shutdown()
         }

@@ -22,6 +22,12 @@ internal data class LiveSessionState(
     val pendingQuestion: String? = null,
     val voiceListening: Boolean = false,
     val handoffReason: String? = null,
+    val handoffKind: RiskHandoffKind? = null,
     val speaking: Boolean = false,
     val speakingText: String = "",
-)
+) {
+    fun effectiveHandoffKind(): RiskHandoffKind =
+        handoffKind ?: RiskHandoffKind.inferFromText(
+            listOfNotNull(handoffReason, stepText).joinToString(" "),
+        )
+}

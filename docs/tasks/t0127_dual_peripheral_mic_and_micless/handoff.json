@@ -1,0 +1,18 @@
+{
+  "tid": "t0127",
+  "attempt": 2,
+  "execution_id": "3117c5a8affc4500b887f1a33ffa71f1",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0127_dual_peripheral_mic_and_micless",
+  "base_sha": "98be847b5e0281ecf946608d8421119ac59fd546",
+  "spec_source_sha": "01d3370d5ca3c11264387b4f5c19e75c659c7b62",
+  "tests": "`pytest tests/unit -q` 417 passed；Gradle 全量门禁 BUILD SUCCESSFUL；模板 contract 408 passed/1 skipped；`./src/firmware/build.sh` 成功（Round 1 复验）",
+  "blackbox": "魅族 20 安装启动正常、无启动期录音权限弹窗；无第二形态硬件与串口，未烧录新固件",
+  "review": "Round 1 code FAIL（4 important）、test FAIL；Round 2 code FAIL、test PASS；Round 3 code FAIL、test FAIL；Round 4 code FAIL、test PASS；Round 5 双轴 PASS，阻断 0；剩余 minor（通知收尾、失败文案、路由重复、调用点/固件分支覆盖）统一转 `t0138`",
+  "review_scope": "a42cbea49155b684",
+  "follow_up_tasks": [
+    "t0138"
+  ],
+  "findings": []
+}

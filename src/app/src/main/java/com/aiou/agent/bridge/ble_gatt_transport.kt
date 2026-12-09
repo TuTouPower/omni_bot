@@ -124,6 +124,7 @@ class BleGattTransport(
     var onDisconnected: (() -> Unit)? = null
     var onAudioPacket: ((ByteArray) -> Unit)? = null
     var onStatusJson: ((String) -> Unit)? = null
+    var onControlEvent: ((PeripheralControlEvent) -> Unit)? = null
     var smpSettleDelayProvider: () -> Long = { 0L }
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -341,7 +342,7 @@ class BleGattTransport(
             if (Build.VERSION.SDK_INT >= 33 || gatt !== this@BleGattTransport.gatt) return
             when (characteristic.uuid) {
                 BleControlGatt.WRITE_UUID -> characteristic.value?.let { offerReply(String(it, StandardCharsets.UTF_8).trim()) }
-                BleControlGatt.NOTIFY_UUID -> characteristic.value?.let { onStatusJson?.invoke(String(it, StandardCharsets.UTF_8).trim()) }
+                BleControlGatt.NOTIFY_UUID -> characteristic.value?.let { dispatchStatusOrEvent(String(it, StandardCharsets.UTF_8).trim()) }
                 BleVoiceGatt.AUDIO_UUID -> characteristic.value?.let { onAudioPacket?.invoke(it) }
                 BleOtaGatt.NOTIFY_UUID -> characteristic.value?.let { otaNotifyQueue.offer(String(it, StandardCharsets.UTF_8).trim()) }
             }
@@ -355,11 +356,19 @@ class BleGattTransport(
             if (gatt !== this@BleGattTransport.gatt) return
             when (characteristic.uuid) {
                 BleControlGatt.WRITE_UUID -> offerReply(String(value, StandardCharsets.UTF_8).trim())
-                BleControlGatt.NOTIFY_UUID -> onStatusJson?.invoke(String(value, StandardCharsets.UTF_8).trim())
+                BleControlGatt.NOTIFY_UUID -> dispatchStatusOrEvent(String(value, StandardCharsets.UTF_8).trim())
                 BleVoiceGatt.AUDIO_UUID -> onAudioPacket?.invoke(value)
                 BleOtaGatt.NOTIFY_UUID -> otaNotifyQueue.offer(String(value, StandardCharsets.UTF_8).trim())
             }
         }
+    }
+
+    private fun dispatchStatusOrEvent(raw: String) {
+        dispatchPayload(
+            raw = raw,
+            onStatus = { onStatusJson?.invoke(it) },
+            onEvent = { onControlEvent?.invoke(it) },
+        )
     }
 
     fun connect(device: BluetoothDevice): Boolean {
@@ -531,6 +540,18 @@ class BleGattTransport(
 
     override fun state(): LinkState =
         if (connected.get() && writeCharacteristic != null) LinkState.CONNECTED else LinkState.DISCONNECTED
+
+    internal companion object {
+        /** STATUS 特征上同时承载周期状态 JSON 与 BOOT 事件；按 event 键分发。 */
+        internal fun dispatchPayload(
+            raw: String,
+            onStatus: (String) -> Unit,
+            onEvent: (PeripheralControlEvent) -> Unit,
+        ) {
+            val event = HidProtocol.parseControlEvent(raw)
+            if (event != null) onEvent(event) else onStatus(raw)
+        }
+    }
 
     override fun close() {
         mainHandler.removeCallbacksAndMessages(null)

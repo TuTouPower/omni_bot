@@ -6,7 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import com.aiou.agent.service.AiOuAccessibilityService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -18,6 +20,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.Callable
@@ -177,35 +180,167 @@ class AndroidTextSinksTest {
     }
 
     @Test
-    fun `focused editable point ignores non-editable containers like WebView and selects focused EditText`() {
-        val activeWindow = WindowSnapshot(
-            type = AccessibilityWindowInfo.TYPE_APPLICATION,
-            isActive = true,
-            bounds = Rect(0, 0, 1080, 2400),
-            nodes = listOf(
-                NodeSnapshot(
-                    label = "",
-                    bounds = Rect(68, 246, 1012, 1562),
-                    clickable = false,
-                    editable = false,
-                    focused = true,
-                ),
-                NodeSnapshot(
-                    label = "",
-                    bounds = Rect(177, 693, 900, 814),
-                    clickable = true,
-                    editable = true,
-                    focused = true,
-                ),
-            ),
-        )
-        assertEquals(
-            boundsToNormalizedCenter(Rect(177, 693, 900, 814), 1080, 2400),
-            findFocusedEditablePoint(listOf(activeWindow), 1080, 2400),
-        )
+    fun `node writer scans focused edit text inside a webview container fallback`() {
+        val controller = Robolectric.buildService(AiOuAccessibilityService::class.java).create()
+        val service = controller.get()
+        try {
+            val container = AccessibilityNodeInfo.obtain().apply {
+                packageName = "com.aiou.testapp"
+                isFocused = true
+                setBoundsInScreen(Rect(40, 120, 1040, 1500))
+            }
+            val input = AccessibilityNodeInfo.obtain().apply {
+                packageName = "com.aiou.testapp"
+                className = "android.widget.EditText"
+                isEditable = true
+                isFocused = true
+                isEnabled = true
+                setBoundsInScreen(Rect(100, 600, 900, 720))
+            }
+            shadowOf(container).addChild(input)
+            val window = AccessibilityWindowInfo.obtain()
+            shadowOf(window).apply {
+                setType(AccessibilityWindowInfo.TYPE_APPLICATION)
+                setActive(true)
+                setRoot(container)
+            }
+            shadowOf(service).setWindows(listOf(window))
 
-        val containerOnly = activeWindow.copy(nodes = activeWindow.nodes.take(1))
-        assertNull(findFocusedEditablePoint(listOf(containerOnly), 1080, 2400))
+            val writer = AccessibilityNodeTextWriter(
+                serviceProvider = { service },
+                screenSizeProvider = { 1000 to 1000 },
+            )
+            assertTrue("外层 WebView 容器不可编辑时应回退扫描到聚焦 EditText", writer.available())
+            assertEquals(NormalizedPoint(500, 660), writer.focusedInputCenter())
+
+            // 负例：仅有不可编辑聚焦容器时不得把容器当成输入框
+            val bareContainer = AccessibilityNodeInfo.obtain().apply {
+                packageName = "com.aiou.testapp"
+                isFocused = true
+                setBoundsInScreen(Rect(40, 120, 1040, 1500))
+            }
+            val containerOnlyWindow = AccessibilityWindowInfo.obtain()
+            shadowOf(containerOnlyWindow).apply {
+                setType(AccessibilityWindowInfo.TYPE_APPLICATION)
+                setActive(true)
+                setRoot(bareContainer)
+            }
+            shadowOf(service).setWindows(listOf(containerOnlyWindow))
+            val containerOnlyWriter = AccessibilityNodeTextWriter(
+                serviceProvider = { service },
+                screenSizeProvider = { 1000 to 1000 },
+            )
+            assertFalse("仅有不可编辑聚焦容器时 writer 必须不可用", containerOnlyWriter.available())
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun `field inspector reads edit text inside a webview container fallback`() {
+        val controller = Robolectric.buildService(AiOuAccessibilityService::class.java).create()
+        val service = controller.get()
+        try {
+            val container = AccessibilityNodeInfo.obtain().apply {
+                packageName = "com.aiou.testapp"
+                isFocused = true
+                setBoundsInScreen(Rect(40, 120, 1040, 1500))
+            }
+            val input = AccessibilityNodeInfo.obtain().apply {
+                packageName = "com.aiou.testapp"
+                className = "android.widget.EditText"
+                text = "北京"
+                isEditable = true
+                isFocused = true
+                isEnabled = true
+                setBoundsInScreen(Rect(100, 600, 900, 720))
+            }
+            shadowOf(container).addChild(input)
+            val window = AccessibilityWindowInfo.obtain()
+            shadowOf(window).apply {
+                setType(AccessibilityWindowInfo.TYPE_APPLICATION)
+                setActive(true)
+                setRoot(container)
+            }
+            shadowOf(service).setWindows(listOf(window))
+
+            val inspector = AccessibilityNodeFieldInspector(serviceProvider = { service })
+            val snapshot = inspector.inspectTargetField()
+            assertEquals("北京", snapshot?.text)
+            assertTrue(snapshot?.focused == true)
+            assertEquals("北京", inspector.refreshAndReadback()?.text)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun `field inspector gates password readback and clearing on the runtime policy`() {
+        val controller = Robolectric.buildService(AiOuAccessibilityService::class.java).create()
+        val service = controller.get()
+        try {
+            val container = AccessibilityNodeInfo.obtain().apply {
+                packageName = "com.aiou.testapp"
+                isFocused = true
+                setBoundsInScreen(Rect(40, 120, 1040, 1500))
+            }
+            val input = AccessibilityNodeInfo.obtain().apply {
+                packageName = "com.aiou.testapp"
+                className = "android.widget.EditText"
+                text = "••••••"
+                isEditable = true
+                isFocused = true
+                isEnabled = true
+                setBoundsInScreen(Rect(100, 600, 900, 720))
+            }
+            markAsPasswordNode(input)
+            shadowOf(container).addChild(input)
+            val window = AccessibilityWindowInfo.obtain()
+            shadowOf(window).apply {
+                setType(AccessibilityWindowInfo.TYPE_APPLICATION)
+                setActive(true)
+                setRoot(container)
+            }
+            shadowOf(service).setWindows(listOf(window))
+
+            var clearedText: CharSequence? = "未派发"
+            shadowOf(input).setOnPerformActionListener { action, arguments ->
+                if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) {
+                    clearedText = arguments.getCharSequence(
+                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                    )
+                    true
+                } else {
+                    false
+                }
+            }
+
+            // 风险拦截开启（默认 false 策略）：禁止明文回读，也禁止清空密码框。
+            val guarded = AccessibilityNodeFieldInspector(serviceProvider = { service })
+            val guardedSnapshot = requireNotNull(guarded.inspectTargetField())
+            assertTrue(guardedSnapshot.isPassword)
+            assertNull("风险拦截开启时密码框不得明文回读", guardedSnapshot.text)
+            assertFalse("风险拦截开启时密码框不得被清空", guarded.clearFocusedField())
+            assertEquals("未派发", clearedText)
+
+            // 风险拦截关闭：允许回读掩码原文，允许派发 ACTION_SET_TEXT 清空。
+            val opened = AccessibilityNodeFieldInspector(
+                serviceProvider = { service },
+                passwordFieldsAllowed = { true },
+            )
+            assertEquals("••••••", opened.refreshAndReadback()?.text)
+            assertTrue(opened.clearFocusedField())
+            assertEquals("", clearedText?.toString())
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    /** 真实 `AccessibilityNodeInfo.isPassword` 由 framework 位属性驱动，Robolectric 无 setter。 */
+    private fun markAsPasswordNode(node: AccessibilityNodeInfo) {
+        val field = AccessibilityNodeInfo::class.java.getDeclaredField("mBooleanProperties")
+        field.isAccessible = true
+        field.setInt(node, field.getInt(node) or 0x00000100)
     }
 
     @Test

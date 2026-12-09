@@ -19,16 +19,109 @@ internal object SettingsUiBuilder {
     const val TAG_ROW_ESP_CONN = "row_esp_conn"
     const val TAG_ROW_WAKE_WORD = "row_wake_word"
     const val TAG_ROW_POINTER_MODE = "row_pointer_mode"
+    const val TAG_ROW_VOICE_SOURCE = "row_voice_source"
     const val TAG_ROW_FIRMWARE_OTA = "row_firmware_ota"
     const val TAG_ROW_MODEL_KEYS = "row_model_keys"
     const val TAG_ROW_EXECUTION_LIMIT = "row_execution_limit"
     const val TAG_ROW_STEP_TTS = "row_step_tts"
     const val TAG_ROW_RUN_SCOPE = "row_run_scope"
     const val TAG_ROW_STANDBY_CHECKUP = "row_standby_checkup"
+    const val TAG_ROW_RUNTIME_LOG = "row_runtime_log"
+    const val TAG_ROW_OPEN_API = "row_open_api"
+    const val TAG_ROW_RISK_GUARD = "row_risk_guard"
     const val TAG_ROW_CLEAR_HISTORY = "row_clear_history"
     const val TAG_ROW_BACKUP = "row_backup"
-    const val TAG_ROW_DEBUG = "row_debug"
+    const val TAG_ROW_HARD_STOP = "row_hard_stop"
     const val TAG_WAKE_ITEM_PREFIX = "wake_item_"
+    const val TAG_VLM_PROFILE_PREFIX = "vlm_profile_"
+    const val TAG_VLM_EDIT_PREFIX = "vlm_edit_"
+
+    @SuppressLint("SetTextI18n")
+    fun renderVlmProfiles(
+        context: Context,
+        group: LinearLayout,
+        profiles: List<com.aiou.agent.agent.VlmProfile>,
+        activeId: String?,
+        onActivate: (com.aiou.agent.agent.VlmProfile) -> Unit,
+        onEdit: (com.aiou.agent.agent.VlmProfile) -> Unit,
+    ) {
+        group.removeAllViews()
+        if (profiles.isEmpty()) {
+            group.addView(
+                TextView(context).apply {
+                    text = "尚未添加视觉大模型。点击下方「新增模型配置」，保存前必须通过多模态看图测试。"
+                    textSize = 13f
+                    setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+                    setPadding(dp(context, 15), dp(context, 12), dp(context, 15), dp(context, 12))
+                }
+            )
+            return
+        }
+        profiles.forEachIndexed { index, profile ->
+            val active = profile.id == activeId
+            val row = LinearLayout(context).apply {
+                tag = TAG_VLM_PROFILE_PREFIX + profile.id
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(context, 48)
+                setPadding(dp(context, 15), dp(context, 9), dp(context, 12), dp(context, 9))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { onActivate(profile) }
+            }
+            val labels = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            labels.addView(
+                TextView(context).apply {
+                    text = profile.displayName
+                    textSize = 14.5f
+                    setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+                    if (active) typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                }
+            )
+            labels.addView(
+                TextView(context).apply {
+                    text = "${profile.template.label} · ${profile.model}"
+                    textSize = 11.5f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(ContextCompat.getColor(context, R.color.text_muted))
+                }
+            )
+            row.addView(labels)
+            if (active) {
+                row.addView(
+                    TextView(context).apply {
+                        text = "✓ 使用中"
+                        textSize = 11.5f
+                        setTextColor(ContextCompat.getColor(context, R.color.brand_primary))
+                        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    }
+                )
+            }
+            row.addView(
+                TextView(context).apply {
+                    tag = TAG_VLM_EDIT_PREFIX + profile.id
+                    text = "编辑"
+                    textSize = 12.5f
+                    setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+                    setPadding(dp(context, 12), dp(context, 4), dp(context, 2), dp(context, 4))
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        onEdit(profile)
+                    }
+                }
+            )
+            group.addView(row)
+            if (index < profiles.lastIndex) {
+                group.addView(buildInsetDivider(context))
+            }
+        }
+    }
+
 
     fun bindThemeSegment(
         context: Context,
@@ -205,17 +298,19 @@ internal object SettingsUiBuilder {
         words: List<String>,
         activeWord: String,
         catalogError: String?,
+        micAbsent: Boolean = false,
         onSelectWord: (String) -> Unit,
         onOpenConnectSheet: () -> Unit,
     ) {
         listGroup.removeAllViews()
-        if (!connected || words.isEmpty()) {
+        if (!connected || micAbsent || words.isEmpty()) {
             val emptyBox = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(context, 16), dp(context, 16), dp(context, 16), dp(context, 16))
             }
             val msg = when {
                 !connected -> "ESP32 外设尚未连接，连接后自动读取板载离线唤醒词清单。"
+                micAbsent -> "当前装置无外接麦克风，板载离线唤醒词不可用；短按开发板 BOOT 键或点击主页/胶囊 🎙️ 使用手机麦短时收音。"
                 !catalogError.isNullOrBlank() -> catalogError
                 else -> "当前外设板载未检出可用唤醒词。"
             }

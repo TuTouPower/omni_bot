@@ -350,6 +350,61 @@ class KeyboardlessTextRouterTest {
     }
 
     @Test
+    fun `paste channel clears only after menu appears and taps the refreshed button`() {
+        val pointer = FakePointer()
+        val log = mutableListOf<String>()
+        val locator = FakePasteMenuLocator(
+            mutableListOf(NormalizedPoint(140, 260), NormalizedPoint(150, 270)),
+        )
+        val paster = MouseMenuClipboardPaster(
+            clipboardWriter = FakeClipboardWriter(),
+            pointer = pointer,
+            pasteMenuLocator = locator,
+            inputAnchorProvider = { NormalizedPoint(500, 320) },
+            sleeper = { },
+            fieldClearer = {
+                log += "clear"
+                true
+            },
+        )
+
+        val result = paster.paste("北京", TextInputTarget(NormalizedPoint(500, 700), clearFirst = true))
+
+        assertTrue(result is PasteAttemptResult.Pasted)
+        assertTrue((result as PasteAttemptResult.Pasted).cleared)
+        assertEquals(listOf("clear"), log)
+        assertEquals(
+            "清空后必须按重新定位的粘贴按钮坐标点击",
+            listOf("tap:500,700", "hold:500,320,650", "tap:150,270"),
+            pointer.events,
+        )
+    }
+
+    @Test
+    fun `paste channel never clears original text when menu is absent`() {
+        val pointer = FakePointer()
+        var cleared = 0
+        val paster = MouseMenuClipboardPaster(
+            clipboardWriter = FakeClipboardWriter(),
+            pointer = pointer,
+            pasteMenuLocator = FakePasteMenuLocator(mutableListOf(null, null)),
+            inputAnchorProvider = { NormalizedPoint(500, 320) },
+            sleeper = { },
+            menuPollAttempts = 2,
+            fieldClearer = {
+                cleared++
+                true
+            },
+        )
+
+        val result = paster.paste("北京", TextInputTarget(NormalizedPoint(500, 700), clearFirst = true))
+
+        assertTrue(result is PasteAttemptResult.NotPasted)
+        assertEquals("粘贴菜单未出现时不得提前清空原内容", 0, cleared)
+        assertEquals(listOf("tap:500,700", "hold:500,320,650"), pointer.events)
+    }
+
+    @Test
     fun `tier 2 never blind-taps when paste menu is absent and reports diagnostic failure`() {
         val pointer = FakePointer()
         val clipboard = FakeClipboardWriter(succeeds = true)

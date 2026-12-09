@@ -1088,7 +1088,12 @@ int main(int argc, char** argv) {
         stepBoard();
         CHECK(bleHid.paired());
         CHECK(Preferences::phone == phone);
+#if ENABLE_VOICE
+        // 在途手势下短按按 AC-0001 触发硬件急停并释放全部输入，但不解除绑定。
+        checkReleased();
+#else
         CHECK(mouse_buttons == MOUSE_LEFT);
+#endif
 
         button_pressed = true;
         stepBoard();
@@ -1372,6 +1377,360 @@ int main(int argc, char** argv) {
         CHECK(!bleHid.paired());
         CHECK(Preferences::phone.isEmpty());
         CHECK(bleHid.pairingWindowOpen());
+        return 0;
+    }
+    if (scenario == "mic_probe_reports_present_absent_and_suspends_wake") {
+        Preferences::phone = "";
+        usb_mounted = false;
+        setup();
+        pairPhone(1);
+        ble_sdk::subscribe(5, true);
+        loop();
+
+        I2SClass mic;
+        Preferences voicePrefs;
+        VoiceService::CaptureState vs;
+        auto push = [&](int16_t value, int frames) {
+            for (int f = 0; f < frames; ++f) {
+                for (size_t i = 0; i < aiou::audio::kSamplesPerFrame; ++i) {
+                    const int16_t sample = (i % 2 == 0) ? value : static_cast<int16_t>(-value);
+                    I2SClass::pending_pcm.push_back(static_cast<uint8_t>(sample & 0xFF));
+                    I2SClass::pending_pcm.push_back(static_cast<uint8_t>((sample >> 8) & 0xFF));
+                }
+            }
+        };
+        const auto step = [&]() {
+            voice.captureStep(vs, mic, true, voicePrefs, true);
+            clock_ms += 10;
+        };
+
+        push(0, 12);
+        for (int i = 0; i < 12; ++i) step();
+        CHECK(voice.micState() == aiou::MicState::kAbsent);
+        String status = runGattCommand(aiou::parseCommand("status").command, "201", bleHid.ownerLink());
+        CHECK(std::string(status.c_str()).find("\"mic\":\"absent\"") != std::string::npos);
+
+        CHECK(vs.current.load(aiou::audio::kWakeModels[0].name));
+        const int detectsBefore = wake_stub::detect_calls;
+        push(0, 2);
+        step();
+        step();
+        CHECK(wake_stub::detect_calls == detectsBefore);
+
+        push(600, 4);
+        for (int i = 0; i < 4; ++i) step();
+        CHECK(voice.micState() == aiou::MicState::kReady);
+        status = runGattCommand(aiou::parseCommand("status").command, "202", bleHid.ownerLink());
+        CHECK(std::string(status.c_str()).find("\"mic\":\"ready\"") != std::string::npos);
+        // 主动状态通知必须同样携带 mic 能力翻转，且稳定后不重复丢字段。
+        loop();
+        CHECK(std::string(lastNotifiedMic.c_str()) == "ready");
+        CHECK(!ble_sdk::status_notifications.empty());
+        CHECK(ble_sdk::status_notifications.back().find("\"mic\":\"ready\"") != std::string::npos);
+        const size_t stableNotifications = ble_sdk::status_notifications.size();
+        clock_ms += 10;
+        loop();
+        CHECK(ble_sdk::status_notifications.size() == stableNotifications);
+        clock_ms += 1000;
+        loop();
+        CHECK(ble_sdk::status_notifications.size() == stableNotifications + 1);
+        CHECK(ble_sdk::status_notifications.back().find("\"mic\":\"ready\"") != std::string::npos);
+        push(600, 2);
+        step();
+        step();
+        CHECK(wake_stub::detect_calls > detectsBefore);
+
+        // Hot re-check: a live mic that goes flat returns to absent and re-suspends inference.
+        push(0, 12);
+        for (int i = 0; i < 12; ++i) step();
+        CHECK(voice.micState() == aiou::MicState::kAbsent);
+        const int detectsAfterRecovery = wake_stub::detect_calls;
+        push(0, 2);
+        step();
+        step();
+        CHECK(wake_stub::detect_calls == detectsAfterRecovery);
+        return 0;
+    }
+    if (scenario == "button_short_press_absent_requests_phone_mic") {
+        Preferences::phone = "";
+        usb_mounted = false;
+        setup();
+        pairPhone(1);
+        ble_sdk::subscribe(5, true);
+        loop();
+        I2SClass mic;
+        Preferences voicePrefs;
+        VoiceService::CaptureState vs;
+
+        button_pressed = true;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        clock_ms += 20;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        clock_ms += 100;
+        button_pressed = false;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        clock_ms += 20;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        CHECK(!vs.stream.recording());
+        loop();
+        CHECK(std::any_of(ble_sdk::status_notifications.begin(), ble_sdk::status_notifications.end(),
+                          [](const std::string& item) {
+                              return item.find("\"event\":\"button_mic\"") != std::string::npos;
+                          }));
+        return 0;
+    }
+    if (scenario == "boot_pin_short_press_requests_phone_mic") {
+        Preferences::phone = "";
+        usb_mounted = false;
+        setup();
+        pairPhone(1);
+        ble_sdk::subscribe(5, true);
+        loop();
+        I2SClass mic;
+        Preferences voicePrefs;
+        VoiceService::CaptureState vs;
+
+        boot_button_pressed = true;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        clock_ms += 20;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        clock_ms += 100;
+        boot_button_pressed = false;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        clock_ms += 20;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        loop();
+        CHECK(std::any_of(ble_sdk::status_notifications.begin(), ble_sdk::status_notifications.end(),
+                          [](const std::string& item) {
+                              return item.find("\"event\":\"button_mic\"") != std::string::npos;
+                          }));
+        CHECK(!vs.stream.recording());
+        return 0;
+    }
+    if (scenario == "button_short_press_task_running_emits_stop_and_releases") {
+        Preferences::phone = "";
+        usb_mounted = false;
+        setup();
+        pairPhone(1);
+        loop();
+        I2SClass mic;
+        Preferences voicePrefs;
+        VoiceService::CaptureState vs;
+
+        ble_sdk::control_value = "s";
+        BLECharacteristic voiceChar;
+        ble_sdk::voice_control_write(voiceChar, ble_sdk::peer);
+        CHECK(voice.taskRunning());
+        mouse.press(MOUSE_LEFT);
+        CHECK(mouse_buttons == MOUSE_LEFT);
+        const size_t before = ble_sdk::status_notifications.size();
+
+        button_pressed = true;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        clock_ms += 20;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        clock_ms += 100;
+        button_pressed = false;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        clock_ms += 20;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        loop();
+        CHECK(!voice.taskRunning());
+        CHECK(ble_sdk::status_notifications.size() > before);
+        CHECK(std::any_of(ble_sdk::status_notifications.begin(), ble_sdk::status_notifications.end(),
+                          [](const std::string& item) {
+                              return item.find("\"event\":\"button_stop\"") != std::string::npos;
+                          }));
+        CHECK(std::none_of(ble_sdk::status_notifications.begin(),
+                           ble_sdk::status_notifications.end(), [](const std::string& item) {
+                               return item.find("\"event\":\"button_mic\"") != std::string::npos;
+                           }));
+        CHECK(mouse_buttons == 0);
+        return 0;
+    }
+    if (scenario == "button_short_press_task_running_never_emits_mic_request") {
+        Preferences::phone = "";
+        usb_mounted = false;
+        setup();
+        pairPhone(1);
+        loop();
+        I2SClass mic;
+        Preferences voicePrefs;
+        VoiceService::CaptureState vs;
+
+        ble_sdk::control_value = "s";
+        BLECharacteristic voiceChar;
+        ble_sdk::voice_control_write(voiceChar, ble_sdk::peer);
+        CHECK(voice.taskRunning());
+        const size_t before = ble_sdk::status_notifications.size();
+
+        // Mic-less board: press while the endpoint task runs, then release.
+        button_pressed = true;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        clock_ms += 20;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        clock_ms += 120;
+        button_pressed = false;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        clock_ms += 20;
+        voice.captureStep(vs, mic, false, voicePrefs, true);
+        loop();
+        CHECK(!voice.taskRunning());
+        const bool stopPushed =
+            std::any_of(ble_sdk::status_notifications.begin() + before,
+                        ble_sdk::status_notifications.end(), [](const std::string& item) {
+                            return item.find("\"event\":\"button_stop\"") != std::string::npos;
+                        });
+        const bool micPushed =
+            std::any_of(ble_sdk::status_notifications.begin() + before,
+                        ble_sdk::status_notifications.end(), [](const std::string& item) {
+                            return item.find("\"event\":\"button_mic\"") != std::string::npos;
+                        });
+        CHECK(stopPushed);
+        CHECK(!micPushed);
+        CHECK(!voice.consumeMicRequest());
+        CHECK(!voice.consumeEmergencyStop());
+        return 0;
+    }
+    if (scenario == "gesture_flags_track_press_for_expiry_and_bare_press_release") {
+        Preferences::phone = "";
+        usb_mounted = false;
+        setup();
+        pairPhone(1);
+        loop();
+        const uint32_t link = bleHid.ownerLink();
+        CHECK(link);
+
+        CHECK(runGattCommand(aiou::parseCommand("press_for 100").command, "301", link) == "ok");
+        CHECK(voice.gestureActive());
+        clock_ms += 200;
+        loop();
+        CHECK(holdUntil == 0);
+        CHECK(!voice.gestureActive());
+        checkReleased();
+
+        CHECK(runGattCommand(aiou::parseCommand("press").command, "302", link) == "ok");
+        CHECK(voice.gestureActive());
+        CHECK(runGattCommand(aiou::parseCommand("release").command, "303", link) == "ok");
+        CHECK(!voice.gestureActive());
+        checkReleased();
+
+        CHECK(runGattCommand(aiou::parseCommand("reset").command, "304", link) == "ok");
+        CHECK(!voice.gestureActive());
+        return 0;
+    }
+    if (scenario == "button_short_press_ready_starts_board_capture") {
+        Preferences::phone = "";
+        usb_mounted = false;
+        setup();
+        pairPhone(1);
+        ble_sdk::subscribe(5, true);
+        loop();
+        I2SClass mic;
+        Preferences voicePrefs;
+        VoiceService::CaptureState vs;
+        auto push = [&](int16_t value, int frames) {
+            for (int f = 0; f < frames; ++f) {
+                for (size_t i = 0; i < aiou::audio::kSamplesPerFrame; ++i) {
+                    const int16_t sample = (i % 2 == 0) ? value : static_cast<int16_t>(-value);
+                    I2SClass::pending_pcm.push_back(static_cast<uint8_t>(sample & 0xFF));
+                    I2SClass::pending_pcm.push_back(static_cast<uint8_t>((sample >> 8) & 0xFF));
+                }
+            }
+        };
+        push(600, 4);
+        for (int i = 0; i < 4; ++i) {
+            voice.captureStep(vs, mic, true, voicePrefs, true);
+            clock_ms += 10;
+        }
+        CHECK(voice.micState() == aiou::MicState::kReady);
+        const size_t packetsBefore = ble_sdk::voice_packets.size();
+
+        button_pressed = true;
+        voice.captureStep(vs, mic, true, voicePrefs, true);
+        clock_ms += 20;
+        voice.captureStep(vs, mic, true, voicePrefs, true);
+        CHECK(vs.stream.recording());
+        CHECK(ble_sdk::voice_packets.size() > packetsBefore);
+        button_pressed = false;
+        voice.captureStep(vs, mic, true, voicePrefs, true);
+        clock_ms += 20;
+        voice.captureStep(vs, mic, true, voicePrefs, true);
+        return 0;
+    }
+    if (scenario == "button_short_press_forced_phone_mic_routes_to_phone_even_with_board_mic") {
+        Preferences::phone = "";
+        usb_mounted = false;
+        setup();
+        pairPhone(1);
+        ble_sdk::subscribe(5, true);
+        loop();
+        I2SClass mic;
+        Preferences voicePrefs;
+        VoiceService::CaptureState vs;
+        auto push = [&](int16_t value, int frames) {
+            for (int f = 0; f < frames; ++f) {
+                for (size_t i = 0; i < aiou::audio::kSamplesPerFrame; ++i) {
+                    const int16_t sample = (i % 2 == 0) ? value : static_cast<int16_t>(-value);
+                    I2SClass::pending_pcm.push_back(static_cast<uint8_t>(sample & 0xFF));
+                    I2SClass::pending_pcm.push_back(static_cast<uint8_t>((sample >> 8) & 0xFF));
+                }
+            }
+        };
+        push(600, 4);
+        for (int i = 0; i < 4; ++i) {
+            voice.captureStep(vs, mic, true, voicePrefs, true);
+            clock_ms += 10;
+        }
+        CHECK(voice.micState() == aiou::MicState::kReady);
+
+        // App forces its own microphone while the board still has a live mic.
+        ble_sdk::control_value = "p";
+        BLECharacteristic voiceChar;
+        ble_sdk::voice_control_write(voiceChar, ble_sdk::peer);
+        CHECK(voice.phoneMicForced());
+
+        ble_sdk::status_notifications.clear();
+        button_pressed = true;
+        voice.captureStep(vs, mic, true, voicePrefs, true);
+        clock_ms += 20;
+        voice.captureStep(vs, mic, true, voicePrefs, true);
+        clock_ms += 100;
+        button_pressed = false;
+        voice.captureStep(vs, mic, true, voicePrefs, true);
+        clock_ms += 20;
+        voice.captureStep(vs, mic, true, voicePrefs, true);
+        loop();
+        CHECK(!vs.stream.recording());
+        const bool micPushed =
+            std::any_of(ble_sdk::status_notifications.begin(), ble_sdk::status_notifications.end(),
+                        [](const std::string& item) {
+                            return item.find("\"event\":\"button_mic\"") != std::string::npos;
+                        });
+        const bool stopPushed =
+            std::any_of(ble_sdk::status_notifications.begin(), ble_sdk::status_notifications.end(),
+                        [](const std::string& item) {
+                            return item.find("\"event\":\"button_stop\"") != std::string::npos;
+                        });
+        CHECK(micPushed);
+        CHECK(!stopPushed);
+
+        // A forced-mode switch aborts any board capture already in flight.
+        ble_sdk::control_value = "a";
+        ble_sdk::voice_control_write(voiceChar, ble_sdk::peer);
+        CHECK(!voice.phoneMicForced());
+        button_pressed = true;
+        voice.captureStep(vs, mic, true, voicePrefs, true);
+        clock_ms += 20;
+        voice.captureStep(vs, mic, true, voicePrefs, true);
+        CHECK(vs.stream.recording());
+        ble_sdk::control_value = "p";
+        ble_sdk::voice_control_write(voiceChar, ble_sdk::peer);
+        voice.captureStep(vs, mic, true, voicePrefs, true);
+        CHECK(!vs.stream.recording());
+        button_pressed = false;
+        clock_ms += 20;
+        voice.captureStep(vs, mic, true, voicePrefs, true);
         return 0;
     }
 #endif

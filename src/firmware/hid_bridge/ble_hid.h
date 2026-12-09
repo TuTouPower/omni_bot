@@ -460,6 +460,7 @@ public:
   }
   void press(uint8_t buttons) { buttons_ |= buttons; move(0, 0); }
   void release(uint8_t buttons) { buttons_ &= ~buttons; move(0, 0); }
+  bool pressed() const { return buttons_ != 0; }
   void clear() { buttons_ = 0; }
 
 private:

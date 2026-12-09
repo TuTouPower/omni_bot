@@ -18,8 +18,10 @@ internal object ObservationTriage {
         imageOrCanvasHeavy: Boolean,
         enteredNewPackage: Boolean,
         selfAppForeground: Boolean,
+        incompleteOrTransitionedView: Boolean = false,
     ): ObservationTier {
         if (explicitImageRequested) return ObservationTier.STRUCTURE_AND_IMAGE
+        if (incompleteOrTransitionedView && !selfAppForeground) return ObservationTier.STRUCTURE_AND_IMAGE
         if (justRanPureQueryTool) return ObservationTier.STATUS_ONLY
         if (screenChangedSinceLastAction == false) return ObservationTier.STRUCTURE_AND_IMAGE
         if (selfAppForeground) return ObservationTier.STATUS_ONLY

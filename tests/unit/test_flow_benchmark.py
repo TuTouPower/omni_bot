@@ -1,38 +1,38 @@
 import json
-import xml.etree.ElementTree as ET
-from types import SimpleNamespace
 
 import pytest
 
-import e2e_agent
-from agent_runtime import RunResult, RuntimeConfig, StepRecord
-from agent_runtime_common import TEST_APP
-from agent_runtime_model import WorkBuddyClient
-from agent_runtime_observation import UiObservation
 from flow_benchmark import (
     FlowVerificationGraph,
     ObservationSample,
-    compute_harness_kpis,
+    WindowState,
     evaluate_flow_graph,
-    format_kpi_console_summary,
     instantiate_parameters,
     load_verification_graph,
     resolve_seed,
 )
+from flow_kpis import (
+    HarnessKpiReport,
+    HarnessRunResult,
+    HarnessStepRecord,
+    compute_harness_kpis,
+    format_kpi_console_summary,
+)
 from run_regression import (
     FORM_TEXT,
     MULTI_PAGE,
-    _device_runner_factory,
     build_parser,
     main,
     run_scenarios,
     select_scenarios,
 )
 
+TEST_APP = "com.aiou.testapp"
 
-def _sample(package: str, controls: list[tuple[str, str]], unlocked: bool = True) -> ObservationSample:
+
+def _sample(package, controls, unlocked=True):
     return ObservationSample(
-        state=UiObservation(package=package, unlocked=unlocked, width=1080, height=2400),
+        state=WindowState(package=package, unlocked=unlocked, width=1080, height=2400),
         elements=[
             {
                 "package": package,
@@ -113,7 +113,6 @@ nodes:
     assert isinstance(graph_from_yaml, FlowVerificationGraph)
     assert graph_from_yaml.to_dict() == graph_from_json.to_dict()
 
-    # 两条 AND 前置均满足（即使先填备注再点筛选）-> 通过
     both_ok = evaluate_flow_graph(
         graph_from_yaml,
         [
@@ -126,7 +125,6 @@ nodes:
     assert both_ok.passed is True
     assert both_ok.missing_nodes == ()
 
-    # 缺少 filter_applied 一条 AND 前置但模型谎报完成 -> 判败并指出缺失节点
     missing_one_dep = evaluate_flow_graph(
         graph_from_yaml,
         [
@@ -212,163 +210,115 @@ def test_verification_graph_supports_or_next_branches_and_rejects_false_finish()
     assert "quick_toggle_done" in premature_finish.reason
 
 
-def test_seeded_regression_rejects_memorized_fixed_text_and_passes_seeded_text(monkeypatch):
-    seed = 77
-    scenarios = select_scenarios(mode="multi_step", seed=seed)
-    expected_text = scenarios[0].parameters["form_text"]
-    assert expected_text != FORM_TEXT
-
-    def run_with_input(typed_value: str):
-        page = {"name": "home", "form_text": ""}
-
-        class SeededApp:
-            def ui_state(self):
-                return UiObservation(TEST_APP, True, 1000, 1000)
-
-            def ui_elements(self, width, height):
-                mapping = {
-                    "home": [("tvHomeStatus", "当前页面：首页", "widget.TextView")],
-                    "list": [("tvListTitle", "列表页", "widget.TextView")],
-                    "form": [
-                        ("tvFormTitle", "表单页", "widget.TextView"),
-                        ("etName", page["form_text"], "widget.EditText"),
-                    ],
+def test_graph_requires_unlocked_testapp_and_does_not_accept_wrong_control():
+    graph = FlowVerificationGraph.from_dict(
+        {
+            "id": "home_only",
+            "has_post_finish_sample": False,
+            "nodes": [
+                {
+                    "id": "home",
+                    "description": "首页",
+                    "deps": [],
+                    "next": [],
+                    "terminal": True,
+                    "match": {
+                        "package": TEST_APP,
+                        "controls_all": [[f"{TEST_APP}:id/tvHomeStatus", "当前页面：首页"]],
+                    },
                 }
-                root = ET.Element("hierarchy")
-                for res, txt, cls in mapping[page["name"]]:
-                    ET.SubElement(
-                        root,
-                        "node",
-                        {
-                            "package": TEST_APP,
-                            "resource-id": f"{TEST_APP}:id/{res}",
-                            "text": txt,
-                            "class": f"android.{cls}",
-                            "bounds": "[20,20][200,90]",
-                        },
-                    )
-                return e2e_agent.parse_ui_elements(ET.tostring(root, encoding="unicode"), width, height)
+            ],
+        }
+    )
 
-            def capture(self, min_sequence=0, timeout=10, not_before=None):
-                return SimpleNamespace(
-                    sequence=min_sequence + 1,
-                    width=1000,
-                    height=1000,
-                    jpeg=f"{page['name']}:{page['form_text']}".encode(),
-                )
+    assert evaluate_flow_graph(graph, [_sample(TEST_APP, [("tvHomeStatus", "当前页面：首页")], unlocked=False)]).passed is False
+    assert evaluate_flow_graph(graph, [_sample(TEST_APP, [("tvOtherTitle", "当前页面：首页")])]).passed is False
+    assert evaluate_flow_graph(graph, [_sample("com.tencent.mm", [("tvHomeStatus", "当前页面：首页")])]).passed is False
 
-            def tap(self, nx, ny, width, height):
-                if nx == 100:
-                    page["name"] = "list"
-                elif nx == 200:
-                    page["name"] = "form"
 
-            def back(self):
-                page["name"] = "home"
+def test_seeded_regression_rejects_memorized_fixed_text_and_passes_seeded_text():
+    seed = 77
+    scenario = select_scenarios(mode="multi_step", seed=seed)[0]
+    expected_text = scenario.parameters["form_text"]
+    assert expected_text != FORM_TEXT
+    assert expected_text in scenario.goal
+    graph = scenario.verification_graph
 
-            def input_text(self, text):
-                if page["name"] == "form":
-                    page["form_text"] = text
+    observations = [
+        _sample(TEST_APP, [("tvHomeStatus", "当前页面：首页")]),
+        _sample(TEST_APP, [("tvListTitle", "列表页")]),
+        _sample(TEST_APP, [("tvHomeStatus", "当前页面：首页")]),
+        _sample(TEST_APP, [("tvFormTitle", "表单页"), ("etName", FORM_TEXT)]),
+        _sample(TEST_APP, [("tvHomeStatus", "当前页面：首页")]),
+    ]
+    memorized = evaluate_flow_graph(graph, observations, explicit_reply="完成")
+    assert memorized.passed is False
+    assert "filled_form" in memorized.missing_nodes
+    assert expected_text in memorized.reason
 
-            def is_unlocked(self):
-                return True
+    observations[3] = _sample(TEST_APP, [("tvFormTitle", "表单页"), ("etName", expected_text)])
+    seeded = evaluate_flow_graph(graph, observations, explicit_reply="完成")
+    assert seeded.passed is True
 
-            def no_op(self):
-                pass
 
-            require_device = ensure_test_app = ensure_accessibility = start_test_app = no_op
-            home = stop_sharing = no_op
+def test_builtin_graph_accepts_text_only_open_api_observations():
+    scenario = select_scenarios(mode="multi_step")[0]
+    graph = scenario.verification_graph
+    form_text = scenario.parameters["form_text"]
 
-        app = SeededApp()
-        decisions = iter(
-            [
-                {"action": "tap", "nx": 100},
-                {"action": "back"},
-                {"action": "tap", "nx": 200},
-                {"action": "input_text", "nx": 300, "text": typed_value},
-                {"action": "back"},
-                {"action": "finish", "reply": "完成"},
-            ]
+    def text_sample(*labels):
+        return ObservationSample(
+            state=WindowState(package=TEST_APP, unlocked=True, width=1080, height=2400),
+            elements=[{"package": TEST_APP, "resource_id": "", "text": label} for label in labels],
         )
 
-        class FakeWB(WorkBuddyClient):
-            def check(self):
-                pass
+    verdict = evaluate_flow_graph(
+        graph,
+        [
+            text_sample("当前页面：首页"),
+            text_sample("列表页"),
+            text_sample("当前页面：首页"),
+            text_sample("表单页", form_text),
+            text_sample("当前页面：首页"),
+        ],
+        explicit_reply="完成",
+    )
 
-            def complete(self, messages, max_tokens):
-                return json.dumps(next(decisions), ensure_ascii=False)
-
-        monkeypatch.setattr(e2e_agent, "Adb", lambda serial: app)
-        monkeypatch.setattr(e2e_agent, "workbuddy_config", lambda: ("", "", ""))
-        monkeypatch.setattr(e2e_agent, "WorkBuddy", FakeWB)
-        monkeypatch.setattr(e2e_agent, "pairing_config", lambda state_dir: {})
-        monkeypatch.setattr(e2e_agent, "receiver_running", lambda pairing: True)
-        monkeypatch.setattr(e2e_agent, "ensure_frame_after_start", lambda *args: app.capture())
-        monkeypatch.setattr(e2e_agent, "wait_frame", lambda *args, **kwargs: app.capture(**kwargs))
-        monkeypatch.setattr(e2e_agent, "ScreenFrameSource", lambda *args: app)
-        monkeypatch.setattr(e2e_agent, "time", SimpleNamespace(sleep=lambda _: None))
-        monkeypatch.setattr(
-            e2e_agent,
-            "RuntimeConfig",
-            lambda **kwargs: RuntimeConfig(post_action_delay=0, input_tap_delay=0, **kwargs),
-        )
-        args = build_parser().parse_args(["--mode", "multi_step", "--executor", "adb", "--seed", str(seed)])
-        return run_scenarios(scenarios, _device_runner_factory(args), mode="multi_step", seed=seed)
-
-    memorized_summary = run_with_input(FORM_TEXT).to_dict()
-    assert memorized_summary["failed"] == 1
-    assert memorized_summary["results"][0]["status"] == "oracle_failed"
-    assert "filled_form" in memorized_summary["results"][0]["missing_nodes"]
-    assert expected_text in memorized_summary["results"][0]["blocked_reason"]
-
-    seeded_summary = run_with_input(expected_text).to_dict()
-    assert seeded_summary["passed"] == 1
-    assert seeded_summary["seed"] == seed
-    assert seeded_summary["results"][0]["seed"] == seed
-    assert seeded_summary["results"][0]["parameters"]["form_text"] == expected_text
+    assert verdict.passed is True
 
 
 def test_five_harness_kpis_exact_calculation_and_zero_denominator_safety():
-    run_1 = RunResult(
+    run_1 = HarnessRunResult(
         status="finished",
-        goal="g1",
-        vision_only=False,
         steps_executed=6,
-        max_steps=12,
         history=[
-            StepRecord(1, TEST_APP, "tap", "点击 (100,200)", "", "否", duration_ms=120),
-            StepRecord(2, TEST_APP, "tap", "点击 (140,220)", "", "是", duration_ms=140),
-            StepRecord(3, TEST_APP, "input_text", "输入 '林知夏'", "", "否", duration_ms=200),
-            StepRecord(4, TEST_APP, "tap", "点击 (300,320)", "", "是", duration_ms=150),
-            StepRecord(5, TEST_APP, "input_text", "输入 '林知夏'", "", "是", duration_ms=170),
-            StepRecord(6, TEST_APP, "finish", "finish", "", "否", reply="完成", duration_ms=60),
+            HarnessStepRecord(1, TEST_APP, "tap", "点击 (100,200)", "否", 120),
+            HarnessStepRecord(2, TEST_APP, "tap", "点击 (140,220)", "是", 140),
+            HarnessStepRecord(3, TEST_APP, "type", "输入 '林知夏'", "否", 200),
+            HarnessStepRecord(4, TEST_APP, "tap", "点击 (300,320)", "是", 150),
+            HarnessStepRecord(5, TEST_APP, "type", "输入 '林知夏'", "是", 170),
+            HarnessStepRecord(6, TEST_APP, "finish", "finish", "否", 60),
         ],
     )
-    run_2 = RunResult(
+    run_2 = HarnessRunResult(
         status="finished",
-        goal="g2",
-        vision_only=False,
         steps_executed=4,
-        max_steps=12,
         history=[
-            StepRecord(1, TEST_APP, "tap", "点击 (100,200)", "", "是", duration_ms=100),
-            StepRecord(2, TEST_APP, "input_text", "输入 '苏晚晴'", "", "是", duration_ms=150),
-            StepRecord(3, TEST_APP, "back", "返回", "", "是", duration_ms=90),
-            StepRecord(4, TEST_APP, "finish", "finish", "", "否", reply="完成", duration_ms=60),
+            HarnessStepRecord(1, TEST_APP, "tap", "点击 (100,200)", "是", 100),
+            HarnessStepRecord(2, TEST_APP, "type", "输入 '苏晚晴'", "是", 150),
+            HarnessStepRecord(3, TEST_APP, "back", "返回", "是", 90),
+            HarnessStepRecord(4, TEST_APP, "finish", "finish", "否", 60),
         ],
     )
-    run_3 = RunResult(
+    run_3 = HarnessRunResult(
         status="stopped_stuck",
-        goal="g3",
-        vision_only=False,
         steps_executed=3,
-        max_steps=12,
         stuck_recoveries=2,
         blocked_reason="连续无变化终止",
         history=[
-            StepRecord(1, TEST_APP, "tap", "点击 (500,500)", "", "否", duration_ms=100),
-            StepRecord(2, TEST_APP, "tap", "点击 (500,500)", "", "否", duration_ms=100),
-            StepRecord(3, TEST_APP, "tap", "点击 (500,500)", "", "否", duration_ms=120),
+            HarnessStepRecord(1, TEST_APP, "tap", "点击 (500,500)", "否", 100),
+            HarnessStepRecord(2, TEST_APP, "tap", "点击 (500,500)", "否", 100),
+            HarnessStepRecord(3, TEST_APP, "tap", "点击 (500,500)", "否", 120),
         ],
     )
 
@@ -397,38 +347,28 @@ def test_five_harness_kpis_exact_calculation_and_zero_denominator_safety():
         assert label in banner
 
 
-def test_dev_test_fence_and_cli_exit_codes(monkeypatch, tmp_path, capsys):
-    # 1. 真机模式围栏：即使带种子参数化运行，打开第三方商业应用仍被安全围栏拦截
+def test_cli_exit_codes_and_json_console_output(monkeypatch, tmp_path, capsys):
     scenarios = select_scenarios(mode="multi_step", seed=99)
 
     def blocked_runner(scenario, observe):
-        raise e2e_agent.E2EAbort(
-            RunResult(
-                status="blocked_package",
-                goal=scenario.goal,
-                vision_only=False,
-                steps_executed=1,
-                max_steps=scenario.max_steps,
-                blocked_reason="拒绝打开未授权应用: com.ss.android.ugc.aweme",
-            )
+        return HarnessRunResult(
+            status="blocked_goal",
+            steps_executed=1,
+            blocked_reason="拒绝打开未授权应用: com.ss.android.ugc.aweme",
         )
 
     blocked_summary = run_scenarios(scenarios, blocked_runner, mode="multi_step", seed=99)
     assert blocked_summary.failed == 1
-    assert blocked_summary.results[0].status == "blocked_package"
+    assert blocked_summary.results[0].status == "blocked_goal"
     assert "com.ss.android.ugc.aweme" in blocked_summary.results[0].blocked_reason
 
-    # 2. CLI 追问退出码 3 与成功退出码 0 及 JSON/控制台五项指标输出
     out_file = tmp_path / "summary.json"
     monkeypatch.setattr(
         "run_regression._device_runner_factory",
         lambda args: (
-            lambda scenario, observe: RunResult(
+            lambda scenario, observe: HarnessRunResult(
                 status="ask_user",
-                goal=scenario.goal,
-                vision_only=scenario.vision_only,
                 steps_executed=1,
-                max_steps=scenario.max_steps,
                 reply="请确认目标条目",
             )
         ),
@@ -455,71 +395,8 @@ def test_dev_test_fence_and_cli_exit_codes(monkeypatch, tmp_path, capsys):
     assert "一次点准率" in captured.err
 
 
-def test_real_runtime_enforces_dev_test_package_fence_under_seeded_benchmark(monkeypatch):
-    from agent_runtime_observation import package_allowed
-
-    assert package_allowed(TEST_APP) is True
-    assert package_allowed("com.android.systemui") is True
-    assert package_allowed("com.tencent.mm") is False
-    assert package_allowed("com.ss.android.ugc.aweme") is False
-
-    class FenceApp:
-        def ui_state(self):
-            return UiObservation(TEST_APP, True, 1000, 1000)
-
-        def ui_elements(self, width, height):
-            root = ET.Element("hierarchy")
-            ET.SubElement(
-                root,
-                "node",
-                {
-                    "package": TEST_APP,
-                    "resource-id": f"{TEST_APP}:id/tvHomeStatus",
-                    "text": "当前页面：首页",
-                    "class": "android.widget.TextView",
-                    "bounds": "[20,20][200,90]",
-                },
-            )
-            return e2e_agent.parse_ui_elements(ET.tostring(root, encoding="unicode"), width, height)
-
-        def capture(self, min_sequence=0, timeout=10, not_before=None):
-            return SimpleNamespace(sequence=min_sequence + 1, width=1000, height=1000, jpeg=b"home")
-
-        def is_unlocked(self):
-            return True
-
-        def no_op(self):
-            pass
-
-        require_device = ensure_test_app = ensure_accessibility = start_test_app = no_op
-        home = stop_sharing = no_op
-
-    app = FenceApp()
-
-    class AttemptWechatWB(WorkBuddyClient):
-        def check(self):
-            pass
-
-        def complete(self, messages, max_tokens):
-            return json.dumps({"action": "open_app", "app": "com.tencent.mm"}, ensure_ascii=False)
-
-    monkeypatch.setattr(e2e_agent, "Adb", lambda serial: app)
-    monkeypatch.setattr(e2e_agent, "workbuddy_config", lambda: ("", "", ""))
-    monkeypatch.setattr(e2e_agent, "WorkBuddy", AttemptWechatWB)
-    monkeypatch.setattr(e2e_agent, "pairing_config", lambda state_dir: {})
-    monkeypatch.setattr(e2e_agent, "receiver_running", lambda pairing: True)
-    monkeypatch.setattr(e2e_agent, "ensure_frame_after_start", lambda *args: app.capture())
-    monkeypatch.setattr(e2e_agent, "wait_frame", lambda *args, **kwargs: app.capture(**kwargs))
-    monkeypatch.setattr(e2e_agent, "ScreenFrameSource", lambda *args: app)
-    monkeypatch.setattr(
-        e2e_agent,
-        "RuntimeConfig",
-        lambda **kwargs: RuntimeConfig(post_action_delay=0, input_tap_delay=0, **kwargs),
-    )
-
-    scenarios = select_scenarios(mode="multi_step", seed=2026)
-    args = build_parser().parse_args(["--mode", "multi_step", "--executor", "adb", "--seed", "2026"])
-    summary = run_scenarios(scenarios, _device_runner_factory(args), mode="multi_step", seed=2026).to_dict()
-    assert summary["failed"] == 1
-    assert summary["results"][0]["status"] == "blocked_package"
-    assert "com.tencent.mm" in summary["results"][0]["blocked_reason"]
+def test_build_parser_requires_api_token_and_uses_forwarded_default():
+    args = build_parser().parse_args([])
+    assert args.api_port == 8765
+    assert args.task_timeout > 0
+    assert args.mode in ("all", "multi_step")

@@ -1,6 +1,7 @@
 package com.aiou.agent.agent
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -160,13 +161,40 @@ class LocalAgentRuntimeTest {
     }
 
     @Test
-    fun `model risk flag stops the loop and speaks a prompt`() {
-        val f = fixture(Decision(risk = true, thought = "支付界面", frameSeq = null))
+    fun `model risk with contextual reply speaks natural confirm handoff`() {
+        val reply = "已选好热奶茶并来到支付页，请本人核对金额后完成付款"
+        val f = fixture(Decision(risk = true, reply = reply, thought = "支付界面", frameSeq = 1L))
         val result = f.runtime.run("填写表单")
         assertEquals(LocalAgentRuntime.STATUS_BLOCKED_RISK, result.status)
-        assertEquals("模型标记高风险", result.blockedReason)
+        assertEquals(RiskHandoffKind.CONFIRM, result.handoffKind)
+        assertEquals(reply, result.reply)
         assertTrue(f.actuator.actions.isEmpty())
-        assertTrue(f.feedback.messages.any { it.contains("请本人操作") })
+        assertTrue("应直接播报模型上下文交接文案: ${f.feedback.messages}", f.feedback.messages.contains(reply))
+    }
+
+    @Test
+    fun `model risk context reply is trimmed for concise speech and capsule`() {
+        val longReply = "已选好热奶茶并来到支付页，请本人核对金额后完成付款。".repeat(8)
+        val f = fixture(Decision(risk = true, reply = longReply, thought = "支付页面", frameSeq = 1L))
+        val result = f.runtime.run("填写表单")
+        assertEquals(LocalAgentRuntime.STATUS_BLOCKED_RISK, result.status)
+        assertEquals(RiskHandoffKind.CONFIRM, result.handoffKind)
+        assertTrue("接管文案必须裁剪", result.reply.length <= RiskGuard.MAX_HANDOFF_MESSAGE_CHARS)
+        assertTrue("裁剪后须保留语义结尾标识", result.reply.endsWith("…"))
+        assertEquals(result.reply, f.feedback.messages.last())
+    }
+
+    @Test
+    fun `model risk without reply falls back to specific natural safety handoff`() {
+        val f = fixture(Decision(risk = true, thought = "密码输入页面", frameSeq = 1L))
+        val result = f.runtime.run("填写表单")
+        assertEquals(LocalAgentRuntime.STATUS_BLOCKED_RISK, result.status)
+        assertEquals(RiskHandoffKind.SAFETY, result.handoffKind)
+        assertTrue(result.reply.contains("密码"))
+        assertTrue(result.reply.contains("本人"))
+        assertFalse(result.blockedReason.contains("模型标记高风险"))
+        assertTrue(f.actuator.actions.isEmpty())
+        assertTrue(f.feedback.messages.any { it.contains("密码") && it.contains("本人") })
     }
 
     @Test

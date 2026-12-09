@@ -109,9 +109,17 @@ class PairingResetButton {
         blockedBySpeech_ = isRecording && hasSpeech;
         triggered_ = false;
       } else {
+        // A release before the 8s unpair threshold is a short press. It must not
+        // fire when the long-press reset already ran or when speech was captured
+        // during the hold (the voice path owns that gesture).
+        if (!triggered_ && !blockedBySpeech_ &&
+            static_cast<uint32_t>(nowMs - pressedAtMs_) < kUnpairHoldMs) {
+          shortPressPending_ = true;
+        }
         blockedBySpeech_ = false;
         triggered_ = false;
       }
+      changedAtMs_ = nowMs;
     }
     if (!debouncedPressed_ || !rawPressed) return false;
     if (hasSpeech) blockedBySpeech_ = true;
@@ -124,12 +132,20 @@ class PairingResetButton {
   bool pressed() const { return debouncedPressed_; }
   bool justPressed() const { return justPressed_; }
 
+  /** Consumes one short-press release edge (press + release before the 8s reset). */
+  bool consumeShortPress() {
+    const bool pending = shortPressPending_;
+    shortPressPending_ = false;
+    return pending;
+  }
+
  private:
   bool lastRaw_ = false;
   bool debouncedPressed_ = false;
   bool justPressed_ = false;
   bool blockedBySpeech_ = false;
   bool triggered_ = false;
+  bool shortPressPending_ = false;
   uint32_t changedAtMs_ = 0;
   uint32_t pressedAtMs_ = 0;
 };

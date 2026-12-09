@@ -39,6 +39,7 @@ def pairing_probe(tmp_path_factory):
         "claim_owner_and_reject_stranger",
         "boot_with_stored_owner_and_reopen_wrap",
         "button_reset_threshold_and_voice_guard",
+        "button_short_press_detection",
     ],
 )
 def test_pairing_window_and_reset_button(pairing_probe, scenario):

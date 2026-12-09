@@ -33,10 +33,10 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：手机 App 中已无电脑画面共享配对导入、后台持续推流发帧及相关设置入口与配置字段；硬急停在通知栏「急停释放」、主页运行态急停栏、贴边悬浮胶囊、设置页硬急停按钮与开放 API 急停端点下均正常工作，触发后立即取消在途请求并向已连外设下发释放指令。
-- [ ] AC-0002：仓库中已彻底移除旧 Mac 画面接收端（`screen_receiver.py`）与旧 Mac Python 决策编排模块（`agent_runtime*.py` / `e2e_agent.py`）及对应废弃测试，仅保留端侧唯一一套 Agent 决策编排实现，日常门禁 `test_cmd` 与 `doctor_cmd` 全绿。
-- [ ] AC-0003：`tests/e2e/run_regression.py` 通过端侧开放 HTTP API（锁定 `DEV_TEST` 测试围栏模式）驱动手机端真实 Agent 执行回归场景，并基于端侧任务结果、步骤运行日志与测试靶场活动窗口状态，完整支持 `--seed` 参数化实例化、声明式状态验证图（`deps` AND / `next` OR）独立裁决及五项操控质量指标汇总输出；`tests/e2e/test_testapp.py` 确定性靶场回归保持完整可用。
-- [ ] AC-0004：`README.md`、`docs/blueprint/architecture.md`、`docs/blueprint/domain.md` 与 `docs/blueprint/testing.md` 已同步移除电脑画面共享配对与旧 Mac 编排操作说明，准确反映端侧全自承载架构、本地运行日志导出与基于开放 API 的回归评测流程。
+- [x] AC-0001：手机 App 中已无电脑画面共享配对导入、后台持续推流发帧及相关设置入口与配置字段；硬急停在通知栏「急停释放」、主页运行态急停栏、贴边悬浮胶囊、设置页硬急停按钮与开放 API 急停端点下均正常工作，触发后立即取消在途请求并向已连外设下发释放指令。
+- [x] AC-0002：仓库中已彻底移除旧 Mac 画面接收端（`screen_receiver.py`）与旧 Mac Python 决策编排模块（`agent_runtime*.py` / `e2e_agent.py`）及对应废弃测试，仅保留端侧唯一一套 Agent 决策编排实现，日常门禁 `test_cmd` 与 `doctor_cmd` 全绿。
+- [x] AC-0003：`tests/e2e/run_regression.py` 通过端侧开放 HTTP API（锁定 `DEV_TEST` 测试围栏模式）驱动手机端真实 Agent 执行回归场景，并基于端侧任务结果、步骤运行日志与测试靶场活动窗口状态，完整支持 `--seed` 参数化实例化、声明式状态验证图（`deps` AND / `next` OR）独立裁决及五项操控质量指标汇总输出；`tests/e2e/test_testapp.py` 确定性靶场回归保持完整可用。
+- [x] AC-0004：`README.md`、`docs/blueprint/architecture.md`、`docs/blueprint/domain.md` 与 `docs/blueprint/testing.md` 已同步移除电脑画面共享配对与旧 Mac 编排操作说明，准确反映端侧全自承载架构、本地运行日志导出与基于开放 API 的回归评测流程。
 
 ### 可测试性声明
 

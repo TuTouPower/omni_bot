@@ -1,7 +1,6 @@
 package com.aiou.agent.agent
 
 import android.content.Context
-import com.aiou.agent.net.ReceiverPairing
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -9,8 +8,8 @@ internal class LocalAgentStore(
     context: Context,
     private val secrets: SecretStore,
 ) {
-    private val prefs = context.getSharedPreferences("local_agent", Context.MODE_PRIVATE)
-    private val receiverPrefs = context.getSharedPreferences("screen_receiver", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("local_agent", Context.MODE_PRIVATE)
 
     fun loadSnapshot(): AgentState = synchronized(lock) { load() }
 
@@ -36,14 +35,6 @@ internal class LocalAgentStore(
 
     fun putMemory(key: String, value: String) = update { it.copy(memory = it.memory + (key to value)) }
 
-    fun loadPairing(): String? = synchronized(lock) { load().pairing }
-
-    fun savePairing(json: String): ReceiverPairing {
-        val pairing = ReceiverPairing.fromJson(json)
-        update { it.copy(pairing = json) }
-        return pairing
-    }
-
     fun exportBackup(passphrase: CharArray): String {
         val state = synchronized(lock) { load() }
         return AgentBackup.seal(state.encode(), passphrase)
@@ -62,9 +53,7 @@ internal class LocalAgentStore(
     }
 
     private fun decodedBackup(backup: String, passphrase: CharArray): AgentState =
-        AgentState.decode(AgentBackup.open(backup, passphrase)).also { state ->
-            state.pairing?.let(ReceiverPairing::validateStored)
-        }
+        AgentState.decode(AgentBackup.open(backup, passphrase))
 
     private fun update(transform: (AgentState) -> AgentState) = synchronized(lock) {
         persist(transform(load()))
@@ -79,9 +68,6 @@ internal class LocalAgentStore(
         }
 
         val legacyConfig = AgentConfig(
-            vlmBaseUrl = prefs.getString("vlm_base_url", "").orEmpty(),
-            vlmApiKey = secrets.read("vlm_api_key").orEmpty(),
-            vlmModel = prefs.getString("vlm_model", "").orEmpty(),
             hidToken = secrets.read("hid_token").orEmpty(),
             scopeMode = prefs.getString("scope_mode", null)?.let(AgentScopeMode::valueOf) ?: AgentScopeMode.DAILY,
             announceSteps = prefs.getBoolean("announce_steps", false),
@@ -95,7 +81,6 @@ internal class LocalAgentStore(
             config = legacyConfig,
             records = prefs.getString("task_records", null)?.let { AgentState.readRecords(JSONArray(it)) }.orEmpty(),
             memory = prefs.getString("user_memory", null)?.let { AgentState.readMemory(JSONObject(it)) }.orEmpty(),
-            pairing = receiverPrefs.getString("pairing", null)?.also(ReceiverPairing::validateStored),
         )
         if (prefs.all.isNotEmpty() || state != AgentState()) {
             persist(state)
@@ -112,14 +97,14 @@ internal class LocalAgentStore(
     }
 
     private fun retireLegacy() {
-        val settingsExist = prefs.all.isNotEmpty()
-        val pairingExists = receiverPrefs.contains("pairing")
-        if (settingsExist || pairingExists) secrets.ensureDurable()
-        if (settingsExist) {
+        if (prefs.all.isNotEmpty()) {
+            secrets.ensureDurable()
             check(prefs.edit().clear().commit()) { "无法清理已迁移的配置" }
         }
-        if (pairingExists) {
-            check(receiverPrefs.edit().remove("pairing").commit()) { "无法清理已迁移的配对" }
+        val legacyDebugSharePrefs =
+            appContext.getSharedPreferences(LEGACY_DEBUG_SHARE_PREFS, Context.MODE_PRIVATE)
+        if (legacyDebugSharePrefs.all.isNotEmpty()) {
+            check(legacyDebugSharePrefs.edit().clear().commit()) { "无法清理已退役的电脑画面共享配置" }
         }
         secrets.retireLegacy()
     }
@@ -127,6 +112,7 @@ internal class LocalAgentStore(
     internal companion object {
         private val lock = Any()
         private const val DAY_MS = 24L * 60 * 60 * 1000
+        private const val LEGACY_DEBUG_SHARE_PREFS = "screen_receiver"
         const val STATE = "agent_state"
     }
 }
