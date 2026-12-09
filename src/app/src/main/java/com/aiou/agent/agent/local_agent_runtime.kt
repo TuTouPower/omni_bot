@@ -6,7 +6,7 @@ package com.aiou.agent.agent
  */
 internal class LocalAgentRuntime(
     private val config: AgentRunConfig,
-    frames: FrameSource,
+    private val frames: FrameSource,
     private val observer: UiObserver,
     private val decider: Decider,
     private val actuator: Actuator,
@@ -16,20 +16,46 @@ internal class LocalAgentRuntime(
     onStepSnapshot: ((Int, NotebookSnapshot) -> Unit)? = null,
     private val toolbox: HarnessToolbox = object : HarnessToolbox {},
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val runtimeLog: RuntimeLogSink? = null,
 ) {
     private val observationRuntime = AgentObservationRuntime(config, frames, observer, feedback, stop, toolbox)
     private val actionChain = AgentActionChain(config, observer, actuator, feedback, stop, toolbox, onStepSnapshot, observationRuntime)
+    private var logTaskId: String? = null
+    private var loggedBlockedStep: Int = -1
 
     fun run(goal: String): RunResult {
+        val startedAtMs = clockMs()
+        logTaskId = runtimeLog?.start(goal, startedAtMs)
+        val session = AgentLoopSession()
+        return try {
+            val result = runLoop(goal, session)
+            logTaskId?.let { taskId ->
+                runtimeLog?.finish(taskId, result, session.logSnapshot(), clockMs())
+            }
+            result
+        } catch (error: Exception) {
+            logTaskId?.let { taskId ->
+                runtimeLog?.fail(taskId, error, session.logSnapshot(), clockMs())
+            }
+            throw error
+        }
+    }
+
+    private fun runLoop(goal: String, session: AgentLoopSession): RunResult {
         if (goal.isBlank()) {
             feedback.notify("任务为空", FeedbackCategory.ERROR)
             return RunResult(STATUS_BLOCKED_GOAL, blockedReason = "任务为空")
         }
 
         val intent = IntentFastPath.resolve(goal)
-        if (intent != null) return runFastPath(intent, goal)
+        if (intent != null) {
+            val fastResult = runFastPath(intent, goal)
+            if (fastResult.status == STATUS_BLOCKED_RISK || fastResult.status == STATUS_BLOCKED_EXECUTION) {
+                recordBlocked(1, "fast_path", fastResult.blockedReason.ifBlank { fastResult.status }, null, null)
+            }
+            return fastResult
+        }
 
-        val session = AgentLoopSession()
         val startedAtMs = clockMs()
         val enforceTime = config.limitMode == ExecutionLimitMode.TIME || config.limitMode == ExecutionLimitMode.BOTH
         val stepCap = if (config.limitMode == ExecutionLimitMode.TIME) AgentConfig.MAX_STEPS_LIMIT else config.maxSteps
@@ -40,7 +66,18 @@ internal class LocalAgentRuntime(
                 return session.finishWith(STATUS_MAX_TIME, blockedReason = "已达时间上限")
             }
             when (val resolution = runSingleStep(goal, actionStep, session)) {
-                is AgentStepResolution.Terminate -> return resolution.result
+                is AgentStepResolution.Terminate -> {
+                    if (loggedBlockedStep != actionStep) {
+                        recordBlocked(
+                            actionStep,
+                            "terminal",
+                            resolution.result.blockedReason.ifBlank { resolution.result.status },
+                            null,
+                            null,
+                        )
+                    }
+                    return resolution.result
+                }
                 AgentStepResolution.RetryTransientTransition -> continue
                 AgentStepResolution.Continue -> actionStep++
             }
@@ -50,12 +87,18 @@ internal class LocalAgentRuntime(
 
     private fun runSingleStep(goal: String, step: Int, session: AgentLoopSession): AgentStepResolution {
         val preSnap = observer.snapshot()
-        observationRuntime.checkRiskPause(preSnap, session)?.let { return AgentStepResolution.Terminate(it) }
+        observationRuntime.checkRiskPause(preSnap, session)?.let { result ->
+            recordBlocked(step, "risk_pause", result.blockedReason, preSnap, session.cachedFrame ?: frames.latest())
+            return AgentStepResolution.Terminate(result)
+        }
         val preSig = observer.contentSignature()
         val frame = observationRuntime.acquireStepFrame(preSnap, preSig, session)
             ?: return AgentStepResolution.Terminate(observationRuntime.terminateMissingFrame(session, "无可用屏幕帧"))
         val before = observer.snapshot()
-        observationRuntime.checkRiskPause(before, session)?.let { return AgentStepResolution.Terminate(it) }
+        observationRuntime.checkRiskPause(before, session)?.let { result ->
+            recordBlocked(step, "risk_pause", result.blockedReason, before, session.cachedFrame ?: frame)
+            return AgentStepResolution.Terminate(result)
+        }
         if (before.foregroundPackage != preSnap.foregroundPackage) {
             session.invalidateCachedFrame()
             val refetched = observationRuntime.acquireStepFrame(before, observer.contentSignature(), session)
@@ -74,6 +117,9 @@ internal class LocalAgentRuntime(
     ): AgentStepResolution {
         val observation = observationRuntime.buildObservation(before, session)
         val decision = decider.decide(goal, frame, observation, memory(), step)
+        logTaskId?.let { taskId ->
+            runtimeLog?.step(taskId, step, frame, observation, decision, session.logSnapshot(), toolbox.enabledTools())
+        }
         if (stop.isStopped()) return AgentStepResolution.Terminate(session.finishWith(STATUS_STOPPED))
 
         checkDecisionValidity(decision, frame, session)?.let { return it }
@@ -212,6 +258,27 @@ internal class LocalAgentRuntime(
         session.staleTransitions = 0
         return null
     }
+
+    private fun recordBlocked(
+        step: Int,
+        kind: String,
+        reason: String,
+        snapshot: UiSnapshot?,
+        frame: AgentFrame?,
+    ) {
+        val taskId = logTaskId ?: return
+        loggedBlockedStep = step
+        runtimeLog?.blocked(taskId, step, kind, reason, snapshot, frame)
+    }
+
+    private fun AgentLoopSession.logSnapshot(): RuntimeStepSnapshot = RuntimeStepSnapshot(
+        actionSummary = lastActionSummary,
+        receiptSummary = lastReceiptSummary,
+        outcomeTier = lastOutcomeTier?.name,
+        screenChanged = lastScreenChanged,
+        guardReason = pendingGuardBlock?.reason,
+        stuckCount = stuck,
+    )
 
     private fun finishLoopExhausted(session: AgentLoopSession): RunResult {
         if (stop.isStopped()) return session.finishWith(STATUS_STOPPED)

@@ -16,6 +16,7 @@ internal class LocalAgentController(
     private val onStepSnapshot: ((Int, NotebookSnapshot) -> Unit)? = null,
     private val extraContext: () -> List<String> = { emptyList() },
     private val toolbox: HarnessToolbox = object : HarnessToolbox {},
+    private val runtimeLog: RuntimeLogSink? = null,
 ) {
     private val vlmClient = VlmClient(config, httpClient, stop)
 
@@ -68,5 +69,6 @@ internal class LocalAgentController(
         memory = { store.loadMemory().map { "${it.key}=${it.value}" } + extraContext() },
         onStepSnapshot = onStepSnapshot,
         toolbox = toolbox,
+        runtimeLog = runtimeLog,
     )
 }

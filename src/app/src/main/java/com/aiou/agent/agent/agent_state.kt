@@ -33,7 +33,8 @@ internal data class AgentState(
             .put("stuck_threshold", config.stuckThreshold)
             .put("capture_short_side", config.captureMaxShortSide)
             .put("max_history", config.maxHistory)
-            .put("history_days", config.historyMaxAgeDays))
+            .put("history_days", config.historyMaxAgeDays)
+            .put("runtime_log_quota_mb", config.runtimeLogQuotaMb))
         .put("task_records", JSONArray().apply {
             records.forEach { record ->
                 put(JSONObject()
@@ -98,6 +99,13 @@ internal data class AgentState(
                     },
                     maxHistory = config.int("max_history").also { require(it > 0) },
                     historyMaxAgeDays = config.int("history_days").also { require(it > 0) },
+                    runtimeLogQuotaMb = if (config.has("runtime_log_quota_mb")) {
+                        config.int("runtime_log_quota_mb").also {
+                            require(it in AgentConfig.MIN_RUNTIME_LOG_QUOTA_MB..AgentConfig.MAX_RUNTIME_LOG_QUOTA_MB)
+                        }
+                    } else {
+                        AgentConfig.DEFAULT_RUNTIME_LOG_QUOTA_MB
+                    },
                 ),
                 records = readRecords(root.getJSONArray("task_records")),
                 memory = readMemory(root.getJSONObject("user_memory")),

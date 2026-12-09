@@ -25,6 +25,7 @@ internal data class AgentConfig(
     val captureMaxShortSide: Int = DEFAULT_CAPTURE_SHORT_SIDE,
     val maxHistory: Int = DEFAULT_MAX_HISTORY,
     val historyMaxAgeDays: Int = DEFAULT_HISTORY_MAX_AGE_DAYS,
+    val runtimeLogQuotaMb: Int = DEFAULT_RUNTIME_LOG_QUOTA_MB,
 ) {
     fun isStandaloneReady(): Boolean = validationError() == null
 
@@ -72,6 +73,8 @@ internal data class AgentConfig(
             "模型截图短边上限需在 $MIN_CAPTURE_SHORT_SIDE..$MAX_CAPTURE_SHORT_SIDE 像素"
         maxHistory < 1 -> "历史条数上限须为正数"
         historyMaxAgeDays < 1 -> "清理天数须为正数"
+        runtimeLogQuotaMb !in MIN_RUNTIME_LOG_QUOTA_MB..MAX_RUNTIME_LOG_QUOTA_MB ->
+            "运行日志容量上限需在 $MIN_RUNTIME_LOG_QUOTA_MB..$MAX_RUNTIME_LOG_QUOTA_MB MB"
         else -> null
     }
 
@@ -87,6 +90,9 @@ internal data class AgentConfig(
         const val DEFAULT_MAX_HISTORY = 50
         const val DEFAULT_HISTORY_MAX_AGE_DAYS = 30
         const val MAX_STEPS_LIMIT = 1024
+        const val DEFAULT_RUNTIME_LOG_QUOTA_MB = 100
+        const val MIN_RUNTIME_LOG_QUOTA_MB = 10
+        const val MAX_RUNTIME_LOG_QUOTA_MB = 1000
 
         internal fun endpoint(baseUrl: String, path: String): String {
             val trimmed = baseUrl.trim().trimEnd('/')

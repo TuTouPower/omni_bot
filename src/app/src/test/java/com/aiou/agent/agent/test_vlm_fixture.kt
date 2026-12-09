@@ -15,6 +15,7 @@ internal fun testAgentConfig(
     captureMaxShortSide: Int = AgentConfig.DEFAULT_CAPTURE_SHORT_SIDE,
     maxHistory: Int = AgentConfig.DEFAULT_MAX_HISTORY,
     historyMaxAgeDays: Int = AgentConfig.DEFAULT_HISTORY_MAX_AGE_DAYS,
+    runtimeLogQuotaMb: Int = AgentConfig.DEFAULT_RUNTIME_LOG_QUOTA_MB,
 ): AgentConfig = AgentConfig(
     hidToken = hidToken,
     scopeMode = scopeMode,
@@ -26,6 +27,7 @@ internal fun testAgentConfig(
     captureMaxShortSide = captureMaxShortSide,
     maxHistory = maxHistory,
     historyMaxAgeDays = historyMaxAgeDays,
+    runtimeLogQuotaMb = runtimeLogQuotaMb,
 ).withVlm(vlmBaseUrl, vlmApiKey, vlmModel)
 
 internal fun AgentConfig.withVlm(

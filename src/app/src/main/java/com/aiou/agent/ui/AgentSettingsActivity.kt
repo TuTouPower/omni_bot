@@ -35,6 +35,7 @@ import com.aiou.agent.agent.AndroidKeystoreSecretStore
 import com.aiou.agent.agent.ExecutionLimitMode
 import com.aiou.agent.agent.LocalAgentStore
 import com.aiou.agent.agent.PeripheralStatusSnapshot
+import com.aiou.agent.agent.RuntimeLogStore
 import com.aiou.agent.agent.SecretStore
 import com.aiou.agent.agent.StandaloneAgentHost
 import com.aiou.agent.agent.VlmMultimodalProbe
@@ -57,6 +58,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okio.buffer
 import okio.source
+import java.util.zip.ZipInputStream
 
 internal fun bindBlePointerPolicy(
     pointerGroup: RadioGroup,
@@ -97,6 +99,7 @@ internal enum class SettingsSheetKind(val title: String) {
     EXECUTION_LIMIT("执行上限"),
     RUN_SCOPE("运行模式"),
     STANDBY_CHECKUP("后台待命与四项体检"),
+    RUNTIME_LOG("运行日志与截图"),
     BACKUP("本机口令加密备份"),
     DEBUG("电脑画面共享与硬急停"),
 }
@@ -118,6 +121,7 @@ class AgentSettingsActivity : AppCompatActivity() {
     private var pendingConnectAction: (() -> Unit)? = null
     private var editingVlmProfileId: String? = null
     private var vlmEditorGeneration = 0
+    private var runtimeLogUsedBytes: Long = 0L
     private val vlmTester: VlmMultimodalTester by lazy {
         vlmTesterFactory?.invoke(this) ?: VlmMultimodalProbe()
     }
@@ -136,6 +140,11 @@ class AgentSettingsActivity : AppCompatActivity() {
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         uri?.let { importOtaFirmware(it) }
+    }
+    private val exportRuntimeLogs = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        uri?.let { exportRuntimeLogsTo(it) }
     }
     private val importDebugPairing = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -297,6 +306,8 @@ class AgentSettingsActivity : AppCompatActivity() {
             }
         )
         announceStepsCheck.isChecked = currentConfig.announceSteps
+        val runtimeQuotaInput = findViewById<EditText>(R.id.etRuntimeLogQuotaMb)
+        runtimeQuotaInput.setText(currentConfig.runtimeLogQuotaMb.toString())
 
         scopeGroup.setOnCheckedChangeListener { _, checkedId ->
             val selectedScope = if (checkedId == R.id.rbScopeDevTest) {
@@ -581,8 +592,45 @@ class AgentSettingsActivity : AppCompatActivity() {
             }
         }
 
-        findViewById<Button>(R.id.btnSheetToggleStandby).setOnClickListener {
-            val service = AiOuAccessibilityService.instance
+        val saveRuntimeLogQuota = findViewById<Button>(R.id.btnSaveRuntimeLogQuota)
+        saveRuntimeLogQuota.setOnClickListener {
+            val parsed = runtimeQuotaInput.text.toString().trim().toIntOrNull() ?: -1
+            if (parsed !in AgentConfig.MIN_RUNTIME_LOG_QUOTA_MB..AgentConfig.MAX_RUNTIME_LOG_QUOTA_MB) {
+                status.text = "运行日志容量上限需在 " +
+                    "${AgentConfig.MIN_RUNTIME_LOG_QUOTA_MB}..${AgentConfig.MAX_RUNTIME_LOG_QUOTA_MB} MB"
+                return@setOnClickListener
+            }
+            val updated = currentConfig.copy(runtimeLogQuotaMb = parsed)
+            saveRuntimeLogQuota.isEnabled = false
+            lifecycleScope.launch {
+                try {
+                    withContext(Dispatchers.IO) { store.saveConfig(updated) }
+                    currentConfig = updated
+                    withContext(Dispatchers.IO) {
+                        StandaloneAgentHost.runtimeLogStore(this@AgentSettingsActivity, store).enforceQuota()
+                    }
+                    status.text = "运行日志容量上限已保存：$parsed MB"
+                    refreshRuntimeLogUsage()
+                    renderGroupedSummary()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    status.text = "保存运行日志容量上限失败，请重试。"
+                } finally {
+                    saveRuntimeLogQuota.isEnabled = true
+                }
+            }
+        }
+
+        findViewById<Button>(R.id.btnClearRuntimeLogs).setOnClickListener {
+            confirmAndClearRuntimeLogs(status)
+        }
+
+        findViewById<Button>(R.id.btnExportRuntimeLogs).setOnClickListener {
+            exportRuntimeLogs.launch("aiou-runtime-logs.zip")
+        }
+
+        findViewById<Button>(R.id.btnSheetToggleStandby).setOnClickListener {            val service = AiOuAccessibilityService.instance
             if (service == null) {
                 ReadinessNavigator.launchWithFallback(
                     this,
@@ -650,6 +698,7 @@ class AgentSettingsActivity : AppCompatActivity() {
 
         renderPeripheralAndWake()
         renderOta()
+        refreshRuntimeLogUsage()
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -692,6 +741,7 @@ class AgentSettingsActivity : AppCompatActivity() {
         if (activeSheet == SettingsSheetKind.STANDBY_CHECKUP) {
             renderStandbyCheckupSheet()
         }
+        refreshRuntimeLogUsage()
     }
 
     override fun onDestroy() {
@@ -933,6 +983,15 @@ class AgentSettingsActivity : AppCompatActivity() {
         )
 
         // 4. 外观与数据分组
+        SettingsUiBuilder.addChevronRow(
+            context = this,
+            group = groupDataRows,
+            tagValue = SettingsUiBuilder.TAG_ROW_RUNTIME_LOG,
+            label = "运行日志与逐步截图",
+            valueText = runtimeLogUsageLabel(),
+            onClick = { openSheet(SettingsSheetKind.RUNTIME_LOG) },
+        )
+
         val historyLabel = if (historyCount > 0) "$historyCount 条" else "暂无记录"
         SettingsUiBuilder.addChevronRow(
             context = this,
@@ -1136,8 +1195,93 @@ class AgentSettingsActivity : AppCompatActivity() {
             .show()
     }
 
-    internal fun openWakeWordsSubpage() {
-        closeSheet()
+    private fun runtimeLogUsageLabel(): String =
+        "${RuntimeLogStore.formatBytes(runtimeLogUsedBytes)} / ${currentConfig.runtimeLogQuotaMb} MB"
+
+    private fun renderRuntimeLogSheet() {
+        findViewById<TextView>(R.id.tvRuntimeLogUsage).text = runtimeLogUsageLabel()
+    }
+
+    private fun refreshRuntimeLogUsage() {
+        if (!storeReadable) return
+        lifecycleScope.launch {
+            val used = withContext(Dispatchers.IO) {
+                runCatching {
+                    StandaloneAgentHost.runtimeLogStore(this@AgentSettingsActivity, store).usage().usedBytes
+                }.getOrDefault(runtimeLogUsedBytes)
+            }
+            if (isDestroyed) return@launch
+            runtimeLogUsedBytes = used
+            renderRuntimeLogSheet()
+            renderGroupedSummary()
+        }
+    }
+
+    private fun confirmAndClearRuntimeLogs(status: TextView) {
+        if (!storeReadable) {
+            status.text = "本机存储未就绪，请先恢复加密备份。"
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("清空运行日志与截图")
+            .setMessage("确定删除本机留存的全部任务运行日志与步骤截图吗？密钥、任务对话记录与设置都会保留。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("清空") { _, _ ->
+                lifecycleScope.launch {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            StandaloneAgentHost.clearRuntimeLogs(this@AgentSettingsActivity, store)
+                        }
+                        runtimeLogUsedBytes = 0L
+                        renderRuntimeLogSheet()
+                        renderGroupedSummary()
+                        status.text = "已清空本机运行日志与截图"
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        status.text = "清空运行日志失败，请重试。"
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun exportRuntimeLogsTo(uri: Uri) {
+        val status = findViewById<TextView>(R.id.tvConfigStatus)
+        status.text = "正在后台打包运行日志与截图…"
+        lifecycleScope.launch {
+            try {
+                val entryCount = withContext(Dispatchers.IO) {
+                    val logs = StandaloneAgentHost.runtimeLogStore(this@AgentSettingsActivity, store)
+                    val stream = checkNotNull(contentResolver.openOutputStream(uri))
+                    stream.use { logs.exportZip(it) }
+                    var count = 0
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        ZipInputStream(input).use { zip ->
+                            var entry = zip.nextEntry
+                            while (entry != null) {
+                                count++
+                                zip.closeEntry()
+                                entry = zip.nextEntry
+                            }
+                        }
+                    }
+                    count
+                }
+                status.text = if (entryCount > 0) {
+                    "运行日志与截图已打包导出（$entryCount 个文件）"
+                } else {
+                    "当前暂无可导出的运行日志与截图"
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                status.text = "导出运行日志失败，请核对保存位置后重试。"
+            }
+        }
+    }
+
+    internal fun openWakeWordsSubpage() {        closeSheet()
         inWakeWordsSubpage = true
         findViewById<View>(R.id.llSettingsMainView).visibility = View.GONE
         findViewById<View>(R.id.llWakeWordsView).visibility = View.VISIBLE
@@ -1160,6 +1304,7 @@ class AgentSettingsActivity : AppCompatActivity() {
             SettingsSheetKind.EXECUTION_LIMIT to findViewById<View>(R.id.panelExecutionLimit),
             SettingsSheetKind.RUN_SCOPE to findViewById<View>(R.id.panelRunScope),
             SettingsSheetKind.STANDBY_CHECKUP to findViewById<View>(R.id.panelStandbyCheckup),
+            SettingsSheetKind.RUNTIME_LOG to findViewById<View>(R.id.panelRuntimeLog),
             SettingsSheetKind.BACKUP to findViewById<View>(R.id.panelBackup),
             SettingsSheetKind.DEBUG to findViewById<View>(R.id.panelDebug),
         )
@@ -1169,6 +1314,11 @@ class AgentSettingsActivity : AppCompatActivity() {
             if (currentConfig.vlmProfiles.isEmpty()) openVlmEditor(null)
         }
         if (kind == SettingsSheetKind.STANDBY_CHECKUP) renderStandbyCheckupSheet()
+        if (kind == SettingsSheetKind.RUNTIME_LOG) {
+            findViewById<EditText>(R.id.etRuntimeLogQuotaMb).setText(currentConfig.runtimeLogQuotaMb.toString())
+            renderRuntimeLogSheet()
+            refreshRuntimeLogUsage()
+        }
         if (kind == SettingsSheetKind.DEBUG) renderDebugSheet()
         findViewById<View>(R.id.flSheetBackdrop).visibility = View.VISIBLE
     }

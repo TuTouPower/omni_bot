@@ -54,9 +54,11 @@ internal class VlmClient(
                     } else {
                         "http_${response.code}"
                     }
-                    return Decision(error = error)
+                    return Decision(error = error, rawResponse = raw)
                 }
-                ActionParser.parse(raw)
+                ActionParser.parse(raw).let { decision ->
+                    if (decision.rawResponse == null) decision.copy(rawResponse = raw) else decision
+                }
             }
         } catch (_: IOException) {
             Decision(error = "transport")

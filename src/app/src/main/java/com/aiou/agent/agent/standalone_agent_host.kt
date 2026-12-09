@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -105,6 +106,7 @@ internal object StandaloneAgentHost {
     private var reconnectGeneration: Long = 0L
 
     @Volatile private var lastAppContext: Context? = null
+    @Volatile private var runtimeLogs: RuntimeLogStore? = null
     @Volatile private var session: BleBridgeSession? = null
     @Volatile private var transport: BleGattTransport? = null
     @Volatile private var clientOverride: BleHidClient? = null
@@ -360,6 +362,26 @@ internal object StandaloneAgentHost {
         }
         recordVersionFlow.value = recordVersionFlow.value + 1
     }
+
+    /** 应用私有目录中的运行日志与逐步截图留存，按用户配置的容量上限滚动裁剪。 */
+    internal fun runtimeLogStore(context: Context, agentStore: LocalAgentStore): RuntimeLogStore {
+        val root = File(context.applicationContext.filesDir, RuntimeLogStore.DIRECTORY)
+        synchronized(lock) {
+            runtimeLogs?.let { existing -> if (existing.root == root) return existing }
+            return RuntimeLogStore(
+                root = root,
+                quotaBytes = { agentStore.loadConfig().runtimeLogQuotaMb.toLong() * RuntimeLogStore.MB },
+            ).also { runtimeLogs = it }
+        }
+    }
+
+    fun clearRuntimeLogs(context: Context, store: LocalAgentStore) {
+        runtimeLogStore(context, store).clearAll()
+    }
+
+    /** 后续开放 API（t0125）只读查询入口。 */
+    internal fun runtimeLogReader(context: Context, store: LocalAgentStore): RuntimeLogReader =
+        runtimeLogStore(context, store)
 
     fun startGoal(
         context: Context,
@@ -969,6 +991,7 @@ internal object StandaloneAgentHost {
             voiceRuntime = null
             uiVoiceStatusObserver = null
             connectedHidToken = ""
+            runtimeLogs = null
             closeSessionLocked()
             taskRunning.set(false)
             otaRunning.set(false)
@@ -1345,6 +1368,7 @@ internal object StandaloneAgentHost {
                 }
             },
             extraContext = { buildExtraContext(store, config.scopeMode) },
+            runtimeLog = RuntimeLogSinkAdapter(runtimeLogStore(appContext, store)) { store.loadConfig() },
             toolbox = object : HarnessToolbox {
                 override fun listApps(query: String): String =
                     if (config.scopeMode == AgentScopeMode.DAILY) {

@@ -149,6 +149,7 @@ internal data class Decision(
     val notes: List<String> = emptyList(),
     val progress: String? = null,
     val requestImage: Boolean = false,
+    val rawResponse: String? = null,
 ) {
     fun resolvedActions(): List<AgentAction> = when {
         actions.isNotEmpty() -> actions
