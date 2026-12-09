@@ -1,0 +1,30 @@
+# t0149 Round 3 真机缺陷修复后 Mac serial 复核（wake 通道 + swipe 时长边界）
+time: 2026-12-10T05:18:40+08:00
+port: /dev/cu.usbmodem84C7BB5B12482 (DTR+RTS)
+firmware: 默认 16MB 合固件（preserve-nvs 刷入，1,242,204 B app / ESP-SR 模型 13 套）
+firmware token configured: True (value redacted)
+context: 缺陷 ①（CDC 通道 wake_list 回 err unknown command）与缺陷 ②（/v1/actions/swipe 允许 100..5000 而固件拒 >2000）修复后复测
+
+>>> hello
+<<< err auth
+>>> hello <token>
+<<< ok hello
+>>> 1 wake_list
+<<< 1 ok {"active":"haixiaoou","words":["nihaoxiaozhi","sophia","hiandy","hijason","hijoy","hitelly","hijolly","xiaoyutongxue","haixiaoou","haixiaoxiang","haixiaowu","hixiaoxing","himiaomiao"]}
+>>> 2 wake_set haixiaoou
+<<< 2 ok
+>>> 3 swipe 100 200 900 1000 2500
+<<< 3 ok
+>>> 4 swipe 100 200 900 1000 5000
+<<< 4 ok
+>>> 5 swipe 100 200 900 1000 5001
+<<< 5 err usage: swipe X1 Y1 X2 Y2 [duration]
+>>> 6 status
+<<< 6 ok {"up":63202,"heap":94172,"mode":"usb_abs","transport":"usb_cdc","usb":"ok","ble":"unavailable","ble_abs":true,"path_guard":true,"keyboard":false,"mic":"absent","ble_paired":true,"pairing_window_open":false,"pairing_window_remaining_sec":0,"fw_version":"0.5.0","ota_slot":"app0","ota_active":false}
+
+## 结论
+
+- `wake_list` 在 CDC 通道返回 `ok <catalog>`（13 套可用唤醒词，active=haixiaoou），不再落为 `err unknown command`。
+- `wake_set <当前词>` 经延迟回复通道返回 `2 ok`（音频任务切词后由 `replyToWakeChange()` 写回同一端口；选择当前词不写入新 NVS 偏好）。
+- `swipe` 2500ms 与 5000ms 均执行成功，5001ms 仍按 usage 拒绝：固件上限已与 `/v1/actions/swipe` 的 100..5000 契约一致。
+- `status` 报 `transport=usb_cdc`、`mode=usb_abs`，USB 挂载期 BLE 广播按契约抑制（`ble=unavailable`）。

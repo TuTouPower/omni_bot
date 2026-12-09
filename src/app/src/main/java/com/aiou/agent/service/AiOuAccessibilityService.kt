@@ -86,6 +86,7 @@ class AiOuAccessibilityService : AccessibilityService() {
         } else {
             status.value = SharingState(connected = true)
         }
+        StandaloneAgentHost.ensureUsbWatcher(applicationContext)
         StandaloneAgentHost.triggerAutoReconnectIfEligible(applicationContext, reason = "service_connected")
         runCatching {
             com.aiou.agent.api.OpenApiServiceHost.sync(

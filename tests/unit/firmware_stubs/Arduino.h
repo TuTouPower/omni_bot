@@ -137,11 +137,52 @@ inline String operator+(const String &a, char b) { return String(a.str() + b); }
 class SerialStub {
  public:
   void begin(unsigned long) {}
-  void print(const String &value) { firmware_test::serial_output += value.str(); }
-  void print(const char *value) { firmware_test::serial_output += value ? value : ""; }
-  void println(const String &value) { firmware_test::serial_output += value.str() + "\n"; }
-  void println(const char *value) { firmware_test::serial_output += std::string(value ? value : "") + "\n"; }
-  void println() { firmware_test::serial_output += "\n"; }
+
+  // Receive side models the native USB CDC queue: the probe feeds the exact
+  // bytes Android would bulk-write, including split or coalesced frames.
+  int available() const { return static_cast<int>(input_.size() - in_pos_); }
+  int read() {
+    if (in_pos_ >= input_.size()) return -1;
+    return static_cast<unsigned char>(input_[in_pos_++]);
+  }
+  void testFeed(const std::string &bytes) {
+    input_.insert(input_.end(), bytes.begin(), bytes.end());
+  }
+  void testReset() {
+    input_.clear();
+    in_pos_ = 0;
+    output_.clear();
+  }
+  std::string testOutput() const { return output_; }
+
+  size_t write(const uint8_t *buffer, size_t size) {
+    if (buffer && size) {
+      output_.append(reinterpret_cast<const char *>(buffer), size);
+      firmware_test::serial_output.append(reinterpret_cast<const char *>(buffer), size);
+    }
+    return size;
+  }
+  size_t write(uint8_t value) {
+    output_.push_back(static_cast<char>(value));
+    firmware_test::serial_output.push_back(static_cast<char>(value));
+    return 1;
+  }
+  void flush() {}
+  void print(const String &value) { writeText(value.str()); }
+  void print(const char *value) { writeText(value ? std::string(value) : std::string()); }
+  void println(const String &value) { writeText(value.str() + "\n"); }
+  void println(const char *value) { writeText(std::string(value ? value : "") + "\n"); }
+  void println() { writeText("\n"); }
+
+ private:
+  void writeText(const std::string &text) {
+    output_ += text;
+    firmware_test::serial_output += text;
+  }
+
+  std::vector<uint8_t> input_;
+  std::size_t in_pos_ = 0;
+  std::string output_;
 };
 
 class EspStub {
@@ -152,4 +193,5 @@ class EspStub {
 inline void log_e(const char *) {}
 
 extern SerialStub Serial;
+extern SerialStub Serial0;
 extern EspStub ESP;

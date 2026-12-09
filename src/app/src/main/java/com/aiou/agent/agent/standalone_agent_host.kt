@@ -24,6 +24,8 @@ import com.aiou.agent.bridge.BundledFirmwareSource
 import com.aiou.agent.bridge.HidProtocol
 import com.aiou.agent.bridge.BleOtaClient
 import com.aiou.agent.bridge.BleOtaGatt
+import com.aiou.agent.bridge.ControlTransport
+import com.aiou.agent.bridge.AndroidWiredEndpointSource
 import com.aiou.agent.bridge.HidLinkException
 import com.aiou.agent.bridge.HidMode
 import com.aiou.agent.bridge.OtaImageValidator
@@ -31,7 +33,12 @@ import com.aiou.agent.bridge.OtaPhase
 import com.aiou.agent.bridge.OtaProtocolParser
 import com.aiou.agent.bridge.OtaTransport
 import com.aiou.agent.bridge.OtaUpgradeOutcome
+import com.aiou.agent.bridge.UsbCdcDeviceFilter
+import com.aiou.agent.bridge.UsbCdcTransport
+import com.aiou.agent.bridge.UsbPeripheralKey
+import com.aiou.agent.bridge.UsbSerialEndpoint
 import com.aiou.agent.bridge.ValidatedOtaImage
+import com.aiou.agent.bridge.WiredEndpointSource
 import com.aiou.agent.executor.AndroidBleAbsProbe
 import com.aiou.agent.executor.PointerExecutor
 import com.aiou.agent.executor.SharedPrefsBlePointerPreferenceStore
@@ -41,6 +48,7 @@ import com.aiou.agent.service.AiOuAccessibilityService
 import com.aiou.agent.service.AutoRecoveryPreferences
 import com.aiou.agent.service.CaptureShotResult
 import com.aiou.agent.service.OnDemandFrameSource
+import com.aiou.agent.service.UsbPeripheralWatcher
 import com.aiou.agent.ui.MainActivity
 import com.aiou.agent.voice.AudioRecordPhoneMicCapture
 import com.aiou.agent.voice.FilteredVoiceFeedback
@@ -91,6 +99,14 @@ internal data class OtaUiState(
 
 /** 生产入口总装：管理蓝牙执行桥、按需取屏画面源、语音交互、无线固件升级、跨应用胶囊状态与全局急停。 */
 internal object StandaloneAgentHost {
+    /** Wired control link: native USB CDC transport plus its numbered-command client. */
+    private class WiredSession(
+        val transport: UsbCdcTransport,
+        val client: BleHidClient,
+        /** Device that backs this session; null when the link was opened outside the watcher. */
+        val deviceKey: UsbPeripheralKey? = null,
+    )
+
     private const val TAG = "AiOuStandalone"
     private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -127,6 +143,11 @@ internal object StandaloneAgentHost {
     @Volatile private var runtimeLogs: RuntimeLogStore? = null
     @Volatile private var session: BleBridgeSession? = null
     @Volatile private var transport: BleGattTransport? = null
+    @Volatile private var wiredSession: WiredSession? = null
+    @Volatile private var usbWatcher: UsbPeripheralWatcher? = null
+    @Volatile private var wiredEndpointSource: WiredEndpointSource? = null
+    /** 测试接缝：覆盖 USB 拔线后的蓝牙回退动作，避免单测触达真实 BluetoothManager。 */
+    @Volatile internal var bleRestoreOverride: ((Context, String) -> Unit)? = null
     @Volatile private var clientOverride: BleHidClient? = null
     @Volatile private var pointerExecutor: PointerExecutor? = null
     @Volatile private var textRouter: TextInputRouter? = null
@@ -283,11 +304,230 @@ internal object StandaloneAgentHost {
         sessionFlow.value = state
     }
 
+    /**
+     * 监听原生 USB 插拔：授权 CDC 复合设备即接管为有线控制链路，拔线清理并回退 BLE。
+     *
+     * 有线链路不需要蓝牙权限或配对；USB 权限仅在未授权时申请一次。
+     * 注册接收器后立即做一次已插入设备对账：进程冷启动、无障碍服务重绑或
+     * Activity 由 `USB_DEVICE_ATTACHED` 拉起时，广播早已派发完毕，只能靠这次对账接管，
+     * 否则固件静默 BLE 广播期间会没有任何可用控制通道。
+     */
+    fun ensureUsbWatcher(context: Context) {
+        val appContext = context.applicationContext
+        lastAppContext = appContext
+        synchronized(lock) {
+            if (usbWatcher == null) {
+                val watcher = UsbPeripheralWatcher(
+                    context = appContext,
+                    onDeviceAttached = { key -> scheduleWiredReconcile(attached = true, deviceKey = key) },
+                    onDeviceDetached = { key -> scheduleWiredReconcile(attached = false, deviceKey = key) },
+                )
+                usbWatcher = watcher
+                watcher.start()
+            }
+        }
+        scheduleWiredReconcile(attached = true, deviceKey = null)
+    }
+
+    private fun scheduleWiredReconcile(attached: Boolean, deviceKey: UsbPeripheralKey?) {
+        val appContext = lastAppContext ?: return
+        reconnectExecutor.execute {
+            runCatching {
+                if (attached) handleUsbAttached(appContext, deviceKey) else handleUsbDetached(appContext, deviceKey)
+            }.onFailure { Log.w(TAG, "USB 热切处理失败: ${it.message}") }
+        }
+    }
+
+    internal fun handleUsbAttached(context: Context, deviceKey: UsbPeripheralKey?) {
+        // Attach filtering stays in the discovery layer; an unknown vendor is
+        // refused here so unrelated plugs never prompt for USB permission.
+        if (deviceKey != null && deviceKey.vendorId != UsbCdcDeviceFilter.ESPRESSIF_VENDOR_ID) return
+        val active = synchronized(lock) { wiredSession }
+        if (active != null && active.client.connected) return
+        // A wired session whose auth layer died cannot recover in place: drop it
+        // so a fresh CDC handshake can be opened on the endpoint below.
+        val hadDeadWired = active != null
+        if (hadDeadWired) synchronized(lock) { closeWiredLocked() }
+        val source = wiredEndpointSource
+            ?: AndroidWiredEndpointSource().also { wiredEndpointSource = it }
+        val endpoint = runCatching {
+            source.acquire(context.applicationContext, requestPermission = true)
+        }.getOrNull()
+        if (endpoint == null) {
+            if (hadDeadWired) restoreBleAfterWired(context, connectedHidToken)
+            return
+        }
+        attachWiredControl(
+            context = context,
+            endpoint = endpoint.endpoint,
+            deviceKey = deviceKey ?: endpoint.deviceKey,
+        )
+    }
+
+    /**
+     * 拔线：只有当前有线会话所依赖的设备真正离开时才断开。
+     *
+     * 系统未提供 `EXTRA_DEVICE`（null）或拔出的是鼠标/存储盘等其他设备时保持
+     * 会话不动——真实广播总是携带设备，未知来源不足以否定一条健康链路。
+     */
+    internal fun handleUsbDetached(context: Context, deviceKey: UsbPeripheralKey?): PeripheralStatusSnapshot {
+        if (deviceKey == null) return peripheralFlow.value
+        val active = synchronized(lock) { wiredSession } ?: return peripheralFlow.value
+        val activeKey = active.deviceKey ?: return peripheralFlow.value
+        if (activeKey.deviceId != deviceKey.deviceId) return peripheralFlow.value
+        return detachWiredControl(context)
+    }
+
+    /**
+     * 有线接管：先关闭 BLE 会话释放其输入，再建立 CDC 会话并优先走 `usb_abs`。
+     * 握手失败时恢复原 BLE 连接，绝不并发双写。
+     */
+    internal fun attachWiredControl(
+        context: Context,
+        endpoint: UsbSerialEndpoint,
+        token: String? = null,
+        deviceKey: UsbPeripheralKey? = null,
+    ): PeripheralStatusSnapshot {
+        val appContext = context.applicationContext
+        lastAppContext = appContext
+        ensureInitialized()
+        refreshBundledFirmware(appContext)
+        val trimmed = (token ?: resolveSavedHidToken(appContext)).trim()
+        var restoreBle = false
+        synchronized(lock) {
+            closeWiredLocked()
+            val hadBle = session != null || clientOverride != null
+            cancelBackgroundReconnectLocked()
+            closeSessionLocked()
+            val newTransport = UsbCdcTransport(endpoint)
+            val client = BleHidClient(newTransport, trimmed) { handleWiredSessionLost(newTransport) }
+            val connected = try {
+                if (!newTransport.connect()) {
+                    false
+                } else {
+                    client.connect()
+                    true
+                }
+            } catch (error: Exception) {
+                Log.w(TAG, "有线控制握手失败: ${error.message}")
+                false
+            }
+            if (!connected) {
+                runCatching { client.close() }
+                restoreBle = hadBle
+                updatePeripheral {
+                    disconnectedPeripheralSnapshot(it, "usb").copy(
+                        linkSummary = "USB 控制通道未建立",
+                        lastError = "USB 有线鉴权失败：请确认外设已刷新版固件",
+                    )
+                }
+            } else {
+                wiredSession = WiredSession(newTransport, client, deviceKey)
+                newTransport.onDisconnected = { handleWiredLinkLost(newTransport) }
+                connectedHidToken = trimmed
+                AutoRecoveryPreferences.markPeripheralConnected(appContext)
+                installControlStackLocked(
+                    appContext = appContext,
+                    client = client,
+                    identity = newTransport.peripheralIdentity(),
+                    kind = ControlTransport.USB_CDC,
+                )
+            }
+        }
+        if (restoreBle) restoreBleAfterWired(appContext, trimmed)
+        return peripheralFlow.value
+    }
+
+    /** 拔线：立即清理有线传输与指针栈，随后按主人绑定记录回退 BLE。 */
+    internal fun detachWiredControl(context: Context): PeripheralStatusSnapshot {
+        val appContext = context.applicationContext
+        var wasWired: Boolean
+        synchronized(lock) {
+            wasWired = wiredSession != null
+            if (wasWired) {
+                closeWiredLocked()
+                pointerExecutor = null
+                textRouter = null
+                lastFirmwareHidReady = false
+                lastFirmwareBleHidReady = false
+                updatePeripheral {
+                    disconnectedPeripheralSnapshot(it, "usb_unplugged").copy(
+                        linkSummary = "USB 已断开",
+                        lastError = "USB 控制通道已断开",
+                    )
+                }
+            }
+        }
+        if (wasWired) restoreBleAfterWired(appContext)
+        return peripheralFlow.value
+    }
+
+    private fun closeWiredLocked() {
+        val active = wiredSession ?: return
+        wiredSession = null
+        active.transport.onDisconnected = null
+        // client.close() closes the transport; markDisconnected keeps
+        // resetOnReconnect so a BLE fallback first sends `reset`.
+        runCatching { active.client.close() }
+    }
+
+    private fun handleWiredLinkLost(source: UsbCdcTransport) {
+        if (wiredSession?.transport !== source) return
+        val appContext = lastAppContext ?: return
+        reconnectExecutor.execute { runCatching { detachWiredControl(appContext) } }
+    }
+
+    /**
+     * The wired client lost its authenticated session (a tagged `err auth` that
+     * could not be retried mid-gesture, for example). The transport is still open,
+     * so no `onDisconnected` fires and the old code kept reporting `usb_cdc`
+     * forever. Publish the honest disconnected state, then reattach when the
+     * device is still present or fall back to Bluetooth when it is gone.
+     */
+    private fun handleWiredSessionLost(source: UsbCdcTransport) {
+        if (wiredSession?.transport !== source) return
+        val appContext = lastAppContext ?: return
+        updatePeripheral { disconnectedPeripheralSnapshot(it, "usb_session_lost") }
+        reconnectExecutor.execute {
+            runCatching {
+                if (synchronized(lock) { wiredSession?.transport !== source }) return@runCatching
+                if (source.isAttached()) {
+                    handleUsbAttached(appContext, null)
+                    // A device that stays plugged but refuses a fresh handshake
+                    // must not leave the phone with no control link at all.
+                    val recovered = synchronized(lock) {
+                        wiredSession != null || session != null || clientOverride != null
+                    }
+                    if (!recovered) restoreBleAfterWired(appContext, connectedHidToken)
+                } else {
+                    detachWiredControl(appContext)
+                }
+            }.onFailure { Log.w(TAG, "USB 有线会话恢复失败: ${it.message}") }
+        }
+    }
+
+    private fun restoreBleAfterWired(context: Context, preferredToken: String? = null) {
+        val token = preferredToken?.takeIf { it.isNotBlank() }
+            ?: connectedHidToken.ifBlank { resolveSavedHidToken(context) }
+        val override = bleRestoreOverride
+        if (override != null) {
+            override(context, token)
+            return
+        }
+        if (token.isNotBlank() && runCatching { checkHasBondedPeripheral(context) }.getOrDefault(false)) {
+            connectPeripheral(context, token)
+            return
+        }
+        updatePeripheral { it.copy(lastError = "USB 已断开，未发现已绑定的蓝牙外设") }
+    }
+
     fun connectPeripheral(context: Context, token: String): PeripheralStatusSnapshot {
         val appContext = context.applicationContext
         lastAppContext = appContext
         ensureInitialized()
         refreshBundledFirmware(appContext)
+        // 有线控制已就绪时禁止并行打开 GATT 会话，避免双写。
+        if (wiredSession != null) return peripheralFlow.value
         val trimmed = token.trim()
         if (trimmed.isEmpty()) {
             return updatePeripheral {
@@ -388,13 +628,7 @@ internal object StandaloneAgentHost {
         if (connectOutcome != null) {
             newSession.close()
             return@synchronized updatePeripheral {
-                it.copy(
-                    connected = false,
-                    hidReady = false,
-                    bleHidReady = false,
-                    linkSummary = "未连接到外设",
-                    lastError = connectOutcome,
-                )
+                connectFailedPeripheralSnapshot(it, connectOutcome)
             }
         }
         cancelBackgroundReconnectLocked()
@@ -1210,12 +1444,18 @@ internal object StandaloneAgentHost {
         otaTransportFactory = factory
     }
 
+    /** 测试接缝：注入 USB 端点来源，避免单测触达真实 UsbManager。 */
+    internal fun installTestWiredEndpointSource(source: WiredEndpointSource?) {
+        wiredEndpointSource = source
+    }
+
     fun disconnectPeripheral() {
         voiceRuntime?.cancelAll()
         synchronized(lock) {
             cancelBackgroundReconnectLocked()
             lastAppContext?.let { AutoRecoveryPreferences.markPeripheralManuallyDisconnected(it) }
             connectedHidToken = ""
+            closeWiredLocked()
             closeSessionLocked()
             updatePeripheral {
                 PeripheralStatusSnapshot(
@@ -1246,6 +1486,7 @@ internal object StandaloneAgentHost {
             cancelBackgroundReconnectLocked()
             lastAppContext?.let { AutoRecoveryPreferences.markPeripheralManuallyDisconnected(it) }
             connectedHidToken = ""
+            closeWiredLocked()
             closeSessionLocked()
             updatePeripheral {
                 PeripheralStatusSnapshot(
@@ -1386,7 +1627,11 @@ internal object StandaloneAgentHost {
         })(context)
 
     internal fun activeTransport(): BleGattTransport? = transport
-    internal fun activeClient(): BleHidClient? = clientOverride ?: session?.client
+    internal fun activeClient(): BleHidClient? = clientOverride ?: wiredSession?.client ?: session?.client
+    internal fun activeControlTransport(): ControlTransport =
+        clientOverride?.let { ControlTransport.NONE }
+            ?: wiredSession?.let { if (it.client.connected) ControlTransport.USB_CDC else ControlTransport.NONE }
+            ?: session?.let { ControlTransport.BLE_GATT } ?: ControlTransport.NONE
     internal fun activePointer(): PointerExecutor? = pointerExecutor
     internal fun activeTextRouter(): TextInputRouter? = textRouter
 
@@ -1398,6 +1643,7 @@ internal object StandaloneAgentHost {
     ) {
         synchronized(lock) {
             cancelBackgroundReconnectLocked()
+            closeWiredLocked()
             closeSessionLocked()
             clientOverride = client
             pointerExecutor = pointer
@@ -1439,6 +1685,11 @@ internal object StandaloneAgentHost {
             uiVoiceStatusObserver = null
             connectedHidToken = ""
             runtimeLogs = null
+            closeWiredLocked()
+            usbWatcher?.stop()
+            usbWatcher = null
+            wiredEndpointSource = null
+            bleRestoreOverride = null
             closeSessionLocked()
             taskRunning.set(false)
             otaRunning.set(false)
@@ -1993,16 +2244,32 @@ internal object StandaloneAgentHost {
     ): PeripheralStatusSnapshot {
         session = newSession
         transport = newTransport
+        return installControlStackLocked(
+            appContext = appContext,
+            client = newSession.client,
+            identity = newTransport.peripheralIdentity(),
+            kind = ControlTransport.BLE_GATT,
+        )
+    }
+
+    /** 指针执行器、文字路由与状态快照共用一套装配，BLE 与有线仅传输不同。 */
+    private fun installControlStackLocked(
+        appContext: Context,
+        client: BleHidClient,
+        identity: com.aiou.agent.bridge.PeripheralIdentity?,
+        kind: ControlTransport,
+    ): PeripheralStatusSnapshot {
+        // A real link replaces any test-injected client so `activeClient()` and
+        // pointer traffic can never diverge from the installed transport.
+        clientOverride = null
         registerInputDeviceMonitorLocked(appContext)
         val agentStore = LocalAgentStore(appContext, AndroidKeystoreSecretStore(appContext))
         ensureVoiceRuntime(appContext, agentStore)
         voiceRuntime?.syncVoiceSourceMode(resolveVoiceSourceMode(agentStore))
         val prefs = SharedPrefsBlePointerPreferenceStore(appContext)
-        val deviceKey = SharedPrefsBlePointerPreferenceStore.currentDeviceKey(
-            newTransport.peripheralIdentity()?.address
-        )
+        val deviceKey = SharedPrefsBlePointerPreferenceStore.currentDeviceKey(identity?.address)
         val executor = PointerExecutor(
-            client = newSession.client,
+            client = client,
             preferenceStore = prefs,
             deviceKey = deviceKey,
             bleAbsProbe = AndroidBleAbsProbe(),
@@ -2018,11 +2285,14 @@ internal object StandaloneAgentHost {
         }
 
         return updatePeripheral {
-            buildConnectedPeripheralSnapshot(newSession.client)
+            buildConnectedPeripheralSnapshot(client, kind)
         }
     }
 
-    internal fun buildConnectedPeripheralSnapshot(client: BleHidClient): PeripheralStatusSnapshot {
+    internal fun buildConnectedPeripheralSnapshot(
+        client: BleHidClient,
+        kind: ControlTransport = ControlTransport.BLE_GATT,
+    ): PeripheralStatusSnapshot {
         val statusResult = runCatching { client.statusInfo() }
         val status = statusResult.getOrNull()
         val catalogResult = runCatching { client.wakeList() }
@@ -2077,6 +2347,7 @@ internal object StandaloneAgentHost {
             otaState = otaInfo?.state.orEmpty(),
             otaRollbackDetected = otaInfo?.rollbackDetected ?: false,
             otaLastInvalidSlot = otaInfo?.lastInvalidSlot,
+            transport = status?.transport ?: kind,
         )
     }
 
@@ -2125,6 +2396,7 @@ internal object StandaloneAgentHost {
                     blePaired = parsed.blePaired ?: cur.blePaired,
                     pairingWindowOpen = parsed.pairingWindowOpen ?: cur.pairingWindowOpen,
                     pairingWindowRemainingSec = parsed.pairingWindowRemainingSec ?: cur.pairingWindowRemainingSec,
+                    transport = parsed.transport ?: cur.transport,
                     lastError = clearedErr,
                 )
             }
@@ -2203,7 +2475,19 @@ internal fun disconnectedPeripheralSnapshot(
     connected = false,
     hidReady = false,
     bleHidReady = false,
+    // `transport` means "active control link": a dropped link must report none,
+    // otherwise `/v1/peripheral` keeps advertising the stale wired/Bluetooth link.
+    transport = ControlTransport.NONE,
     linkSummary = "外设已断开（$state）",
+)
+
+/** GATT 连接失败同样必须撤销旧 `transport`，否则未连接时仍会报 `ble_gatt`。 */
+internal fun connectFailedPeripheralSnapshot(
+    current: PeripheralStatusSnapshot,
+    error: String,
+): PeripheralStatusSnapshot = disconnectedPeripheralSnapshot(current, "connect_failed").copy(
+    linkSummary = "未连接到外设",
+    lastError = error,
 )
 
 /** 重连鉴权成功但 HID 报告面尚未复核前发布显式校验中态，禁止沿用断链前的绿色就绪。 */

@@ -27,6 +27,7 @@ std::vector<std::shared_ptr<TestClientState>> clients;
 }  // namespace firmware_test
 
 SerialStub Serial;
+SerialStub Serial0;
 EspStub ESP;
 WiFiStub WiFi;
 MDNSStub MDNS;

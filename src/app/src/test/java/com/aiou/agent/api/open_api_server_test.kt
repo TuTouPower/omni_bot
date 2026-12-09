@@ -447,7 +447,18 @@ class OpenApiServerTest {
         assertEquals(200, request(port, "POST", "/v1/actions/launch", """{"package":"com.aiou.testapp"}""").first)
         assertEquals(200, request(port, "POST", "/v1/actions/back").first)
         assertEquals(200, request(port, "POST", "/v1/actions/home").first)
-        assertEquals(8, runtime.atomicCalls)
+        // duration_ms 上限与固件 kSwipeMsMax 一致：2500ms 属合法区间并原样下发，
+        // 5001ms 仍在 API 边界外被拒。
+        assertEquals(
+            200,
+            request(port, "POST", "/v1/actions/swipe", """{"x1":10,"y1":20,"x2":10,"y2":900,"duration_ms":2500}""").first,
+        )
+        assertEquals(2500, (runtime.actions.last() as AgentAction.Swipe).durationMs)
+        assertEquals(
+            400,
+            request(port, "POST", "/v1/actions/swipe", """{"x1":10,"y1":20,"x2":10,"y2":900,"duration_ms":5001}""").first,
+        )
+        assertEquals(9, runtime.atomicCalls)
         assertTrue(runtime.actions[3] is AgentAction.Type)
         val typed = runtime.actions[3] as AgentAction.Type
         assertEquals(500, typed.resolvedTargetX)

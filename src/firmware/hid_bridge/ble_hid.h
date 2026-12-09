@@ -249,6 +249,18 @@ public:
     return advertisingWanted_;
   }
 
+  // Wired control (native USB CDC) or a mounted USB HID path keeps the radio
+  // silent: the cable already carries both control and input. The pairing
+  // policy below still owns connection admission, so this only gates the
+  // advertising radio, never `allowsConnection()` or the handshake watchdog.
+  void setAdvertisingSuppressed(bool suppressed) {
+    advertisingSuppressed_.store(suppressed, std::memory_order_release);
+  }
+
+  bool advertisingSuppressed() const {
+    return advertisingSuppressed_.load(std::memory_order_acquire);
+  }
+
   void service() {
     const uint32_t now = millis();
     bool wantAdv = false;
@@ -257,6 +269,7 @@ public:
       pairing_.refresh(now);
       wantAdv = pairing_.shouldAdvertise(now);
     }
+    const bool advAllowed = wantAdv && !advertisingSuppressed();
     if (pruneBonds_.exchange(false)) {
       pruneUnauthorizedBonds();
     }
@@ -271,7 +284,7 @@ public:
     }
     const bool idle = peer_.load(std::memory_order_acquire) == NO_PEER;
     auto advertising = BLE.getAdvertising();
-    if (!wantAdv) {
+    if (!advAllowed) {
       reAdvertisePending_.store(false);
       if (advertisingWanted_ || advertising.isAdvertising()) {
         advertisingWanted_ = false;
@@ -431,6 +444,7 @@ private:
   std::atomic<bool> pruneBonds_{false};
   std::atomic<bool> unpairing_{false};
   std::atomic<bool> reAdvertisePending_{false};
+  std::atomic<bool> advertisingSuppressed_{false};
   bool advertisingWanted_ = false;
   uint32_t lastAdvAttemptMs_ = 0;
   uint32_t advEarliestMs_ = 0;

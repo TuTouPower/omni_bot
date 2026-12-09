@@ -288,6 +288,7 @@ internal data class PeripheralStatusSnapshot(
     val otaState: String = "",
     val otaRollbackDetected: Boolean = false,
     val otaLastInvalidSlot: String? = null,
+    val transport: com.aiou.agent.bridge.ControlTransport = com.aiou.agent.bridge.ControlTransport.NONE,
 )
 
 /** 端侧任务执行器：将 LocalAgentRuntime 动作绑定到纯鼠标 PointerExecutor、免键盘 TextInputRouter 与全局急停。 */

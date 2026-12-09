@@ -79,6 +79,7 @@ internal class StandaloneOpenApiRuntime(
             .put("mode", snap.mode.name.lowercase())
             .put("hid_ready", snap.hidReady)
             .put("ble_hid_ready", snap.bleHidReady)
+            .put("transport", snap.transport.name.lowercase())
             .put("active_wake_word", snap.activeWakeWord)
             .put("wake_words", JSONArray(snap.wakeWords))
             .put("ble_paired", snap.blePaired ?: JSONObject.NULL)

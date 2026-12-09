@@ -106,10 +106,10 @@ def test_unauthenticated_input_command_is_rejected_without_command(probe):
     out = session_lines(probe, [(100, "1 ping"), (110, "2 move 40 0")])
     lines = out.strip().splitlines()
     assert lines[0] == (
-        f"kind=rejected release=0 reply={b'err auth'.hex()} id= cmd=unknown auth=0 epoch=0"
+        f"kind=rejected release=0 reply={b'err auth'.hex()} id={b'1'.hex()} cmd=unknown auth=0 epoch=0"
     )
     assert lines[1] == (
-        f"kind=rejected release=0 reply={b'err auth'.hex()} id= cmd=unknown auth=0 epoch=0"
+        f"kind=rejected release=0 reply={b'err auth'.hex()} id={b'2'.hex()} cmd=unknown auth=0 epoch=0"
     )
 
 
@@ -142,7 +142,7 @@ def test_oversized_frame_is_rejected_and_keeps_session(probe):
     lines = out.strip().splitlines()
     assert lines[1] == (
         f"kind=rejected release=0 reply={b'err line too long'.hex()} "
-        "id= cmd=unknown auth=1 epoch=1"
+        f"id={b'1'.hex()} cmd=unknown auth=1 epoch=1"
     )
     assert lines[2].startswith("kind=command")
     assert "cmd=ping" in lines[2]
@@ -176,7 +176,8 @@ def test_session_timeout_releases_and_deauthenticates(probe):
     lines = out.strip().splitlines()
     assert lines[1].startswith("kind=command")
     assert lines[2] == (
-        f"kind=timed_out release=1 reply={b'err auth'.hex()} id= cmd=unknown auth=0 epoch=1"
+        f"kind=timed_out release=1 reply={b'err auth'.hex()} id={b'2'.hex()} "
+        "cmd=unknown auth=0 epoch=1"
     )
 
 
@@ -236,7 +237,8 @@ def test_empty_token_bare_hello_rejected_on_unauthorized_link(probe):
         f"kind=auth_fail release=0 reply={b'err auth'.hex()} id= cmd=unknown auth=0 epoch=1"
     )
     assert lines[1] == (
-        f"kind=rejected release=0 reply={b'err auth'.hex()} id= cmd=unknown auth=0 epoch=1"
+        f"kind=rejected release=0 reply={b'err auth'.hex()} id={b'1'.hex()} "
+        "cmd=unknown auth=0 epoch=1"
     )
 
 
@@ -299,7 +301,8 @@ def test_unpair_requires_authenticated_gatt_session(probe):
     )
     lines = out.strip().splitlines()
     assert lines[0] == (
-        f"kind=rejected release=0 reply={b'err auth'.hex()} id= cmd=unknown auth=0 epoch=0"
+        f"kind=rejected release=0 reply={b'err auth'.hex()} id={b'1'.hex()} "
+        "cmd=unknown auth=0 epoch=0"
     )
     assert lines[2] == (
         f"kind=command release=0 reply= id={b'2'.hex()} cmd=unpair auth=1 epoch=1"

@@ -1,0 +1,16 @@
+# t0149 AC-0005 真机 C-to-C 直连、系统蓝牙关闭取证
+time: 2026-12-10T04:57:22+0800
+bluetooth_on(before): 1 -> (after svc disable): 0
+
+## /v1/peripheral
+{"connected":true,"link_summary":"外设已连接（模式：usb_abs）","mode":"usb_abs","hid_ready":true,"ble_hid_ready":false,"transport":"usb_cdc","active_wake_word":"","wake_words":[],"ble_paired":true,"pairing_window_open":false,"pairing_window_remaining_sec":0,"firmware_version":"0.5.0","ota_slot":"app0","ota_state":"valid","bundled_firmware_version":"0.5.0","bundled_firmware_sha256":"4393ce365af4f6d853d1466897f4a33f95c7196862b55fa4f30a1fed084f71f7","bundled_firmware_error":null,"firmware_update_available":false,"firmware_update_status":"up_to_date","ota_active":false,"ota_progress_percent":0,"last_error":"读取板载唤醒词失败：固件拒绝指令: err unknown command","wake_catalog_error":"读取板载唤醒词失败：固件拒绝指令: err unknown command"}
+
+## 点击（蓝牙关闭，外设 USB_ABS）
+before: com.aiou.testapp | ['@3 文本:当前页面：首页(500,202)']
+tap(500,450) -> {"ok":true,"action":"tap","detail":"","text_committed":true}
+after: com.aiou.testapp | ['@1 文本:列表页(500,105)']
+
+## 滑动（蓝牙关闭，外设 USB_ABS）：顶部下拉通知栏
+focus_before: mCurrentFocus=Window{e6dfa7 u0 com.meizu.flyme.launcher/com.android.launcher3.uioverrides.QuickstepLauncher
+swipe(500,30)->(500,700) -> {"ok":true,"action":"swipe","detail":"","text_committed":true}
+focus_after: mCurrentFocus=Window{8a69105 u0 NotificationShade

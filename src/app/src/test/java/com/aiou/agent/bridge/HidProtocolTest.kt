@@ -193,6 +193,36 @@ class HidProtocolTest {
     }
 
     @Test
+    fun `parseStatus treats transport as an optional strictly validated field`() {
+        val wired = HidProtocol.parseStatus(
+            """{"mode":"usb_abs","transport":"usb_cdc","usb":"ok","ble":"unavailable","ble_abs":true,"path_guard":true,"keyboard":false}"""
+        )
+        assertEquals(ControlTransport.USB_CDC, wired.transport)
+        val wireless = HidProtocol.parseStatus(
+            """{"mode":"ble_abs","transport":"ble_gatt","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false}"""
+        )
+        assertEquals(ControlTransport.BLE_GATT, wireless.transport)
+        val idle = HidProtocol.parseStatus(
+            """{"mode":"usb_abs","transport":"none","usb":"ok","ble":"unavailable","ble_abs":true,"path_guard":true,"keyboard":false}"""
+        )
+        assertEquals(ControlTransport.NONE, idle.transport)
+        val legacy = HidProtocol.parseStatus(
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false}"""
+        )
+        assertNull(legacy.transport)
+        for (bad in listOf(
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"transport":1}""",
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"transport":"wifi_tcp"}""",
+        )) {
+            try {
+                HidProtocol.parseStatus(bad)
+                fail("非法 transport 字段应被拒绝: $bad")
+            } catch (_: HidProtocolException) {
+            }
+        }
+    }
+
+    @Test
     fun `parseControlEvent dispatches board button events and ignores status payloads`() {
         assertEquals(
             PeripheralControlEvent.BUTTON_MIC_REQUEST,

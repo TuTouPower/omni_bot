@@ -20,6 +20,7 @@ data class HidStatus(
     val pairingWindowOpen: Boolean? = null,
     val pairingWindowRemainingSec: Int? = null,
     val micState: HidMicState = HidMicState.UNKNOWN,
+    val transport: ControlTransport? = null,
 )
 
 interface HidTransport {
@@ -44,6 +45,12 @@ class BleHidClient(
     private val transport: HidTransport,
     private val token: String,
     private val maxPending: Int = 4,
+    /**
+     * Invoked once when a live authenticated session dies on its own (not on
+     * owner-initiated [close]). The wired host uses it to reopen the CDC link or
+     * fall back to Bluetooth instead of stranding a dead session.
+     */
+    private val onSessionLost: (() -> Unit)? = null,
 ) {
     private class SessionAuthExpiredException : Exception()
 
@@ -55,6 +62,7 @@ class BleHidClient(
     private var authenticated = false
     private var resetOnReconnect = false
     private var stopping = false
+    @Volatile private var closing = false
     @Volatile internal var stopEpoch = 0
         private set
     @Volatile
@@ -72,6 +80,12 @@ class BleHidClient(
 
     fun connect() = authenticateSession(expectedAuthEpoch = null, expectedStopEpoch = null)
 
+    /**
+     * 空口令出厂固件只接受裸 `hello`（BLE 加密主人链路或 USB 直连物理链路），
+     * 非空口令固件严格校验 `hello <token>`。
+     */
+    private fun helloCommand(): String = if (token.isBlank()) "hello" else "hello $token"
+
     private fun authenticateSession(expectedAuthEpoch: Int?, expectedStopEpoch: Int?) {
         synchronized(authLock) {
             val shouldHandshake = synchronized(stateLock) {
@@ -86,7 +100,7 @@ class BleHidClient(
                 throw HidLinkException("BLE 链路未连接，拒绝鉴权")
             }
             val reply = try {
-                transport.write("hello $token").trim()
+                transport.write(helloCommand()).trim()
             } catch (error: Exception) {
                 markDisconnected()
                 throw HidLinkException("BLE 鉴权通信失败: ${error.message}")
@@ -175,9 +189,15 @@ class BleHidClient(
     private fun exchange(id: Int, command: String, write: (String) -> String): String {
         return try {
             val reply = write(HidProtocol.buildRequest(id, command))
-            HidProtocol.replyPayload(reply, id) ?: run {
-                if (reply.trim() == "err auth") throw SessionAuthExpiredException()
-                throw HidLinkException("收到非本指令回复: $reply")
+            val body = HidProtocol.replyBody(reply, id)
+            when {
+                // A tagged `err auth` is the firmware telling this exact request
+                // that the session epoch was reset (USB suspend/reattach). A bare
+                // `err auth` covers transports that cannot tag it.
+                body == "err auth" || (body == null && reply.trim() == "err auth") ->
+                    throw SessionAuthExpiredException()
+                body == null -> throw HidLinkException("收到非本指令回复: $reply")
+                else -> HidProtocol.payloadFrom(body, reply)
             }
         } catch (error: SessionAuthExpiredException) {
             throw error
@@ -241,10 +261,11 @@ class BleHidClient(
             nextId++
         }
         try {
-            exchange(id, "reset", transport::writeEmergency)
-        } catch (_: SessionAuthExpiredException) {
-            synchronized(stateLock) { resetOnReconnect = true }
-        } catch (_: HidLinkException) {
+            // Emergency path writes the frame without waiting for a reply: the
+            // transport must reach the firmware even while a gesture reply is
+            // still pending, so no reply routing or timeout applies here.
+            transport.writeEmergency(HidProtocol.buildRequest(id, "reset"))
+        } catch (_: Exception) {
             synchronized(stateLock) { resetOnReconnect = true }
         } finally {
             synchronized(stateLock) { stopping = false }
@@ -257,16 +278,21 @@ class BleHidClient(
     }
 
     private fun markDisconnected() {
-        synchronized(stateLock) {
+        val notify = synchronized(stateLock) {
+            val wasLive = authenticated && !closing
             authenticated = false
             stopEpoch++
             pending.clear()
             resetOnReconnect = true
             disconnectCount++
+            wasLive
         }
+        // Run outside the lock: the host may synchronously re-enter the client.
+        if (notify) runCatching { onSessionLost?.invoke() }
     }
 
     fun close() {
+        closing = true
         transport.close()
         markDisconnected()
     }

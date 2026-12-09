@@ -25,7 +25,11 @@ static_assert(kTapHoldMs >= 80 && kTapHoldMs <= 100 && kTapHoldMs < 500,
 constexpr long kHoldMsMin = 100;
 constexpr long kHoldMsMax = 5000;
 constexpr long kSwipeMsMin = 100;
-constexpr long kSwipeMsMax = 2000;
+// Same ceiling as /v1/actions/swipe (`duration_ms` 100..5000) and kHoldMsMax: a
+// slow swipe only spreads the same report sequence over more time, so the older
+// 2000ms cap turned a contract-valid request into a usage error.
+constexpr long kSwipeMsMax = 5000;
+static_assert(kSwipeMsMax == kHoldMsMax, "swipe and hold duration ceilings must match");
 constexpr long kPressForMsMin = 1;
 constexpr long kPressForMsMax = 60000;
 

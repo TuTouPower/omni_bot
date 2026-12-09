@@ -162,6 +162,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         StandaloneAgentHost.ensureInitialized()
         StandaloneAgentHost.refreshBundledFirmware(applicationContext)
+        StandaloneAgentHost.ensureUsbWatcher(applicationContext)
         binding = ActivityMainBinding.inflate(layoutInflater)
         binding.root.applyEdgeToEdgeInsets()
         setContentView(binding.root)

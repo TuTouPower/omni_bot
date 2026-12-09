@@ -43,9 +43,17 @@ class GattControlSession {
 
   GattFrameResult feed(const std::string &frame, uint32_t now_ms) {
     GattFrameResult out;
+    // Capture a numeric request id up front so every rejection that answers a
+    // numbered request can be tagged with it: the USB CDC client routes replies
+    // by id, so an untagged `err auth` / syntax rejection would strand its
+    // waiter until the reply timeout.
+    std::string prefix_id;
+    std::string prefix_rest;
+    const bool has_request_id = splitRequest(frame, &prefix_id, &prefix_rest);
     if (frame.size() > kGattMaxFrameBytes) {
       out.kind = GattFrameResult::Kind::kRejected;
       out.reply = "err line too long";
+      if (has_request_id) out.request_id = prefix_id;
       return out;
     }
 
@@ -71,6 +79,7 @@ class GattControlSession {
     if (!authenticated_) {
       out.kind = GattFrameResult::Kind::kRejected;
       out.reply = "err auth";
+      if (has_request_id) out.request_id = prefix_id;
       return out;
     }
 
@@ -79,6 +88,7 @@ class GattControlSession {
       out.releaseRequired = true;
       out.kind = GattFrameResult::Kind::kTimedOut;
       out.reply = "err auth";
+      if (has_request_id) out.request_id = prefix_id;
       return out;
     }
 
@@ -93,6 +103,7 @@ class GattControlSession {
     if (!parsed.ok) {
       out.kind = GattFrameResult::Kind::kRejected;
       out.reply = "err " + parsed.error;
+      out.request_id = id;
       return out;
     }
     last_activity_ = now_ms;

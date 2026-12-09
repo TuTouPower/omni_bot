@@ -425,4 +425,14 @@ class BleHidClientTest {
         )
         assertTrue(client.connected)
     }
+
+    @Test
+    fun `empty token build sends a bare hello`() {
+        val transport = FakeTransport()
+        transport.rawReplies["hello"] = "ok hello"
+        val client = BleHidClient(transport, "", 4)
+        client.connect()
+        assertEquals(listOf("hello"), transport.writes)
+        assertTrue(client.connected)
+    }
 }

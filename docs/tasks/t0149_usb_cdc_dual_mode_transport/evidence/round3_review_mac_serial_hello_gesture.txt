@@ -1,0 +1,34 @@
+# t0149 Round 3 review 返工后 Mac serial 复核（手势在途 hello + wake_list）
+time: 2026-12-10T05:47:00+08:00
+port: /dev/cu.usbmodem84C7BB5B12482 (pyserial, DTR+RTS)
+firmware: 默认 16MB 合固件（preserve-nvs 刷入 build/unified，app 1,242,320 B / 唤醒模型 13 套）
+firmware token configured: True (value redacted, transcript 以 <token> 代替)
+context: f0012 修复（手势内 USB 控制路径先释放后回包）后的真板复核；同时复核 wake_list 与中断后手势可用性
+
+## 命令转录（时间戳为脚本 monotonic 起点后的相对毫秒）
+
++3943.2ms >>> hello
++3944.2ms <<< err auth
++4556.7ms >>> hello <token>
++4557.9ms <<< ok hello
++5163.9ms >>> 1 wake_list
++5166.3ms <<< 1 ok {"active":"haixiaoou","words":["nihaoxiaozhi","sophia","hiandy","hijason","hijoy","hitelly","hijolly","xiaoyutongxue","haixiaoou","haixiaoxiang","haixiaowu","hixiaoxing","himiaomiao"]}
++5775.5ms >>> 2 hold 540 1200 4000 + hello <token>
++5778.1ms <<< ok hello
++5778.4ms <<< 2 err gesture interrupted
++8812.6ms >>> 3 status
++8814.9ms <<< 3 ok {"up":15994,"heap":94124,"mode":"usb_abs","transport":"usb_cdc","usb":"ok","ble":"unavailable","ble_abs":true,"path_guard":true,"keyboard":false,"mic":"absent","ble_paired":true,"pairing_window_open":false,"pairing_window_remaining_sec":0,"fw_version":"0.5.0","ota_slot":"app0","ota_active":false}
++9427.7ms >>> 4 swipe 300 300 300 900 800
++10289.6ms <<< 4 ok
++11509.0ms >>> 5 status
++11514.8ms <<< 5 ok {"up":18691,"heap":93800,"mode":"usb_abs","transport":"usb_cdc","usb":"ok","ble":"unavailable","ble_abs":true,"path_guard":true,"keyboard":false,"mic":"absent","ble_paired":true,"pairing_window_open":false,"pairing_window_remaining_sec":0,"fw_version":"0.5.0","ota_slot":"app0","ota_active":false}
++12121.2ms >>> 6 ping
++12122.5ms <<< 6 ok
+
+## 结论
+
+- `hello <token> -> ok hello`；裸 `hello -> err auth`（非空令牌镜像预期），握手正常。
+- `1 wake_list -> 1 ok {"active":"haixiaoou","words":[...13 套]}`，CDC 通道唤醒词目录仍正常。
+- 手势在途补发 `hello <token>`：hold 4000ms 开始后 ~2ms 内收到第二条 `ok hello`（+5778.1ms），随后 `2 err gesture interrupted`（+5778.4ms）。修复前该 `ok hello` 会被 `releaseRequired` 分支的 `continue` 丢弃，客户端只能等 8s 回复超时；真板行为与宿主探针 `usb_cdc_hello_during_gesture` 一致。
+- 中断后 `4 swipe 300 300 300 900 800 -> 4 ok`，`6 ping -> 6 ok`，`status` 保持 `mode=usb_abs`、`transport=usb_cdc`、`usb=ok`、`ble=unavailable`（有线期广播抑制不变）。
+- 本轮未触碰手机蓝牙开关、输入法与账号。
