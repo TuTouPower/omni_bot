@@ -191,8 +191,6 @@ internal object StandaloneAgentHost {
 
     fun isExecutionBusy(): Boolean = taskRunning.get() || atomicRunning.get() || otaRunning.get()
 
-    internal fun isAtomicRunning(): Boolean = atomicRunning.get()
-
     fun ensureInitialized() {
         synchronized(lock) {
             if (AgentStopHub.isDefaultHid()) {
@@ -534,6 +532,7 @@ internal object StandaloneAgentHost {
                 return ExecutionResult(
                     ok = false,
                     reason = "已有任务或原子操作在执行，请先等待或急停",
+                    error = ActionError(ActionErrorCode.BUSY, "已有任务或原子操作在执行，请先等待或急停", retryable = true),
                 )
             }
             atomicRunning.set(true)
@@ -553,13 +552,25 @@ internal object StandaloneAgentHost {
                 val reason = RiskGuard.reason(snapshot, riskGuardEnabled = true)
                 if (reason != null) {
                     releaseExecutionClaim(task = false)
-                    return ExecutionResult(false, "风险拦截：$reason")
+                    return ExecutionResult(
+                        ok = false,
+                        reason = "风险拦截：$reason",
+                        error = ActionError(ActionErrorCode.RISK_BLOCKED, "风险拦截：$reason", retryable = false),
+                    )
                 }
                 if (AgentPackages.isSelfPackage(snapshot.foregroundPackage) &&
                     !ActionGuardrailState.isAllowedOnSelfApp(action)
                 ) {
                     releaseExecutionClaim(task = false)
-                    return ExecutionResult(false, "风险拦截：禁止对助手自身界面执行原子操作")
+                    return ExecutionResult(
+                        ok = false,
+                        reason = "风险拦截：禁止对助手自身界面执行原子操作",
+                        error = ActionError(
+                            ActionErrorCode.RISK_BLOCKED,
+                            "风险拦截：禁止对助手自身界面执行原子操作",
+                            retryable = false,
+                        ),
+                    )
                 }
             }
         } else if (scopeMode == AgentScopeMode.DEV_TEST) {
@@ -568,7 +579,15 @@ internal object StandaloneAgentHost {
                 val snapshot = AccessibilityUiObserver(serviceProvider = { service }).snapshot()
                 if (!snapshot.locked && !AgentPackages.isPackageAllowed(snapshot.foregroundPackage, scopeMode)) {
                     releaseExecutionClaim(task = false)
-                    return ExecutionResult(false, "开发测试模式仅允许测试靶场与系统界面：${snapshot.foregroundPackage}")
+                    return ExecutionResult(
+                        ok = false,
+                        reason = "开发测试模式仅允许测试靶场与系统界面：${snapshot.foregroundPackage}",
+                        error = ActionError(
+                            ActionErrorCode.RISK_BLOCKED,
+                            "开发测试模式仅允许测试靶场与系统界面：${snapshot.foregroundPackage}",
+                            retryable = false,
+                        ),
+                    )
                 }
             }
         }
@@ -592,6 +611,7 @@ internal object StandaloneAgentHost {
         val metrics = service.resources.displayMetrics
         val observer = AccessibilityUiObserver(
             serviceProvider = { service },
+            secureFrameProvider = { service.isLastCaptureSecure() },
             protectedFieldsAllowed = { allowProtectedFields },
         )
         val indexed = observer.observeIndexed()
@@ -600,15 +620,22 @@ internal object StandaloneAgentHost {
         var screenshotError: String? = null
         var width = 0
         var height = 0
+        // 独立布尔状态：经 observer.snapshot() 消费 secureFrameProvider（包名作用域由服务侧判定），
+        // 不请求截图时取该值，本次截图命中受保护窗口时置真，成功捕获清零。
+        var secureFrame = observer.snapshot().secureFrame
         if (includeScreenshot) {
             when (val shot = service.captureOnDemandShot()) {
                 is CaptureShotResult.Success -> {
                     screenshotBase64 = shot.jpegBase64
                     width = shot.width
                     height = shot.height
+                    secureFrame = false
                 }
                 CaptureShotResult.RateLimited -> screenshotError = "截图被系统限频，请稍后重试"
-                CaptureShotResult.SecureBlocked -> screenshotError = "受保护窗口禁止截图"
+                CaptureShotResult.SecureBlocked -> {
+                    screenshotError = "受保护窗口禁止截图"
+                    secureFrame = true
+                }
                 is CaptureShotResult.Failed -> screenshotError = shot.reason
             }
         }
@@ -616,7 +643,7 @@ internal object StandaloneAgentHost {
             ok = true,
             foregroundPackage = indexed.foregroundPackage,
             locked = service.isDeviceLocked(),
-            secureFrame = screenshotError == "受保护窗口禁止截图",
+            secureFrame = secureFrame,
             passwordField = indexed.elements.any { it.password },
             elementsText = indexed.formattedText,
             elementCount = indexed.elements.size,

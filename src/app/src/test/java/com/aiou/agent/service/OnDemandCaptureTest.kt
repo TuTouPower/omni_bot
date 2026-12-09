@@ -171,6 +171,172 @@ class OnDemandCaptureTest {
         }
     }
 
+    @Test
+    fun `secure frame state comes from the capture provider for both screenshot modes`() {
+        val controller = Robolectric.buildService(AiOuAccessibilityService::class.java).create()
+        val service = controller.get()
+        try {
+            ReflectionHelpers.callInstanceMethod<Void>(service, "onServiceConnected")
+            shadowOf(Looper.getMainLooper()).idle()
+            service.observedWindowsHook = {
+                listOf(
+                    ObservedWindow(
+                        type = AccessibilityWindowInfo.TYPE_APPLICATION,
+                        isActive = true,
+                        packageName = AgentPackages.TEST_APP,
+                        nodes = listOf(
+                            ObservedNode(
+                                label = "首页",
+                                bounds = Rect(100, 200, 400, 320),
+                                clickable = true,
+                                editable = false,
+                                password = false,
+                            ),
+                        ),
+                    ),
+                )
+            }
+            val app = org.robolectric.RuntimeEnvironment.getApplication()
+            val apiRuntime = com.aiou.agent.api.StandaloneOpenApiRuntime(
+                app,
+                com.aiou.agent.agent.LocalAgentStore(app, com.aiou.agent.agent.InMemorySecretStore()),
+            )
+
+            // 上一次捕获命中受保护窗口：即使本次不请求截图，secure_frame 也应如实为 true。
+            service.onDemandShotHook = { cb -> cb(CaptureShotResult.SecureBlocked) }
+            assertEquals(CaptureShotResult.SecureBlocked, service.captureOnDemandShot(timeoutMs = 500L))
+            assertTrue(service.isLastCaptureSecure())
+            val withoutShot = apiRuntime.observation(includeScreenshot = false)
+            assertTrue(withoutShot.getBoolean("secure_frame"))
+            assertTrue(withoutShot.isNull("screenshot_base64"))
+            val hostWithoutShot = com.aiou.agent.agent.StandaloneAgentHost.captureObservation(
+                includeScreenshot = false,
+                allowProtectedFields = true,
+            )
+            assertTrue(hostWithoutShot.secureFrame)
+
+            // 成功捕获后标志清除；请求截图的组合同样如实。
+            service.onDemandShotHook = { cb ->
+                cb(CaptureShotResult.Success("ZmFrZQ==", "hash-ok", 1L, width = 1080, height = 2400))
+            }
+            assertTrue(service.captureOnDemandShot(timeoutMs = 500L) is CaptureShotResult.Success)
+            assertFalse(service.isLastCaptureSecure())
+            val withShot = apiRuntime.observation(includeScreenshot = true)
+            assertFalse(withShot.getBoolean("secure_frame"))
+            val hostWithShot = com.aiou.agent.agent.StandaloneAgentHost.captureObservation(
+                includeScreenshot = true,
+                allowProtectedFields = true,
+            )
+            assertFalse(hostWithShot.secureFrame)
+
+            // 本次请求截图且命中受保护窗口：独立布尔为 true，错误文案仅作描述不参与推导。
+            service.onDemandShotHook = { cb -> cb(CaptureShotResult.SecureBlocked) }
+            val blockedWithShot = com.aiou.agent.agent.StandaloneAgentHost.captureObservation(
+                includeScreenshot = true,
+                allowProtectedFields = true,
+            )
+            assertTrue(blockedWithShot.secureFrame)
+            assertEquals("受保护窗口禁止截图", blockedWithShot.screenshotError)
+
+            // 前台切到其他应用后，陈旧的受保护标志不得继续冒充当前窗口状态。
+            service.observedWindowsHook = {
+                listOf(
+                    ObservedWindow(
+                        type = AccessibilityWindowInfo.TYPE_APPLICATION,
+                        isActive = true,
+                        packageName = "com.example.other",
+                        nodes = listOf(
+                            ObservedNode(
+                                label = "其他页面",
+                                bounds = Rect(100, 200, 400, 320),
+                                clickable = true,
+                                editable = false,
+                                password = false,
+                            ),
+                        ),
+                    ),
+                )
+            }
+            assertFalse(service.isLastCaptureSecure())
+            val afterSwitch = com.aiou.agent.agent.StandaloneAgentHost.captureObservation(
+                includeScreenshot = false,
+                allowProtectedFields = true,
+            )
+            assertFalse(afterSwitch.secureFrame)
+        } finally {
+            service.onDemandShotHook = null
+            service.observedWindowsHook = null
+            service.stopSharing()
+            controller.destroy()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test
+    fun `atomic host action reports typed busy and risk blocked error codes`() {
+        val controller = Robolectric.buildService(AiOuAccessibilityService::class.java).create()
+        val service = controller.get()
+        var windowPackage = AgentPackages.TEST_APP
+        var passwordNode = false
+        try {
+            ReflectionHelpers.callInstanceMethod<Void>(service, "onServiceConnected")
+            shadowOf(Looper.getMainLooper()).idle()
+            service.observedWindowsHook = {
+                listOf(
+                    ObservedWindow(
+                        type = AccessibilityWindowInfo.TYPE_APPLICATION,
+                        isActive = true,
+                        packageName = windowPackage,
+                        nodes = listOf(
+                            ObservedNode(
+                                label = "页面",
+                                bounds = Rect(100, 200, 400, 320),
+                                clickable = true,
+                                editable = passwordNode,
+                                password = passwordNode,
+                            ),
+                        ),
+                    ),
+                )
+            }
+            val host = com.aiou.agent.agent.StandaloneAgentHost
+
+            // BUSY：执行槽被占用时回类型化错误码，不依赖 reason 文案。
+            val atomicField = host::class.java.getDeclaredField("atomicRunning").apply { isAccessible = true }
+            val atomicRunning = atomicField.get(host) as java.util.concurrent.atomic.AtomicBoolean
+            atomicRunning.set(true)
+            try {
+                val busy = host.executeAtomicAction(AgentAction.Tap(10, 20), riskGuardEnabled = true)
+                assertFalse(busy.ok)
+                assertEquals(com.aiou.agent.agent.ActionErrorCode.BUSY, busy.error?.code)
+            } finally {
+                atomicRunning.set(false)
+            }
+
+            // RISK_BLOCKED（密码框风险）：宿主风控分支构造的类型化错误码。
+            windowPackage = "com.tencent.mm"
+            passwordNode = true
+            val risk = host.executeAtomicAction(AgentAction.Tap(10, 20), riskGuardEnabled = true)
+            assertFalse(risk.ok)
+            assertEquals(com.aiou.agent.agent.ActionErrorCode.RISK_BLOCKED, risk.error?.code)
+            assertTrue(risk.reason.contains("密码"))
+
+            // RISK_BLOCKED（自身界面）：普通窗口下对助手自身界面的原子动作被类型化拒绝。
+            windowPackage = AgentPackages.SELF_APP
+            passwordNode = false
+            val self = host.executeAtomicAction(AgentAction.Tap(10, 20), riskGuardEnabled = true)
+            assertFalse(self.ok)
+            assertEquals(com.aiou.agent.agent.ActionErrorCode.RISK_BLOCKED, self.error?.code)
+            assertTrue(self.reason.contains("自身界面"))
+        } finally {
+            service.observedWindowsHook = null
+            com.aiou.agent.agent.StandaloneAgentHost.resetForTest()
+            service.stopSharing()
+            controller.destroy()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
     // Retired in t057 (AC-001): `runtime with real on-demand source blocks as risk on FLAG_SECURE and stops capturing after finish`
     // asserted the pre-t057 double-capture-per-step count (`3L` captures for 1 Tap + Finish).
     // Replaced below by `runtime with on-demand source reuses readback frame, blocks on FLAG_SECURE, and stops cleanly`

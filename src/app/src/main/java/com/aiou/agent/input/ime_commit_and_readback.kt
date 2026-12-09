@@ -191,15 +191,18 @@ data class TextInputReceipt(
     val diagnosticNote: String = "",
     /** 无任何可读编辑节点（纯自绘/画布框）：通道成功执行但无法回读，不禁止用户后续手动提交。 */
     val unobservable: Boolean = false,
+    /** 密码框掩码回读仅确认非空、未核验内容：与 verified 的明文核验严格区分的三态回执。 */
+    val maskedUnverified: Boolean = false,
 ) {
-    /** 已核验上屏，或无节点但通道成功执行（沿用画布框凭成功回执放行的既有语义）。 */
-    fun countsAsCommitted(): Boolean = verified || unobservable
+    /** 已核验上屏、无节点但通道成功执行，或密码框掩码确认非空（既有放行语义）。 */
+    fun countsAsCommitted(): Boolean = verified || unobservable || maskedUnverified
 
     fun formatHonestSummary(requestedText: String): String = buildString {
         append("通道=").append(routeLabel(route))
         if (clearedFirst) append("，已先清空原内容")
         when {
             verified -> append("，回读一致")
+            maskedUnverified -> append("，掩码仅确认非空、未核验内容")
             unobservable -> append("，无可读节点未核验")
             else -> append("，回读不一致")
         }

@@ -18,7 +18,7 @@ project_configured
 
 唤醒自愈真机验收前置：一次性通过 `adb shell pm grant com.aiou.agent android.permission.WRITE_SECURE_SETTINGS` 授权（重装机需重授）。该权限只用于刷新 `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES` 重绑 `AiOuAccessibilityService`，不授予手势能力。真机用例见「唤醒自愈真机验收」。
 
-端侧 Agent 的 JVM 单测位于 `src/app/src/test/java/com/aiou/agent/agent/`、`src/app/src/test/java/com/aiou/agent/service/` 与 `src/app/src/test/java/com/aiou/agent/ui/`，覆盖本地加密配置与历史清理、第 0 层意图直达、OpenAI 多模态请求与单/多动作解析、按需短边缩图与内容区亮度采样、混合自绘列表视觉滚动差量与 `scrollable` 容器保留、滑动双次无变化防重与极值首屏早停拦截、有界确定性动作连发与逐步门禁、自适应快等、风险护栏、来电与自身界面防自噬护栏、发送前未上屏/防重发门禁、画面变化上下文回传、硬急停与闭环状态机；全部离线运行。`t0118` 增补 `ble`/`usb` 状态解析、`BleHogpCoordinator` 的 HOGP 优先窗与有界释放/回连、分裂态 `peripheral_link`/顶栏/告警条/设置页一致告警、`runManagedGoal` 门禁与 `BleAbsProbeOutcome.UNSUPPORTED` 缓存防污染测试。脱离 Mac 的真机全链路验收需要设备空闲与 `t036` 合入，当前登记在 `docs/tasks/t0098_t038_offline_mac_free_agent_verify/task.md`，不进 `test_cmd`。`run_regression.py` 单元测试通过本地回环 HTTP 模拟端侧开放 API 与步骤日志，离线覆盖 `DEV_TEST` 围栏、任务提交/轮询、超时急停、种子复现、状态验证图裁决与五项指标计算。
+端侧 Agent 的 JVM 单测位于 `src/app/src/test/java/com/aiou/agent/agent/`、`src/app/src/test/java/com/aiou/agent/service/` 与 `src/app/src/test/java/com/aiou/agent/ui/`，覆盖本地加密配置与历史清理、第 0 层意图直达、OpenAI 多模态请求与单/多动作解析、按需短边缩图与内容区亮度采样、混合自绘列表视觉滚动差量与 `scrollable` 容器保留、滑动双次无变化防重与极值首屏早停拦截、有界确定性动作连发与逐步门禁、自适应快等、风险护栏、来电与自身界面防自噬护栏、发送前未上屏/防重发门禁、画面变化上下文回传、硬急停与闭环状态机；全部离线运行。`t0118` 增补 `ble`/`usb` 状态解析、`BleHogpCoordinator` 的 HOGP 优先窗与有界释放/回连、分裂态 `peripheral_link`/顶栏/告警条/设置页一致告警、`runManagedGoal` 门禁与 `BleAbsProbeOutcome.UNSUPPORTED` 缓存防污染测试。脱离 Mac 的真机全链路验收需要设备空闲与 `t036` 合入，当前登记在 `docs/tasks/t0098_t038_offline_mac_free_agent_verify/task.md`，不进 `test_cmd`。`run_regression.py` 单元测试通过本地回环 HTTP 模拟端侧开放 API 与步骤日志，离线覆盖 `DEV_TEST` 围栏、任务提交/轮询、超时急停、种子复现、状态验证图裁决与五项指标计算。`t0134` 增补运行日志收尾语义覆盖：正常终态（`finished`/`finished_partial`/`ask_user`/`max_*`）不写 `blocked/terminal` 行而异常终态仍写、重试步按尝试序号命名截图且引用一致、单任务裁剪截图与日志行成对淘汰、内存体积索引总字节精确与配额单次解析、ZIP 流式计数不回读整包、风险/异常持久层与仅日志行裁剪、`VlmClient` 原始响应填充、调低上限 UI 淘汰接线与 1001 越界提示精确断言。
 
 ## doctor_cmd
 
@@ -152,7 +152,7 @@ python3 tests/e2e/test_testapp.py
 
 ## 开放 API 与可关闭风险拦截验收
 
-离线侧由 `OpenApiServerTest`/`OpenApiSkillContractTest` 在本机回环真实 `ServerSocket` 上覆盖：开关关闭不监听、开启绑定与关闭释放端口、缺失/错误/重置后旧 Token 返回 `401`、全任务级/原子级/App 自身与运行日志截图路由、任务或原子占用时 `409`、只读与急停豁免、请求体上限、限流与审计日志不含 Token/请求体、有界连接池过载 `503` 与 accept 异常不再假报监听、运行日志详情只读元数据不加载截图字节，并核对 Skill 文档路径与契约片段。`RiskGuardToggleTest`/`OpenApiRiskConfigTest`/`OpenApiSettingsUiTest` 覆盖风险拦截双态、锁屏底线、开发测试模式包名围栏、密码框定位/输入/提交放行、提示词切换、配置与口令备份往返、设置页开关/Token 生成复制重置与关闭确认。
+离线侧由 `OpenApiServerTest`/`OpenApiSkillContractTest` 在本机回环真实 `ServerSocket` 上覆盖：开关关闭不监听、开启绑定与关闭释放端口、缺失/错误/重置后旧 Token 返回 `401`、全任务级/原子级/App 自身与运行日志截图路由、任务或原子占用时 `409`、只读与急停豁免、请求体上限、限流与审计日志不含 Token/请求体、有界连接池过载 `503` 与 accept 异常不再假报监听、运行日志详情只读元数据不加载截图字节，并核对 Skill 文档路径与契约片段。`t0135` 增补：`secure_frame` 真实捕获提供方双组合、密码框掩码三态回执、来电横幅提示词按风险开关分态、403/409 类型化错误码与文案无关性、日志清空端点删除后 404、HTTP 层 429 与审计行、Token 轮换请求级失效、路由表派生的 Skill 契约与逐路由 405 探针、accept 空闲心跳复位失败计数与原子在途急停、端点推荐地址过滤非 Wi-Fi 接口、风险开关保存失败提示回滚；真机证据链脱敏归档于 `t0135` task 目录 `evidence/`。`RiskGuardToggleTest`/`OpenApiRiskConfigTest`/`OpenApiSettingsUiTest` 覆盖风险拦截双态、锁屏底线、开发测试模式包名围栏、密码框定位/输入/提交放行、提示词切换、配置与口令备份往返、设置页开关/Token 生成复制重置与关闭确认。
 
 真机验收（魅族 20 + ESP32-S3，仅在设备空闲时执行，只操作本 App 与 `com.aiou.testapp`）：
 

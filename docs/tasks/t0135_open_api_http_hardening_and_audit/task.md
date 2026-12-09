@@ -46,17 +46,17 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：`GET /v1/observation` 的 `secure_frame` 来自真实 `secureFrameProvider` 独立布尔字段；`include_screenshot=false`（默认）时受保护窗口如实返回 `true`，不再由中文错误文案反推（服务测试断言两组合）。
-- [ ] AC-0002：密码框掩码回读引入独立回执状态；`clear_first=false` 提交旧值时回执明确「仅确认非空、未核验内容」，不再误报回读一致（测试断言三态回执）。
-- [ ] AC-0003：`callBannerHint` 按 `config.riskGuardEnabled` 分态：拦截开启时提示严禁点击来电横幅，关闭时与 `ActionGuardrailState` 放行语义一致（提示词测试断言）。
-- [ ] AC-0004：403/409 状态由类型化错误码或专用异常产生，不依赖 `reason` 中文前缀匹配；reason 文案变化不把 403/409 降级为 400（测试断言状态码与文案无关）。
-- [ ] AC-0005：死代码与死参数清除（无用 import、`ApiHttpResponse.base64()`、`StandaloneAgentHost.isAtomicRunning()`、`typeAction()` 未解析 `target` 等），既有行为测试全量通过。
-- [ ] AC-0006：删除 `DELETE /v1/runtime-logs` 与 `POST /v1/runtime-logs/clear` 端点，运行期不再经 HTTP 清空取证数据；Skill 契约与端点清单同步不含该端点（路由测试断言 404 或不注册）。
-- [ ] AC-0007：监听仍默认 `0.0.0.0`，威胁模型决策记录入库（`docs/blueprint/decisions/`）可追溯；端点展示的推荐地址过滤蜂窝 `rmnet` 等非 Wi-Fi 接口（测试断言推荐地址选取）。
-- [ ] AC-0008：风险拦截开关保存失败时界面给出错误提示并回滚到已保存值，不静默回弹（UI 测试断言提示与值）。
-- [ ] AC-0009：accept 连续失败计数在监听成功或空闲心跳时重置，跨时段瞬时故障不再永久停止监听；原子在途急停分支有测试（服务测试断言计数归零与急停）。
-- [ ] AC-0010：Token 重置后旧 Token 请求级失效、HTTP 429 限流及审计 `status=429`、设置页端点实际地址与端口及双开关独立启停有断言；Skill 契约测试从服务端路由派生方法/参数/状态码，覆盖 `/v1/tasks/current`（测试断言全量通过）。
-- [ ] [deploy] AC-0011：补齐 t0125 开放 API 真机验收的最小证据链（脱敏 curl 响应、任务 JSON、日志截图/adb 记录）归档至本 task 目录并可复核。
+- [x] AC-0001：`GET /v1/observation` 的 `secure_frame` 来自真实 `secureFrameProvider` 独立布尔字段；`include_screenshot=false`（默认）时受保护窗口如实返回 `true`，不再由中文错误文案反推（服务测试断言两组合）。
+- [x] AC-0002：密码框掩码回读引入独立回执状态；`clear_first=false` 提交旧值时回执明确「仅确认非空、未核验内容」，不再误报回读一致（测试断言三态回执）。
+- [x] AC-0003：`callBannerHint` 按 `config.riskGuardEnabled` 分态：拦截开启时提示严禁点击来电横幅，关闭时与 `ActionGuardrailState` 放行语义一致（提示词测试断言）。
+- [x] AC-0004：403/409 状态由类型化错误码或专用异常产生，不依赖 `reason` 中文前缀匹配；reason 文案变化不把 403/409 降级为 400（测试断言状态码与文案无关）。
+- [x] AC-0005：死代码与死参数清除（无用 import、`ApiHttpResponse.base64()`、`StandaloneAgentHost.isAtomicRunning()`、`typeAction()` 未解析 `target` 等），既有行为测试全量通过。
+- [x] AC-0006：删除 `DELETE /v1/runtime-logs` 与 `POST /v1/runtime-logs/clear` 端点，运行期不再经 HTTP 清空取证数据；Skill 契约与端点清单同步不含该端点（路由测试断言 404 或不注册）。
+- [x] AC-0007：监听仍默认 `0.0.0.0`，威胁模型决策记录入库（`docs/blueprint/decisions/`）可追溯；端点展示的推荐地址过滤蜂窝 `rmnet` 等非 Wi-Fi 接口（测试断言推荐地址选取）。
+- [x] AC-0008：风险拦截开关保存失败时界面给出错误提示并回滚到已保存值，不静默回弹（UI 测试断言提示与值）。
+- [x] AC-0009：accept 连续失败计数在监听成功或空闲心跳时重置，跨时段瞬时故障不再永久停止监听；原子在途急停分支有测试（服务测试断言计数归零与急停）。
+- [x] AC-0010：Token 重置后旧 Token 请求级失效、HTTP 429 限流及审计 `status=429`、设置页端点实际地址与端口及双开关独立启停有断言；Skill 契约测试从服务端路由派生方法/参数/状态码，覆盖 `/v1/tasks/current`（测试断言全量通过）。
+- [x] [deploy] AC-0011：补齐 t0125 开放 API 真机验收的最小证据链（脱敏 curl 响应、任务 JSON、日志截图/adb 记录）归档至本 task 目录并可复核。
 
 ### 可测试性声明
 

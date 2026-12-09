@@ -72,6 +72,35 @@ class RuntimeLogCaptureTest {
             AgentFrame(seq + 1, frame.jpegBase64, "next", frame.capturedAtMs)
     }
 
+    private fun runCapture(
+        decider: Decider,
+        maxSteps: Int = 3,
+        stuckThreshold: Int = 3,
+        limitMode: ExecutionLimitMode = ExecutionLimitMode.STEPS,
+        maxDurationMs: Long = AgentConfig.DEFAULT_MAX_DURATION_SEC * 1_000L,
+    ): Pair<RunResult, RecordingSink> {
+        val sink = RecordingSink()
+        val runtime = LocalAgentRuntime(
+            config = AgentRunConfig(
+                maxSteps = maxSteps, stuckThreshold = stuckThreshold, frameTimeoutMs = 10,
+                limitMode = limitMode, maxDurationMs = maxDurationMs,
+            ),
+            frames = FixedFrames(AgentFrame(1, "AAECAw==", "d1", 1)),
+            observer = FixedObserver(UiSnapshot(AgentPackages.TEST_APP)),
+            decider = decider,
+            actuator = object : Actuator {
+                override fun execute(action: AgentAction): ExecutionResult = ExecutionResult(true)
+                override fun releaseAll() = Unit
+            },
+            feedback = object : AgentFeedback {
+                override fun notify(message: String) = Unit
+            },
+            stop = HardStopController(),
+            runtimeLog = sink,
+        )
+        return runtime.run("捕获任务") to sink
+    }
+
     private class FixedObserver(var snapshot: UiSnapshot) : UiObserver {
         override fun snapshot(): UiSnapshot = snapshot
         override fun elements(): List<String> = listOf("@1 按钮:提交(10,20)")
@@ -164,5 +193,81 @@ class RuntimeLogCaptureTest {
         assertTrue(blocked.snapshot?.passwordField == true)
         assertEquals("AAECAw==", blocked.frame?.jpegBase64)
         assertEquals(LocalAgentRuntime.STATUS_BLOCKED_RISK, sink.finished.single().second.status)
+    }
+
+    @Test
+    fun `normal terminals do not record a blocked terminal row`() {
+        val finished = runCapture(object : Decider {
+            override fun decide(
+                goal: String, frame: AgentFrame, observation: ObservationView,
+                memory: List<String>, step: Int,
+            ): Decision = Decision(
+                action = AgentAction.Finish(FinishStatus.SUCCESS, "完成"),
+                reply = "完成", frameSeq = frame.seq,
+            )
+        })
+        assertEquals(LocalAgentRuntime.STATUS_FINISHED, finished.first.status)
+        assertTrue(finished.second.blocked.isEmpty())
+
+        val partial = runCapture(object : Decider {
+            override fun decide(
+                goal: String, frame: AgentFrame, observation: ObservationView,
+                memory: List<String>, step: Int,
+            ): Decision = Decision(
+                action = AgentAction.Finish(FinishStatus.PARTIAL, "部分完成"),
+                reply = "部分完成", frameSeq = frame.seq,
+            )
+        })
+        assertEquals(LocalAgentRuntime.STATUS_FINISHED_PARTIAL, partial.first.status)
+        assertTrue(partial.second.blocked.isEmpty())
+
+        val askUser = runCapture(object : Decider {
+            override fun decide(
+                goal: String, frame: AgentFrame, observation: ObservationView,
+                memory: List<String>, step: Int,
+            ): Decision = Decision(askUser = "请选择？", frameSeq = frame.seq)
+        })
+        assertEquals(LocalAgentRuntime.STATUS_ASK_USER, askUser.first.status)
+        assertTrue(askUser.second.blocked.isEmpty())
+
+        val maxSteps = runCapture(object : Decider {
+            override fun decide(
+                goal: String, frame: AgentFrame, observation: ObservationView,
+                memory: List<String>, step: Int,
+            ): Decision = Decision(action = AgentAction.Tap(1, 1), frameSeq = frame.seq)
+        }, maxSteps = 1)
+        assertEquals(LocalAgentRuntime.STATUS_MAX_STEPS, maxSteps.first.status)
+        assertTrue(maxSteps.second.blocked.isEmpty())
+
+        val maxTime = runCapture(object : Decider {
+            override fun decide(
+                goal: String, frame: AgentFrame, observation: ObservationView,
+                memory: List<String>, step: Int,
+            ): Decision = Decision(action = AgentAction.Tap(1, 1), frameSeq = frame.seq)
+        }, limitMode = ExecutionLimitMode.TIME, maxDurationMs = 0L)
+        assertEquals(LocalAgentRuntime.STATUS_MAX_TIME, maxTime.first.status)
+        assertTrue(maxTime.second.blocked.isEmpty())
+        assertEquals(LocalAgentRuntime.STATUS_MAX_TIME, maxTime.second.finished.single().second.status)
+    }
+
+    @Test
+    fun `abnormal terminals still record a blocked terminal row`() {
+        val noAction = runCapture(object : Decider {
+            override fun decide(
+                goal: String, frame: AgentFrame, observation: ObservationView,
+                memory: List<String>, step: Int,
+            ): Decision = Decision(frameSeq = frame.seq)
+        })
+        assertEquals(LocalAgentRuntime.STATUS_BLOCKED_DECISION, noAction.first.status)
+        assertEquals("terminal", noAction.second.blocked.single().kind)
+
+        val stuck = runCapture(object : Decider {
+            override fun decide(
+                goal: String, frame: AgentFrame, observation: ObservationView,
+                memory: List<String>, step: Int,
+            ): Decision = Decision(error = "transport", frameSeq = frame.seq)
+        }, stuckThreshold = 1)
+        assertEquals(LocalAgentRuntime.STATUS_STOPPED_STUCK, stuck.first.status)
+        assertEquals("terminal", stuck.second.blocked.single().kind)
     }
 }

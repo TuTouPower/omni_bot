@@ -118,7 +118,9 @@ internal class OpenApiHttpServer(
             val client = try {
                 socket.accept().also { consecutiveFailures = 0 }
             } catch (_: SocketTimeoutException) {
-                // 监听 socket 的空闲 accept 超时是正常心跳，不得计为失败或停止监听。
+                // 监听 socket 的空闲 accept 超时是正常心跳（证明监听可用）：清零连续失败计数，
+                // 跨时段的瞬时故障不得累计成永久停监听。
+                consecutiveFailures = 0
                 continue
             } catch (_: IOException) {
                 // 主动 stop() 关闭监听 socket 时 running 已为 false，直接退出。
@@ -152,7 +154,7 @@ internal class OpenApiHttpServer(
     }
 
     private fun markListenerStopped(socket: ServerSocket) {
-        running.set(false)
+        // 先在锁内清 boundPort 再置 running=false：观察到未监听时端口计数必然已归零，两个字段原子一致。
         synchronized(lock) {
             if (serverSocket === socket) {
                 closeSocket()
@@ -161,6 +163,7 @@ internal class OpenApiHttpServer(
                 boundPort = 0
             }
         }
+        running.set(false)
         android.util.Log.w(TAG, "开放 API 监听线程异常退出，已停止监听")
     }
 

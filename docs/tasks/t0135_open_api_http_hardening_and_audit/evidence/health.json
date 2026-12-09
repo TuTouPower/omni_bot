@@ -1,0 +1,10 @@
+{
+  "authenticated_status": 200,
+  "unauthenticated_status": 401,
+  "body": {
+    "ok": true,
+    "service": "aiou-open-api",
+    "version": "v1",
+    "busy": false
+  }
+}

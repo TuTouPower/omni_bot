@@ -171,8 +171,6 @@ internal class StandaloneOpenApiRuntime(
     override fun runtimeLogReader(): RuntimeLogReader =
         StandaloneAgentHost.runtimeLogReader(context, store)
 
-    override fun clearRuntimeLogs() = StandaloneAgentHost.clearRuntimeLogs(context, store)
-
     private fun com.aiou.agent.agent.RunResult.toApiResult(): ApiTaskResult = ApiTaskResult(
         status = status,
         steps = stepsExecuted,

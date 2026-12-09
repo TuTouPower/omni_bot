@@ -1,0 +1,18 @@
+{
+  "status": 200,
+  "body": {
+    "ok": true,
+    "task": {
+      "task_id": "f8d4e427-b707-4014-88f2-6064ec4a89e9",
+      "goal": "打开测试App",
+      "status": "finished",
+      "model": "deepseek-flash",
+      "started_at_ms": 1796822527837,
+      "ended_at_ms": 1796822528171,
+      "step_count": 0,
+      "bytes": 695
+    },
+    "steps_jsonl": "{\"kind\":\"task_start\",\"at_ms\":1796822527837,\"goal\":\"打开测试App\",\"model\":\"deepseek-flash\",\"base_url\":\"https:\\/\\/api.deepseek.com\\/v1\"}\n{\"kind\":\"task_end\",\"at_ms\":1796822528171,\"status\":\"finished\",\"reply\":\"打开测试App\",\"blocked_reason\":\"\",\"steps_executed\":1,\"notes\":[],\"progress\":null,\"final_action_summary\":\"\",\"final_receipt_summary\":\"\",\"final_outcome_tier\":null,\"guard_reason\":null,\"stuck_count\":0}\n",
+    "screenshot_steps": []
+  }
+}

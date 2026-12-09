@@ -20,6 +20,7 @@ import com.aiou.agent.agent.ObservationView
 import com.aiou.agent.agent.RuntimeLogStore
 import com.aiou.agent.agent.StandaloneAgentHost
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
@@ -91,9 +92,11 @@ class RuntimeLogSettingsUiTest {
             await { status.text.contains("10..1000") }
             assertEquals(10, store.loadConfig().runtimeLogQuotaMb)
 
+            status.text = ""
             quota.setText("1001")
             save.performClick()
             await { status.text.contains("10..1000") }
+            assertEquals("运行日志容量上限需在 10..1000 MB", status.text.toString())
             assertEquals(10, store.loadConfig().runtimeLogQuotaMb)
 
             quota.setText("1000")
@@ -147,6 +150,8 @@ class RuntimeLogSettingsUiTest {
             val launch = shadow.nextStartedActivityForResult
             shadow.receiveResult(launch.intent, Activity.RESULT_OK, Intent().setData(uri))
             await { output.size() > 0 }
+            val status = activity.findViewById<TextView>(R.id.tvConfigStatus)
+            await { status.text.toString() == "运行日志与截图已打包导出（3 个文件）" }
         }
 
         val entries = mutableMapOf<String, ByteArray>()
@@ -161,6 +166,36 @@ class RuntimeLogSettingsUiTest {
         assertTrue(entries.containsKey("ui-task/task.json"))
         assertTrue(entries.containsKey("ui-task/steps.jsonl"))
         assertTrue(entries.containsKey("ui-task/step_0001.jpg"))
+    }
+
+    @Test
+    fun `lowering the quota in settings evicts the oldest retained task`() {
+        val secrets = InMemorySecretStore()
+        AgentSettingsActivity.secretStoreFactory = { secrets }
+        val store = storeWith(secrets)
+        val root = File(app().filesDir, RuntimeLogStore.DIRECTORY)
+        listOf("old-task" to 1_000L, "new-task" to 2_000L).forEach { (id, started) ->
+            val dir = File(root, id).apply { mkdirs() }
+            File(dir, "task.json").writeText(
+                """{"task_id":"$id","goal":"g","started_at_ms":$started,"status":"finished"}""",
+            )
+            File(dir, "step_0001.jpg").writeBytes(ByteArray(6_000_000))
+            File(dir, "steps.jsonl").writeText("""{"kind":"step","step":1,"screenshot":"step_0001.jpg"}""" + "\n")
+        }
+        val logs = StandaloneAgentHost.runtimeLogStore(app(), store)
+        assertTrue(logs.usage().usedBytes > 10L * 1024 * 1024)
+
+        Robolectric.buildActivity(AgentSettingsActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            activity.openSheet(SettingsSheetKind.RUNTIME_LOG)
+            val quota = activity.findViewById<EditText>(R.id.etRuntimeLogQuotaMb)
+            val save = activity.findViewById<Button>(R.id.btnSaveRuntimeLogQuota)
+            quota.setText("10")
+            save.performClick()
+            await { !File(root, "old-task").exists() }
+            await { logs.usage().usedBytes <= 10L * 1024 * 1024 }
+            assertTrue(File(root, "new-task").exists())
+        }
     }
 
     private fun await(predicate: () -> Boolean) {

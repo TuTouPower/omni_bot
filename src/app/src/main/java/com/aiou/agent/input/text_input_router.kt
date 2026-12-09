@@ -232,7 +232,7 @@ class TextInputRouter(
         var submitRoute: SubmitRoute? = null
         var finalNote = cascade.note
         if (options.submit) {
-            if (cascade.verified) {
+            if (cascade.verified || cascade.maskedUnverified) {
                 submitRoute = submit()
                 didSubmit = true
             } else {
@@ -256,6 +256,7 @@ class TextInputRouter(
             clearedFirst = cascade.clearedFirst,
             diagnosticNote = finalNote,
             unobservable = cascade.unobservable,
+            maskedUnverified = cascade.maskedUnverified,
         )
     }
 
@@ -315,6 +316,9 @@ class TextInputRouter(
         data class Matched(val preview: String?) : RouteReadback()
         data class Mismatch(val preview: String?, val note: String) : RouteReadback()
         data class Unobservable(val note: String) : RouteReadback()
+
+        /** 密码框掩码非空：只能确认框内有内容，无法核验是否为本次写入（旧值残留时同样成立）。 */
+        object MaskedNonEmpty : RouteReadback()
     }
 
     private data class CascadeResult(
@@ -324,6 +328,7 @@ class TextInputRouter(
         val note: String = "",
         val unobservable: Boolean = false,
         val clearedFirst: Boolean = false,
+        val maskedUnverified: Boolean = false,
     )
 
     private data class TapChannelAttempt(
@@ -363,6 +368,14 @@ class TextInputRouter(
                     note = outcome.note,
                     unobservable = true,
                     clearedFirst = clearConfirmed,
+                )
+                RouteReadback.MaskedNonEmpty -> CascadeResult(
+                    route = route,
+                    verified = false,
+                    preview = null,
+                    note = "掩码仅确认非空、未核验内容",
+                    clearedFirst = clearConfirmed,
+                    maskedUnverified = true,
                 )
                 is RouteReadback.Mismatch -> {
                     lastReadableRoute = route
@@ -459,11 +472,10 @@ class TextInputRouter(
         }
         if (postField.isPassword && passwordFieldsAllowed()) {
             val masked = postField.text.orEmpty()
-            val matched = if (requestedText.isEmpty()) masked.isEmpty() else masked.isNotEmpty()
-            return if (matched) {
-                RouteReadback.Matched(null)
-            } else {
-                RouteReadback.Mismatch(
+            return when {
+                requestedText.isEmpty() && masked.isEmpty() -> RouteReadback.Matched(null)
+                requestedText.isNotEmpty() && masked.isNotEmpty() -> RouteReadback.MaskedNonEmpty
+                else -> RouteReadback.Mismatch(
                     preview = null,
                     note = "密码框回读为空，未确认写入",
                 )

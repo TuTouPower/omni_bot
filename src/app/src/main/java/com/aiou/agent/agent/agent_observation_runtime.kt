@@ -33,7 +33,11 @@ internal class AgentObservationRuntime(
             previousSummary
         }
         val callBannerHint = if (before.callBannerRegions.isNotEmpty()) {
-            "顶栏存在来电悬浮横幅（禁点区域：${before.callBannerRegions.joinToString()}），严禁点击或滑动该区域"
+            if (config.riskGuardEnabled) {
+                "顶栏存在来电悬浮横幅（禁点区域：${before.callBannerRegions.joinToString()}），严禁点击或滑动该区域"
+            } else {
+                "顶栏存在来电悬浮横幅（区域：${before.callBannerRegions.joinToString()}），风险拦截已关闭，该横幅区域可按任务需要操作"
+            }
         } else {
             null
         }
