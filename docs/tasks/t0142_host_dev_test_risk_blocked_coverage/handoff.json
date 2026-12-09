@@ -1,0 +1,11 @@
+{
+  "tid": "t0142",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "daf4e073485722cb6b86dbab35116335ea02d5ac",
+  "tests": "`OnDemandCaptureTest`（含新增 DEV_TEST 围栏用例与既有 BUSY/两处 RISK_BLOCKED 用例）与 `OpenApiServerTest` 定向单测 + `:app:lintDebug` BUILD SUCCESSFUL；`md_format --changed` 与 `git diff --check` 通过",
+  "blackbox": "无（仅新增测试接缝且默认行为不变，未触及用户可观察行为）",
+  "review": "无（delivery_mode=direct，跳过独立审阅）",
+  "follow_up_tasks": [],
+  "findings": []
+}

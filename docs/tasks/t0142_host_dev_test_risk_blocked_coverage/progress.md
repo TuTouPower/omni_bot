@@ -4,8 +4,8 @@ slug: "host_dev_test_risk_blocked_coverage"
 title: "补宿主 DEV_TEST 围栏分支 RISK_BLOCKED 类型化错误断言"
 kind: "bug"
 created_at: "2026-12-09T21:40:59+08:00"
-status: "draft"
-delivery_mode: ""
+status: "done"
+delivery_mode: "direct"
 resolution: ""
 branch: ""
 worktree: ""
@@ -29,7 +29,8 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- DEV_TEST 围栏分支无宿主级错误码断言：`executeAtomicAction` 作用域经真实 Keystore 配置加载，JVM 测试无法置 DEV_TEST。新增内部接缝 `scopeModeProvider`（默认 null 时行为不变，仅测试注入，`resetForTest` 清除），`OnDemandCaptureTest` 新增用例断言 `RISK_BLOCKED` + `retryable=false` + 原因含开发测试模式与前台包名；先红（接缝不存在编译失败）后绿。
+- 2026-12-09T22:48:24+08:00 | finished: draft -> done (delivery_mode=direct; base=daf4e0734857)
 
 ## Review 处置
 
@@ -48,16 +49,16 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 ### 验收与验证
 
 - task：[`task.md`](task.md)
-- 结果：全部满足 / 未满足
-- 测试：待执行时填写
-- 黑盒：待执行时填写
-- review：待执行时填写
-- AC 判定：见 `task.md` 行内打勾
+- 结果：全部满足
+- 测试：`OnDemandCaptureTest`（含新增 DEV_TEST 围栏用例与既有 BUSY/两处 RISK_BLOCKED 用例）与 `OpenApiServerTest` 定向单测 + `:app:lintDebug` BUILD SUCCESSFUL；`md_format --changed` 与 `git diff --check` 通过
+- 黑盒：无（仅新增测试接缝且默认行为不变，未触及用户可观察行为）
+- review：无（delivery_mode=direct，跳过独立审阅）
+- AC 判定：草稿直修不适用
 
 ### 结果摘要
 
-- 待执行时填写；遗留只写引用，不复制正文
+- 新增 `scopeModeProvider` 测试接缝（默认读已保存配置），宿主 DEV_TEST 围栏分支补类型化 `RISK_BLOCKED` 错误码断言。
 
 ### 长期文档闭环
 
-在 active spec 的 front matter `tasks` 清单中登记当前 tid（`task.py specs --json`）；无长期 spec 变更时写 `- specs_index: not_applicable: 具体原因`。正式 spike 须有 report、现存 finding、采纳结论、后续 tid 或无需后续理由；finish 会检查这些引用。
+- specs_index: not_applicable: 仅测试接缝与覆盖补强，未变更长期规格

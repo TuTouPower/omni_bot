@@ -142,6 +142,8 @@ internal object StandaloneAgentHost {
     @Volatile internal var phoneMicCaptureProvider: (Context) -> PhoneMicCapture = { defaultPhoneMicCapture() }
     /** 测试接缝：覆盖连接/重连时的收音模式解析；为 null 时读已保存配置。 */
     @Volatile internal var voiceSourceModeResolver: (() -> VoiceSourceMode)? = null
+    /** 测试接缝：覆盖原子动作围栏的作用域解析；为 null 时读已保存配置（回落 DAILY）。 */
+    @Volatile internal var scopeModeProvider: (() -> AgentScopeMode)? = null
     @Volatile internal var recordPermissionChecker: (Context) -> Boolean = { ctx ->
         ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
@@ -556,7 +558,7 @@ internal object StandaloneAgentHost {
         }
         val stop = AgentStopHub.controller().apply { reset() }
         val appContext = lastAppContext
-        val scopeMode = appContext?.let {
+        val scopeMode = scopeModeProvider?.invoke() ?: appContext?.let {
             runCatching { LocalAgentStore(it, AndroidKeystoreSecretStore(it)).loadConfig().scopeMode }.getOrDefault(AgentScopeMode.DAILY)
         } ?: AgentScopeMode.DAILY
         if (riskGuardEnabled) {
@@ -1445,6 +1447,7 @@ internal object StandaloneAgentHost {
             testBundledFirmwareSource = null
             phoneMicCaptureProvider = { defaultPhoneMicCapture() }
             voiceSourceModeResolver = null
+            scopeModeProvider = null
             recordPermissionChecker = { ctx ->
                 ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             }

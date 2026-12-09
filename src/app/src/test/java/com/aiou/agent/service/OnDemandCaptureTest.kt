@@ -337,6 +337,52 @@ class OnDemandCaptureTest {
         }
     }
 
+    @Test
+    fun `dev test fence atomic action reports typed risk blocked`() {
+        val controller = Robolectric.buildService(AiOuAccessibilityService::class.java).create()
+        val service = controller.get()
+        try {
+            ReflectionHelpers.callInstanceMethod<Void>(service, "onServiceConnected")
+            shadowOf(Looper.getMainLooper()).idle()
+            service.observedWindowsHook = {
+                listOf(
+                    ObservedWindow(
+                        type = AccessibilityWindowInfo.TYPE_APPLICATION,
+                        isActive = true,
+                        packageName = "com.tencent.mm",
+                        nodes = listOf(
+                            ObservedNode(
+                                label = "页面",
+                                bounds = Rect(100, 200, 400, 320),
+                                clickable = true,
+                                editable = false,
+                                password = false,
+                            ),
+                        ),
+                    ),
+                )
+            }
+            val host = com.aiou.agent.agent.StandaloneAgentHost
+            host.scopeModeProvider = { com.aiou.agent.agent.AgentScopeMode.DEV_TEST }
+            val result = host.executeAtomicAction(AgentAction.Tap(10, 20), riskGuardEnabled = false)
+            assertFalse(result.ok)
+            assertEquals(
+                com.aiou.agent.agent.ActionErrorCode.RISK_BLOCKED,
+                result.error?.code,
+            )
+            assertFalse(result.error?.retryable ?: true)
+            assertTrue(result.reason.contains("开发测试模式"))
+            assertTrue(result.reason.contains("com.tencent.mm"))
+        } finally {
+            com.aiou.agent.agent.StandaloneAgentHost.scopeModeProvider = null
+            service.observedWindowsHook = null
+            com.aiou.agent.agent.StandaloneAgentHost.resetForTest()
+            service.stopSharing()
+            controller.destroy()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
     // Retired in t057 (AC-001): `runtime with real on-demand source blocks as risk on FLAG_SECURE and stops capturing after finish`
     // asserted the pre-t057 double-capture-per-step count (`3L` captures for 1 Tap + Finish).
     // Replaced below by `runtime with on-demand source reuses readback frame, blocks on FLAG_SECURE, and stops cleanly`
