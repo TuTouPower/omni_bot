@@ -310,7 +310,9 @@ inline int chunk_fn(model_iface_data_t*) { return 320; }
 inline int rate_fn(model_iface_data_t*) { return 16000; }
 inline int channel_fn(model_iface_data_t*) { return 1; }
 inline int detect_calls = 0;
-inline wakenet_state_t detect_fn(model_iface_data_t*, int16_t*) { ++detect_calls; return WAKENET_NO_DETECT; }
+// 默认不触发唤醒（既有场景契约）；单个场景可临时置 true 模拟唤醒词命中帧。
+inline bool return_detected = false;
+inline wakenet_state_t detect_fn(model_iface_data_t*, int16_t*) { ++detect_calls; return return_detected ? WAKENET_DETECTED : WAKENET_NO_DETECT; }
 inline const esp_wn_iface_t iface{destroy_fn, create_fn, chunk_fn, rate_fn, channel_fn, detect_fn};
 }
 inline const esp_wn_iface_t* esp_wn_handle_from_name(const char*) { return &wake_stub::iface; }

@@ -2,6 +2,7 @@ package com.aiou.agent.ui
 
 import com.aiou.agent.agent.VoiceSourceMode
 import com.aiou.agent.bridge.HidMicState
+import com.aiou.agent.voice.VoiceRoutingPolicy
 
 internal enum class ReadinessLightId(val title: String) {
     SCREEN_AND_NOTIFICATION("看屏与通知"),
@@ -485,8 +486,11 @@ internal object ReadinessDiagnostics {
 
         val peripheralMicAbsent = input.peripheralConnected &&
             input.peripheralMicState == HidMicState.ABSENT
-        val phoneMicMode = input.voiceSourceMode == VoiceSourceMode.PHONE ||
-            (input.voiceSourceMode == VoiceSourceMode.AUTO && peripheralMicAbsent)
+        val phoneMicMode = VoiceRoutingPolicy.usePhoneMic(
+            input.voiceSourceMode,
+            input.peripheralConnected,
+            input.peripheralMicState,
+        )
         val peripheralMicOnly = input.voiceSourceMode == VoiceSourceMode.PERIPHERAL && peripheralMicAbsent
         val asrAndWakeItem = when {
             !input.offlineAsrReady -> CheckupItem(

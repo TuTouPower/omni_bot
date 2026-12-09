@@ -24,11 +24,12 @@ internal class SharingNotification(private val context: Context) {
         manager.getNotificationChannel(CHANNEL).importance != NotificationManager.IMPORTANCE_NONE
 
     fun build(standalone: Boolean = false): Notification {
-        val title = if (standalone) "欧宝独立助手待命中（闭眼休眠）" else "欧宝画面共享已开启"
+        // 非待命态进入前台仅用于手机麦短时采集，文案按纯手机麦语义；采集结束即退出前台。
+        val title = if (standalone) "欧宝独立助手待命中（闭眼休眠）" else "欧宝手机麦收音中"
         val body = if (standalone) {
             "空闲期零截图；点按「暂停/停止待命」或「急停释放」"
         } else {
-            "点按「暂停/停止待命」可结束传输"
+            "正在用手机麦克风短时收音，结束后自动关闭"
         }
         return Notification.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_camera)

@@ -330,7 +330,8 @@ class AiOuAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * 手机麦采集期间把无障碍前台服务切换为 microphone 类型，采集结束立即降级回 specialUse。
+     * 手机麦采集期间把无障碍前台服务切换为 microphone 类型；待命态采集结束降级回 specialUse，
+     * 非待命态采集结束直接退出前台并移除通知。
      * Android 11+ 后台进程只有在 microphone 类型前台服务运行中才能拿到可用录音流。
      * 返回切换是否成功；失败时记录诊断，调用方应据此给出明确失败文案。
      */
@@ -340,7 +341,13 @@ class AiOuAccessibilityService : AccessibilityService() {
         // 必须先更新类型标记，startForeground 才会使用本次请求的 microphone 类型。
         microphoneForeground = active
         return try {
-            showForeground(standalone = status.value.standbyMode == StandbyMode.STANDALONE)
+            if (!active && status.value.standbyMode == StandbyMode.NONE) {
+                // 非待命纯手机麦采集结束：退出前台并移除常驻通知，不残留「画面共享」通知。
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                controls.hide()
+            } else {
+                showForeground(standalone = status.value.standbyMode == StandbyMode.STANDALONE)
+            }
             true
         } catch (error: RuntimeException) {
             microphoneForeground = previous

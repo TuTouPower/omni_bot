@@ -49,6 +49,7 @@ import com.aiou.agent.voice.PhoneMicPermission
 import com.aiou.agent.voice.RecordPermissionActivity
 import com.aiou.agent.voice.StandaloneVoiceRuntime
 import com.aiou.agent.voice.VoiceDialogState
+import com.aiou.agent.voice.VoiceRoutingPolicy
 import com.aiou.agent.voice.VoiceNotice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -140,6 +141,8 @@ internal object StandaloneAgentHost {
     @Volatile internal var hogpPolicy: BleHogpPolicy = BleHogpPolicy.DEFAULT
     @Volatile internal var hidInputMountedChecker: (() -> Boolean)? = null
     @Volatile internal var phoneMicCaptureProvider: (Context) -> PhoneMicCapture = { defaultPhoneMicCapture() }
+    /** 测试接缝：覆盖连接/重连时的收音模式解析；为 null 时读已保存配置。 */
+    @Volatile internal var voiceSourceModeResolver: (() -> VoiceSourceMode)? = null
     @Volatile internal var recordPermissionChecker: (Context) -> Boolean = { ctx ->
         ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
@@ -415,6 +418,9 @@ internal object StandaloneAgentHost {
         voiceRuntime?.syncVoiceSourceMode(mode)
     }
 
+    private fun resolveVoiceSourceMode(store: LocalAgentStore): VoiceSourceMode =
+        voiceSourceModeResolver?.invoke() ?: store.loadConfig().voiceSourceMode
+
     /** 通过聊天框底部麦克风或悬浮胶囊主动通知外置 ESP32 开启免唤醒收音窗（追问态保留上下文，绝不接管手机内置麦克风）。 */
     fun triggerManualVoiceListen(
         context: Context,
@@ -423,8 +429,7 @@ internal object StandaloneAgentHost {
     ): Boolean {
         val peripheral = peripheralFlow.value
         val mode = runCatching { store.loadConfig().voiceSourceMode }.getOrDefault(VoiceSourceMode.AUTO)
-        val phoneAvailable = mode == VoiceSourceMode.PHONE ||
-            (mode == VoiceSourceMode.AUTO && (!peripheral.connected || peripheral.micState == com.aiou.agent.bridge.HidMicState.ABSENT))
+        val phoneAvailable = VoiceRoutingPolicy.usePhoneMic(mode, peripheral.connected, peripheral.micState)
         if (!peripheral.connected && !phoneAvailable) return false
         if (sessionFlow.value.speaking || sessionFlow.value.phase == CapsulePhase.SPEAKING) {
             stopSpeaking()
@@ -1399,6 +1404,7 @@ internal object StandaloneAgentHost {
             bundledFirmwareSourceFactory = null
             testBundledFirmwareSource = null
             phoneMicCaptureProvider = { defaultPhoneMicCapture() }
+            voiceSourceModeResolver = null
             recordPermissionChecker = { ctx ->
                 ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             }
@@ -1894,7 +1900,7 @@ internal object StandaloneAgentHost {
                     lastAppContext?.let { ctx ->
                         runCatching {
                             voiceRuntime?.syncVoiceSourceMode(
-                                LocalAgentStore(ctx, AndroidKeystoreSecretStore(ctx)).loadConfig().voiceSourceMode,
+                                resolveVoiceSourceMode(LocalAgentStore(ctx, AndroidKeystoreSecretStore(ctx))),
                             )
                         }.onFailure { Log.w(TAG, "resync voice source mode failed: ${it.message}") }
                     }
@@ -1947,7 +1953,7 @@ internal object StandaloneAgentHost {
         registerInputDeviceMonitorLocked(appContext)
         val agentStore = LocalAgentStore(appContext, AndroidKeystoreSecretStore(appContext))
         ensureVoiceRuntime(appContext, agentStore)
-        voiceRuntime?.syncVoiceSourceMode(agentStore.loadConfig().voiceSourceMode)
+        voiceRuntime?.syncVoiceSourceMode(resolveVoiceSourceMode(agentStore))
         val prefs = SharedPrefsBlePointerPreferenceStore(appContext)
         val deviceKey = SharedPrefsBlePointerPreferenceStore.currentDeviceKey(
             newTransport.peripheralIdentity()?.address

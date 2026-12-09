@@ -57,6 +57,7 @@ import com.aiou.agent.executor.BlePointerPolicy
 import com.aiou.agent.executor.BlePointerPreferenceStore
 import com.aiou.agent.executor.SharedPrefsBlePointerPreferenceStore
 import com.aiou.agent.service.AiOuAccessibilityService
+import com.aiou.agent.voice.VoiceRoutingPolicy
 import com.aiou.agent.service.AutoRecoveryPreferences
 import com.aiou.agent.service.SeamlessRecoveryCoordinator
 import com.aiou.agent.service.StandbyMode
@@ -1086,12 +1087,7 @@ class AgentSettingsActivity : AppCompatActivity() {
             peripheral.connected && peripheral.mode == HidMode.BLE_REL -> "蓝牙鼠标"
             peripheral.connected -> "已连接"
             else -> "未连接"
-        } + when {
-            !peripheral.connected -> ""
-            peripheral.micState == com.aiou.agent.bridge.HidMicState.ABSENT -> " · 无麦"
-            peripheral.micState == com.aiou.agent.bridge.HidMicState.READY -> " · 板载麦"
-            else -> ""
-        }
+        } + VoiceRoutingPolicy.micBadgeLabel(peripheral.connected, peripheral.micState)
         SettingsUiBuilder.addChevronRow(
             context = this,
             group = groupPeripheral,
@@ -1731,32 +1727,58 @@ class AgentSettingsActivity : AppCompatActivity() {
 
     private fun bindVoiceSourceGroup() {
         val group = findViewById<RadioGroup>(R.id.rgVoiceSource)
-        val selected = when (currentConfig.voiceSourceMode) {
+        fun radioId(mode: com.aiou.agent.agent.VoiceSourceMode): Int = when (mode) {
             com.aiou.agent.agent.VoiceSourceMode.AUTO -> R.id.rbVoiceSourceAuto
             com.aiou.agent.agent.VoiceSourceMode.PERIPHERAL -> R.id.rbVoiceSourcePeripheral
             com.aiou.agent.agent.VoiceSourceMode.PHONE -> R.id.rbVoiceSourcePhone
         }
-        group.check(selected)
-        group.setOnCheckedChangeListener { _, checkedId ->
+        group.check(radioId(currentConfig.voiceSourceMode))
+        var voiceSourceListener: android.widget.RadioGroup.OnCheckedChangeListener? = null
+        fun rollbackTo(previousMode: com.aiou.agent.agent.VoiceSourceMode) {
+            // 程序化回滚先摘监听器，避免 check 在监听回调内重入。
+            group.setOnCheckedChangeListener(null)
+            group.check(radioId(previousMode))
+            voiceSourceListener?.let { group.setOnCheckedChangeListener(it) }
+        }
+        // 最近一次成功落盘的模式：连续快速切换时回滚目标以此为准，不被在途保存的中间值污染。
+        var lastSavedMode = currentConfig.voiceSourceMode
+        voiceSourceListener = android.widget.RadioGroup.OnCheckedChangeListener { _, checkedId ->
             val mode = when (checkedId) {
                 R.id.rbVoiceSourcePeripheral -> com.aiou.agent.agent.VoiceSourceMode.PERIPHERAL
                 R.id.rbVoiceSourcePhone -> com.aiou.agent.agent.VoiceSourceMode.PHONE
                 else -> com.aiou.agent.agent.VoiceSourceMode.AUTO
             }
-            if (mode == currentConfig.voiceSourceMode) return@setOnCheckedChangeListener
-            currentConfig = currentConfig.copy(voiceSourceMode = mode)
+            val previousMode = currentConfig.voiceSourceMode
+            if (mode == previousMode) return@OnCheckedChangeListener
             if (!storeReadable) {
+                // 配置不可写：不改内存值，单选回滚到已保存模式并提示。
+                rollbackTo(lastSavedMode)
                 findViewById<TextView>(R.id.tvConfigStatus).text = "配置不可写，无法保存收音源策略"
-                return@setOnCheckedChangeListener
+                return@OnCheckedChangeListener
             }
+            currentConfig = currentConfig.copy(voiceSourceMode = mode)
+            val configToSave = currentConfig
             lifecycleScope.launch {
-                val ok = runCatching { withContext(Dispatchers.IO) { store.saveConfig(currentConfig) } }.isSuccess
-                findViewById<TextView>(R.id.tvConfigStatus).text =
-                    if (ok) "收音源策略已保存：${voiceSourceLabel(mode)}" else "保存收音源策略失败，请重试"
-                if (ok) StandaloneAgentHost.syncVoiceSourceMode(mode)
+                val ok = runCatching { withContext(Dispatchers.IO) { store.saveConfig(configToSave) } }.isSuccess
+                if (ok) {
+                    lastSavedMode = mode
+                    if (currentConfig.voiceSourceMode == mode) {
+                        findViewById<TextView>(R.id.tvConfigStatus).text = "收音源策略已保存：${voiceSourceLabel(mode)}"
+                        StandaloneAgentHost.syncVoiceSourceMode(mode)
+                    }
+                } else if (currentConfig.voiceSourceMode == mode) {
+                    // 保存失败且用户未再次切换：回滚内存值与单选渲染到最后已保存模式。
+                    // 用户已切到更新的选择时不回滚覆盖，由最新一次保存结果收口。
+                    currentConfig = currentConfig.copy(voiceSourceMode = lastSavedMode)
+                    rollbackTo(lastSavedMode)
+                    // 固件侧可能仍停在更早模式（在途成功那次未下发）：回滚后按下发回滚模式对齐。
+                    StandaloneAgentHost.syncVoiceSourceMode(lastSavedMode)
+                    findViewById<TextView>(R.id.tvConfigStatus).text = "保存收音源策略失败，已恢复原设置，请重试"
+                }
                 renderGroupedSummary()
             }
         }
+        group.setOnCheckedChangeListener(voiceSourceListener)
     }
 
     private fun pointerPolicyDisplayLabel(policy: BlePointerPolicy): String = when (policy) {

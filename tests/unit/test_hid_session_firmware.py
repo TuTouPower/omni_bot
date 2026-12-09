@@ -151,6 +151,7 @@ VOICE_CASES = (
     "gesture_flags_track_press_for_expiry_and_bare_press_release",
     "button_short_press_ready_starts_board_capture",
     "button_short_press_forced_phone_mic_routes_to_phone_even_with_board_mic",
+    "boot_gpio0_long_press_unpairs_at_8s_before_release",
 )
 
 
