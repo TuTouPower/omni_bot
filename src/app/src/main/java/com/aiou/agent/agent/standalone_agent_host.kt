@@ -1,6 +1,7 @@
 package com.aiou.agent.agent
 
 import android.Manifest
+import android.bluetooth.BluetoothDevice
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -327,6 +328,23 @@ internal object StandaloneAgentHost {
         return updatePeripheral { recovered }
     }
 
+    internal fun statusJsonHandler(source: BleGattTransport): (String) -> Unit = { rawJson ->
+        if (transport === source) applyLiveStatusJson(rawJson)
+    }
+
+    internal fun beforeReconnectHook(
+        appContext: Context,
+        coordinator: BleHogpCoordinator,
+    ): (BluetoothDevice) -> Unit = { dev ->
+        BleHogpCoordinator.bestEffortNudgeHidHost(appContext, dev)
+        coordinator.yieldForSystemHogpBeforeGatt()
+    }
+
+    internal fun shouldRetryConnectAfterRefresh(
+        refreshed: PeripheralStatusSnapshot,
+        otaInProgress: Boolean,
+    ): Boolean = !refreshed.hidReady && refreshed.mode != HidMode.USB_ABS && !otaInProgress
+
     private fun openSingleGattSession(
         appContext: Context,
         trimmed: String,
@@ -336,9 +354,7 @@ internal object StandaloneAgentHost {
         val newTransport = BleGattTransport(appContext)
         newTransport.smpSettleDelayProvider = { coordinator.smpSettleDelayMs() }
         newTransport.onAudioPacket = { packet -> voiceRuntime?.onBleAudioPacket(packet) }
-        newTransport.onStatusJson = { rawJson ->
-            if (transport === newTransport) applyLiveStatusJson(rawJson)
-        }
+        newTransport.onStatusJson = statusJsonHandler(newTransport)
         newTransport.onControlEvent = { event ->
             if (transport === newTransport) handlePeripheralControlEvent(event)
         }
@@ -351,10 +367,7 @@ internal object StandaloneAgentHost {
             reconnectDelayMs = com.aiou.agent.bridge.BleControlGatt.RECONNECT_DELAY_MS,
             resolveReconnectDevice = { discovery.resolveLastDevice() },
             connectTransport = { newTransport.connect(it) },
-            beforeReconnectAttempt = { dev ->
-                BleHogpCoordinator.bestEffortNudgeHidHost(appContext, dev)
-                coordinator.yieldForSystemHogpBeforeGatt()
-            },
+            beforeReconnectAttempt = beforeReconnectHook(appContext, coordinator),
             onStateChanged = { state -> created?.let { handleLinkTransition(it, state) } },
         )
         created = newSession
@@ -1871,7 +1884,7 @@ internal object StandaloneAgentHost {
                                 true
                             }
                         }
-                        if (applied && !refreshed.hidReady && refreshed.mode != HidMode.USB_ABS && !otaRunning.get()) {
+                        if (applied && shouldRetryConnectAfterRefresh(refreshed, otaRunning.get())) {
                             val ctx = lastAppContext
                             val tok = connectedHidToken
                             if (ctx != null && tok.isNotBlank()) {
@@ -2066,7 +2079,7 @@ internal object StandaloneAgentHost {
         }
     }
 
-    private fun registerInputDeviceMonitorLocked(appContext: Context) {
+    internal fun registerInputDeviceMonitorLocked(appContext: Context) {
         unregisterInputDeviceMonitorLocked()
         val im = runCatching { appContext.getSystemService(Context.INPUT_SERVICE) as? InputManager }.getOrNull() ?: return
         val l = object : InputManager.InputDeviceListener {

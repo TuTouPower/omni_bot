@@ -1,11 +1,20 @@
 package com.aiou.agent.bridge
 
 import com.aiou.agent.agent.testAgentConfig
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothGattService
+import android.bluetooth.BluetoothManager
 import android.content.Intent
+import android.graphics.drawable.GradientDrawable
 import android.provider.Settings
+import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import com.aiou.agent.R
 import com.aiou.agent.agent.AgentConfig
 import com.aiou.agent.agent.InMemorySecretStore
@@ -50,6 +59,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowBluetoothGatt
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32])
@@ -297,6 +309,7 @@ class BleHogpReadinessAndReconnectTest {
     fun `AC-0004 BleHogpCoordinator yields for HOGP, recovers split-brain via ACL release, and stops after bounded retries`() {
         var sleptTotal = 0L
         var inputMounted = false
+        var nudgeCount = 0
         val coordinator = BleHogpCoordinator(
             policy = BleHogpPolicy(
                 hogpPriorityYieldMs = 400L,
@@ -307,13 +320,21 @@ class BleHogpReadinessAndReconnectTest {
                 maxSplitBrainRecoveries = 2,
             ),
             isHidInputMounted = { inputMounted },
-            nudgeHidHost = {},
+            nudgeHidHost = { nudgeCount += 1 },
             sleeper = { ms -> sleptTotal += ms },
         )
 
-        // 1) 外接输入未挂载时先让出 HOGP 优先建连窗口
+        // 1) 外接输入未挂载时先 nudge 系统 HID 服务并让出 HOGP 优先建连窗口；恰一次、等待满 400ms
         coordinator.yieldForSystemHogpBeforeGatt()
         assertEquals(400L, sleptTotal)
+        assertEquals("未挂载退让必须恰 nudge 一次", 1, nudgeCount)
+
+        // 1b) 已挂载时直接建连：不 nudge、不等待
+        inputMounted = true
+        coordinator.yieldForSystemHogpBeforeGatt()
+        assertEquals(400L, sleptTotal)
+        assertEquals("已挂载时不得 nudge", 1, nudgeCount)
+        inputMounted = false
 
         // 2) 脑裂自愈：首次建连 hidReady=false，释放 ACL 期间系统挂载 HOGP，重连后恢复 hidReady=true & BLE_ABS
         var releaseCount = 0
@@ -478,5 +499,282 @@ class BleHogpReadinessAndReconnectTest {
             events,
         )
         assertEquals(listOf("""{"mode":"ble_abs","mic":"absent"}"""), statuses)
+    }
+
+    @Test
+    fun `NOTIFY_UUID characteristic change dispatches through real transport callback into host live status`() {
+        val app = RuntimeEnvironment.getApplication()
+        val tx = MutableBleTransport(mode = "ble_rel", usb = "asleep", ble = "unavailable")
+        val client = BleHidClient(tx, "tok").apply { connect() }
+        val initial = StandaloneAgentHost.buildConnectedPeripheralSnapshot(client)
+        StandaloneAgentHost.installTestPeripheral(client, snapshot = initial)
+        assertFalse(initial.hidReady)
+
+        val transport = BleGattTransport(app)
+        val dispatched = mutableListOf<String>()
+        val handler = StandaloneAgentHost.statusJsonHandler(transport)
+        transport.onStatusJson = { raw ->
+            dispatched += raw
+            handler(raw)
+        }
+        ReflectionHelpers.setField(StandaloneAgentHost, "transport", transport)
+        StandaloneAgentHost.hidInputMountedChecker = { true }
+        val device = app.getSystemService(BluetoothManager::class.java).adapter
+            .getRemoteDevice("AA:BB:CC:DD:EE:FF")
+        val gatt = ShadowBluetoothGatt.newInstance(device)
+        ReflectionHelpers.setField(transport, "gatt", gatt)
+        val callback = ReflectionHelpers.getField<BluetoothGattCallback>(transport, "callback")
+        val notifyChar = BluetoothGattCharacteristic(
+            BleControlGatt.NOTIFY_UUID,
+            BluetoothGattCharacteristic.PROPERTY_NOTIFY,
+            0,
+        )
+
+        val readyJson =
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"ble_paired":true,"pairing_window_open":false,"pairing_window_remaining_sec":0}"""
+        notifyChar.setValue(readyJson.toByteArray(Charsets.UTF_8))
+        callback.onCharacteristicChanged(gatt, notifyChar)
+        assertEquals(listOf(readyJson), dispatched)
+        val afterReady = StandaloneAgentHost.peripheralState.value
+        assertTrue("NOTIFY 分发必须更新 host 实时状态至就绪", afterReady.hidReady && afterReady.bleHidReady)
+        assertEquals(HidMode.BLE_ABS, afterReady.mode)
+
+        val dropJson =
+            """{"mode":"ble_rel","usb":"asleep","ble":"unavailable","ble_abs":true,"path_guard":true,"keyboard":false,"ble_paired":true}"""
+        val foreignGatt = ShadowBluetoothGatt.newInstance(device)
+        notifyChar.setValue(dropJson.toByteArray(Charsets.UTF_8))
+        callback.onCharacteristicChanged(foreignGatt, notifyChar)
+        assertTrue("非当前 GATT 的通知必须忽略", StandaloneAgentHost.peripheralState.value.hidReady)
+
+        val otaChar = BluetoothGattCharacteristic(
+            BleOtaGatt.NOTIFY_UUID,
+            BluetoothGattCharacteristic.PROPERTY_NOTIFY,
+            0,
+        )
+        otaChar.setValue(dropJson.toByteArray(Charsets.UTF_8))
+        callback.onCharacteristicChanged(gatt, otaChar)
+        assertTrue("OTA NOTIFY 不得触发状态分发", StandaloneAgentHost.peripheralState.value.hidReady)
+        assertEquals(listOf(readyJson), dispatched)
+
+        val staleTransport = BleGattTransport(app)
+        StandaloneAgentHost.statusJsonHandler(staleTransport)(dropJson)
+        assertTrue(
+            "过期 transport 的状态通知必须被 host 身份守卫拦截",
+            StandaloneAgentHost.peripheralState.value.hidReady,
+        )
+    }
+
+    @Test
+    @Config(sdk = [33])
+    fun `API33 characteristic changed overload dispatches NOTIFY status into host`() {
+        val app = RuntimeEnvironment.getApplication()
+        val tx = MutableBleTransport(mode = "ble_rel", usb = "asleep", ble = "unavailable")
+        val client = BleHidClient(tx, "tok").apply { connect() }
+        StandaloneAgentHost.installTestPeripheral(
+            client,
+            snapshot = StandaloneAgentHost.buildConnectedPeripheralSnapshot(client),
+        )
+        assertFalse(StandaloneAgentHost.peripheralState.value.hidReady)
+
+        val transport = BleGattTransport(app)
+        transport.onStatusJson = StandaloneAgentHost.statusJsonHandler(transport)
+        ReflectionHelpers.setField(StandaloneAgentHost, "transport", transport)
+        StandaloneAgentHost.hidInputMountedChecker = { true }
+        StandaloneAgentHost.hidInputMountedChecker = { true }
+        val device = app.getSystemService(BluetoothManager::class.java).adapter
+            .getRemoteDevice("AA:BB:CC:DD:EE:FF")
+        val gatt = ShadowBluetoothGatt.newInstance(device)
+        ReflectionHelpers.setField(transport, "gatt", gatt)
+        val callback = ReflectionHelpers.getField<BluetoothGattCallback>(transport, "callback")
+        val notifyChar = BluetoothGattCharacteristic(
+            BleControlGatt.NOTIFY_UUID,
+            BluetoothGattCharacteristic.PROPERTY_NOTIFY,
+            0,
+        )
+        val readyJson =
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"ble_paired":true,"pairing_window_open":false,"pairing_window_remaining_sec":0}"""
+        callback.onCharacteristicChanged(gatt, notifyChar, readyJson.toByteArray(Charsets.UTF_8))
+        val after = StandaloneAgentHost.peripheralState.value
+        assertTrue("API33 新签名分发必须更新 host 实时状态", after.hidReady && after.bleHidReady)
+    }
+
+    @Test
+    fun `status notify subscription writes CCCD on the NOTIFY_UUID characteristic`() {
+        val app = RuntimeEnvironment.getApplication()
+        Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.BLUETOOTH_CONNECT)
+        val device = app.getSystemService(BluetoothManager::class.java).adapter
+            .getRemoteDevice("AA:BB:CC:DD:EE:FF")
+        val probeTransport = BleGattTransport(app)
+        val probeCallback = ReflectionHelpers.getField<BluetoothGattCallback>(probeTransport, "callback")
+        val gatt = ShadowBluetoothGatt.newInstance(device)
+        Shadows.shadowOf(gatt).setGattCallback(probeCallback)
+        val service = BluetoothGattService(
+            BleControlGatt.SERVICE_UUID,
+            BluetoothGattService.SERVICE_TYPE_PRIMARY,
+        )
+        val notifyChar = BluetoothGattCharacteristic(
+            BleControlGatt.NOTIFY_UUID,
+            BluetoothGattCharacteristic.PROPERTY_NOTIFY,
+            0,
+        )
+        val notifyCccd = BluetoothGattDescriptor(
+            BleControlGatt.CCCD_UUID,
+            BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE,
+        )
+        notifyChar.addDescriptor(notifyCccd)
+        val writeChar = BluetoothGattCharacteristic(
+            BleControlGatt.WRITE_UUID,
+            BluetoothGattCharacteristic.PROPERTY_WRITE,
+            0,
+        )
+        val writeCccd = BluetoothGattDescriptor(
+            BleControlGatt.CCCD_UUID,
+            BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE,
+        )
+        writeChar.addDescriptor(writeCccd)
+        service.addCharacteristic(writeChar)
+        service.addCharacteristic(notifyChar)
+        Shadows.shadowOf(gatt).addDiscoverableService(service)
+        gatt.discoverServices()
+        Shadows.shadowOf(gatt).allowCharacteristicNotification(notifyChar)
+
+        val transport = probeTransport
+        ReflectionHelpers.setField(transport, "gatt", gatt)
+        // 经生产触发点：WRITE_UUID 的 CCCD 描述符写入成功后，transport 自动订阅状态通知。
+        probeCallback.onDescriptorWrite(gatt, writeCccd, BluetoothGatt.GATT_SUCCESS)
+        assertTrue(
+            "触发后写入特征应被记录",
+            ReflectionHelpers.getField<BluetoothGattCharacteristic>(transport, "writeCharacteristic") === writeChar,
+        )
+        assertTrue(
+            "NOTIFY_UUID CCCD 应写入 ENABLE_NOTIFICATION_VALUE，实际=${notifyCccd.value?.toList()}",
+            notifyCccd.value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE),
+        )
+        assertTrue(
+            "订阅链完成后 transport 应进入已连接态",
+            ReflectionHelpers.getField<java.util.concurrent.atomic.AtomicBoolean>(transport, "connected").get(),
+        )
+    }
+
+    @Test
+    fun `smpSettleDelayMs follows system hid mount state and bounded recovery nudges once per attempt`() {
+        var mounted = false
+        var nudges = 0
+        val coordinator = BleHogpCoordinator(
+            policy = BleHogpPolicy(
+                hogpPriorityYieldMs = 0L,
+                pollIntervalMs = 10L,
+                smpSettleBeforeMtuMs = 350L,
+                splitBrainSettleWaitMs = 0L,
+                aclReleaseWindowMs = 100L,
+                maxSplitBrainRecoveries = 2,
+            ),
+            isHidInputMounted = { mounted },
+            nudgeHidHost = { nudges += 1 },
+            sleeper = {},
+        )
+        assertEquals("未挂载时 MTU 请求前应等待 SMP 落定窗口", 350L, coordinator.smpSettleDelayMs())
+        mounted = true
+        assertEquals("已挂载时不等待", 0L, coordinator.smpSettleDelayMs())
+        mounted = false
+
+        val split = PeripheralStatusSnapshot(
+            connected = true,
+            hidReady = false,
+            bleHidReady = false,
+            mode = HidMode.BLE_REL,
+        )
+        val result = coordinator.recoverSplitBrainIfNeeded(
+            initial = split,
+            pollCurrentSnapshot = { split },
+            releaseGattSession = {},
+            reconnectGattSession = { split },
+        )
+        assertEquals("每次有界恢复尝试恰 nudge 一次系统 HID 服务", 2, nudges)
+        assertFalse(result.hidReady)
+    }
+
+    @Test
+    fun `split-brain dots render amber on main and settings and BLE ready hides alert with emerald dot`() {
+        val app = RuntimeEnvironment.getApplication()
+        val secrets = InMemorySecretStore()
+        val store = LocalAgentStore(app, secrets)
+        store.saveConfig(
+            testAgentConfig(
+                vlmBaseUrl = "https://vlm.example.com",
+                vlmApiKey = "vlm-k",
+                vlmModel = "vlm-1",
+                hidToken = "tok-1",
+            )
+        )
+        MainActivity.secretStoreFactory = { secrets }
+        AgentSettingsActivity.secretStoreFactory = { secrets }
+        val amber = ContextCompat.getColor(app, R.color.amber_accent)
+        val emerald = ContextCompat.getColor(app, R.color.brand_emerald)
+
+        fun dotColorOf(view: View): Int =
+            (view.background as GradientDrawable).color!!.defaultColor
+
+        fun collectGradientColors(view: View): List<Int> {
+            val own = (view.background as? GradientDrawable)?.color?.defaultColor
+            val children = if (view is android.view.ViewGroup) {
+                (0 until view.childCount).flatMap { collectGradientColors(view.getChildAt(it)) }
+            } else {
+                emptyList()
+            }
+            return listOfNotNull(own) + children
+        }
+
+        val splitTx = MutableBleTransport(mode = "ble_rel", usb = "asleep", ble = "unavailable")
+        val splitClient = BleHidClient(splitTx, "tok-1").apply { connect() }
+        StandaloneAgentHost.installTestPeripheral(
+            splitClient,
+            snapshot = StandaloneAgentHost.buildConnectedPeripheralSnapshot(splitClient),
+        )
+        val splitMain = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        assertEquals(
+            "分裂态主页顶栏圆点必须为琥珀而非绿色",
+            amber,
+            dotColorOf(splitMain.findViewById<View>(R.id.viewEspDot)),
+        )
+        val splitSettings = Robolectric.buildActivity(AgentSettingsActivity::class.java).setup().get()
+        val splitRow = splitSettings.findViewById<LinearLayout>(R.id.llGroupPeripheral)
+            .findViewWithTag<LinearLayout>(SettingsUiBuilder.TAG_ROW_ESP_CONN)
+        val splitColors = collectGradientColors(splitRow)
+        assertTrue("分裂态设置页连接行必须含琥珀圆点，实际=$splitColors", splitColors.contains(amber))
+        assertFalse("分裂态设置页连接行不得出现绿色圆点", splitColors.contains(emerald))
+
+        StandaloneAgentHost.hidInputMountedChecker = { true }
+        Shadows.shadowOf(app).grantPermissions(
+            android.Manifest.permission.RECORD_AUDIO,
+            android.Manifest.permission.BLUETOOTH_CONNECT,
+            android.Manifest.permission.BLUETOOTH_SCAN,
+        )
+        val service = Robolectric.buildService(
+            com.aiou.agent.service.AiOuAccessibilityService::class.java,
+        ).create().get()
+        ReflectionHelpers.callInstanceMethod<Void>(service, "onServiceConnected")
+        service.startStandaloneStandby()
+        try {
+            val readyTx = MutableBleTransport(mode = "ble_abs", usb = "asleep", ble = "ok")
+            val readyClient = BleHidClient(readyTx, "tok-1").apply { connect() }
+            val readySnap = StandaloneAgentHost.buildConnectedPeripheralSnapshot(readyClient)
+            assertTrue(readySnap.hidReady && readySnap.bleHidReady)
+            StandaloneAgentHost.installTestPeripheral(readyClient, snapshot = readySnap)
+            val readyMain = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+            assertEquals(
+                "BLE 就绪后主页圆点应为绿色",
+                emerald,
+                dotColorOf(readyMain.findViewById<View>(R.id.viewEspDot)),
+            )
+            val alertStack = readyMain.findViewById<LinearLayout>(R.id.llAlertStack)
+            val alertRow = alertStack.findViewWithTag<LinearLayout>(
+                ChatStreamRenderer.TAG_ALERT_ROW_PREFIX + "peripheral_link"
+            )
+            assertEquals("BLE 路径就绪后外设告警行必须隐藏", null, alertRow)
+            assertEquals(View.GONE, alertStack.visibility)
+        } finally {
+            com.aiou.agent.service.AiOuAccessibilityService.instance?.stopSharing()
+        }
     }
 }

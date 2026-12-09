@@ -1,0 +1,16 @@
+{
+  "tid": "t0129",
+  "attempt": 1,
+  "execution_id": "56196da0346a40c487d97a7ff152682b",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0129_ble_status_notify_and_hogp_wiring_tests",
+  "base_sha": "cbd4164ea81d5974fe8e63d5b345d5f73676aa34",
+  "spec_source_sha": "cbd4164ea81d5974fe8e63d5b345d5f73676aa34",
+  "tests": "`:app:testDebugUnitTest` 定向 BleHogpReadinessAndReconnectTest + StandaloneRuntimeWiringTest 共 34 项全部通过（含本轮新增接线用例）；Round1 修复后全量重跑通过",
+  "blackbox": "真机 AC-0006（语音点按收听、输入设备关闭/重开分裂态留证）与确定性设备回归 11/11 PASS；证据见 device_evidence/",
+  "review": "Round1 代码轴 PASS / 测试轴 FAIL（10 条已修）→ Round2 测试轴 PASS、代码轴新增 f0002（已脱敏修复）→ Round3 双轴 PASS，overall PASS",
+  "review_scope": "4f02c452fbcd067d",
+  "follow_up_tasks": [],
+  "findings": []
+}
