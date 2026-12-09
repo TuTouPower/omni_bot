@@ -7,7 +7,6 @@ internal data class AgentState(
     val config: AgentConfig = AgentConfig(),
     val records: List<TaskRecord> = emptyList(),
     val memory: Map<String, String> = emptyMap(),
-    val pairing: String? = null,
 ) {
     fun encode(): String = JSONObject()
         .put("version", VERSION)
@@ -62,7 +61,6 @@ internal data class AgentState(
             }
         })
         .put("user_memory", JSONObject(memory))
-        .put("pairing", pairing ?: JSONObject.NULL)
         .toString()
 
     companion object {
@@ -127,7 +125,6 @@ internal data class AgentState(
                 ),
                 records = readRecords(root.getJSONArray("task_records")),
                 memory = readMemory(root.getJSONObject("user_memory")),
-                pairing = if (root.isNull("pairing")) null else root.string("pairing"),
             )
         }
 

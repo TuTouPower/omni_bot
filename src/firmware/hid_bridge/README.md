@@ -128,7 +128,7 @@ A request that includes an unsupported component fails without sending a partial
 
 Relative `home`, `move`, and `flick` share the same paced scheduler (`STEP_MS = 8 ms`, `1500 ms` budget). A request whose estimate exceeds the budget is rejected before any report with `err move exceeds budget` / `err flick exceeds budget`; if the budget is exceeded or the link/path changes mid-motion, remaining reports stop and `releaseAll()` releases any held button so the next session starts clean.
 
-In `ble_rel`, absolute commands (`abs`/`tap`/`hold`/`swipe`) return `err absolute commands require absolute mode`. Both Android (`PointerExecutor`) and Mac (`scripts/hid_client.py`, `tests/e2e/e2e_agent.py`) read `status.mode` before each gesture, send guarded `in_mode` commands, use firmware `home` for relative homing, and reject unknown modes or missing `path_guard`/`keyboard` fields.
+In `ble_rel`, absolute commands (`abs`/`tap`/`hold`/`swipe`) return `err absolute commands require absolute mode`. Both Android (`PointerExecutor`) and the HID debug client (`scripts/hid_client.py`) read `status.mode` before each gesture, send guarded `in_mode` commands, use firmware `home` for relative homing, and reject unknown modes or missing `path_guard`/`keyboard` fields.
 
 Safety behavior: `reset` releases everything; a lost BLE or TCP client releases everything; `press_for` cannot leave the button held; only idempotent commands should be retried after a lost reply.
 

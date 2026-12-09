@@ -16,7 +16,7 @@ project_configured
 
 唤醒自愈真机验收前置：一次性通过 `adb shell pm grant com.aiou.agent android.permission.WRITE_SECURE_SETTINGS` 授权（重装机需重授）。该权限只用于刷新 `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES` 重绑 `AiOuAccessibilityService`，不授予手势能力。真机用例见「唤醒自愈真机验收」。
 
-端侧 Agent 的 JVM 单测位于 `src/app/src/test/java/com/aiou/agent/agent/`、`src/app/src/test/java/com/aiou/agent/service/` 与 `src/app/src/test/java/com/aiou/agent/ui/`，覆盖本地加密配置与历史清理、第 0 层意图直达、OpenAI 多模态请求与单/多动作解析、按需短边缩图及内容区亮度采样与 Mac 长边编码、混合自绘列表视觉滚动差量与 `scrollable` 容器保留、滑动双次无变化防重与极值首屏早停拦截、有界确定性动作连发与逐步门禁、自适应快等、风险护栏、来电与自身界面防自噬护栏、发送前未上屏/防重发门禁、画面变化上下文回传、硬急停与闭环状态机；全部离线运行。`t0118` 增补 `ble`/`usb` 状态解析、`BleHogpCoordinator` 的 HOGP 优先窗与有界释放/回连、分裂态 `peripheral_link`/顶栏/告警条/设置页一致告警、`runManagedGoal` 门禁与 `BleAbsProbeOutcome.UNSUPPORTED` 缓存防污染测试。脱离 Mac 的真机全链路验收需要设备空闲与 `t036` 合入，当前登记在 `docs/tasks/t0098_t038_offline_mac_free_agent_verify/task.md`，不进 `test_cmd`。
+端侧 Agent 的 JVM 单测位于 `src/app/src/test/java/com/aiou/agent/agent/`、`src/app/src/test/java/com/aiou/agent/service/` 与 `src/app/src/test/java/com/aiou/agent/ui/`，覆盖本地加密配置与历史清理、第 0 层意图直达、OpenAI 多模态请求与单/多动作解析、按需短边缩图与内容区亮度采样、混合自绘列表视觉滚动差量与 `scrollable` 容器保留、滑动双次无变化防重与极值首屏早停拦截、有界确定性动作连发与逐步门禁、自适应快等、风险护栏、来电与自身界面防自噬护栏、发送前未上屏/防重发门禁、画面变化上下文回传、硬急停与闭环状态机；全部离线运行。`t0118` 增补 `ble`/`usb` 状态解析、`BleHogpCoordinator` 的 HOGP 优先窗与有界释放/回连、分裂态 `peripheral_link`/顶栏/告警条/设置页一致告警、`runManagedGoal` 门禁与 `BleAbsProbeOutcome.UNSUPPORTED` 缓存防污染测试。脱离 Mac 的真机全链路验收需要设备空闲与 `t036` 合入，当前登记在 `docs/tasks/t0098_t038_offline_mac_free_agent_verify/task.md`，不进 `test_cmd`。`run_regression.py` 单元测试通过本地回环 HTTP 模拟端侧开放 API 与步骤日志，离线覆盖 `DEV_TEST` 围栏、任务提交/轮询、超时急停、种子复现、状态验证图裁决与五项指标计算。
 
 ## doctor_cmd
 
@@ -51,16 +51,16 @@ pytest .repo_template/tests -q -m contract
 
 `test_testapp.py --only <名称片段>` 按用例名称筛选。无匹配时在连接 ADB 前报告错误并以退出码 2 结束。有匹配时汇总选中、执行、通过和失败数量。用例启动失败也计入已执行及失败，有失败时退出码为 1，全部通过时为 0。
 
-`e2e_agent.py run` 的退出码：正常完成为 0；达到最大步数、被安全规则阻断或卡死停止为 1，达到最大步数时 `--summary-json` 仍写出未完成摘要；模型要求用户决定（`ask_user`）为 3。`--max-steps` 只接受正整数，零和负数在启动设备前按参数错误退出。
+`run_regression.py` 的退出码：全部场景通过为 0；任一场景未完成、状态验证图判败、安全拦截或 API/设备故障为 1；全部失败场景均为 `ask_user` 时为 3。`--seed` 只接受整数或 `random`，非法值在连接设备前按参数错误退出。
 
 ```bash
 adb get-state
 python3 tests/e2e/test_testapp.py
 ```
 
-多步模型回归使用 `python3 tests/e2e/run_regression.py --mode all`（可选 `--seed <int|random>` 按种子动态生成防背题任务参数，或 `--graph-file <path>` 加载自定义 YAML/JSON 状态验证图）。模型显式结束后，汇总由声明式状态验证图（MobiFlow 式 DAG，支持节点前置 `deps` AND 依赖与后继 `next` OR 分支）基于测试 App 活动窗口包名、控件 ID 与可见文本独立裁决成败，并在 JSON 汇总与控制台摘要中统一输出种子、实例化参数、缺失节点诊断及五项核心操控质量指标（一次点准率、文字一次上屏率、平均完成步数、单步平均耗时、无变化卡死自救率）。省略 `--seed` 时保持默认固定基线（多页场景依次核验首页、列表页、返回首页、含精确中文值「你好，测试」的表单页及最终首页；纯视觉场景核验首页、列表页、最终首页及 `finish.reply` 精确汇报页面标题）。验收使用的控件证据仅在本地比对，纯视觉决策仍只接收截图和既有上下文；真机模式严格锁定在 `com.aiou.testapp` 与许可系统界面围栏内；退出码为全部通过 `0`、未完成/验证图判败/安全拦截 `1`、追问用户（`ask_user`）`3`。
+多步模型回归使用 `python3 tests/e2e/run_regression.py --mode all`，经 `adb forward tcp:8765 tcp:8765` 或 `--api-url` 访问端侧开放 API（Token 由 `--api-token` 或 `OMNI_BOT_API_TOKEN` 提供）。脚本先读取并强制写入 `DEV_TEST` 开发测试围栏，再提交 `POST /v1/tasks` 驱动手机真实 `LocalAgentRuntime`，轮询任务状态并调用 `/v1/tasks/stop` 兜底急停，结束时恢复原运行模式与执行上限。可选 `--seed <int|random>` 按种子动态生成人名、备注、列表项与筛选词，`--graph-file <path>` 加载自定义 YAML/JSON 状态验证图。模型显式结束后，汇总由声明式状态验证图（MobiFlow 式 DAG，支持节点前置 `deps` AND 依赖与后继 `next` OR 分支）基于测试靶场活动窗口包名、控件 ID 或可见文本独立裁决成败，并基于端侧 `steps.jsonl` 与任务结果计算五项核心操控质量指标（一次点准率、文字一次上屏率、平均完成步数、单步平均耗时、无变化卡死自救率），在 JSON 汇总与控制台摘要中统一输出种子、实例化参数与缺失节点诊断。省略 `--seed` 时保持默认固定基线（多页场景依次核验首页、列表页、返回首页、含精确中文值「你好，测试」的表单页及最终首页）。验收使用的控件证据仅在本地比对；真机模式严格锁定在 `com.aiou.testapp` 与许可系统界面围栏内。
 
-手机锁屏或离线时，`pytest tests/unit/test_e2e_regression.py tests/unit/test_flow_benchmark.py -q` 可离线验收模型回归判据、参数化种子复现性、AND/OR 状态验证图分支、五项操控指标计算与包名安全围栏。
+手机锁屏或离线时，`pytest tests/unit/test_harness_api.py tests/unit/test_e2e_regression.py tests/unit/test_flow_benchmark.py -q` 可离线验收开放 API 客户端、`DEV_TEST` 围栏写入与恢复、任务轮询/超时急停、运行日志解析、参数化种子复现性、AND/OR 状态验证图分支与五项操控指标计算。
 
 ## 合一固件真机验收
 
@@ -83,7 +83,7 @@ python3 tests/e2e/test_testapp.py
 
 设备占用时本用例不跑，登记 pending，待设备空闲后补验；离线侧以 `:app:testDebugUnitTest` 覆盖 Intent 路由、自愈判定、免电脑独立待命状态机、空闲零截图门控、按需取帧冷却退避与通知停止/急停状态机。
 
-1. `adb shell pm grant com.aiou.agent android.permission.WRITE_SECURE_SETTINGS`，确认无障碍服务已开启并在「端侧 Agent 设置」填好本地多模态模型配置与外设口令（无需导入电脑配对文件，不启动 `screen_receiver.py`）。
+1. `adb shell pm grant com.aiou.agent android.permission.WRITE_SECURE_SETTINGS`，确认无障碍服务已开启并在「端侧 Agent 设置」填好本地多模态模型配置与外设口令；无需任何电脑侧接收端或配对文件。
 2. 将 App 从最近任务划掉或执行 `adb shell am force-stop com.aiou.agent`，贴近 `NTAG215` 标签拉起；`adb shell dumpsys accessibility` 应显示 `AiOuAccessibilityService` 已绑定，App 自动进入 `StandbyMode.STANDALONE` 并退回后台，通知栏显示「暂停/停止待命」与「急停释放」。
 3. 静置独立待命 60 秒，确认 `onDemandCaptures` 保持为 `0`（零周期性截图）；随后发起多步含中文输入的任务，核验外设真实完成应用拉起、点击、免键盘中文上屏与滑动，任务结束或急停后 `onDemandCaptures` 不再增长。
 4. 在长按或执行中点按通知栏/设置页「急停释放」，核验在途请求取消且外设 1 秒内收到 `reset` 并中止手势；点按「暂停/停止待命」确认会话释放、前台通知消失。
@@ -106,11 +106,11 @@ python3 tests/e2e/test_testapp.py
 
 ## 场景失败与退出语义
 
-多场景回归以单个场景为失败边界：HID `BridgeError`、系统 I/O `OSError`、ADB `subprocess.TimeoutExpired` 与运行时错误都记入该场景的结构化结果，`status=error` 并写可诊断原因；先前场景结果保留，后续独立场景继续执行。
+多场景回归以单个场景为失败边界：开放 API 错误、设备不可用、系统 I/O `OSError`、ADB `subprocess.TimeoutExpired` 与运行时错误都记入该场景的结构化结果，`status=error` 并写可诊断原因；先前场景结果保留，后续独立场景继续执行。
 
-运行被安全门禁或卡死检测终止时，`status` 保留 `blocked_risk` / `blocked_package` / `blocked_stale` / `stopped_stuck`，并保留 `steps_executed`、`stuck_recoveries` 与 `blocked_reason`。
+运行被安全门禁或卡死检测终止时，`status` 保留 `blocked_risk` / `blocked_goal` / `blocked_stale` / `stopped_stuck`，并保留 `steps_executed`、`stuck_recoveries` 与 `blocked_reason`。
 
-直接运行 `tests/e2e/e2e_agent.py` 遇到同类故障时输出中文原因并以非零码退出，不打印 traceback。多场景汇总中任一场景失败时 `run_regression.py` 退出码为 1。
+`run_regression.py` 遇到 API 不可达、Token 缺失、设备未解锁或任务超时时输出中文原因并记录该场景 `status=error`，不打印 traceback；先前场景结果保留，后续独立场景继续执行。多场景汇总中任一场景失败时退出码为 1。
 
 ## Schema / codegen 验证
 
@@ -120,14 +120,14 @@ python3 tests/e2e/test_testapp.py
 
 |类别|本项目覆盖|
 |---|---|
-|单元测试|`pytest tests/unit -q` 覆盖坐标换算、鉴权、动作解析与测试 App 清单变体；`./src/gradlew -p src :app:testDebugUnitTest :testapp:testDebugUnitTest` 覆盖取屏 App 的帧节流、重连退避、状态格式化等 JVM 用例（含 Robolectric 场景）与测试 App 行为；`pytest .repo_template/tests -q -m contract` 覆盖模板契约|
+|单元测试|`pytest tests/unit -q` 覆盖坐标换算、鉴权、动作解析与测试 App 清单变体；`./src/gradlew -p src :app:testDebugUnitTest :testapp:testDebugUnitTest` 覆盖取屏 App 的按需截图编码、端侧 Agent 状态机、开放 API、硬急停等 JVM 用例（含 Robolectric 场景）与测试 App 行为；`pytest .repo_template/tests -q -m contract` 覆盖模板契约|
 |静态检查|`./src/gradlew -p src lintDebug` 与 `python3 -m py_compile`|
 |构建|`./src/gradlew -p src assembleDebug`|
 |合一固件构建|首次 `./src/firmware/build.sh --download-models`，之后 `./src/firmware/build.sh` 离线打包。需要 `arduino-cli` 和 `esp32:esp32@4.0.0`|
 |双模逻辑单测|`pytest tests/unit/test_firmware_dual_mode.py tests/unit/test_firmware_pairing_window.py` 与 `tests/unit/test_hid_session_firmware.py` 用 native probe 验证路径选择、绝对指令门控、GATT 会话鉴权/长度/参数校验、断链/超时/接管释放及 180 秒配对安全窗与 8 秒按键重置状态机|
 |语音与唤醒单测|`pytest tests/unit/test_firmware_audio.py tests/unit/test_firmware_wake.py tests/unit/test_wake_model_package.py -q`|
 |BLE OTA 升级单测|`pytest tests/unit/test_firmware_ota.py tests/unit/test_ble_gatt_uuid_contract.py -q` 与 `./src/gradlew -p src :app:testDebugUnitTest --tests "*.BleOtaTest" --tests "*.OtaSettingsUiTest"`|
-|真机回归|`python3 tests/e2e/test_testapp.py`（确定性回归，覆盖范围见 `blackbox_verify`）与 `python3 tests/e2e/run_regression.py --mode all`（多步长任务/纯视觉，需解锁设备）|
+|真机回归|`python3 tests/e2e/test_testapp.py`（确定性回归，覆盖范围见 `blackbox_verify`）与 `python3 tests/e2e/run_regression.py --mode all`（经端侧开放 API 的多步模型回归，需解锁设备与已开启 API）|
 
 ## BLE OTA 无线升级与回滚验收
 

@@ -8,9 +8,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-from agent_runtime import RunResult
-from agent_runtime_common import TEST_APP
-from agent_runtime_observation import UiObservation
+TEST_APP = "com.aiou.testapp"
 
 PERSON_NAMES = (
     "林知夏", "周牧野", "苏晚晴", "陈嘉树", "许星河", "顾清欢", "唐景行", "沈书意",
@@ -67,9 +65,18 @@ def instantiate_parameters(seed: int) -> dict[str, Any]:
 
 
 @dataclass(frozen=True)
+class WindowState:
+    """一次测试靶场活动窗口的可比较状态。"""
+    package: str
+    unlocked: bool = True
+    width: int = 0
+    height: int = 0
+
+
+@dataclass(frozen=True)
 class ObservationSample:
     """单次界面观察样本（活动窗口状态 + 控件树条目）。"""
-    state: UiObservation
+    state: WindowState
     elements: list[dict[str, Any]]
 
 
@@ -363,32 +370,20 @@ def evaluate_flow_graph(
 
 
 def build_multi_page_graph(form_text: str) -> FlowVerificationGraph:
-    """构造多页面导航与参数化表单填写的状态验证图。"""
-    home_ctrl = [[f"{TEST_APP}:id/tvHomeStatus", "当前页面：首页"]]
+    """构造多页面导航与参数化表单填写的状态验证图。
+
+    控件判据同时接受无障碍资源 ID 与开放 API 观察文本，兼容 ADB 控件树与端侧快照。
+    """
+    home_ctrl = [[f"{TEST_APP}:id/tvHomeStatus", "当前页面：首页"], ["", "当前页面：首页"]]
     return FlowVerificationGraph.from_dict({
         "id": "multi_page_navigation_and_chinese_form",
         "has_post_finish_sample": True,
         "nodes": [
-            {"id": "init_home", "description": "未按顺序观察到初始首页", "deps": [], "next": ["list_page"], "match": {"controls_all": home_ctrl}},
-            {"id": "list_page", "description": "未按顺序观察到列表页", "deps": ["init_home"], "next": ["back_home"], "match": {"controls_all": [[f"{TEST_APP}:id/tvListTitle", "列表页"]]}},
-            {"id": "back_home", "description": "未按顺序观察到列表页后返回首页", "deps": ["list_page"], "next": ["filled_form"], "match": {"controls_all": home_ctrl}},
-            {"id": "filled_form", "description": f"未按顺序观察到表单页输入框内容「{form_text}」", "deps": ["back_home"], "next": ["final_home"], "match": {"controls_all": [[f"{TEST_APP}:id/tvFormTitle", "表单页"]], "controls_any": [[f"{TEST_APP}:id/etName", form_text], [f"{TEST_APP}:id/etNote", form_text]]}},
-            {"id": "final_home", "description": "未观察到最终首页", "deps": ["filled_form"], "next": [], "terminal": True, "check_on_final_only": True, "match": {"controls_all": home_ctrl}},
-        ],
-    })
-
-
-def build_vision_list_graph(list_title: str) -> FlowVerificationGraph:
-    """构造纯视觉模式打开列表页并汇报标题的状态验证图。"""
-    home_ctrl = [[f"{TEST_APP}:id/tvHomeStatus", "当前页面：首页"]]
-    return FlowVerificationGraph.from_dict({
-        "id": "vision_only_list_and_back",
-        "has_post_finish_sample": True,
-        "nodes": [
-            {"id": "init_home", "description": "未按顺序观察到初始首页", "deps": [], "next": ["list_page"], "match": {"controls_all": home_ctrl}},
-            {"id": "list_page", "description": "未按顺序观察到列表页", "deps": ["init_home"], "next": ["final_home"], "match": {"controls_all": [[f"{TEST_APP}:id/tvListTitle", list_title]]}},
-            {"id": "final_home", "description": "未观察到最终首页", "deps": ["list_page"], "next": ["report_title"], "check_on_final_only": True, "match": {"controls_all": home_ctrl}},
-            {"id": "report_title", "description": f"模型未汇报观察到的列表标题「{list_title}」", "deps": ["final_home"], "next": [], "terminal": True, "match": {"reply_only": True, "reply_equals": list_title}},
+            {"id": "init_home", "description": "未按顺序观察到初始首页", "deps": [], "next": ["list_page"], "match": {"controls_any": home_ctrl}},
+            {"id": "list_page", "description": "未按顺序观察到列表页", "deps": ["init_home"], "next": ["back_home"], "match": {"controls_any": [[f"{TEST_APP}:id/tvListTitle", "列表页"], ["", "列表页"]]}},
+            {"id": "back_home", "description": "未按顺序观察到列表页后返回首页", "deps": ["list_page"], "next": ["filled_form"], "match": {"controls_any": home_ctrl}},
+            {"id": "filled_form", "description": f"未按顺序观察到表单页输入框内容「{form_text}」", "deps": ["back_home"], "next": ["final_home"], "match": {"all_texts": ["表单页", form_text]}},
+            {"id": "final_home", "description": "未观察到最终首页", "deps": ["filled_form"], "next": [], "terminal": True, "check_on_final_only": True, "match": {"controls_any": home_ctrl}},
         ],
     })
 

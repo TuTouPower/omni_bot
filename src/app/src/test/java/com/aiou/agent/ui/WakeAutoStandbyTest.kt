@@ -1,6 +1,5 @@
 package com.aiou.agent.ui
 
-import android.content.Context
 import android.content.Intent
 import android.hardware.usb.UsbManager
 import android.net.Uri
@@ -9,10 +8,10 @@ import android.os.Looper
 import android.widget.TextView
 import com.aiou.agent.R
 import com.aiou.agent.agent.InMemorySecretStore
-import com.aiou.agent.net.ReceiverPairing
+import com.aiou.agent.agent.LocalAgentStore
+import com.aiou.agent.agent.testAgentConfig
 import com.aiou.agent.service.AiOuAccessibilityService
 import com.aiou.agent.service.StopSharingReceiver
-import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -26,31 +25,17 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
-import java.security.SecureRandom
-import java.util.Base64
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32])
 class WakeAutoStandbyTest {
-    private val prefs
-        get() = RuntimeEnvironment.getApplication()
-            .getSharedPreferences("screen_receiver", Context.MODE_PRIVATE)
     private var service: ServiceController<AiOuAccessibilityService>? = null
 
     @Before
-    fun pairTestReceiver() {
-        val secrets = InMemorySecretStore()
-        MainActivity.secretStoreFactory = { secrets }
-        val cert = checkNotNull(javaClass.getResourceAsStream("/share_test_cert.pem"))
-            .bufferedReader().use { it.readText() }
-        val token = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        val json = JSONObject()
-            .put("url", "https://192.168.0.1:8443/frame")
-            .put("token", Base64.getUrlEncoder().withoutPadding().encodeToString(token))
-            .put("certificate", cert)
-            .toString()
-        ReceiverPairing.fromJson(json)
-        prefs.edit().putString("pairing", json).commit()
+    fun configureStandaloneAgent() {
+        val store = InMemorySecretStore()
+        MainActivity.secretStoreFactory = { store }
+        LocalAgentStore(RuntimeEnvironment.getApplication(), store).saveConfig(testAgentConfig())
     }
 
     @After
@@ -75,15 +60,16 @@ class WakeAutoStandbyTest {
     }
 
     @Test
-    fun `missing pairing keeps guidance on screen instead of returning to background`() {
-        prefs.edit().remove("pairing").commit()
+    fun `missing local model config keeps guidance on screen instead of returning to background`() {
+        val emptySecrets = InMemorySecretStore()
+        MainActivity.secretStoreFactory = { emptySecrets }
         connectCaptureService()
         val activity = Robolectric.buildActivity(MainActivity::class.java, wakeIntents().first()).setup()
         idle()
         assertFalse(AiOuAccessibilityService.state.value.sharing)
         assertFalse("Missing prerequisites must keep the guidance screen", activity.get().isFinishing)
         val status = activity.get().findViewById<TextView>(R.id.tvStatus).text.toString()
-        assertTrue("Guidance must name the missing prerequisite: $status", status.contains("配对"))
+        assertTrue("Guidance must name the missing model config: $status", status.contains("模型"))
         activity.pause().stop().destroy()
     }
 

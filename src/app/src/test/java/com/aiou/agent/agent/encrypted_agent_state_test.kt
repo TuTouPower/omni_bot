@@ -103,41 +103,35 @@ class EncryptedAgentStateTest {
 
 
     @Test
-    fun `legacy settings secrets and pairing migrate together`() {
+    fun `legacy settings secrets migrate and retired debug share preferences are purged`() {
         val secrets = InMemorySecretStore()
         secrets.write("hid_token", "legacy-hid-token")
         legacy.edit().putString("scope_mode", "DEV_TEST").commit()
-        val pairingPrefs = context.getSharedPreferences("screen_receiver", Context.MODE_PRIVATE)
-        val certificate = checkNotNull(javaClass.getResourceAsStream("/share_test_cert.pem"))
-            .bufferedReader().use { it.readText() }
-        val token = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32))
-        val pairing = JSONObject()
-            .put("url", "https://192.168.0.1:8443/frame")
-            .put("token", token)
-            .put("certificate", certificate)
-            .toString()
-        pairingPrefs.edit().putString("pairing", pairing).putInt("self_heal_attempts", 2).commit()
+        val retiredPrefs = context.getSharedPreferences("screen_receiver", Context.MODE_PRIVATE)
+        retiredPrefs.edit()
+            .putString("pairing", "{\"url\":\"https://192.168.0.1:8443/frame\"}")
+            .putInt("self_heal_attempts", 2)
+            .commit()
         val store = LocalAgentStore(context, secrets)
 
         assertEquals("legacy-hid-token", store.loadConfig().hidToken)
         assertEquals(AgentScopeMode.DEV_TEST, store.loadConfig().scopeMode)
-        assertEquals(pairing, store.loadPairing())
-        assertFalse(pairingPrefs.contains("pairing"))
-        assertEquals(2, pairingPrefs.getInt("self_heal_attempts", -1))
+        assertTrue("退役的电脑画面共享配对偏好必须清除", retiredPrefs.all.isEmpty())
+        assertFalse(legacy.contains("scope_mode"))
     }
 
     @Test
-    fun `malformed pairing stops migration and preserves old preferences`() {
-        val pairingPrefs = context.getSharedPreferences("screen_receiver", Context.MODE_PRIVATE)
-        pairingPrefs.edit().putString("pairing", "broken").commit()
-        legacy.edit().putString("vlm_model", "before").commit()
+    fun `broken retired debug share payload does not block state migration`() {
+        val retiredPrefs = context.getSharedPreferences("screen_receiver", Context.MODE_PRIVATE)
+        retiredPrefs.edit().putString("pairing", "broken").commit()
+        legacy.edit().putString("scope_mode", "DAILY").commit()
         val secrets = InMemorySecretStore()
 
-        assertThrows(Exception::class.java) { LocalAgentStore(context, secrets).loadConfig() }
+        val config = LocalAgentStore(context, secrets).loadConfig()
 
-        assertTrue(secrets.values.isEmpty())
-        assertEquals("broken", pairingPrefs.getString("pairing", ""))
-        assertEquals("before", legacy.getString("vlm_model", ""))
+        assertEquals(AgentScopeMode.DAILY, config.scopeMode)
+        assertTrue(retiredPrefs.all.isEmpty())
+        assertFalse(legacy.contains("scope_mode"))
     }
 
     @Test

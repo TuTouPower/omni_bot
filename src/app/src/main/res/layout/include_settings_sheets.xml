@@ -1088,62 +1088,27 @@
                     android:textSize="12.5sp" />
             </LinearLayout>
 
-            <!-- Sheet 8: 开发调试 -->
+            <!-- Sheet 8: 硬急停 -->
             <LinearLayout
-                android:id="@+id/panelDebug"
+                android:id="@+id/panelHardStop"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:visibility="gone">
 
                 <TextView
-                    android:id="@+id/tvDebugRuntimeLog"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:background="#FF0D1117"
-                    android:fontFamily="monospace"
-                    android:padding="10dp"
-                    android:textColor="#FF38BDF8"
-                    android:textSize="11.5sp" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:orientation="horizontal">
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnDebugImportPairing"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="0dp"
-                        android:layout_height="38dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_weight="1"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:text="导入电脑配对"
-                        android:textSize="12.5sp"
-                        app:cornerRadius="9dp" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnDebugMacShare"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="0dp"
-                        android:layout_height="38dp"
-                        android:layout_weight="1"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:text="共享画面至电脑"
-                        android:textSize="12.5sp"
-                        app:cornerRadius="9dp" />
-                </LinearLayout>
+                    android:text="立即中止在途任务、取消模型请求并向已连接外设下发释放指令。通知栏「急停释放」、主页运行态急停栏与贴边胶囊同样可用。"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnHardStop"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="match_parent"
                     android:layout_height="40dp"
-                    android:layout_marginTop="8dp"
+                    android:layout_marginTop="12dp"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:text="硬急停（立即中止并释放外设）"

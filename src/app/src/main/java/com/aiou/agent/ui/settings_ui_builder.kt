@@ -30,7 +30,7 @@ internal object SettingsUiBuilder {
     const val TAG_ROW_RISK_GUARD = "row_risk_guard"
     const val TAG_ROW_CLEAR_HISTORY = "row_clear_history"
     const val TAG_ROW_BACKUP = "row_backup"
-    const val TAG_ROW_DEBUG = "row_debug"
+    const val TAG_ROW_HARD_STOP = "row_hard_stop"
     const val TAG_WAKE_ITEM_PREFIX = "wake_item_"
     const val TAG_VLM_PROFILE_PREFIX = "vlm_profile_"
     const val TAG_VLM_EDIT_PREFIX = "vlm_edit_"

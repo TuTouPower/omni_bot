@@ -1,0 +1,18 @@
+{
+  "tid": "t0128",
+  "attempt": 1,
+  "execution_id": "c1655ca3450f4d4883f0a81f05dd5bae",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0128_remove_mac_screen_sharing_debug_entry",
+  "base_sha": "823737c69223341759bfba51d5548c6a57b22253",
+  "spec_source_sha": "01d3370d5ca3c11264387b4f5c19e75c659c7b62",
+  "tests": "`python3 -m py_compile scripts/*.py tests/e2e/*.py`、`pytest tests/unit -q`（403 passed）、Gradle 全量门禁与 `pytest .repo_template/tests -q -m contract`（408 passed, 1 skipped）全绿",
+  "blackbox": "`tests/e2e/test_testapp.py` 11/11；开放 API 模型回归默认种子与 `--seed 2026` 均通过并输出五项指标",
+  "review": "Round 1 code FAIL（README/testing 文档）、test FAIL（反射断言恒真等）；Round 2 code FAIL（architecture 快照仍写调试配对，已修）、test PASS；剩余死代码与测试缺口转 `t0137`；Round 3 复核中",
+  "review_scope": "19899a6b60e93e25",
+  "follow_up_tasks": [
+    "t0137"
+  ],
+  "findings": []
+}

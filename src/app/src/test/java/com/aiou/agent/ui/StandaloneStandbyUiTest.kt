@@ -97,12 +97,12 @@ class StandaloneStandbyUiTest {
     }
 
     @Test
-    fun `settings standby sheet starts standalone standby without mac pairing or wifi and builds stop and hard-stop notification`() {
+    fun `settings standby sheet starts standalone standby without retired mac pairing or wifi and builds stop and hard-stop notification`() {
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecrets()
         AgentSettingsActivity.secretStoreFactory = { secrets }
 
-        app.getSharedPreferences("screen_receiver", Context.MODE_PRIVATE).edit().clear().commit()
+        app.getSharedPreferences("aiou_recovery", Context.MODE_PRIVATE).edit().clear().commit()
         val cm = app.getSystemService(ConnectivityManager::class.java)
         shadowOf(cm).setDefaultNetworkActive(false)
         LocalAgentStore(app, secrets).saveConfig(
@@ -139,12 +139,12 @@ class StandaloneStandbyUiTest {
     }
 
     @Test
-    fun `physical wake enters standalone standby without mac pairing and yields screen`() {
+    fun `physical wake enters standalone standby without retired mac pairing and yields screen`() {
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecrets()
         MainActivity.secretStoreFactory = { secrets }
 
-        app.getSharedPreferences("screen_receiver", Context.MODE_PRIVATE).edit().clear().commit()
+        app.getSharedPreferences("aiou_recovery", Context.MODE_PRIVATE).edit().clear().commit()
         LocalAgentStore(app, secrets).saveConfig(
             testAgentConfig(
                 vlmBaseUrl = "https://vlm.example.com",

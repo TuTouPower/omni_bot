@@ -1,117 +1,30 @@
 import subprocess
-from unittest.mock import Mock
-
-import pytest
 
 import adb_common
-import agent_runtime
-import agent_runtime_common
-import agent_runtime_model
-import e2e_agent
+import device_adb
 import hid_client
-import mock_hid_bridge
 import test_testapp
-from agent_runtime import AgentRuntime, RuntimeConfig
-from agent_runtime_observation import UiObservation
 
 
-def test_load_properties_is_single_shared_implementation(tmp_path, monkeypatch):
-    assert hid_client.load_properties is agent_runtime_common.load_properties
-    assert agent_runtime_model.load_properties is agent_runtime_common.load_properties
-    assert e2e_agent.load_properties is agent_runtime_common.load_properties
-
+def test_load_properties_is_the_only_property_parser(tmp_path):
     props_file = tmp_path / "src" / "local.properties"
     props_file.parent.mkdir(parents=True)
     props_file.write_text(
         "# comment\n"
         "hid.host=127.0.0.1\n"
         "hid.port=7209\n"
-        "hid.token=secret-hid\n"
-        "workbuddy.baseUrl=https://vlm.example.com/\n"
-        "workbuddy.apiKey=secret-wb\n"
-        "workbuddy.model=vlm-1\n",
+        "hid.token=secret-hid\n",
         encoding="utf-8",
     )
-    assert agent_runtime_common.load_properties(tmp_path) == {
+
+    assert hid_client.load_properties(tmp_path) == {
         "hid.host": "127.0.0.1",
         "hid.port": "7209",
         "hid.token": "secret-hid",
-        "workbuddy.baseUrl": "https://vlm.example.com/",
-        "workbuddy.apiKey": "secret-wb",
-        "workbuddy.model": "vlm-1",
     }
 
-    for env_key in ("HID_HOST", "HID_PORT", "HID_TOKEN", "WORKBUDDY_BASE_URL", "WORKBUDDY_API_KEY", "WORKBUDDY_MODEL"):
-        monkeypatch.delenv(env_key, raising=False)
-    monkeypatch.setattr(hid_client, "ROOT", tmp_path)
-    assert hid_client.bridge_config() == ("127.0.0.1", 7209, "secret-hid")
-    assert agent_runtime_model.workbuddy_config(tmp_path) == (
-        "https://vlm.example.com",
-        "secret-wb",
-        "vlm-1",
-    )
 
-
-def test_agent_runtime_and_e2e_agent_do_not_reexport_split_module_symbols():
-    for retired in (
-        "TEST_APP",
-        "WorkBuddyClient",
-        "load_properties",
-        "workbuddy_config",
-        "UiObservation",
-        "package_allowed",
-        "execute_action",
-        "describe",
-    ):
-        assert not hasattr(agent_runtime, retired), f"agent_runtime 不应再兼容导出 {retired}"
-    for retired_e2e in (
-        "APP_ALIASES",
-        "SYSTEM_PROMPT",
-        "clamp_int",
-        "describe",
-        "element_signature",
-        "execute",
-        "format_elements",
-        "normalize_decision",
-        "parse_decision",
-    ):
-        assert not hasattr(e2e_agent, retired_e2e), f"e2e_agent 不应保留未使用的兼容转发 {retired_e2e}"
-    assert not hasattr(RuntimeConfig(), "finish_reply_only")
-
-
-@pytest.mark.parametrize("vision_only", [False, True])
-def test_runtime_uniform_finish_preserves_raw_reply_on_step_record(vision_only):
-    frame = Mock(width=1000, height=2000, jpeg=b"img", sequence=1)
-    frame_source = Mock()
-    frame_source.capture.return_value = frame
-    observer = Mock()
-    observer.ui_state.return_value = UiObservation("com.aiou.testapp", True, 1000, 2000)
-    observer.ui_elements.return_value = [
-        {"label": "首页", "package": "com.aiou.testapp", "text": "首页"}
-    ]
-    decider = Mock()
-    decider.decide.return_value = {"action": "finish", "thought": "列表页", "reply": ""}
-    actuator = Mock()
-
-    runtime = AgentRuntime(
-        frame_source=frame_source,
-        observer=observer,
-        decider=decider,
-        actuator=actuator,
-        config=RuntimeConfig(max_steps=2, vision_only=vision_only, post_action_delay=0),
-    )
-    result = runtime.run("读取标题", initial_frame=frame)
-    assert result.status == "finished"
-    assert result.reply == "列表页"
-    assert result.history[-1].action == "finish"
-    assert result.history[-1].reply == ""
-    assert result.history[-1].thought == "列表页"
-
-
-def test_e2e_mock_bridge_and_testapp_share_adb_common_layer(monkeypatch):
-    assert issubclass(e2e_agent.Adb, adb_common.AdbBase)
-    assert issubclass(mock_hid_bridge.Adb, adb_common.AdbBase)
-
+def test_parse_foreground_package_handles_focus_and_garbage():
     assert (
         adb_common.parse_foreground_package(
             "mFocusedApp=AppWindowToken{abc u0 com.aiou.testapp/.FormActivity}\n"
@@ -119,6 +32,24 @@ def test_e2e_mock_bridge_and_testapp_share_adb_common_layer(monkeypatch):
         == "com.aiou.testapp"
     )
     assert adb_common.parse_foreground_package("unrelated output") == "unknown"
+
+
+def test_parse_observation_elements_keeps_exact_visible_text():
+    from device_adb import parse_observation_elements
+
+    elements = parse_observation_elements(
+        "[顶栏]\n@1 文本:欧宝测试 App(500,49)\n@2 输入框:你好，测试(500,420)\n[内容区]\n@3 可点:打开列表页(500,203)",
+        "com.aiou.testapp",
+    )
+
+    assert [item["text"] for item in elements] == ["欧宝测试 App", "你好，测试", "打开列表页"]
+    assert [item["role"] for item in elements] == ["文本", "输入框", "可点"]
+    assert all(item["resource_id"] == "" for item in elements)
+    assert elements[1]["nx"] == 500 and elements[1]["ny"] == 420
+
+
+def test_device_adb_and_testapp_share_adb_common_layer(monkeypatch):
+    assert issubclass(device_adb.DeviceAdb, adb_common.AdbBase)
 
     calls = []
 
@@ -132,20 +63,15 @@ def test_e2e_mock_bridge_and_testapp_share_adb_common_layer(monkeypatch):
 
     monkeypatch.setattr(adb_common.subprocess, "run", fake_run)
 
-    e2e_adb = e2e_agent.Adb(serial="SER-1")
-    assert e2e_adb.current_package() == "com.aiou.testapp"
-    e2e_adb.input_text("你好 world")
-    e2e_adb.tap_pixel(120, 340)
-    e2e_adb.swipe_pixel(10, 20, 30, 40, 250)
-    e2e_adb.keyevent("KEYCODE_BACK")
+    device = device_adb.DeviceAdb(serial="SER-1")
+    assert device.current_package() == "com.aiou.testapp"
+    device.input_text("你好 world")
+    device.tap_pixel(120, 340)
+    device.swipe_pixel(10, 20, 30, 40, 250)
+    device.keyevent("KEYCODE_BACK")
+    device.back()
 
-    mock_adb = mock_hid_bridge.Adb(serial="SER-2")
-    assert mock_adb.current_package() == "com.aiou.testapp"
-    mock_adb.type_text("你好 world")
-    mock_adb.input_ascii_text("a b")
-
-    # TestApp deterministic UI helpers route through shared AdbBase pixel operations
-    ui = test_testapp.Ui(e2e_adb)
+    ui = test_testapp.Ui(device)
     node = test_testapp.Node("按钮", "android.widget.Button", (100, 200, 300, 400), True)
     ui.tap_node(node)
     ui.find = lambda text, contains=False, timeout=0: node
@@ -157,13 +83,28 @@ def test_e2e_mock_bridge_and_testapp_share_adb_common_layer(monkeypatch):
         "-n com.aiou.testapp/.TestTextReceiver --es text '你好 world'"
     )
     shell_cmds = [cmd[-1] for cmd in calls if "shell" in cmd]
-    assert shell_cmds.count(expected_broadcast) == 2
+    assert shell_cmds.count(expected_broadcast) == 1
     assert "input tap 120 340" in shell_cmds
     assert "input swipe 10 20 30 40 250" in shell_cmds
     assert "input keyevent KEYCODE_BACK" in shell_cmds
-    assert "input text a%sb" in shell_cmds
+    assert "input keyevent KEYCODE_BACK" in shell_cmds
     assert "input tap 200 300" in shell_cmds
     assert "input swipe 200 300 200 300 700" in shell_cmds
     assert "input swipe 200 300 150 310 300" in shell_cmds
     assert any(cmd[1:3] == ["-s", "SER-1"] for cmd in calls)
-    assert any(cmd[1:3] == ["-s", "SER-2"] for cmd in calls)
+
+
+def test_device_adb_input_text_only_targets_test_app(monkeypatch):
+    import pytest
+
+    device = device_adb.DeviceAdb(serial="unit")
+    sent = []
+    monkeypatch.setattr(device, "send_testapp_text", sent.append)
+    monkeypatch.setattr(device, "current_package", lambda: "com.example.other")
+    with pytest.raises(device_adb.DeviceError, match="仅测试 App 允许输入"):
+        device.input_text("hello")
+    assert sent == []
+
+    monkeypatch.setattr(device, "current_package", lambda: device_adb.TEST_APP)
+    device.input_text("hello")
+    assert sent == ["hello"]

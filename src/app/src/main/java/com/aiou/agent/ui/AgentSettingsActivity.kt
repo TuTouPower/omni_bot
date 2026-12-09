@@ -53,7 +53,6 @@ import com.aiou.agent.api.OpenApiServiceHost
 import com.aiou.agent.executor.BlePointerPolicy
 import com.aiou.agent.executor.BlePointerPreferenceStore
 import com.aiou.agent.executor.SharedPrefsBlePointerPreferenceStore
-import com.aiou.agent.net.ReceiverPairing
 import com.aiou.agent.service.AiOuAccessibilityService
 import com.aiou.agent.service.AutoRecoveryPreferences
 import com.aiou.agent.service.SeamlessRecoveryCoordinator
@@ -108,7 +107,7 @@ internal enum class SettingsSheetKind(val title: String) {
     RUNTIME_LOG("运行日志与截图"),
     OPEN_API_SECURITY("开放 API 与风险拦截"),
     BACKUP("本机口令加密备份"),
-    DEBUG("电脑画面共享与硬急停"),
+    HARD_STOP("硬急停"),
 }
 
 class AgentSettingsActivity : AppCompatActivity() {
@@ -121,7 +120,6 @@ class AgentSettingsActivity : AppCompatActivity() {
     private var currentConfig: AgentConfig = AgentConfig()
     private var storeReadable = true
     private var historyCount: Int = 0
-    private var pairing: ReceiverPairing? = null
     private var activeSheet: SettingsSheetKind? = null
     private var inWakeWordsSubpage = false
     private var ttsProbe: TtsHealthProbe? = null
@@ -153,11 +151,6 @@ class AgentSettingsActivity : AppCompatActivity() {
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
         uri?.let { exportRuntimeLogsTo(it) }
-    }
-    private val importDebugPairing = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        uri?.let { importMacPairingFile(it) }
     }
     private val bluetoothConnectPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -271,13 +264,11 @@ class AgentSettingsActivity : AppCompatActivity() {
             saveButton.isEnabled = false
             currentConfig = AgentConfig()
             historyCount = 0
-            pairing = null
         } else {
             val snap = snapshotResult.getOrThrow()
             storeReadable = true
             currentConfig = snap.config
             historyCount = snap.records.size
-            pairing = runCatching { snap.pairing?.let(ReceiverPairing::fromJson) }.getOrNull()
         }
 
         renderVlmProfiles()
@@ -689,33 +680,9 @@ class AgentSettingsActivity : AppCompatActivity() {
             if (hint != null) status.text = hint
         }
 
-        findViewById<Button>(R.id.btnDebugImportPairing).setOnClickListener {
-            importDebugPairing.launch(arrayOf("*/*"))
-        }
-        findViewById<Button>(R.id.btnDebugMacShare).setOnClickListener {
-            val service = AiOuAccessibilityService.instance
-            val currentPairing = pairing
-            when {
-                AiOuAccessibilityService.state.value.standbyMode == StandbyMode.MAC_SHARE -> {
-                    service?.stopSharing()
-                    status.text = "已停止电脑调试共享"
-                }
-                service == null -> status.text = "请先开启系统无障碍画面采集服务"
-                currentPairing == null -> status.text = "请先导入 Mac 接收端配对文件"
-                !service.canShowControls() -> status.text = "请先允许系统通知权限"
-                else -> {
-                    service.startSharing(currentPairing)
-                    status.text = "已开启电脑调试画面共享"
-                }
-            }
-            renderDebugSheet()
-            renderGroupedSummary()
-        }
-
         findViewById<Button>(R.id.btnHardStop).setOnClickListener {
             val elapsed = StandaloneAgentHost.hardStop()
             status.text = "已下发急停并释放外设（${elapsed}ms）。"
-            renderDebugSheet()
         }
 
         renderPeripheralAndWake()
@@ -737,7 +704,6 @@ class AgentSettingsActivity : AppCompatActivity() {
                     AiOuAccessibilityService.state.collect {
                         renderGroupedSummary()
                         if (activeSheet == SettingsSheetKind.STANDBY_CHECKUP) renderStandbyCheckupSheet()
-                        if (activeSheet == SettingsSheetKind.DEBUG) renderDebugSheet()
                     }
                 }
                 launch {
@@ -968,12 +934,10 @@ class AgentSettingsActivity : AppCompatActivity() {
         val groupPeripheral = findViewById<LinearLayout>(R.id.llGroupPeripheral)
         val groupModel = findViewById<LinearLayout>(R.id.llGroupModel)
         val groupDataRows = findViewById<LinearLayout>(R.id.llGroupDataRows)
-        val groupDebug = findViewById<LinearLayout>(R.id.llGroupDebug)
         groupGuard.removeAllViews()
         groupPeripheral.removeAllViews()
         groupModel.removeAllViews()
         groupDataRows.removeAllViews()
-        groupDebug.removeAllViews()
 
         // 1. 运行守护分组
         val checkupInput = ReadinessCollector.collect(
@@ -1000,11 +964,6 @@ class AgentSettingsActivity : AppCompatActivity() {
                     guardValueColorRes = R.color.esp_online_fg
                     guardDotColorRes = R.color.brand_emerald
                 }
-                StandbyMode.MAC_SHARE -> {
-                    guardValue = "调试共享 · $totalLights/$totalLights 就绪"
-                    guardValueColorRes = R.color.standby_mac_fg
-                    guardDotColorRes = R.color.cyan_accent
-                }
                 StandbyMode.NONE -> {
                     guardValue = "未开启 · $totalLights/$totalLights 就绪"
                     guardValueColorRes = R.color.text_muted
@@ -1020,8 +979,17 @@ class AgentSettingsActivity : AppCompatActivity() {
             valueText = guardValue,
             valueColorRes = guardValueColorRes,
             leadingDotColorRes = guardDotColorRes,
-            addBottomDivider = false,
             onClick = { openSheet(SettingsSheetKind.STANDBY_CHECKUP) },
+        )
+        SettingsUiBuilder.addChevronRow(
+            context = this,
+            group = groupGuard,
+            tagValue = SettingsUiBuilder.TAG_ROW_HARD_STOP,
+            label = "硬急停与紧急释放",
+            valueText = "立即中止并释放外设",
+            valueColorRes = R.color.danger_accent,
+            addBottomDivider = false,
+            onClick = { openSheet(SettingsSheetKind.HARD_STOP) },
         )
 
         // 2. ESP32 外设分组
@@ -1207,18 +1175,6 @@ class AgentSettingsActivity : AppCompatActivity() {
             onClick = { openSheet(SettingsSheetKind.BACKUP) },
         )
 
-        // 5. 开发调试分组
-        val debugLabel = if (serviceState.standbyMode == StandbyMode.MAC_SHARE) "共享中" else ""
-        SettingsUiBuilder.addChevronRow(
-            context = this,
-            group = groupDebug,
-            tagValue = SettingsUiBuilder.TAG_ROW_DEBUG,
-            label = "电脑画面共享与硬急停",
-            valueText = debugLabel,
-            leadingDotColorRes = if (serviceState.standbyMode == StandbyMode.MAC_SHARE) R.color.cyan_accent else null,
-            addBottomDivider = false,
-            onClick = { openSheet(SettingsSheetKind.DEBUG) },
-        )
     }
 
     private fun renderVlmProfiles() {
@@ -1503,7 +1459,7 @@ class AgentSettingsActivity : AppCompatActivity() {
             SettingsSheetKind.RUNTIME_LOG to findViewById<View>(R.id.panelRuntimeLog),
             SettingsSheetKind.OPEN_API_SECURITY to findViewById<View>(R.id.panelOpenApi),
             SettingsSheetKind.BACKUP to findViewById<View>(R.id.panelBackup),
-            SettingsSheetKind.DEBUG to findViewById<View>(R.id.panelDebug),
+            SettingsSheetKind.HARD_STOP to findViewById<View>(R.id.panelHardStop),
         )
         panels.forEach { (k, v) -> v.visibility = if (k == kind) View.VISIBLE else View.GONE }
         if (kind == SettingsSheetKind.MODEL_KEYS) {
@@ -1516,7 +1472,6 @@ class AgentSettingsActivity : AppCompatActivity() {
             renderRuntimeLogSheet()
             refreshRuntimeLogUsage()
         }
-        if (kind == SettingsSheetKind.DEBUG) renderDebugSheet()
         if (kind == SettingsSheetKind.OPEN_API_SECURITY) renderOpenApiSheet()
         findViewById<View>(R.id.flSheetBackdrop).visibility = View.VISIBLE
     }
@@ -1604,47 +1559,6 @@ class AgentSettingsActivity : AppCompatActivity() {
         )
     }
 
-    private fun renderDebugSheet() {
-        val serviceState = AiOuAccessibilityService.state.value
-        val peripheral = StandaloneAgentHost.peripheralState.value
-        val receiverInfo = pairing?.url?.let { "${it.host}:${it.port}" } ?: "未导入"
-        findViewById<TextView>(R.id.tvDebugRuntimeLog).text = buildString {
-            appendLine("[A11Y] bound=${serviceState.connected} mode=${serviceState.standbyMode}")
-            appendLine("[SHOT] on_demand_captures=${serviceState.onDemandCaptures}")
-            appendLine("[ESP32] connected=${peripheral.connected} mode=${peripheral.mode}")
-            append("[MAC_DBG] receiver=$receiverInfo")
-        }
-        val shareBtn = findViewById<Button>(R.id.btnDebugMacShare)
-        shareBtn.isEnabled = serviceState.connected && pairing != null
-        shareBtn.text = if (serviceState.standbyMode == StandbyMode.MAC_SHARE) {
-            "停止共享画面"
-        } else {
-            "共享画面至电脑"
-        }
-    }
-
-    private fun importMacPairingFile(uri: Uri) {
-        val status = findViewById<TextView>(R.id.tvConfigStatus)
-        lifecycleScope.launch {
-            try {
-                val parsed = withContext(Dispatchers.IO) {
-                    val content = contentResolver.openInputStream(uri)?.source()?.buffer()?.use {
-                        require(!it.request(8193))
-                        it.readUtf8()
-                    } ?: error("无法读取配对文件")
-                    store.savePairing(content)
-                }
-                pairing = parsed
-                status.text = "已导入电脑调试配对：${parsed.url.host}:${parsed.url.port}"
-                renderDebugSheet()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                status.text = "无法导入，请选择有效的电脑接收端配对文件。"
-            }
-        }
-    }
-
     private fun routeInitialFocusSection(
         focusSection: String?,
         vlmBase: EditText,
@@ -1655,7 +1569,6 @@ class AgentSettingsActivity : AppCompatActivity() {
             ReadinessDiagnostics.SECTION_PERIPHERAL -> SettingsSheetKind.ESP_CONN to hidToken
             ReadinessDiagnostics.SECTION_STANDBY -> SettingsSheetKind.STANDBY_CHECKUP to findViewById<Button>(R.id.btnSheetToggleStandby)
             ReadinessDiagnostics.SECTION_BACKUP -> SettingsSheetKind.BACKUP to findViewById<Button>(R.id.btnRestoreAgentBackup)
-            ReadinessDiagnostics.SECTION_DEBUG -> SettingsSheetKind.DEBUG to findViewById<Button>(R.id.btnDebugMacShare)
             else -> return
         }
         openSheet(sheet)

@@ -311,7 +311,7 @@ class ReadinessCheckupTest {
         val alertStack = activity.findViewById<LinearLayout>(R.id.llAlertStack)
 
         // 自愈重试耗尽时引导前往系统无障碍设置
-        val prefs = activity.getSharedPreferences("screen_receiver", Context.MODE_PRIVATE)
+        val prefs = activity.getSharedPreferences("aiou_recovery", Context.MODE_PRIVATE)
         prefs.edit().putInt("self_heal_attempts", 5).putLong("self_heal_last_ms", SystemClock.elapsedRealtime()).apply()
         val a11yFix = alertStack.findViewWithTag<View>(ChatStreamRenderer.TAG_ALERT_FIX_PREFIX + "accessibility")
         assertNotNull(a11yFix)

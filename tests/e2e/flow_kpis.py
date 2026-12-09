@@ -1,10 +1,35 @@
 """Mobile Phone-Use Harness 五项核心操控质量指标聚合与控制台摘要格式化。"""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
-from agent_runtime import RunResult
+
+@dataclass(frozen=True)
+class HarnessStepRecord:
+    """单步动作与回读结果，字段语义与原回归轨迹保持一致。"""
+
+    step: int
+    package: str
+    action: str
+    description: str
+    changed: str
+    duration_ms: int = 0
+    blocked_reason: str = ""
+    reply: str = ""
+
+
+@dataclass
+class HarnessRunResult:
+    """单个场景的端侧执行结果，供验证图与 KPI 消费。"""
+
+    status: str
+    steps_executed: int
+    stuck_recoveries: int = 0
+    reply: str = ""
+    finish_reply: str = ""
+    blocked_reason: str = ""
+    history: list[HarnessStepRecord] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -33,9 +58,9 @@ def _safe_ratio(numerator: float, denominator: int) -> float:
 
 
 def compute_harness_kpis(
-    runs: list[tuple[bool, int, Optional[RunResult]]],
+    runs: list[tuple[bool, int, Optional[HarnessRunResult]]],
 ) -> HarnessKpiReport:
-    """从 (passed, scenario_duration_ms, RunResult) 序列计算五项操控质量指标。"""
+    """从 (passed, scenario_duration_ms, HarnessRunResult) 序列计算五项操控质量指标。"""
     tap_hit = 0
     tap_total = 0
     text_landed = 0

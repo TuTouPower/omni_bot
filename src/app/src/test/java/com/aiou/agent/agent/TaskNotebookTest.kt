@@ -546,8 +546,8 @@ class TaskNotebookTest {
         // 不允许将小账本写入未加密 SharedPreferences
         val plainPrefs = app.getSharedPreferences("local_agent", Context.MODE_PRIVATE).all
         assertTrue(plainPrefs.isEmpty())
-        val screenPrefs = app.getSharedPreferences("screen_receiver", Context.MODE_PRIVATE).all
-        assertFalse(screenPrefs.values.toString().contains("美团外卖"))
+        val retiredSharePrefs = app.getSharedPreferences("screen_receiver", Context.MODE_PRIVATE).all
+        assertTrue(retiredSharePrefs.isEmpty())
 
         // 任务记录缺 notes / note_progress 字段时须无缝反序列化，加密备份恢复需完整保真
         val legacyJson = """

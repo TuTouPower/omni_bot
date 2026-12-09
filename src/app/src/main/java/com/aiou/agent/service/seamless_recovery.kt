@@ -73,7 +73,7 @@ internal object AutoRecoveryPreferences {
  * 自动在后台遵循退避上限静默拉回无障碍绑定，无需打断用户跳转系统设置。
  */
 internal object SeamlessRecoveryCoordinator {
-    private const val RECEIVER_PREFS = "screen_receiver"
+    private const val RECOVERY_PREFS = "aiou_recovery"
     private const val SELF_HEAL_ATTEMPTS = "self_heal_attempts"
     private const val SELF_HEAL_LAST_MS = "self_heal_last_ms"
 
@@ -95,7 +95,7 @@ internal object SeamlessRecoveryCoordinator {
         val decision = AccessibilitySelfHeal.decide(snapshot, component)
         if (decision.action != SelfHealAction.REBIND) return false
 
-        val prefs = appCtx.getSharedPreferences(RECEIVER_PREFS, Context.MODE_PRIVATE)
+        val prefs = appCtx.getSharedPreferences(RECOVERY_PREFS, Context.MODE_PRIVATE)
         val attempts = prefs.getInt(SELF_HEAL_ATTEMPTS, 0)
         val lastMs = prefs.getLong(SELF_HEAL_LAST_MS, 0L)
         val nowMs = clockElapsedMs()
@@ -115,7 +115,7 @@ internal object SeamlessRecoveryCoordinator {
 
     fun resetSelfHealCounter(context: Context) {
         context.applicationContext
-            .getSharedPreferences(RECEIVER_PREFS, Context.MODE_PRIVATE)
+            .getSharedPreferences(RECOVERY_PREFS, Context.MODE_PRIVATE)
             .edit()
             .putInt(SELF_HEAL_ATTEMPTS, 0)
             .apply()
