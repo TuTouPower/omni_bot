@@ -18,7 +18,7 @@
 - 问题：
     1. `CompactScreenshotTest.kt:202-203` 对 `encodeBitmapForOnDemand(...).contentSample` 仅断言 `assertNotNull` 与 `size == 96`（纯存在性与长度断言），未校验采样灰度值及内容变更敏感度。
     2. `HarnessSelfDrawnListAndExtremumTest.kt:72-93` 遍历 `UP/DOWN/LEFT/RIGHT` 调用 `ObservationDiffer.compute` 时未传 `beforeSample`/`afterSample`（保持默认 `null`），仅命中 `beforeDigest != afterDigest` 回退分支，完全绕过了生产链路 `ScreenshotScalePolicy.computeContentSample` -> `VisualContentDelta.hasSubstantiveChange`。
-    3. 全测试中唯一调用 `ScreenshotScalePolicy.computeContentSample` 的位置（`HarnessSelfDrawnListAndExtremumTest.kt:115-146`）仅验证了主区相同的两张抖动图返回 `NO_STRUCTURAL_CHANGE`（全零数组同样会通过）；`tapVisualDiff`（`96-112`）与 `AC-004`（`367-373`）均使用手写 `ByteArray(96)`，且 `tapVisualDiff` 未调用 `StepOutcomeClassifier.classify` 断言返回 `StepOutcomeTier.PROGRESSED`。
+    3. 全测试中唯一调用 `ScreenshotScalePolicy.computeContentSample` 的位置（`HarnessSelfDrawnListAndExtremumTest.kt:115-146`）仅验证了主区相同的两张抖动图返回 `NO_STRUCTURAL_CHANGE`（全零数组同样会通过）；`tapVisualDiff`（`96-112`）与 `AC-0004`（`367-373`）均使用手写 `ByteArray(96)`，且 `tapVisualDiff` 未调用 `StepOutcomeClassifier.classify` 断言返回 `StepOutcomeTier.PROGRESSED`。
 - 建议：在 `CompactScreenshotTest` 与 `HarnessSelfDrawnListAndExtremumTest` 中构造内容主区发生实际位图变化的对比样本，通过 `ScreenshotScalePolicy.encodeByShortSide` / `computeContentSample` 产出 `beforeSample` 与 `afterSample` 并传入 `ObservationDiffer.compute` 覆盖四向 `swipe` 与 `Tap` 的 `VISUAL_CONTENT_CHANGED` + `StepOutcomeTier.PROGRESSED` 路径，同时补齐底栏变化豁免。
 
 ### t0114_test_f0002 - AC-0002 `AvoidGuard` 未测试容器作用域与方向隔离，且仅用 `assertNotNull` 验证硬拦截切换指引
@@ -38,18 +38,18 @@
 - 锚点：AC-0003；若删除 `finish_verifier.kt:89-90` 中的 `|| currentIndexed.imageOrCanvasHeavy` 与 `|| lastStepVisualProgressed`，或破坏 `LocalAgentRuntime.isSortOrFilterAction`，现有全部测试仍可通过。
 - 位置：`src/app/src/test/java/com/aiou/agent/agent/HarnessSelfDrawnListAndExtremumTest.kt:265-357`
 - 问题：
-    1. AC-0003 明确要求「`FinishConsistencyVerifier` 对 `imageOrCanvasHeavy` 混合页正确适用视觉推进放行」。但在该测试的 5 次 `FinishConsistencyVerifier.verify` 调用中：`unswipedCheck`（`269-285`）与 `midListCheck`（`289-306`）均传入 `lastStepOutcome = PROGRESSED`；`bottomCheck`（`309-325`）传入 `lastStepSwipeBoundary = true` 且 `lastStepDigestChanged = false`、`lastStepVisualProgressed = false`（此时 `sparseVisualProgressed` 实际为 `false`，仅靠 `lastStepSwipeBoundary` 放行）；`sortedCheck`（`328-343`）传入 `PROGRESSED` 与 `hasSortedOrFiltered = true`；`chatCheck`（`345-356`）为 `executedScreenActions = 0`（在 `finish_verifier.kt:58` 提前返回）。`AC-004` 终局也是 `lastStepSwipeBoundary = true`。全仓没有任何测试在 `currentIndexed.imageOrCanvasHeavy == true`（且 `elements.size > 2`）、`lastStepOutcome == StepOutcomeTier.NO_CHANGE`、`lastStepSwipeBoundary == false` 下验证 `sparseVisualProgressed` 视觉推进放行（以及 `lastStepVisualProgressed = false` 纯微变拦截）。
+    1. AC-0003 明确要求「`FinishConsistencyVerifier` 对 `imageOrCanvasHeavy` 混合页正确适用视觉推进放行」。但在该测试的 5 次 `FinishConsistencyVerifier.verify` 调用中：`unswipedCheck`（`269-285`）与 `midListCheck`（`289-306`）均传入 `lastStepOutcome = PROGRESSED`；`bottomCheck`（`309-325`）传入 `lastStepSwipeBoundary = true` 且 `lastStepDigestChanged = false`、`lastStepVisualProgressed = false`（此时 `sparseVisualProgressed` 实际为 `false`，仅靠 `lastStepSwipeBoundary` 放行）；`sortedCheck`（`328-343`）传入 `PROGRESSED` 与 `hasSortedOrFiltered = true`；`chatCheck`（`345-356`）为 `executedScreenActions = 0`（在 `finish_verifier.kt:58` 提前返回）。`AC-0004` 终局也是 `lastStepSwipeBoundary = true`。全仓没有任何测试在 `currentIndexed.imageOrCanvasHeavy == true`（且 `elements.size > 2`）、`lastStepOutcome == StepOutcomeTier.NO_CHANGE`、`lastStepSwipeBoundary == false` 下验证 `sparseVisualProgressed` 视觉推进放行（以及 `lastStepVisualProgressed = false` 纯微变拦截）。
     2. 第 328-343 行直接向 `FinishConsistencyVerifier.verify` 硬编码传入 `hasSortedOrFiltered = true`，未验证 `LocalAgentRuntime.isSortOrFilterAction`（`local_agent_runtime.kt:480,756-776`）在点击排序控件后实际设置该状态并放行极值任务的端到端行为。
-- 建议：在 `AC-003` 测试中补充 `imageOrCanvasHeavy = true`（`elements.size > 2`）且 `lastStepOutcome = StepOutcomeTier.NO_CHANGE`、`lastStepSwipeBoundary = false` 时 `lastStepVisualProgressed = true` 放行的正例（及 `lastStepVisualProgressed = false` 拦截反例），并补充通过 `LocalAgentRuntime` 点击「价格从低到高」后允许 `finish(success)` 结案的验证。
+- 建议：在 `AC-0003` 测试中补充 `imageOrCanvasHeavy = true`（`elements.size > 2`）且 `lastStepOutcome = StepOutcomeTier.NO_CHANGE`、`lastStepSwipeBoundary = false` 时 `lastStepVisualProgressed = true` 放行的正例（及 `lastStepVisualProgressed = false` 拦截反例），并补充通过 `LocalAgentRuntime` 点击「价格从低到高」后允许 `finish(success)` 结案的验证。
 
-### t0114_test_f0004 - 边缘阈值、底栏裁剪及 `AC-004` 死变量/摘录断言缺失
+### t0114_test_f0004 - 边缘阈值、底栏裁剪及 `AC-0004` 死变量/摘录断言缺失
 
 - 严重度：minor
 - 锚点：AC-0001 / AC-0004 覆盖精细度与测试代码卫生
 - 位置：`src/app/src/test/java/com/aiou/agent/agent/HarnessSelfDrawnListAndExtremumTest.kt:115-146, 365-454`
 - 问题：
     1. `jitterBitmap2`（`120-127`）仅覆盖顶栏与右侧滚动条区域，未覆盖底栏区域（`y > 0.86 * h`）裁剪，也未测试 `VisualContentDelta` 在局部小动画（变化格点率 < 0.20 且平均亮度差 < 10.0）下的不误判阈值边界。
-    2. `AC-004` 测试第 365、399 行声明并填充了 `stepSummaries` 但从未断言其内容；第 421 行在每步滑动中传入 `notes`，但末尾未断言 `result.notes` 保留逐屏摘录；`AC-003` 未测试 `PromptAssembler` 在禁用 `HarnessTool.FINISH` 时的裁剪边界。
+    2. `AC-0004` 测试第 365、399 行声明并填充了 `stepSummaries` 但从未断言其内容；第 421 行在每步滑动中传入 `notes`，但末尾未断言 `result.notes` 保留逐屏摘录；`AC-0003` 未测试 `PromptAssembler` 在禁用 `HarnessTool.FINISH` 时的裁剪边界。
 - 建议：补充底栏微变与局部小面积动画的阈值边界 case，清理 `stepSummaries` 死变量或补上对应断言与 `result.notes` 校验。
 
 ## 结论
@@ -106,7 +106,7 @@ verdict: FAIL
     - `t0114_test_f0001`：**已消除**。`CompactScreenshotTest.kt:50,205-231` 与 `HarnessSelfDrawnListAndExtremumTest.kt:31,57-177` 均已启用 `@GraphicsMode(GraphicsMode.Mode.NATIVE)` 真实 Skia 光栅化与 `ScreenshotScalePolicy.computeContentSample` 采样；验证了采样值非恒定（`distinct().size > 1`）、四向 `swipe` 与 `Tap` 在相同摘要下由 `beforeSample`/`afterSample` 触发 `VISUAL_CONTENT_CHANGED` 与 `StepOutcomeTier.PROGRESSED`，以及顶底栏+右侧滚动条微变不改采样值并准确判定 `NO_STRUCTURAL_CHANGE`、`swipeBoundarySuspected = true` 与 `StepOutcomeTier.NO_CHANGE`。
     - `t0114_test_f0002`：**已消除**。`HarnessSelfDrawnListAndExtremumTest.kt:186-271` 通过 Robolectric `AiOuAccessibilityService` / `AccessibilityUiObserver` 与 `LocalAgentRuntime` 验证保留无文本可滚动容器、`read_screen` 提示「自绘」与「截图」及下一步保持 `ObservationTier.STRUCTURE_AND_IMAGE`；第 274-312 行补齐 `AvoidGuard` 方向隔离（`UP` vs `DOWN/LEFT/RIGHT`）、幅度隔离（`short` vs semantic `long` 及纯坐标长滑）、`" full "` 归一化、容器作用域隔离（全局 vs `@7` vs `@8`，含 `@7` 解析为纯坐标后仍保留容器键），并显式校验 `switchGuidance` 与 `activeAvoidPrompts` 内容。
     - `t0114_test_f0003`：**未完全消除（修不彻底/换形式假绿）**。运行时 `isSortOrFilterAction` 与 `Wait` 保留未确认滚动态部分（`490-543`）已修；但 `hybridVisualProgressedAllow`（`378-392`）因 `goal` 含「查看」命中 `READ_ONLY_GOAL_HINTS` 而短路 `actionableNoChange`，未真正验证 `lastStepVisualProgressed` 分支。
-    - `t0114_test_f0004`：**已消除**。底栏裁剪（`134-140`）、局部微动画阈值边界（`167-176`）及 `AC-004` 的 `stepSummaries` 与 `result.notes` 断言（`550,572,593-595`）均已补齐；其附带补充的 `promptWithoutFinish` 裁剪断言因匹配错子串转入本轮 `t0114_test_f0005`。
+    - `t0114_test_f0004`：**已消除**。底栏裁剪（`134-140`）、局部微动画阈值边界（`167-176`）及 `AC-0004` 的 `stepSummaries` 与 `result.notes` 断言（`550,572,593-595`）均已补齐；其附带补充的 `promptWithoutFinish` 裁剪断言因匹配错子串转入本轮 `t0114_test_f0005`。
 - 改测方向复核：无（已有测试 `CompactScreenshotTest.kt` 仅启用 `NATIVE` 图形模式并追加 `contentSample` / `VisualContentDelta` 校验，未修改或弱化既有断言预期；其余修改均在新增文件 `HarnessSelfDrawnListAndExtremumTest.kt`）。
 - 本轮新发现：1 条（`t0114_test_f0005`，important）；前轮复留：1 条（`t0114_test_f0003`，important）。
 - 未进表的提示：`HarnessSelfDrawnListAndExtremumTest.kt:206-233` 构造的 4 个无文本且无 `viewId` 的可点卡片在 `accessibility_ui_observer.kt:300`（`extractObservedNode`）会被提前过滤（该用例仅因 `labeledCount = 1 < 3` 触发 `imageOrCanvasHeavy`，`readFullScreenText()` 提示中实际打印「含 0 处未标注交互区域」），建议后续关注无障碍树提取与 `unlabeledInteractiveCount` 统计的真实一致性。
@@ -142,7 +142,7 @@ reviewed_scope: 57fdfb52266b97e5
     - `t0114_test_f0001`（Round 1，**已保持消除**）：`CompactScreenshotTest.kt:50,205-231` 与 `HarnessSelfDrawnListAndExtremumTest.kt:31,57-177` 在 `@GraphicsMode(GraphicsMode.Mode.NATIVE)` 下使用真实 Skia 位图与 `ScreenshotScalePolicy.computeContentSample`，验证内容主区采样非恒定、相同摘要下四向 `swipe` 与 `Tap` 触发 `VISUAL_CONTENT_CHANGED` + `PROGRESSED`，以及顶底栏/滚动条微变不改采样并触发 `NO_STRUCTURAL_CHANGE` + `swipeBoundarySuspected = true` + `NO_CHANGE`。
     - `t0114_test_f0002`（Round 1，**已保持消除**）：`HarnessSelfDrawnListAndExtremumTest.kt:187-315` 验证无文本可滚动容器保留、`read_screen` 提示与下一步维持 `ObservationTier.STRUCTURE_AND_IMAGE`，以及 `AvoidGuard` 方向、幅度（含纯坐标长滑与 `" full "` 归一化）及容器作用域隔离与指引内容。
     - `t0114_test_f0003`（Round 2 复留，**已消除**）：`HarnessSelfDrawnListAndExtremumTest.kt:341-390` 将 `hybridVisualProgressedAllow` 与 `hybridEdgeJitterReject` 统一改为非只读目标 `"打开冰鲜柠檬水详情页"`（不命中 `finish_verifier.kt:31` 的 `READ_ONLY_GOAL_HINTS`），在 `elements.size = 7 > 2`、`lastStepOutcome = StepOutcomeTier.NO_CHANGE`、`lastStepSwipeBoundary = false` 下严格验证 `lastStepVisualProgressed = true` 时放行、`lastStepVisualProgressed = false`（即使 `lastStepDigestChanged = true`）时拦截，消除了此前只读短路造成的假绿；第 448-501 行亦保持对 `LocalAgentRuntime.isSortOrFilterAction` 与 `Wait` 保序拦截的验证。
-    - `t0114_test_f0004`（Round 1，**已保持消除**）：底栏裁剪、局部小动画阈值边界（`167-176`）及 `AC-004` 的 `stepSummaries` 与 `result.notes` 断言（`508,530,551-553`）均保持完整。
+    - `t0114_test_f0004`（Round 1，**已保持消除**）：底栏裁剪、局部小动画阈值边界（`167-176`）及 `AC-0004` 的 `stepSummaries` 与 `result.notes` 断言（`508,530,551-553`）均保持完整。
     - `t0114_test_f0005`（Round 2 新增，**已消除**）：`HarnessSelfDrawnListAndExtremumTest.kt:320-336` 双向校验 `PromptAssembler.assembleSystemPrompt`：启用 `HarnessTool.FINISH` 时包含 `"最便宜"`、`"排序"`、`"真实底部"` 与 `"finish(success)"`，禁用 `HarnessTool.FINISH` 时不包含 `"finish(success)"` 且不包含 `"最便宜"`，不再使用不存在子串作恒真断言。
     - 补充线索复核：`accessibility_ui_observer.kt:297-302` 新增 `selfClickable` 保留无 `viewId` 自绘可点节点后，`HarnessSelfDrawnListAndExtremumTest.kt:194-237` 构造 4 项有文本顶栏控件（`labeledCount = 4 >= 3`）+ 1 个无文本可滚动容器 + 5 张无标签无 `viewId` 可点卡片，实测验证 `unlabeledInteractiveCount == 5`、`imageOrCanvasHeavy == true`、`read_screen` 提示包含 `"自绘"`、`"5 处"` 与 `"截图"`，且 `LocalAgentRuntime` 下一步保持 `ObservationTier.STRUCTURE_AND_IMAGE`；同步复验 `OnDemandCaptureTest`、`SuperappObserverTest` 与 `AdaptiveWaitTest` 均全部通过。
 - 改测方向复核：无（已有测试 `CompactScreenshotTest.kt` 仅启用 `NATIVE` 图形模式并追加 `contentSample` / `VisualContentDelta` 校验，未修改或弱化既有断言预期；其余测试改动均在新增文件 `HarnessSelfDrawnListAndExtremumTest.kt`）。
