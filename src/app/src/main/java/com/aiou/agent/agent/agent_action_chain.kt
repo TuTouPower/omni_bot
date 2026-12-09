@@ -114,7 +114,7 @@ internal class AgentActionChain(
                     AgentStepResolution.Terminate(
                         session.finishWith(
                             outcome.terminalStatus,
-                            reply = if (handoffKind != null) (outcome.userMessage ?: outcome.feedbackMessage) else "",
+                            reply = if (handoffKind != null) outcome.feedbackMessage else "",
                             blockedReason = outcome.reason,
                             handoffKind = handoffKind,
                         ),
@@ -188,7 +188,10 @@ internal class AgentActionChain(
     ): ChainStepOutcome {
         if (stop.isStopped()) return ChainStepOutcome.ResolveStep(AgentStepResolution.Terminate(session.finishWith(STATUS_STOPPED)))
         val stepSnap = if (stepIndex == 0) afterFirst else observer.snapshot()
-        val stepRisk = stepSnap.copy(suspiciousText = ActionChaining.textOf(action))
+        val stepRisk = stepSnap.copy(
+            suspiciousText = ActionChaining.textOf(action),
+            suspiciousTextIsTypedInput = action is AgentAction.Type,
+        )
         observationRuntime.checkRiskPause(stepRisk, session)?.let { return ChainStepOutcome.ResolveStep(AgentStepResolution.Terminate(it)) }
 
         ActionChaining.checkMidChainTransition(stepIndex, action, expectedPackage, stepSnap, priorChain)?.let {

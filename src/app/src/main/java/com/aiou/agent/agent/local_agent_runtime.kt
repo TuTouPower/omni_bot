@@ -317,7 +317,7 @@ internal class LocalAgentRuntime(
             }
             return session.finishWith(
                 block.terminalStatus,
-                reply = if (handoffKind != null) (block.userMessage ?: block.feedbackMessage) else "",
+                reply = if (handoffKind != null) block.feedbackMessage else "",
                 blockedReason = block.reason,
                 handoffKind = handoffKind,
             )
