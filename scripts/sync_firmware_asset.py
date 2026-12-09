@@ -27,6 +27,8 @@ CHIP_NAME = "esp32-s3"
 CHIP_ID = 0x0009
 MIN_IMAGE_BYTES = 288
 MAX_IMAGE_BYTES = 3 * 1024 * 1024
+# Single app-slot capacities per partition table (partitions.csv / partitions_4m.csv).
+FLASH_SLOT_BYTES = {"4M": 0x1F0000, "16M": MAX_IMAGE_BYTES}
 ESP_IMAGE_MAGIC = 0xE9
 ESP_APP_DESC_OFFSET = 32
 ESP_APP_DESC_MAGIC = 0xABCD5432
@@ -90,11 +92,13 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def validate_app_image(data: bytes, label: str = "固件应用镜像") -> None:
+def validate_app_image(
+    data: bytes, label: str = "固件应用镜像", max_image_bytes: int = MAX_IMAGE_BYTES
+) -> None:
     if len(data) < MIN_IMAGE_BYTES:
         raise FirmwareAssetError(f"{label}体积过小（{len(data)} 字节），不是合法 ESP32-S3 应用镜像")
-    if len(data) > MAX_IMAGE_BYTES:
-        raise FirmwareAssetError(f"{label}超过 OTA 分区上限（{len(data)} 字节，最大 {MAX_IMAGE_BYTES}）")
+    if len(data) > max_image_bytes:
+        raise FirmwareAssetError(f"{label}超过 OTA 分区上限（{len(data)} 字节，最大 {max_image_bytes}）")
     if data[0] != ESP_IMAGE_MAGIC:
         raise FirmwareAssetError(f"{label}镜像头魔数非法，仅支持 ESP32-S3 应用二进制（.ino.bin）")
     if not 1 <= data[1] <= 16:
@@ -118,8 +122,8 @@ def extract_version(data: bytes) -> str:
     return version
 
 
-def build_manifest(data: bytes) -> dict:
-    validate_app_image(data)
+def build_manifest(data: bytes, max_image_bytes: int = MAX_IMAGE_BYTES) -> dict:
+    validate_app_image(data, max_image_bytes=max_image_bytes)
     version = extract_version(data)
     return {
         "schema": MANIFEST_SCHEMA,
@@ -139,12 +143,16 @@ def atomic_write(path: Path, data: bytes) -> None:
     temporary.replace(path)
 
 
-def sync_asset(source: Path = DEFAULT_SOURCE, output: Path = DEFAULT_OUTPUT) -> dict:
+def sync_asset(
+    source: Path = DEFAULT_SOURCE,
+    output: Path = DEFAULT_OUTPUT,
+    max_image_bytes: int = MAX_IMAGE_BYTES,
+) -> dict:
     if not source.is_file():
         raise FirmwareAssetError(f"缺少合一固件应用镜像：{source}；{BUILD_GUIDANCE}")
     data = source.read_bytes()
     ensure_token_baked(data, read_hid_token())
-    manifest = build_manifest(data)
+    manifest = build_manifest(data, max_image_bytes=max_image_bytes)
     atomic_write(output / FIRMWARE_FILE, data)
     atomic_write(
         output / MANIFEST_FILE,
@@ -181,14 +189,16 @@ def _read_manifest(output: Path) -> dict:
     return manifest
 
 
-def check_asset(output: Path = DEFAULT_OUTPUT) -> dict:
+def check_asset(
+    output: Path = DEFAULT_OUTPUT, max_image_bytes: int = MAX_IMAGE_BYTES
+) -> dict:
     manifest = _read_manifest(output)
     image_path = output / manifest["fileName"]
     if not image_path.is_file():
         raise FirmwareAssetError(f"缺少内置固件镜像：{image_path}；{BUILD_GUIDANCE}")
     data = image_path.read_bytes()
     ensure_token_baked(data, read_hid_token())
-    validate_app_image(data, "内置固件")
+    validate_app_image(data, "内置固件", max_image_bytes=max_image_bytes)
     if len(data) != manifest["sizeBytes"]:
         raise FirmwareAssetError(
             f"内置固件体积与清单不一致（实际 {len(data)}，清单 {manifest['sizeBytes']}）；{BUILD_GUIDANCE}"
@@ -203,7 +213,7 @@ def check_asset(output: Path = DEFAULT_OUTPUT) -> dict:
         raise FirmwareAssetError(
             f"内置固件内嵌版本 {embedded_version} 与清单 {manifest['version']} 不一致；{BUILD_GUIDANCE}"
         )
-    if build_manifest(data) != manifest:
+    if build_manifest(data, max_image_bytes=max_image_bytes) != manifest:
         raise FirmwareAssetError(f"内置固件清单字段与镜像头不一致；{BUILD_GUIDANCE}")
     return manifest
 
@@ -213,9 +223,20 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="只校验内置资产，不复制固件")
     parser.add_argument("--source", type=Path, default=DEFAULT_SOURCE, help="合一固件应用镜像路径")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="APK 内置固件资产目录")
+    parser.add_argument(
+        "--flash-size",
+        choices=sorted(FLASH_SLOT_BYTES),
+        default="16M",
+        help="按分区表单槽上限校验镜像体积：16M=3MiB（默认），4M=0x1F0000（partitions_4m.csv）",
+    )
     args = parser.parse_args()
+    max_image_bytes = FLASH_SLOT_BYTES[args.flash_size]
     try:
-        manifest = check_asset(args.output) if args.check else sync_asset(args.source, args.output)
+        manifest = (
+            check_asset(args.output, max_image_bytes=max_image_bytes)
+            if args.check
+            else sync_asset(args.source, args.output, max_image_bytes=max_image_bytes)
+        )
     except (OSError, FirmwareAssetError) as error:
         print(f"内置固件资产校验失败：{error}", file=sys.stderr)
         return 2

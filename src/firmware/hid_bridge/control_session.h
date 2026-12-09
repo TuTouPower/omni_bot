@@ -28,8 +28,18 @@ struct GattFrameResult {
 
 class GattControlSession {
  public:
-  explicit GattControlSession(std::string token, uint32_t timeout_ms = kGattSessionTimeoutMs)
-      : token_(std::move(token)), timeout_ms_(timeout_ms) {}
+  // `link_authorized` marks the current frame's transport as an
+  // SMP-encrypted link already bound to the NVS owner. The GATT layer only
+  // queues frames whose ownerLink() is valid and the sketch re-checks that
+  // link before feeding, so this is defense-in-depth input, never a
+  // substitute for the transport gate. It only matters for empty-token
+  // builds (see feed()).
+  explicit GattControlSession(std::string token, uint32_t timeout_ms = kGattSessionTimeoutMs,
+                              bool link_authorized = false)
+      : token_(std::move(token)), timeout_ms_(timeout_ms), link_authorized_(link_authorized) {}
+
+  void setLinkAuthorized(bool authorized) { link_authorized_ = authorized; }
+  bool linkAuthorized() const { return link_authorized_; }
 
   GattFrameResult feed(const std::string &frame, uint32_t now_ms) {
     GattFrameResult out;
@@ -40,9 +50,14 @@ class GattControlSession {
     }
 
     // Any re-auth ends the current controller's session and forces a release.
+    // Non-empty token builds keep the strict `hello <token>` check. Empty
+    // token builds (factory generic image) accept a bare `hello` only on an
+    // already-authorized encrypted owner link; the transport gate in the
+    // GATT layer is what normally guarantees that precondition.
     if (frame.rfind("hello", 0) == 0) {
       if (authenticated_) out.releaseRequired = true;
-      const bool ok = !token_.empty() && frame == "hello " + token_;
+      const bool ok = token_.empty() ? (link_authorized_ && frame == "hello")
+                                     : frame == "hello " + token_;
       authenticated_ = ok;
       last_activity_ = now_ms;
       ++epoch_;
@@ -92,6 +107,7 @@ class GattControlSession {
   }
 
   void onDisconnect() {
+    link_authorized_ = false;
     if (!authenticated_) return;
     authenticated_ = false;
     releasePending_ = true;
@@ -118,6 +134,7 @@ class GattControlSession {
   uint32_t epoch_ = 0;
   bool authenticated_ = false;
   bool releasePending_ = false;
+  bool link_authorized_ = false;
 };
 
 }  // namespace aiou

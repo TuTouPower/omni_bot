@@ -1,0 +1,81 @@
+t0144 AC-0004 follow-up blocked evidence
+time: 2026-12-10T02:12:37+08:00 to 2026-12-10T02:18:11+08:00
+worktree: /Users/karson/kar/code/omni_bot_t0144
+board port (app mode): /dev/cu.usbmodem84C7BB5B12482
+phone adb serial: 192.168.31.78:38643
+backup (not written in this follow-up): /Users/karson/kar/code/omni_bot/local/esp32_backup_pre_t0144.bin
+backup sha256: dae18feb1ba4abcebc5fde48ccfdf5dee6669b69d01a828f451d69b3393ada7a
+
+1. Pre-checks
+- git worktree hid_bridge has no secrets.h; main-repo secrets.h untouched
+  (sha256 b72ec8d404f33236dc77415a3f119694440beac662f89185a6a68b32463ce800, hash listing only, content not read).
+- Existing 4M empty-token artifacts present, not reflashed in this follow-up:
+  src/firmware/hid_bridge/build/unified_4m/hid_bridge.ino.bin 759472 bytes
+  sha256 b756b95a44d136335aa232302452b5229436d7362b86c47fd21be291b55a2594
+  bootloader 20096 bytes, partitions 3072 bytes, merged 4194304 bytes.
+- Phone app running before follow-up: pidof com.aiou.agent = 29198,
+  topResumedActivity com.aiou.agent/.ui.MainActivity (versionName 0.3.0, versionCode 3).
+- Touch-reset method verified before unpair attempt (no flash):
+  2026-12-10T02:14:12+08:00 open /dev/cu.usbmodem84C7BB5B12482 at 1200 baud, close;
+  port switched to /dev/cu.usbmodem2101 (download mode);
+  esptool --after hard_reset chip_id on usbmodem2101 connected ESP32-S3
+  MAC 84:c7:bb:5b:12:48, then port returned to /dev/cu.usbmodem84C7BB5B12482 (app firmware running).
+- Initial Swift BLE scan: old name present many times
+  ("AI Fei Bluetooth HID", uuid 1812, same peripheral id E60F2750-9519-F93B-9F80-1C15E5FF9EAD).
+  One first-hit cached "AI Fei-5B1249" line also appears in macOS scan output (same peripheral id).
+
+2. Phone relaunch
+- adb -s 192.168.31.78:38643 shell am force-stop com.aiou.agent
+- adb -s 192.168.31.78:38643 shell am start -n com.aiou.agent/.ui.MainActivity
+- new pid 29548; main screen still shows 未连接 / ESP32 外设未连接 / 去配对 (no auto-connect).
+- Tapping ESP badge btnEspBadge [158,149][332,217] opens SettingsActivity with
+  ESP32 sheet: tvSheetTitle=ESP32 连接与配对, tvPeripheralStatus=外设未连接,
+  etHidToken masked, btnUnpairPeripheral=解除绑定 [45,1782][528,1894],
+  btnConnectPeripheral=连接外设 [551,1781][1035,1894],
+  hint=通电 3 分钟内自动开启配对窗；更换手机或超时锁闭可长按实体键 8 秒重开配对窗。
+- Screencap of the settings/sheet surface returns a black 15580-byte PNG (secure surface);
+  all subsequent UI actions used uiautomator dump bounds only.
+
+3. Connect attempt (twice, same result)
+- Tap 连接外设 centre (793,1837). tvPeripheralStatus changes to 未连接到外设.
+- tvConfigStatus (read via AccessibilityNodeInfoDumper logcat after uiautomator dump):
+  请先在系统蓝牙中配对 AI Fei Bluetooth HID 并确保外设上电
+- Repeated at 2026-12-10T02:16:48+08:00 with 20 s wait; same tvConfigStatus text.
+- Read-only check: adb shell dumpsys bluetooth_manager shows
+  "Bonded devices:" followed by a blank list (no bonded devices on the phone).
+  Bond event log shows repeated BOND_STATE_NONE for xx:xx:xx:xx:12:49 at 01:45 on 2026-12-10.
+- Code path (repo, installed 0.3.0 ids match):
+  BleBridgeSession.connect() resolves only resolveLastDevice()/bondedCandidates()
+  (ble_bridge_session.kt:51-55), i.e. a system-bonded "AI Fei*" device is required;
+  there is no createBond/scan-pair path in the app (grep createBond: no matches).
+  Pairing from the app is via OPEN_BLUETOOTH_SETTINGS (系统蓝牙设置), which this
+  follow-up is instructed not to touch.
+
+4. Unpair attempt
+- btnUnpairPeripheral (解除绑定) is present at [45,1782][528,1894] but enabled=false
+  in every dump while disconnected; taps at (286,1838) are no-ops (status unchanged).
+- Code gate: AgentSettingsActivity unpair handler returns early when
+  !StandaloneAgentHost.peripheralState.value.connected (AgentSettingsActivity.kt:546-550),
+  and StandaloneAgentHost.unpairPeripheral() requires activeClient() (standalone_agent_host.kt:1229-1230).
+- Result: board NVS owner was NOT cleared; no unpair occurred.
+
+5. Outcome / board state
+- 4M flash script (.scratch/flash_4m.sh) and handshake scripts (.scratch/ble_handshake.swift,
+  .scratch/ble_handshake.py) were prepared but NOT executed: flashing now would preserve
+  the phone-owner NVS and reproduce the previous non-owner Mac block.
+- No rollback was needed: nothing was flashed or unpaired in this follow-up.
+- Final Swift BLE scan (evidence/ble_scan_followup_blocked.txt):
+  88 hits for "AI Fei Bluetooth HID" (1812 UUID), 1 first-hit cached "AI Fei-5B1249" line,
+  done foundAIFei=true. Board still broadcasts the original-firmware name.
+- Phone app left running on MainActivity (pid 29548), banner ESP32 外设未连接 / 去配对.
+- AC-0004 bare hello / status / ota_info replies were NOT captured; AC-0004 stays unticked.
+
+Blocker for main agent / user:
+Phone system Bluetooth has no bonded AI Fei device, so the app cannot connect
+(连接外设 -> 请先在系统蓝牙中配对...) and 解除绑定 stays disabled.
+Unblocking requires user-side action outside app-internal controls, e.g.
+physical BOOT (GPIO0) or GPIO7 long-press 8 s on the board to clear owner/bonds
+and reopen the 180 s pairing window, then (next session) flash the prepared
+4M empty-token image preserving the now-empty NVS and pair the Mac as new owner,
+or user completes system Bluetooth pairing of AI Fei Bluetooth HID in system
+settings and then the app-internal connect -> unpair path can be used.

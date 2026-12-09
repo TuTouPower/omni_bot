@@ -3,11 +3,13 @@
 #include <BLE.h>
 #include <Preferences.h>
 #include <atomic>
+#include <esp_mac.h>
 #include <functional>
 #include <mutex>
 #include <string>
 #include <tusb.h>
 
+#include "board_identity.h"
 #include "pairing_window.h"
 
 class BleHid {
@@ -23,7 +25,17 @@ public:
   };
 
   bool begin(const std::function<void(BLEServer)> &configureServer = {}) {
-    if (!preferences_.begin("ble_hid", false) || !BLE.begin("AI Fei Bluetooth HID")) return false;
+    // Unique per-board name + deterministic advertising backoff from the BT
+    // MAC (readable before BLE init). esp_read_mac failure leaves zeros,
+    // which derive to the deterministic fallback identity.
+    uint8_t mac[6] = {};
+    static_cast<void>(esp_read_mac(mac, ESP_MAC_BT));
+    deviceName_ = aiou::deriveBleName(mac);
+    advBackoffMs_ = aiou::deriveAdvBackoffMs(mac);
+    if (!preferences_.begin("ble_hid", false) || !BLE.begin(deviceName_.c_str())) return false;
+    // Near-field tier: boards sit centimetres apart in a row, full power
+    // saturates neighbouring receivers. 0 dBm is a supported quantized level.
+    BLE.setPower(0);
     {
       std::lock_guard<std::mutex> lock(stateMux_);
       pairing_.begin(preferences_.getString("phone").c_str(), millis());
@@ -96,7 +108,11 @@ public:
           pairing_.refresh(millis());
           shouldAdv = pairing_.shouldAdvertise(millis());
         }
-        if (shouldAdv) reAdvertisePending_.store(true);
+        if (shouldAdv) {
+          // MAC-derived stagger so a row of boards never re-advertises in lockstep.
+          advEarliestMs_ = millis() + advBackoffMs_;
+          reAdvertisePending_.store(true);
+        }
       }
     });
 
@@ -215,10 +231,19 @@ public:
     auto advertising = BLE.getAdvertising();
     advertising.setAppearance(BLE_APPEARANCE_HID_MOUSE);
     advertising.addServiceUUID(BLEUUID("1812"));
+    // Full 13-char name in the scan response; the primary AD then carries
+    // only flags+appearance+0x1812+TX power (14 B, incl. setTxPower below),
+    // and even in the primary AD the name field would add 15 B (29 B total),
+    // inside the 31 B legacy limit.
+    advertising.setName(deviceName_.c_str());
+    advertising.setTxPower(true);
     advertising.setScanResponse(true);
     // Drive restarts from service() outside GAP callbacks so NimBLE disconnect
     // cleanup cannot collide with inline or expired-window re-advertising.
     server_.advertiseOnDisconnect(false);
+    // Power-on stagger: hold the first broadcast by this board's bounded
+    // backoff so simultaneously powered boards do not collide on ch 37-39.
+    if (advBackoffMs_ != 0) delay(static_cast<int>(advBackoffMs_));
     lastAdvAttemptMs_ = millis();
     advertisingWanted_ = static_cast<bool>(advertising.start());
     return advertisingWanted_;
@@ -253,7 +278,7 @@ public:
         server_.advertiseOnDisconnect(false);
         advertising.stop();
       }
-    } else if (idle &&
+    } else if (idle && static_cast<int32_t>(now - advEarliestMs_) >= 0 &&
                (reAdvertisePending_.exchange(false) ||
                 (!advertising.isAdvertising() &&
                  static_cast<uint32_t>(now - lastAdvAttemptMs_) >= 200))) {
@@ -294,6 +319,7 @@ public:
       security.deleteAllBonds();
     }
     unpairing_.store(false);
+    if (advBackoffMs_ != 0) delay(static_cast<int>(advBackoffMs_));
     lastAdvAttemptMs_ = millis();
     advertisingWanted_ = static_cast<bool>(BLE.getAdvertising().start());
   }
@@ -407,6 +433,9 @@ private:
   std::atomic<bool> reAdvertisePending_{false};
   bool advertisingWanted_ = false;
   uint32_t lastAdvAttemptMs_ = 0;
+  uint32_t advEarliestMs_ = 0;
+  uint32_t advBackoffMs_ = 0;
+  std::string deviceName_ = "AI Fei-000000";
   uint32_t armedEpoch_ = 0;
 
   void initReport(Report report, size_t size) {

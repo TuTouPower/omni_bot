@@ -95,6 +95,7 @@ def dual_touch_probe(tmp_path_factory):
         "hid_bridge.ino",
         "abs_mouse.h",
         "audio.h",
+        "board_identity.h",
         "protocol.h",
         "routing.h",
         "control_session.h",
@@ -107,7 +108,7 @@ def dual_touch_probe(tmp_path_factory):
     ):
         shutil.copyfile(HEADER_DIR / filename, directory / filename)
     stubs_dir = Path(__file__).with_name("firmware_stubs")
-    for ota_stub in ("esp_ota_ops.h", "esp_system.h"):
+    for ota_stub in ("esp_ota_ops.h", "esp_system.h", "esp_mac.h"):
         shutil.copyfile(stubs_dir / ota_stub, directory / ota_stub)
     (directory / "Preferences.h").write_text('#include "arduino_stubs.h"\n')
     (directory / "freertos").mkdir()

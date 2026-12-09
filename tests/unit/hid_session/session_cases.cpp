@@ -66,6 +66,13 @@ int main(int argc, char** argv) {
         CHECK(std::find(ble_sdk::advertised_service_uuids.begin(),
                         ble_sdk::advertised_service_uuids.end(),
                         "1812") != ble_sdk::advertised_service_uuids.end());
+        // t0144 wiring: stub BT MAC 24:6F:28:A1:B2:C3 derives AI Fei-A1B2C3,
+        // 0 dBm TX power, and TX power included in the advertising packet.
+        CHECK(ble_sdk::advertised_name == "AI Fei-A1B2C3");
+        CHECK(ble_sdk::begun);
+        CHECK(ble_sdk::begin_name == "AI Fei-A1B2C3");
+        CHECK(ble_sdk::tx_power_dbm == 0);
+        CHECK(ble_sdk::advertised_tx_power);
 
         clock_ms = 50;
         ble_sdk::status_notifications.clear();
@@ -1150,6 +1157,12 @@ int main(int argc, char** argv) {
         clock_ms += 10500;
         loop();
         CHECK(ble_sdk::peer.handle == 0xffff);
+        // Backoff gate: stub MAC backoff is 367 ms, so advertising must still
+        // be suppressed immediately after disconnect (same clock).
+        CHECK(!ble_sdk::advertising);
+        // Reconnect advertising is staggered by the MAC backoff (<=600 ms).
+        clock_ms += 600;
+        loop();
         CHECK(ble_sdk::advertising);
 
         // Simulate controller preempting advertising while idle inside window.

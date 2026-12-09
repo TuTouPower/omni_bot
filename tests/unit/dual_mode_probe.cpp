@@ -123,19 +123,41 @@ int main(int argc, char **argv) {
     if (argc < 4) return 2;
     const std::string token = argv[2];
     const uint32_t timeout = static_cast<uint32_t>(std::stoul(argv[3]));
-    aiou::GattControlSession session(token, timeout);
+    // Optional argv[4]: mark every frame as arriving on an authorized
+    // (SMP-encrypted NVS-owner) link, for empty-token hello tests.
+    const bool linkAuthorized = argc > 4 && std::string(argv[4]) == "1";
+    aiou::GattControlSession session(token, timeout, linkAuthorized);
     std::string line;
     while (std::getline(std::cin, line)) {
       const std::size_t bar = line.find('|');
       if (bar == std::string::npos) continue;
       const uint32_t now = static_cast<uint32_t>(std::stoul(line.substr(0, bar)));
       const std::string frame = line.substr(bar + 1);
+      session.setLinkAuthorized(linkAuthorized);
       const aiou::GattFrameResult out = session.feed(frame, now);
       std::printf("kind=%s release=%d reply=%s id=%s cmd=%s auth=%d epoch=%u\n",
                   resultName(out.kind), out.releaseRequired ? 1 : 0, hex(out.reply).c_str(),
                   hex(out.request_id).c_str(), aiou::kindName(out.command.kind),
                   session.authenticated() ? 1 : 0, session.epoch());
     }
+    return 0;
+  }
+
+  if (mode == "session_disconnect") {
+    // Empty-token authorized session -> onDisconnect() -> bare hello must be
+    // rejected WITHOUT re-setting the link flag (unlike "session" mode, which
+    // re-applies ownerLink() per frame like the sketch). argv[2] is token.
+    aiou::GattControlSession session(argv[2], 60000, true);
+    const aiou::GattFrameResult first = session.feed("hello", 100);
+    std::printf("kind=%s auth=%d link=%d\n", resultName(first.kind),
+                session.authenticated() ? 1 : 0, session.linkAuthorized() ? 1 : 0);
+    session.onDisconnect();
+    std::printf("after_disconnect auth=%d link=%d\n", session.authenticated() ? 1 : 0,
+                session.linkAuthorized() ? 1 : 0);
+    const aiou::GattFrameResult second = session.feed("hello", 200);
+    std::printf("kind=%s reply=%s auth=%d link=%d\n", resultName(second.kind),
+                hex(second.reply).c_str(), session.authenticated() ? 1 : 0,
+                session.linkAuthorized() ? 1 : 0);
     return 0;
   }
 

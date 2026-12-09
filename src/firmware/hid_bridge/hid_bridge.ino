@@ -240,6 +240,8 @@ bool handleControlDuringGesture() {
   // At most one queue's worth per poll so a writer cannot starve HID timing.
   for (std::size_t i = 0; i < BleGattControl::kQueueCapacity && gatt.takeFrame(&frame, &handle, &link); ++i) {
     if (link != gattCommandLink || !controlConnected()) continue;
+    // Only an SMP-encrypted NVS-owner link may use the empty-token hello.
+    gatt.session().setLinkAuthorized(link != 0 && link == bleHid.ownerLink());
     const aiou::GattFrameResult out = gatt.session().feed(frame, millis());
     const bool isCommand = out.kind == aiou::GattFrameResult::Kind::kCommand;
     const bool reset = isCommand && out.command.kind == aiou::Kind::kReset;
@@ -848,6 +850,8 @@ void processGattControlFrames(uint32_t link) {
   uint32_t frameLink = 0;
   while (gatt.takeFrame(&frame, &handle, &frameLink)) {
     if (!link || frameLink != link || link != bleHid.ownerLink()) continue;
+    // Only an SMP-encrypted NVS-owner link may use the empty-token hello.
+    gatt.session().setLinkAuthorized(true);
     const aiou::GattFrameResult out = gatt.session().feed(frame, millis());
     if (out.releaseRequired) {
       abortReceivingOta();

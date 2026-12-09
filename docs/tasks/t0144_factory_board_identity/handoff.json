@@ -1,0 +1,18 @@
+{
+  "tid": "t0144",
+  "attempt": 1,
+  "execution_id": "27bc519271554cf4bc20f46b2e314f47",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0144_factory_board_identity",
+  "base_sha": "90998e5c9db81ec2d76274263b303ef04c5973eb",
+  "spec_source_sha": "90998e5c9db81ec2d76274263b303ef04c5973eb",
+  "tests": "`pytest tests/unit -q` 全量 449 passed（含新增身份/退避探针、免口令双分支与断连清标志、hid_session 广播记录断言、4M 容量用例）；`python3 -m py_compile scripts/firmware_flash.py scripts/sync_firmware_asset.py` 通过；离线构建 4M（带/空 token）与 16M 双档均通过。",
+  "blackbox": "真板部署已执行——全盘备份 verify 通过（16MiB，SHA-256 dae18feb…ada7a）；4M 通用空口令镜像分段直写保留 NVS（脚本 preserve-nvs 因 16MiB 备份尺寸校验不支持该组合）Hash verified；扫描见 `AI Fei-5B1249`、tx=0、1812 UUID；手机 App GATT 连通但旧口令 hello 被空口令固件拒收（截图留证）；裸 `hello`/`status`/`ota_info` 回执未取得（Mac 服务发现挂起）。验证后已回滚至备份固件（写入 Hash verified，扫描恢复 `AI Fei Bluetooth HID`）。证据见 `evidence/`。2026-12-10 握手跟进阻塞：手机系统绑定列表为空，App 连接外设报需先系统配对、解除绑定禁用，未烧录未解绑，板仍恢复态旧广播名（`evidence/phone_unpair_blocked.txt`、`evidence/ble_scan_followup_blocked.txt`），AC-0004 未打勾。",
+  "review": "Round1 FAIL → Round2 双 PASS → Round3 双 PASS（f0005 stub 双写分离已修，`review-status` overall=PASS）；AC-0004 握手正向回执遗留 t0152（用户豁免，trust_prior）",
+  "review_scope": "f029bbd632c01d69",
+  "follow_up_tasks": [
+    "t0152"
+  ],
+  "findings": []
+}

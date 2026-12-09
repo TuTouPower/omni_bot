@@ -172,7 +172,8 @@ int main(int argc, char **argv) {
   }
 
   if (scenario == "hold_interrupted_by_disconnect") {
-    testConnect(authPrefix() + "1 hold 4000 5000 5000\n", 120);
+    // Close is relative: setup() now spends the MAC advertising backoff first.
+    testConnect(authPrefix() + "1 hold 4000 5000 5000\n", firmware_test::clock_ms + 120);
     pumpLoop();
     loop();
     printResults();
@@ -180,7 +181,7 @@ int main(int argc, char **argv) {
   }
 
   if (scenario == "swipe_interrupted_by_disconnect") {
-    testConnect(authPrefix() + "1 swipe 100 200 10000 12000 2000\n", 250);
+    testConnect(authPrefix() + "1 swipe 100 200 10000 12000 2000\n", firmware_test::clock_ms + 250);
     pumpLoop();
     loop();
     printResults();

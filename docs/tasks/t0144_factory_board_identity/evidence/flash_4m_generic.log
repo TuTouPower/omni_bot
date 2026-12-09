@@ -1,0 +1,110 @@
+esptool v5.7.0
+Serial port /dev/cu.usbmodem2101:
+Connecting...
+Connected to ESP32-S3 on /dev/cu.usbmodem2101:
+Chip type:          ESP32-S3 (QFN56) (revision v0.2)
+Features:           Wi-Fi, BT 5 (LE), Dual Core + LP Core, 240MHz, Embedded PSRAM 8MB (AP_3v3)
+Crystal frequency:  40MHz
+USB mode:           USB-Serial/JTAG
+MAC:                84:c7:bb:5b:12:48
+
+Uploading stub flasher...
+Running stub flasher...
+Stub flasher running.
+Changing baud rate to 460800...
+Changed.
+
+Configuring flash size...
+
+Writing 'src/firmware/hid_bridge/build/unified_4m/hid_bridge.ino.bootloader.bin' at 0x00000000...
+SHA digest in image updated.
+Flash will be erased from 0x00000000 to 0x00004fff...
+Compressed 20096 bytes to 13128...
+Writing at 0x00004e80 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 100.0% 12.82kB/12.82kB [0s]
+Wrote 20096 bytes (13128 compressed) at 0x00000000 in 0.2 seconds (908.4 kbit/s).
+Verifying written data...
+Hash of data verified.
+
+Writing 'src/firmware/hid_bridge/build/unified_4m/hid_bridge.ino.partitions.bin' at 0x00008000...
+Flash will be erased from 0x00008000 to 0x00008fff...
+Compressed 3072 bytes to 129...
+Writing at 0x00008c00 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 100.0% 129B/129B [0s]
+Wrote 3072 bytes (129 compressed) at 0x00008000 in 0.0 seconds (614.6 kbit/s).
+Verifying written data...
+Hash of data verified.
+
+Writing 'src/firmware/hid_bridge/build/unified_4m/hid_bridge.ino.bin' at 0x00010000...
+Flash will be erased from 0x00010000 to 0x000c9fff...
+Compressed 759472 bytes to 481359...
+Writing at 0x0001caae ━                                3.4% 16.00kB/470.08kB [0s]
+Writing at 0x00026a52 ━━                               6.8% 32.00kB/470.08kB [0s]
+Writing at 0x000313bd ━━━                             10.2% 48.00kB/470.08kB [0s]
+Writing at 0x000372f6 ━━━━                            13.6% 64.00kB/470.08kB [0s]
+Writing at 0x0003d07a ━━━━━                           17.0% 80.00kB/470.08kB [0s]
+Writing at 0x00042f33 ━━━━━━                          20.4% 96.00kB/470.08kB [0s]
+Writing at 0x0004886f ━━━━━━━                         23.8% 112.00kB/470.08kB [1s]
+Writing at 0x0004e0a1 ━━━━━━━━                        27.2% 128.00kB/470.08kB [1s]
+Writing at 0x000539db ━━━━━━━━━                       30.6% 144.00kB/470.08kB [1s]
+Writing at 0x000590dd ━━━━━━━━━━                      34.0% 160.00kB/470.08kB [1s]
+Writing at 0x0005f0e2 ━━━━━━━━━━━                     37.4% 176.00kB/470.08kB [1s]
+Writing at 0x000649e3 ━━━━━━━━━━━━                    40.8% 192.00kB/470.08kB [1s]
+Writing at 0x0006a30d ━━━━━━━━━━━━━                   44.2% 208.00kB/470.08kB [1s]
+Writing at 0x0006f942 ━━━━━━━━━━━━━━                  47.7% 224.00kB/470.08kB [2s]
+Writing at 0x000751f9 ━━━━━━━━━━━━━━━                 51.1% 240.00kB/470.08kB [2s]
+Writing at 0x0007a4ed ━━━━━━━━━━━━━━━━                54.5% 256.00kB/470.08kB [2s]
+Writing at 0x0007f95e ━━━━━━━━━━━━━━━━━               57.9% 272.00kB/470.08kB [2s]
+Writing at 0x00085170 ━━━━━━━━━━━━━━━━━━              61.3% 288.00kB/470.08kB [2s]
+Writing at 0x0008a93b ━━━━━━━━━━━━━━━━━━━             64.7% 304.00kB/470.08kB [2s]
+Writing at 0x00090408 ━━━━━━━━━━━━━━━━━━━━            68.1% 320.00kB/470.08kB [2s]
+Writing at 0x00095d4d ━━━━━━━━━━━━━━━━━━━━━           71.5% 336.00kB/470.08kB [2s]
+Writing at 0x0009b4a4 ━━━━━━━━━━━━━━━━━━━━━━          74.9% 352.00kB/470.08kB [2s]
+Writing at 0x000a0f93 ━━━━━━━━━━━━━━━━━━━━━━━         78.3% 368.00kB/470.08kB [2s]
+Writing at 0x000a9644 ━━━━━━━━━━━━━━━━━━━━━━━━╸       81.7% 384.00kB/470.08kB [2s]
+Writing at 0x000af455 ━━━━━━━━━━━━━━━━━━━━━━━━━╸      85.1% 400.00kB/470.08kB [2s]
+Writing at 0x000b5f24 ━━━━━━━━━━━━━━━━━━━━━━━━━━╸     88.5% 416.00kB/470.08kB [3s]
+Writing at 0x000bb2be ━━━━━━━━━━━━━━━━━━━━━━━━━━━╸    91.9% 432.00kB/470.08kB [3s]
+Writing at 0x000c0f73 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸   95.3% 448.00kB/470.08kB [3s]
+Writing at 0x000c6ee3 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸  98.7% 464.00kB/470.08kB [3s]
+Writing at 0x000c96b0 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 100.0% 470.08kB/470.08kB [3s]
+Wrote 759472 bytes (481359 compressed) at 0x00010000 in 3.4 seconds (1812.6 kbit/s).
+Verifying written data...
+Hash of data verified.
+
+Writing 'src/firmware/hid_bridge/build/unified_4m/hid_bridge.ino.bin' at 0x00200000...
+Flash will be erased from 0x00200000 to 0x002b9fff...
+Compressed 759472 bytes to 481359...
+Writing at 0x0020caae ━                                3.4% 16.00kB/470.08kB [0s]
+Writing at 0x00216a52 ━━                               6.8% 32.00kB/470.08kB [0s]
+Writing at 0x002213bd ━━━                             10.2% 48.00kB/470.08kB [0s]
+Writing at 0x002272f6 ━━━━                            13.6% 64.00kB/470.08kB [0s]
+Writing at 0x0022d07a ━━━━━                           17.0% 80.00kB/470.08kB [0s]
+Writing at 0x00232f33 ━━━━━━                          20.4% 96.00kB/470.08kB [0s]
+Writing at 0x0023886f ━━━━━━━                         23.8% 112.00kB/470.08kB [0s]
+Writing at 0x0023e0a1 ━━━━━━━━                        27.2% 128.00kB/470.08kB [0s]
+Writing at 0x002439db ━━━━━━━━━                       30.6% 144.00kB/470.08kB [0s]
+Writing at 0x002490dd ━━━━━━━━━━                      34.0% 160.00kB/470.08kB [0s]
+Writing at 0x0024f0e2 ━━━━━━━━━━━                     37.4% 176.00kB/470.08kB [0s]
+Writing at 0x002549e3 ━━━━━━━━━━━━                    40.8% 192.00kB/470.08kB [1s]
+Writing at 0x0025a30d ━━━━━━━━━━━━━                   44.2% 208.00kB/470.08kB [1s]
+Writing at 0x0025f942 ━━━━━━━━━━━━━━                  47.7% 224.00kB/470.08kB [1s]
+Writing at 0x002651f9 ━━━━━━━━━━━━━━━                 51.1% 240.00kB/470.08kB [1s]
+Writing at 0x0026a4ed ━━━━━━━━━━━━━━━━                54.5% 256.00kB/470.08kB [1s]
+Writing at 0x0026f95e ━━━━━━━━━━━━━━━━━               57.9% 272.00kB/470.08kB [1s]
+Writing at 0x00275170 ━━━━━━━━━━━━━━━━━━              61.3% 288.00kB/470.08kB [1s]
+Writing at 0x0027a93b ━━━━━━━━━━━━━━━━━━━             64.7% 304.00kB/470.08kB [1s]
+Writing at 0x00280408 ━━━━━━━━━━━━━━━━━━━━            68.1% 320.00kB/470.08kB [1s]
+Writing at 0x00285d4d ━━━━━━━━━━━━━━━━━━━━━           71.5% 336.00kB/470.08kB [1s]
+Writing at 0x0028b4a4 ━━━━━━━━━━━━━━━━━━━━━━          74.9% 352.00kB/470.08kB [1s]
+Writing at 0x00290f93 ━━━━━━━━━━━━━━━━━━━━━━━         78.3% 368.00kB/470.08kB [1s]
+Writing at 0x00299644 ━━━━━━━━━━━━━━━━━━━━━━━━╸       81.7% 384.00kB/470.08kB [2s]
+Writing at 0x0029f455 ━━━━━━━━━━━━━━━━━━━━━━━━━╸      85.1% 400.00kB/470.08kB [2s]
+Writing at 0x002a5f24 ━━━━━━━━━━━━━━━━━━━━━━━━━━╸     88.5% 416.00kB/470.08kB [2s]
+Writing at 0x002ab2be ━━━━━━━━━━━━━━━━━━━━━━━━━━━╸    91.9% 432.00kB/470.08kB [2s]
+Writing at 0x002b0f73 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸   95.3% 448.00kB/470.08kB [2s]
+Writing at 0x002b6ee3 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸  98.7% 464.00kB/470.08kB [2s]
+Writing at 0x002b96b0 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 100.0% 470.08kB/470.08kB [2s]
+Wrote 759472 bytes (481359 compressed) at 0x00200000 in 2.8 seconds (2166.8 kbit/s).
+Verifying written data...
+Hash of data verified.
+
+Hard resetting via RTS pin...

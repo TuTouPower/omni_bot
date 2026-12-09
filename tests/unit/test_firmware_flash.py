@@ -1,3 +1,4 @@
+import argparse
 import hashlib
 import json
 import struct
@@ -302,6 +303,60 @@ def test_flash_rejects_corrupted_backup_and_missing_artifacts_and_cli_dispatches
     with pytest.raises(SystemExit) as excinfo:
         ff.main(["verify-backup", "--backup", str(tmp_path / "nonexistent.bin")])
     assert "备份文件不存在" in str(excinfo.value)
+
+
+def _write_generic_build_artifacts(build_dir: Path) -> Path:
+    build_dir.mkdir(parents=True, exist_ok=True)
+    for filename in (
+        "hid_bridge.ino.merged.bin",
+        "hid_bridge.ino.bootloader.bin",
+        "hid_bridge.ino.bin",
+        "hid_bridge.ino.partitions.bin",
+    ):
+        (build_dir / filename).write_bytes(b"\x00" * 64)
+    entries = [
+        _make_partition_entry("nvs", 0x01, 0x02, ff.EXPECTED_NVS_OFFSET, ff.EXPECTED_NVS_SIZE),
+        _make_partition_entry("app0", 0x00, 0x10, ff.GENERIC_APP0_OFFSET, ff.GENERIC_APP_SIZE),
+        _make_partition_entry("app1", 0x00, 0x11, ff.GENERIC_APP1_OFFSET, ff.GENERIC_APP_SIZE),
+    ]
+    (build_dir / "hid_bridge.ino.partitions.bin").write_bytes(_make_partition_table(entries))
+    return build_dir
+
+
+def test_parse_flash_size_and_generic_preserve_nvs_without_model(tmp_path):
+    assert ff.parse_flash_size("4M") == ff.GENERIC_FLASH_SIZE
+    assert ff.parse_flash_size("16MB") == ff.DEFAULT_FLASH_SIZE
+    with pytest.raises(argparse.ArgumentTypeError):
+        ff.parse_flash_size("8M")
+
+    build_dir = _write_generic_build_artifacts(tmp_path / "generic4m")
+    backup = _write_verified_backup(tmp_path, "generic.bin", flash_size=ff.GENERIC_FLASH_SIZE)
+    recorded = []
+    cmd = ff.run_flash(
+        "/dev/cu.usbmodem1",
+        build_dir,
+        mode="preserve-nvs",
+        backup=backup,
+        flash_size=ff.GENERIC_FLASH_SIZE,
+        runner=recorded.append,
+    )
+    assert "4MB" in cmd
+    assert "0x10000" in cmd
+    assert "0x9f0000" not in cmd
+    # srmodels.bin must not be required for the mic-less generic image.
+    assert not (build_dir / "srmodels.bin").exists()
+    assert len(recorded) == 1
+
+
+def test_generic_layout_rejects_model_partition(tmp_path):
+    entries = [
+        _make_partition_entry("app0", 0x00, 0x10, ff.GENERIC_APP0_OFFSET, ff.GENERIC_APP_SIZE),
+        _make_partition_entry("app1", 0x00, 0x11, ff.GENERIC_APP1_OFFSET, ff.GENERIC_APP_SIZE),
+        _make_partition_entry("model", 0x01, 0x82, 0x3F0000, 0x10000),
+    ]
+    assert not ff.has_expected_generic_layout(
+        ff.parse_partition_table(_make_partition_table(entries))
+    )
 
 
 def test_rollback_verifies_backup_writes_and_runs_verify_flash(tmp_path):
