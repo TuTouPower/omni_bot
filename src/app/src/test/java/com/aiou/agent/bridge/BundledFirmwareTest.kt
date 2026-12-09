@@ -72,6 +72,31 @@ class BundledFirmwareTest {
     }
 
     @Test
+    fun `firmware version equals hashCode contract holds across build suffix and numeric prerelease`() {
+        val withBuild = FirmwareVersion.parse("0.5.0+build7")!!
+        val plain = FirmwareVersion.parse("0.5.0")!!
+        assertEquals(withBuild, plain)
+        assertEquals(withBuild.hashCode(), plain.hashCode())
+        assertEquals(setOf(plain), setOf(withBuild))
+
+        val leadingZero = FirmwareVersion.parse("0.5.0-alpha.01")!!
+        val normalized = FirmwareVersion.parse("0.5.0-alpha.1")!!
+        assertEquals(leadingZero, normalized)
+        assertEquals(leadingZero.hashCode(), normalized.hashCode())
+        assertTrue(setOf(normalized).contains(leadingZero))
+    }
+
+    @Test
+    fun `loader accepts build suffix version embedded in image and manifest`() {
+        val bytes = makeEsp32S3Binary(2048, "0.5.0+build7")
+        val loaded = BundledFirmwareLoader.load(
+            source(manifestJson(version = "0.5.0+build7", sha = sha256Hex(bytes)), bytes),
+        )
+        assertEquals("0.5.0+build7", loaded.manifest.version)
+        assertEquals("0.5.0+build7", loaded.image.embeddedVersion)
+    }
+
+    @Test
     fun `manifest parser rejects unsupported schema wrong chip and malformed hashes`() {
         val good = BundledFirmwareManifestParser.parse(manifestJson())
         assertEquals("0.5.0", good.version)

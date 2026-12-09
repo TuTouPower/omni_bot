@@ -27,6 +27,7 @@ def make_esp32s3_image(
     segments: int = 4,
     chip_id: int = 0x0009,
     app_desc_magic: int = 0xABCD5432,
+    token: bytes = b"test-token-value",
 ) -> bytes:
     buf = bytearray(b"\x5a" * size)
     buf[0] = magic
@@ -35,16 +36,27 @@ def make_esp32s3_image(
     struct.pack_into("<I", buf, 32, app_desc_magic)
     meta = f"AIOU_FW_META:ver={version};".encode("utf-8")
     buf[160 : 160 + len(meta)] = meta
-    token = b"test-token-value"
     buf[320 : 320 + len(token)] = token
     return bytes(buf)
 
 
-def install_test_secrets(module, tmp_path):
+def install_test_secrets(module, tmp_path, token: str = "test-token-value"):
     """同步/校验门禁要求镜像内嵌 HID_TOKEN：为假镜像注入测试令牌的 secrets.h。"""
     secrets = tmp_path / "secrets.h"
-    secrets.write_text('#define HID_TOKEN "test-token-value"\n', encoding="utf-8")
+    secrets.write_text(f'#define HID_TOKEN "{token}"\n', encoding="utf-8")
     module.SECRETS_H = secrets
+
+
+def write_output_bypassing_token_gate(module, tmp_path, image: bytes):
+    """绕过同步令牌门禁直接落盘资产，供 --check 三态门禁集成断言初始态。"""
+    output = tmp_path / "firmware"
+    manifest = module.build_manifest(image)
+    module.atomic_write(output / module.FIRMWARE_FILE, image)
+    module.atomic_write(
+        output / module.MANIFEST_FILE,
+        (json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+    )
+    return output
 
 
 def test_sync_writes_firmware_and_manifest_with_version_size_and_sha(tmp_path):
@@ -68,6 +80,48 @@ def test_sync_writes_firmware_and_manifest_with_version_size_and_sha(tmp_path):
     assert manifest["sizeBytes"] == len(image)
     assert manifest["sha256"] == module.sha256_bytes(image)
     assert module.check_asset(output=output) == manifest
+
+
+def test_check_asset_token_gate_three_states(tmp_path):
+    module = load_script()
+
+    # 合法令牌：check 通过。
+    install_test_secrets(module, tmp_path)
+    legal_output = write_output_bypassing_token_gate(
+        module, tmp_path / "legal", make_esp32s3_image(version="0.5.0")
+    )
+    assert module.check_asset(output=legal_output)["version"] == "0.5.0"
+
+    # 示例占位令牌：镜像内嵌占位串也必须在 check 阶段拒绝。
+    install_test_secrets(module, tmp_path, token="GENERATE_A_RANDOM_TOKEN")
+    placeholder_output = write_output_bypassing_token_gate(
+        module,
+        tmp_path / "placeholder",
+        make_esp32s3_image(version="0.5.0", token=b"GENERATE_A_RANDOM_TOKEN"),
+    )
+    with pytest.raises(module.FirmwareAssetError, match="占位"):
+        module.check_asset(output=placeholder_output)
+
+    # 缺失令牌：secrets.h 不存在时 check 拒绝。
+    module.SECRETS_H = tmp_path / "absent" / "secrets.h"
+    with pytest.raises(module.FirmwareAssetError, match="secrets.h"):
+        module.check_asset(output=legal_output)
+
+
+def test_extract_version_and_manifest_preserve_build_suffix(tmp_path):
+    module = load_script()
+    install_test_secrets(module, tmp_path)
+    image = make_esp32s3_image(version="0.5.0+build7")
+    # 与 Kotlin 侧同一输入同一结果：保留 +build 后缀而非截断。
+    assert module.extract_version(image) == "0.5.0+build7"
+    assert module.build_manifest(image)["version"] == "0.5.0+build7"
+
+    source = tmp_path / "hid_bridge.ino.bin"
+    source.write_bytes(image)
+    output = tmp_path / "firmware"
+    manifest = module.sync_asset(source=source, output=output)
+    assert manifest["version"] == "0.5.0+build7"
+    assert module.check_asset(output=output)["version"] == "0.5.0+build7"
 
 
 def test_validate_rejects_bad_header_missing_version_and_semantic_version(tmp_path):

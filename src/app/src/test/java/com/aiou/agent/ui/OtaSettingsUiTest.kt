@@ -3,6 +3,8 @@ package com.aiou.agent.ui
 import com.aiou.agent.agent.testAgentConfig
 import android.net.Uri
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ProgressBar
@@ -15,6 +17,8 @@ import com.aiou.agent.agent.PeripheralStatusSnapshot
 import com.aiou.agent.agent.SecretStore
 import com.aiou.agent.agent.StandaloneAgentHost
 import com.aiou.agent.bridge.BleHidClient
+import com.aiou.agent.bridge.BundledFirmwareManifestParser
+import com.aiou.agent.bridge.BundledFirmwareSource
 import com.aiou.agent.bridge.HidLinkException
 import com.aiou.agent.bridge.HidMode
 import com.aiou.agent.bridge.HidTransport
@@ -32,12 +36,16 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32])
@@ -596,9 +604,13 @@ class OtaSettingsUiTest {
         val activity = controller.get()
         activity.findViewById<EditText>(R.id.etHidToken).setText("tok123")
         activity.findViewById<Button>(R.id.btnOneClickOta).performClick()
-        shadowOf(Looper.getMainLooper()).idle()
 
         val progressText = activity.findViewById<TextView>(R.id.tvOtaProgress)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline && !progressText.text.toString().contains("SHA-256")) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
         assertTrue(progressText.text.toString().contains("内置固件"))
         assertTrue(progressText.text.toString().contains("SHA-256"))
         assertFalse(transportCreated)
@@ -635,5 +647,235 @@ class OtaSettingsUiTest {
             activity.findViewById<TextView>(R.id.tvOtaProgress).text.toString().contains("HID Token")
         )
         controller.pause().stop().destroy()
+    }
+
+    private fun firmwareRowTexts(activity: AgentSettingsActivity): String {
+        val row = activity.findViewById<View>(R.id.llGroupPeripheral)
+            .findViewWithTag<View>(SettingsUiBuilder.TAG_ROW_FIRMWARE_OTA) ?: return ""
+        val sb = StringBuilder()
+        fun visit(view: View) {
+            if (view is TextView) sb.append(view.text).append('\n')
+            if (view is ViewGroup) {
+                for (i in 0 until view.childCount) visit(view.getChildAt(i))
+            }
+        }
+        visit(row)
+        return sb.toString()
+    }
+
+    @Test
+    fun `settings firmware row shows unknown instead of latest when peripheral version is unknown`() {
+        AgentSettingsActivity.secretStoreFactory = { MemorySecrets() }
+        val bundled = makeEsp32S3Binary(2048, version = "0.5.0")
+        StandaloneAgentHost.installTestBundledFirmware(
+            bundledManifestJson("0.5.0", bundled.size, sha256Hex(bundled)),
+            bundled,
+        )
+        installFakePeripheral("UNKNOWN")
+        val controller = Robolectric.buildActivity(AgentSettingsActivity::class.java).setup()
+        val activity = controller.get()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val unknownRow = firmwareRowTexts(activity)
+        assertTrue("版本不可解析时分组行须呈现未知状态: $unknownRow", unknownRow.contains("版本未知"))
+        assertFalse("UNKNOWN 不得误报已最新: $unknownRow", unknownRow.contains("已最新"))
+
+        installFakePeripheral("")
+        shadowOf(Looper.getMainLooper()).idle()
+        val blankRow = firmwareRowTexts(activity)
+        assertTrue("版本为空时分组行须呈现未知状态: $blankRow", blankRow.contains("版本未知"))
+        assertFalse("空版本不得误报已最新: $blankRow", blankRow.contains("已最新"))
+        controller.pause().stop().destroy()
+    }
+
+    private class SlowBundledSource(
+        private val manifest: com.aiou.agent.bridge.BundledFirmwareManifest,
+        private val bytes: ByteArray,
+        private val entered: CountDownLatch,
+        private val release: CountDownLatch,
+        private val loadThread: AtomicReference<Thread>,
+    ) : BundledFirmwareSource {
+        override fun loadManifest(): com.aiou.agent.bridge.BundledFirmwareManifest = manifest
+        override fun openImage(fileName: String): InputStream {
+            loadThread.set(Thread.currentThread())
+            entered.countDown()
+            release.await(3, TimeUnit.SECONDS)
+            return ByteArrayInputStream(bytes)
+        }
+    }
+
+    private fun countingOtaTransport(): OtaTransport = object : OtaTransport {
+        override fun isConnected(): Boolean = true
+        override fun maxChunkPayloadBytes(): Int = 496
+        override fun sendControl(command: String): String = "ok"
+        override fun writeDataChunk(packet: ByteArray, withResponse: Boolean) = Unit
+        override fun flushAck(expectedTotal: Int, windowAckExpected: Boolean, timeoutMs: Long): String =
+            "ack $expectedTotal"
+        override fun waitRebootAndReconnect(timeoutMs: Long): Boolean = false
+    }
+
+    @Test
+    fun `bundled load runs off caller thread and reserves upgrade against external path`() {
+        val app = RuntimeEnvironment.getApplication()
+        val bundled = makeEsp32S3Binary(2048, version = "0.5.0")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val loadThread = AtomicReference<Thread>()
+        StandaloneAgentHost.installTestBundledFirmwareSource(
+            SlowBundledSource(
+                BundledFirmwareManifestParser.parse(
+                    bundledManifestJson("0.5.0", bundled.size, sha256Hex(bundled)),
+                ),
+                bundled,
+                entered,
+                release,
+                loadThread,
+            ),
+        )
+        installFakePeripheral("0.4.0")
+        val transportCreated = AtomicBoolean(false)
+        StandaloneAgentHost.installTestOtaTransport { _, _ ->
+            transportCreated.set(true)
+            countingOtaTransport()
+        }
+
+        val external = makeEsp32S3Binary(1024, version = "0.4.1")
+        assertTrue(
+            StandaloneAgentHost.selectOtaFirmware("fw.bin", ByteArrayInputStream(external)).isSuccess,
+        )
+
+        val callerThread = Thread.currentThread()
+        assertTrue(StandaloneAgentHost.startBundledOtaUpgrade(app, "tok123"))
+        assertTrue("内置固件读取须在后台开始", entered.await(3, TimeUnit.SECONDS))
+        assertFalse("读取与哈希不得同步阻塞调用方线程", loadThread.get() === callerThread)
+
+        assertFalse("内置升级预留期间手动路径不得启动", StandaloneAgentHost.startOtaUpgrade(app, "tok123"))
+        assertFalse("预留期间不得创建 OTA 传输", transportCreated.get())
+
+        release.countDown()
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline && !transportCreated.get()) {
+            Thread.sleep(10)
+        }
+        assertTrue("释放后内置升级须进入 OTA 状态机", transportCreated.get())
+        StandaloneAgentHost.abortOtaUpgrade()
+    }
+
+    @Test
+    fun `abort during bundled load prevents upgrade and releases reservation`() {
+        val app = RuntimeEnvironment.getApplication()
+        val bundled = makeEsp32S3Binary(2048, version = "0.5.0")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val loadThread = AtomicReference<Thread>()
+        StandaloneAgentHost.installTestBundledFirmwareSource(
+            SlowBundledSource(
+                BundledFirmwareManifestParser.parse(
+                    bundledManifestJson("0.5.0", bundled.size, sha256Hex(bundled)),
+                ),
+                bundled,
+                entered,
+                release,
+                loadThread,
+            ),
+        )
+        installFakePeripheral("0.4.0")
+        val transportCreated = AtomicBoolean(false)
+        StandaloneAgentHost.installTestOtaTransport { _, _ ->
+            transportCreated.set(true)
+            countingOtaTransport()
+        }
+
+        assertTrue(StandaloneAgentHost.startBundledOtaUpgrade(app, "tok123"))
+        assertTrue(entered.await(3, TimeUnit.SECONDS))
+        StandaloneAgentHost.abortOtaUpgrade()
+        release.countDown()
+
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline && StandaloneAgentHost.otaState.value.phase != com.aiou.agent.bridge.OtaPhase.CANCELLED) {
+            Thread.sleep(10)
+        }
+        assertEquals(com.aiou.agent.bridge.OtaPhase.CANCELLED, StandaloneAgentHost.otaState.value.phase)
+        assertFalse("取消后不得创建 OTA 传输", transportCreated.get())
+        assertFalse(StandaloneAgentHost.otaState.value.active)
+
+        // 取消标志已被消费：不依赖用例夹具复位，再次启动内置升级必须能进入传输。
+        StandaloneAgentHost.installTestBundledFirmware(
+            bundledManifestJson("0.5.0", bundled.size, sha256Hex(bundled)),
+            bundled,
+        )
+        assertTrue(StandaloneAgentHost.startBundledOtaUpgrade(app, "tok123"))
+        val restartDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < restartDeadline && !transportCreated.get()) {
+            Thread.sleep(10)
+        }
+        assertTrue("取消后再次启动内置升级须能进入 OTA 传输", transportCreated.get())
+        StandaloneAgentHost.abortOtaUpgrade()
+    }
+
+    @Test
+    fun `idle abort before bundled upgrade does not poison the next upgrade`() {
+        val app = RuntimeEnvironment.getApplication()
+        val bundled = makeEsp32S3Binary(2048, version = "0.5.0")
+        StandaloneAgentHost.installTestBundledFirmware(
+            bundledManifestJson("0.5.0", bundled.size, sha256Hex(bundled)),
+            bundled,
+        )
+        installFakePeripheral("0.4.0")
+        val transportCreated = AtomicBoolean(false)
+        StandaloneAgentHost.installTestOtaTransport { _, _ ->
+            transportCreated.set(true)
+            countingOtaTransport()
+        }
+
+        // 先跑一次完整（必然失败）升级收尾，再在空闲期调用 abort 留下残留中止标志。
+        assertTrue(StandaloneAgentHost.startBundledOtaUpgrade(app, "tok123"))
+        val firstDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < firstDeadline && StandaloneAgentHost.otaState.value.phase != com.aiou.agent.bridge.OtaPhase.FAILED) {
+            Thread.sleep(10)
+        }
+        assertEquals(com.aiou.agent.bridge.OtaPhase.FAILED, StandaloneAgentHost.otaState.value.phase)
+        transportCreated.set(false)
+        StandaloneAgentHost.abortOtaUpgrade()
+
+        assertTrue(StandaloneAgentHost.startBundledOtaUpgrade(app, "tok123"))
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline && !transportCreated.get()) {
+            Thread.sleep(10)
+        }
+        assertTrue("空闲中止残留标志不得误取消下一次内置升级", transportCreated.get())
+        StandaloneAgentHost.abortOtaUpgrade()
+    }
+
+    @Test
+    fun `missing bundled asset fails upgrade without creating ota transport`() {
+        val app = RuntimeEnvironment.getApplication()
+        StandaloneAgentHost.installTestBundledFirmwareSource(
+            object : BundledFirmwareSource {
+                override fun loadManifest(): com.aiou.agent.bridge.BundledFirmwareManifest =
+                    BundledFirmwareManifestParser.parse(
+                        bundledManifestJson("0.5.0", 2048, sha256Hex(makeEsp32S3Binary(2048, version = "0.5.0"))),
+                    )
+                override fun openImage(fileName: String): InputStream =
+                    throw java.io.FileNotFoundException("firmware.bin missing")
+            },
+        )
+        installFakePeripheral("0.4.0")
+        val transportCreated = AtomicBoolean(false)
+        StandaloneAgentHost.installTestOtaTransport { _, _ ->
+            transportCreated.set(true)
+            countingOtaTransport()
+        }
+
+        assertTrue(StandaloneAgentHost.startBundledOtaUpgrade(app, "tok123"))
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline && StandaloneAgentHost.otaState.value.phase != com.aiou.agent.bridge.OtaPhase.FAILED) {
+            Thread.sleep(10)
+        }
+        assertEquals(com.aiou.agent.bridge.OtaPhase.FAILED, StandaloneAgentHost.otaState.value.phase)
+        assertTrue(
+            StandaloneAgentHost.otaState.value.errorMessage?.contains("内置固件") == true,
+        )
+        assertFalse(transportCreated.get())
     }
 }

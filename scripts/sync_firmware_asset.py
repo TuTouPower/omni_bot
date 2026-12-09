@@ -39,6 +39,16 @@ BUILD_GUIDANCE = (
 )
 SECRETS_H = ROOT / "src" / "firmware" / "hid_bridge" / "secrets.h"
 HID_TOKEN_PATTERN = re.compile(r'#define\s+HID_TOKEN\s+"([^"]*)"')
+MIN_HID_TOKEN_LENGTH = 16
+PLACEHOLDER_HID_TOKENS = {
+    "GENERATE_A_RANDOM_TOKEN",
+    "YOUR_HID_TOKEN",
+    "YOUR_TOKEN",
+    "CHANGE_ME",
+    "CHANGEME",
+    "EXAMPLE_TOKEN",
+    "REPLACE_ME",
+}
 
 
 def read_hid_token(secrets_path: Path | None = None) -> str:
@@ -56,6 +66,14 @@ def read_hid_token(secrets_path: Path | None = None) -> str:
         raise FirmwareAssetError(
             "secrets.h 未定义非空 HID_TOKEN：空令牌镜像会让已配对手机鉴权失败，禁止同步为内置资产"
         )
+    if token.upper() in PLACEHOLDER_HID_TOKENS or token.upper().startswith("YOUR_"):
+        raise FirmwareAssetError(
+            "secrets.h 的 HID_TOKEN 是示例占位值：请生成随机令牌写入本地 secrets.h，禁止同步为内置资产"
+        )
+    if len(token) < MIN_HID_TOKEN_LENGTH:
+        raise FirmwareAssetError(
+            f"secrets.h 的 HID_TOKEN 过短（{len(token)} 字符）：请使用至少 {MIN_HID_TOKEN_LENGTH} 字符的随机令牌"
+        )
     return token
 
 
@@ -70,14 +88,6 @@ class FirmwareAssetError(ValueError):
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def validate_app_image(data: bytes, label: str = "固件应用镜像") -> None:

@@ -1148,8 +1148,11 @@ class AgentSettingsActivity : AppCompatActivity() {
             ota.active -> "升级中 ${ota.progressPercent}%"
             firmwareComparison.availability == FirmwareUpdateAvailability.UPDATE_AVAILABLE ->
                 "v${peripheral.fwVersion.removePrefix("v")} → v${firmwareComparison.bundledVersion} 可升级"
-            peripheral.connected && peripheral.fwVersion.isNotBlank() -> "v${peripheral.fwVersion} · 已最新"
-            peripheral.connected -> "已连接"
+            firmwareComparison.availability == FirmwareUpdateAvailability.UP_TO_DATE ->
+                "v${peripheral.fwVersion} · 已最新"
+            // UNKNOWN（版本为空/不可解析或内置清单不可用）不得误报已最新，呈现未知状态。
+            peripheral.connected && peripheral.fwVersion.isNotBlank() -> "v${peripheral.fwVersion} · 版本未知"
+            peripheral.connected -> "已连接 · 版本未知"
             else -> "未连接"
         }
         val showOtaDot = peripheral.otaRollbackDetected ||

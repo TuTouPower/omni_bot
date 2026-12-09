@@ -114,7 +114,6 @@ internal object StandaloneAgentHost {
     val recordVersion: StateFlow<Long> = recordVersionFlow.asStateFlow()
 
     @Volatile private var otaTransportFactory: ((Context, String) -> OtaTransport)? = null
-    @Volatile internal var bundledFirmwareSourceFactory: ((Context) -> BundledFirmwareSource)? = null
     @Volatile private var testBundledFirmwareSource: BundledFirmwareSource? = null
 
     private val reconnectExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
@@ -824,24 +823,7 @@ internal object StandaloneAgentHost {
 
     /** 读取 APK 内置配套固件清单；缺失或损坏时不阻断现有手动升级入口。 */
     fun refreshBundledFirmware(context: Context) {
-        val source = testBundledFirmwareSource
-        if (source != null) {
-            val loaded = runCatching { source.loadManifest() }
-            otaFlow.update {
-                it.copy(
-                    bundledManifest = loaded.getOrNull(),
-                    bundledError = loaded.exceptionOrNull()?.let { error ->
-                        "内置固件资产不可用：${error.message ?: error.javaClass.simpleName}"
-                    },
-                )
-            }
-            return
-        }
-        val loaded = runCatching {
-            (bundledFirmwareSourceFactory ?: { ctx -> AssetBundledFirmwareSource(ctx) })(
-                context.applicationContext,
-            ).loadManifest()
-        }
+        val loaded = runCatching { resolveBundledFirmwareSource(context).loadManifest() }
         otaFlow.update {
             it.copy(
                 bundledManifest = loaded.getOrNull(),
@@ -853,8 +835,12 @@ internal object StandaloneAgentHost {
     }
 
     private fun resolveBundledFirmwareSource(context: Context): BundledFirmwareSource =
-        testBundledFirmwareSource
-            ?: (bundledFirmwareSourceFactory ?: { ctx -> AssetBundledFirmwareSource(ctx) })(context.applicationContext)
+        testBundledFirmwareSource ?: AssetBundledFirmwareSource(context.applicationContext)
+
+    internal fun installTestBundledFirmwareSource(source: BundledFirmwareSource) {
+        testBundledFirmwareSource = source
+        otaFlow.update { it.copy(bundledManifest = null, bundledError = null) }
+    }
 
     internal fun installTestBundledFirmware(manifestJson: String, imageBytes: ByteArray) {
         installTestBundledFirmware(BundledFirmwareManifestParser.parse(manifestJson), imageBytes)
@@ -876,31 +862,65 @@ internal object StandaloneAgentHost {
         useWriteWithoutResponse: Boolean = true,
     ): Boolean {
         val appContext = context.applicationContext
-        val loaded = runCatching { BundledFirmwareLoader.load(resolveBundledFirmwareSource(appContext)) }
-        val bundle: BundledFirmwareImage = loaded.getOrElse { error ->
-            val reason = error.message ?: error.javaClass.simpleName
-            val message = if (reason.startsWith("内置")) reason else "内置固件不可用：$reason"
-            otaFlow.update {
-                it.copy(
-                    active = false,
-                    phase = OtaPhase.FAILED,
-                    progressPercent = 0,
-                    statusMessage = "",
-                    errorMessage = message,
-                    bundledError = message,
-                )
+        // 先预留升级名额（与手动路径互斥），再在 IO 线程异步读取并校验内置镜像，
+        // 调用方（主线程点击）不会被读包与 SHA-256 计算同步阻塞。
+        val rejection = tryReserveOtaUpgrade()
+        if (rejection != null) {
+            if (rejection.isNotEmpty()) {
+                otaFlow.update { it.copy(errorMessage = rejection) }
             }
             return false
         }
-        otaFlow.update { it.copy(bundledManifest = bundle.manifest, bundledError = null) }
-        return launchOtaUpgrade(
-            context = appContext,
-            token = token,
-            image = bundle.image,
-            startMessage = "准备内置配套固件 v${bundle.manifest.version} 无线升级…",
-            windowBytes = windowBytes,
-            useWriteWithoutResponse = useWriteWithoutResponse,
-        )
+        // 预留成功即复位中止标志：空闲期误触中止不应污染本次升级（加载中中止会重新置位）。
+        otaCancelled.set(false)
+        otaFlow.update {
+            it.copy(
+                active = true,
+                phase = OtaPhase.PREPARING,
+                progressPercent = 0,
+                statusMessage = "正在校验内置配套固件…",
+                errorMessage = null,
+            )
+        }
+        scope.launch {
+            val loaded = runCatching { BundledFirmwareLoader.load(resolveBundledFirmwareSource(appContext)) }
+            val bundle: BundledFirmwareImage? = loaded.getOrNull()
+            if (bundle == null) {
+                // 消费加载期间的中止标志，避免残留到下一次升级误判取消。
+                otaCancelled.set(false)
+                synchronized(executionLock) { otaRunning.set(false) }
+                val error = loaded.exceptionOrNull()
+                val reason = error?.message ?: error?.javaClass?.simpleName ?: "未知错误"
+                val message = if (reason.startsWith("内置")) reason else "内置固件不可用：$reason"
+                otaFlow.update {
+                    it.copy(
+                        active = false,
+                        phase = OtaPhase.FAILED,
+                        progressPercent = 0,
+                        statusMessage = "",
+                        errorMessage = message,
+                        bundledError = message,
+                    )
+                }
+                return@launch
+            }
+            otaFlow.update { it.copy(bundledManifest = bundle.manifest, bundledError = null) }
+            // getAndSet 消费中止标志：取消收口后复位，避免下一次内置升级被残留标志误取消。
+            if (otaCancelled.getAndSet(false)) {
+                synchronized(executionLock) { otaRunning.set(false) }
+                applyOtaOutcome(OtaUpgradeOutcome.Cancelled)
+                return@launch
+            }
+            launchReservedOtaUpgrade(
+                context = appContext,
+                token = token,
+                image = bundle.image,
+                startMessage = "准备内置配套固件 v${bundle.manifest.version} 无线升级…",
+                windowBytes = windowBytes,
+                useWriteWithoutResponse = useWriteWithoutResponse,
+            )
+        }
+        return true
     }
 
     fun startOtaUpgrade(
@@ -923,6 +943,18 @@ internal object StandaloneAgentHost {
         )
     }
 
+    /** 预留升级名额：null=已预留，空串=已有升级在途，其他非空=拒绝原因。 */
+    private fun tryReserveOtaUpgrade(): String? = synchronized(executionLock) {
+        when {
+            taskRunning.get() || atomicRunning.get() -> "当前有任务或原子操作正在执行，请先停止后再升级固件"
+            otaRunning.get() -> ""
+            else -> {
+                otaRunning.set(true)
+                null
+            }
+        }
+    }
+
     private fun launchOtaUpgrade(
         context: Context,
         token: String,
@@ -931,22 +963,31 @@ internal object StandaloneAgentHost {
         windowBytes: Int,
         useWriteWithoutResponse: Boolean,
     ): Boolean {
-        val rejection = synchronized(executionLock) {
-            when {
-                taskRunning.get() || atomicRunning.get() -> "当前有任务或原子操作正在执行，请先停止后再升级固件"
-                otaRunning.get() -> ""
-                else -> {
-                    otaRunning.set(true)
-                    null
-                }
-            }
-        }
+        val rejection = tryReserveOtaUpgrade()
         if (rejection != null) {
             if (rejection.isNotEmpty()) {
                 otaFlow.update { it.copy(errorMessage = rejection) }
             }
             return false
         }
+        return launchReservedOtaUpgrade(
+            context = context,
+            token = token,
+            image = image,
+            startMessage = startMessage,
+            windowBytes = windowBytes,
+            useWriteWithoutResponse = useWriteWithoutResponse,
+        )
+    }
+
+    private fun launchReservedOtaUpgrade(
+        context: Context,
+        token: String,
+        image: ValidatedOtaImage,
+        startMessage: String,
+        windowBytes: Int,
+        useWriteWithoutResponse: Boolean,
+    ): Boolean {
         val appContext = context.applicationContext
         val trimmedToken = token.trim().ifEmpty { connectedHidToken }
         otaCancelled.set(false)
@@ -1401,7 +1442,6 @@ internal object StandaloneAgentHost {
             otaRunning.set(false)
             otaCancelled.set(false)
             otaTransportFactory = null
-            bundledFirmwareSourceFactory = null
             testBundledFirmwareSource = null
             phoneMicCaptureProvider = { defaultPhoneMicCapture() }
             voiceSourceModeResolver = null
