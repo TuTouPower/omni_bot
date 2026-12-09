@@ -46,6 +46,55 @@ class ActionGuardrailStateTest {
     }
 
     @Test
+    fun `failed type landed then tapping a labeled non-submit target releases submit, unlanded tap reconciles stale attempt`() {
+        val chooseStation = AgentAction.Tap(200, 450)
+        val submit = AgentAction.Tap(850, 800)
+        val targets = listOf(
+            ClickableTarget("北京站", NormalizedRect(100, 400, 300, 500)),
+            ClickableTarget("提交", NormalizedRect(800, 750, 900, 850)),
+        )
+        val missed = ExecutionResult(ok = true, reason = "回读未确认", textCommitted = false)
+
+        // 已落地：失败 Type 的文本已落在非聚焦框「北京」，焦点随后切到空白框；改点带标签的「北京站」
+        // 后 lastSubmittedTarget 保持为空，reconcile 不得因切换非提交路径而核销已落地状态，
+        // 发送前必须凭 typeTextLanded 放行；若删去 !typeTextLanded 门槛，本例将误拦为空框。
+        val landedGuard = ActionGuardrailState()
+        val landedSnap = UiSnapshot(
+            foregroundPackage = "com.aiou.testapp",
+            allowedPackage = true,
+            editableFields = listOf(
+                EditableFieldState("北京", focused = false),
+                EditableFieldState("", focused = true),
+            ),
+            clickableTargets = targets,
+        )
+        landedGuard.recordExecuted(AgentAction.Type("北京"), missed, landedSnap)
+        assertTrue(landedGuard.evaluateBeforeExecute(chooseStation, landedSnap) is GuardOutcome.Allow)
+        landedGuard.recordExecuted(chooseStation, ExecutionResult(ok = true), landedSnap)
+        assertTrue(
+            "失败 Type 已落地且改点带标签非提交控件后提交不得触发 STATUS_BLOCKED_DECISION",
+            landedGuard.evaluateBeforeExecute(submit, landedSnap) is GuardOutcome.Allow,
+        )
+
+        // 未落地：框内只有与目标无关的「旧站点」，改点带标签列表项放弃打字路径后，
+        // reconcile 凭 switchedToNonSubmitPath && !typeTextLanded 核销陈旧 attempt，提交放行。
+        val unlandedGuard = ActionGuardrailState()
+        val unlandedSnap = UiSnapshot(
+            foregroundPackage = "com.aiou.testapp",
+            allowedPackage = true,
+            editableFields = listOf(EditableFieldState("旧站点", focused = true)),
+            clickableTargets = targets,
+        )
+        unlandedGuard.recordExecuted(AgentAction.Type("北京"), missed, unlandedSnap)
+        assertTrue(unlandedGuard.evaluateBeforeExecute(chooseStation, unlandedSnap) is GuardOutcome.Allow)
+        unlandedGuard.recordExecuted(chooseStation, ExecutionResult(ok = true), unlandedSnap)
+        assertTrue(
+            "失败 Type 未落地且改点带标签非提交控件后提交不得被陈旧 attempt 死锁",
+            unlandedGuard.evaluateBeforeExecute(submit, unlandedSnap) is GuardOutcome.Allow,
+        )
+    }
+
+    @Test
     fun `self-app allows home while blocking long press, swipe, key and self-launch`() {
         val selfGuard = ActionGuardrailState()
         val selfSnap = UiSnapshot(AgentPackages.SELF_APP, allowedPackage = true)

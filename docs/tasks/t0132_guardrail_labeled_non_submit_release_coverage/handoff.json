@@ -1,0 +1,11 @@
+{
+  "tid": "t0132",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "4b58a06f897f376f0cbd4706dfd508c7485db237",
+  "tests": "`./src/gradlew -p src :app:testDebugUnitTest --tests \"*ActionGuardrailStateTest*\"` 通过（4 例）；变异删 `!typeTextLanded` 门槛后仅新增用例失败、还原后重跑通过",
+  "blackbox": "无（纯测试补强，未改可观察行为）",
+  "review": "无（delivery_mode=direct，跳过独立审阅）",
+  "follow_up_tasks": [],
+  "findings": []
+}
