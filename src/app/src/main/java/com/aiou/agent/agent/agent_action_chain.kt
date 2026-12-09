@@ -106,7 +106,7 @@ internal class AgentActionChain(
                 session.lastScreenChanged = false
                 if (session.guardBlocks >= config.stuckThreshold) {
                     feedback.notify("任务受阻：${outcome.reason}", FeedbackCategory.ERROR)
-                    val handoffKind = if (outcome.terminalStatus == STATUS_BLOCKED_RISK) {
+                    val handoffKind = outcome.handoffKind ?: if (outcome.terminalStatus == STATUS_BLOCKED_RISK) {
                         RiskHandoffKind.inferFromText(outcome.feedbackMessage)
                     } else {
                         null
@@ -114,7 +114,7 @@ internal class AgentActionChain(
                     AgentStepResolution.Terminate(
                         session.finishWith(
                             outcome.terminalStatus,
-                            reply = if (handoffKind != null) outcome.feedbackMessage else "",
+                            reply = if (handoffKind != null) (outcome.userMessage ?: outcome.feedbackMessage) else "",
                             blockedReason = outcome.reason,
                             handoffKind = handoffKind,
                         ),

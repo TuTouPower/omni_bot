@@ -603,12 +603,11 @@ internal object ChatStreamRenderer {
         // 2) Main Title / Reply
         val mainTitle = when {
             record.reply.isNotBlank() -> record.reply
-            record.status == LocalAgentRuntime.STATUS_BLOCKED_RISK ->
-                if (recordHandoffKind(record) == RiskHandoffKind.SAFETY) {
-                    "${record.goal} · 安全风险已停手"
-                } else {
-                    "${record.goal} · 待本人确认"
-                }
+            record.status == LocalAgentRuntime.STATUS_BLOCKED_RISK -> when (recordHandoffKind(record)) {
+                RiskHandoffKind.SAFETY -> "${record.goal} · 安全风险已停手"
+                RiskHandoffKind.SELF_APP -> "${record.goal} · 自身界面已停手"
+                RiskHandoffKind.CONFIRM -> "${record.goal} · 待本人确认"
+            }
             record.status == LocalAgentRuntime.STATUS_STOPPED -> "${record.goal} · 已急停中止"
             else -> record.goal
         }
@@ -980,8 +979,10 @@ internal object ChatStreamRenderer {
 
     private fun classifyVariant(record: TaskRecord): CardVariant = when (record.status) {
         LocalAgentRuntime.STATUS_FINISHED -> CardVariant.READY
-        LocalAgentRuntime.STATUS_BLOCKED_RISK ->
-            if (recordHandoffKind(record) == RiskHandoffKind.SAFETY) CardVariant.RED else CardVariant.AMBER
+        LocalAgentRuntime.STATUS_BLOCKED_RISK -> when (recordHandoffKind(record)) {
+            RiskHandoffKind.SAFETY -> CardVariant.RED
+            RiskHandoffKind.CONFIRM, RiskHandoffKind.SELF_APP -> CardVariant.AMBER
+        }
         LocalAgentRuntime.STATUS_ASK_USER, LocalAgentRuntime.STATUS_FINISHED_PARTIAL -> CardVariant.AMBER
         else -> CardVariant.RED
     }
@@ -989,18 +990,25 @@ internal object ChatStreamRenderer {
     private fun friendlyCardStatus(record: TaskRecord): String = when {
         record.status == LocalAgentRuntime.STATUS_FINISHED && record.notes.size >= 2 -> "汇总完成"
         record.status == LocalAgentRuntime.STATUS_ASK_USER -> "待你回答"
-        record.status == LocalAgentRuntime.STATUS_BLOCKED_RISK ->
-            if (recordHandoffKind(record) == RiskHandoffKind.SAFETY) "安全风险已停手" else "待本人确认"
+        record.status == LocalAgentRuntime.STATUS_BLOCKED_RISK -> when (recordHandoffKind(record)) {
+            RiskHandoffKind.SAFETY -> "安全风险已停手"
+            RiskHandoffKind.SELF_APP -> "自身界面已停手"
+            RiskHandoffKind.CONFIRM -> "待本人确认"
+        }
         else -> TaskSummaryFormatter.statusLabel(record.status)
     }
 
     private fun buildCardNoteDetail(record: TaskRecord): String? = when (record.status) {
         LocalAgentRuntime.STATUS_BLOCKED_RISK -> {
             val reason = record.blockedReason.ifBlank { "当前页面需要本人确认" }
-            if (recordHandoffKind(record) == RiskHandoffKind.SAFETY) {
-                "安全风险：$reason。为保护你的账户与隐私，已立即停止操作并转交你本人处理。"
-            } else {
-                "当前环节：$reason。处理完成后点「我已处理，继续」，我会核对当前页面并完成收尾。"
+            // 历史卡只可执行复制等卡内操作，不得指向仅存在于实时 HANDOFF 会话条的「我已处理，继续」按钮。
+            when (recordHandoffKind(record)) {
+                RiskHandoffKind.SAFETY ->
+                    "安全风险：$reason。为保护你的账户与隐私，已立即停止操作并转交你本人处理。"
+                RiskHandoffKind.SELF_APP ->
+                    "当前环节：$reason。切换到目标应用后，回到欧宝重新发起任务，我会核对当前页面并完成收尾。"
+                RiskHandoffKind.CONFIRM ->
+                    "当前环节：$reason。完成当前页面操作后，回到欧宝重新发起任务，我会核对当前页面并完成收尾。"
             }
         }
         LocalAgentRuntime.STATUS_STOPPED -> "已手动触发急停并立即释放外设鼠标。"

@@ -430,6 +430,8 @@ internal object EdgeCapsuleViewBuilder {
                     if (reason != null) "待本人确认 · $reason" else "待本人确认 · 请核对当前页面"
                 RiskHandoffKind.SAFETY ->
                     if (reason != null) "安全风险 · $reason" else "安全风险 · 请本人操作"
+                RiskHandoffKind.SELF_APP ->
+                    if (reason != null) "自身界面 · $reason" else "自身界面 · 请切换到目标应用"
             }
         }
         CapsulePhase.HIDDEN -> ""

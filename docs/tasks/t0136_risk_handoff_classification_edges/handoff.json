@@ -1,0 +1,18 @@
+{
+  "tid": "t0136",
+  "attempt": 1,
+  "execution_id": "0fe1091266e3470091424c4f0ed6db2a",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0136_risk_handoff_classification_edges",
+  "base_sha": "fda63f7ca786b63287ce6f486b2de145132992d2",
+  "spec_source_sha": "a3e57998e440413020aaffb9c9dbaf90367ccd4c",
+  "tests": "全量门禁通过（`JAVA_HOME=… ANDROID_HOME=… ./src/gradlew -p src :app:testDebugUnitTest :testapp:testDebugUnitTest :testapp:processReleaseMainManifest assembleDebug lintDebug --console=plain` → BUILD SUCCESSFUL）；定向五套件先红后绿，旧断言未弱化（`ActionChainingTest`/`VoiceDialogCoordinatorTest` 两条 Type 提交短语拦截旧测经词边界规则保持绿）。",
+  "blackbox": "未执行真机黑盒；9 条 AC 全部由 JVM 单测自动覆盖（`task.md` 可测试性声明：全部 AC 可自动测试）。",
+  "review": "Round 1 code FAIL（1 important 已修）、test PASS；Round 2 双轴 PASS，阻断 0；剩余 minor 转 `t0140`（实施侧未派 review、未 finish、未提交）",
+  "review_scope": "ce86527e16e56ce0",
+  "follow_up_tasks": [
+    "t0140"
+  ],
+  "findings": []
+}

@@ -310,14 +310,14 @@ internal class LocalAgentRuntime(
         }
         session.pendingGuardBlock?.let { block ->
             feedback.notify("任务受阻：${block.reason}", FeedbackCategory.ERROR)
-            val handoffKind = if (block.terminalStatus == STATUS_BLOCKED_RISK) {
+            val handoffKind = block.handoffKind ?: if (block.terminalStatus == STATUS_BLOCKED_RISK) {
                 RiskHandoffKind.inferFromText(block.feedbackMessage)
             } else {
                 null
             }
             return session.finishWith(
                 block.terminalStatus,
-                reply = if (handoffKind != null) block.feedbackMessage else "",
+                reply = if (handoffKind != null) (block.userMessage ?: block.feedbackMessage) else "",
                 blockedReason = block.reason,
                 handoffKind = handoffKind,
             )

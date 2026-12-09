@@ -179,7 +179,7 @@ class LocalAgentRuntimeTest {
         val result = f.runtime.run("填写表单")
         assertEquals(LocalAgentRuntime.STATUS_BLOCKED_RISK, result.status)
         assertEquals(RiskHandoffKind.CONFIRM, result.handoffKind)
-        assertTrue("接管文案必须裁剪", result.reply.length <= RiskGuard.MAX_HANDOFF_MESSAGE_CHARS)
+        assertTrue("接管文案必须裁剪", result.reply.length <= 80)
         assertTrue("裁剪后须保留语义结尾标识", result.reply.endsWith("…"))
         assertEquals(result.reply, f.feedback.messages.last())
     }
@@ -195,6 +195,69 @@ class LocalAgentRuntimeTest {
         assertFalse(result.blockedReason.contains("模型标记高风险"))
         assertTrue(f.actuator.actions.isEmpty())
         assertTrue(f.feedback.messages.any { it.contains("密码") && it.contains("本人") })
+    }
+
+    @Test
+    fun `handoff message clamp keeps exactly 80 chars and ellipsizes at 81`() {
+        val exact80 = "款".repeat(80)
+        assertEquals(80, exact80.length)
+        assertEquals(exact80, RiskGuard.clampMessage(exact80))
+        assertFalse(RiskGuard.clampMessage(exact80).endsWith("…"))
+
+        val over81 = "款".repeat(81)
+        assertEquals(81, over81.length)
+        val clamped = RiskGuard.clampMessage(over81)
+        assertEquals(80, clamped.length)
+        assertTrue(clamped.endsWith("…"))
+        assertEquals("款".repeat(79) + "…", clamped)
+
+        // 常量改大（>80）时 81 字输入不再被裁剪到 80，上方长度字面断言必须变红。
+        assertEquals("短文案", RiskGuard.clampMessage("  短文案  "))
+    }
+
+    @Test
+    fun `model risk with blank reply falls back to thought scene handoff`() {
+        val f = fixture(Decision(risk = true, reply = "   ", thought = "支付页面", frameSeq = 1L))
+        val result = f.runtime.run("填写表单")
+        assertEquals(LocalAgentRuntime.STATUS_BLOCKED_RISK, result.status)
+        assertEquals(RiskHandoffKind.CONFIRM, result.handoffKind)
+        assertTrue("空白 reply 不得透传为空文案: '${result.reply}'", result.reply.isNotBlank())
+        assertTrue(result.reply.contains("支付确认环节"))
+        assertTrue(f.actuator.actions.isEmpty())
+    }
+
+    @Test
+    fun `model risk without reply prefers snapshot hard gate over thought scene`() {
+        val notice = RiskGuard.noticeForModelRisk(
+            reply = null,
+            riskKind = null,
+            thought = "支付页面",
+            snapshot = UiSnapshot(AgentPackages.TEST_APP, passwordField = true, allowedPackage = true),
+        )
+        assertEquals(RiskHandoffKind.SAFETY, notice.kind)
+        assertTrue("无 reply 时当屏密码门禁优先于 thought 支付场景: ${notice.message}", notice.message.contains("密码"))
+        assertTrue(notice.message.contains("本人操作"))
+
+        val thoughtOnly = RiskGuard.noticeForModelRisk(
+            reply = null,
+            riskKind = null,
+            thought = "支付页面",
+            snapshot = UiSnapshot(AgentPackages.TEST_APP, allowedPackage = true),
+        )
+        assertEquals(RiskHandoffKind.CONFIRM, thoughtOnly.kind)
+        assertTrue(thoughtOnly.message.contains("支付确认环节"))
+    }
+
+    @Test
+    fun `model risk reply with safety wording and bare confirm infers safety without explicit kind`() {
+        val f = fixture(
+            Decision(risk = true, reply = "受系统保护，请确认后继续", thought = "界面受保护", frameSeq = 1L),
+        )
+        val result = f.runtime.run("填写表单")
+        assertEquals(LocalAgentRuntime.STATUS_BLOCKED_RISK, result.status)
+        assertEquals(RiskHandoffKind.SAFETY, result.handoffKind)
+        assertEquals("受系统保护，请确认后继续", result.reply)
+        assertTrue(f.actuator.actions.isEmpty())
     }
 
     @Test

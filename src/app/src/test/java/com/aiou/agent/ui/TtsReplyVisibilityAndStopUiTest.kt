@@ -12,11 +12,25 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.aiou.agent.R
 import com.aiou.agent.agent.AgentConfig
+import com.aiou.agent.agent.Actuator
+import com.aiou.agent.agent.AgentAction
+import com.aiou.agent.agent.AgentFeedback
+import com.aiou.agent.agent.AgentFrame
 import com.aiou.agent.agent.AgentPackages
+import com.aiou.agent.agent.AgentRunConfig
 import com.aiou.agent.agent.CapsulePhase
+import com.aiou.agent.agent.Decider
+import com.aiou.agent.agent.ExecutionResult
+import com.aiou.agent.agent.FrameSource
+import com.aiou.agent.agent.HardStopController
+import com.aiou.agent.agent.ObservationView
+import com.aiou.agent.agent.RiskHandoffKind
+import com.aiou.agent.agent.UiObserver
+import com.aiou.agent.agent.UiSnapshot
 import com.aiou.agent.agent.InMemorySecretStore
 import com.aiou.agent.agent.LiveSessionState
 import com.aiou.agent.agent.LocalAgentRuntime
+import com.aiou.agent.agent.Decision
 import com.aiou.agent.agent.LocalAgentStore
 import com.aiou.agent.agent.RunResult
 import com.aiou.agent.agent.StandaloneAgentHost
@@ -340,6 +354,86 @@ class TtsReplyVisibilityAndStopUiTest {
         assertTrue(
             collectVisibleText(safetyHandoffCapsule).contains("密码"),
         )
+    }
+
+    @Test
+    fun `host maps confirm run result reply into capsule handoff reason`() {
+        val app = RuntimeEnvironment.getApplication()
+        val reply = "已选好热奶茶并来到支付页，请本人核对金额后完成付款"
+        val frames = object : FrameSource {
+            override fun latest(): AgentFrame = AgentFrame(1, "QUJD", "d1", 1)
+            override fun waitNewerThan(seq: Long, timeoutMs: Long): AgentFrame =
+                AgentFrame(seq + 1, "QUJD", "d${seq + 1}", seq + 1)
+        }
+        val executed = mutableListOf<AgentAction>()
+        val runtime = com.aiou.agent.agent.LocalAgentRuntime(
+            config = AgentRunConfig(maxSteps = 3, stuckThreshold = 2),
+            frames = frames,
+            observer = object : UiObserver {
+                override fun snapshot(): UiSnapshot =
+                    UiSnapshot(AgentPackages.TEST_APP, allowedPackage = true)
+                override fun elements(): List<String> = emptyList()
+            },
+            decider = object : Decider {
+                override fun decide(
+                    goal: String,
+                    frame: AgentFrame,
+                    observation: ObservationView,
+                    memory: List<String>,
+                    step: Int,
+                ): Decision = Decision(
+                    risk = true,
+                    riskKind = RiskHandoffKind.CONFIRM,
+                    reply = reply,
+                    thought = "已到收银台",
+                    frameSeq = frame.seq,
+                )
+            },
+            actuator = object : Actuator {
+                override fun execute(action: AgentAction): ExecutionResult {
+                    executed += action
+                    return ExecutionResult(true)
+                }
+                override fun releaseAll() = Unit
+            },
+            feedback = object : AgentFeedback {
+                override fun notify(message: String) = Unit
+            },
+            stop = HardStopController(),
+        )
+        val result = runtime.run("点一杯热奶茶")
+        assertEquals(LocalAgentRuntime.STATUS_BLOCKED_RISK, result.status)
+        assertEquals(RiskHandoffKind.CONFIRM, result.handoffKind)
+        assertEquals(reply, result.reply)
+        assertTrue(executed.isEmpty())
+
+        StandaloneAgentHost.applyTerminalSessionState(
+            "点一杯热奶茶",
+            "点一杯热奶茶",
+            TaskRecord.SOURCE_TYPED,
+            "",
+            result,
+            false,
+        )
+        val session = StandaloneAgentHost.sessionState.value
+        assertEquals(CapsulePhase.HANDOFF, session.phase)
+        assertEquals(RiskHandoffKind.CONFIRM, session.handoffKind)
+        assertEquals("RunResult.reply 须链路到 LiveSessionState.handoffReason", reply, session.handoffReason)
+
+        val capsule = EdgeCapsuleViewBuilder.createAndBind(
+            app,
+            session,
+            CapsuleActions(
+                onHardStop = {},
+                onResumeAfterStop = {},
+                onCompleteHandoff = {},
+                onReturnToApp = {},
+            ),
+        )
+        val title = capsule.findViewWithTag<TextView>(EdgeCapsuleViewBuilder.TAG_MAIN_TEXT).text.toString()
+        assertTrue("CONFIRM 胶囊标题须包含模型 reply: $title", title.contains(reply))
+        assertTrue("CONFIRM 胶囊标题须展示待本人确认: $title", title.contains("待本人确认"))
+        assertFalse("CONFIRM 胶囊不得展示安全风险标题: $title", title.contains("安全风险"))
     }
 
     private fun measureCapsuleOnScreen(
