@@ -51,6 +51,8 @@ internal class LocalAgentController(
             stuckThreshold = config.stuckThreshold,
             limitMode = config.executionLimitMode,
             maxDurationMs = config.maxDurationSec * 1_000L,
+            riskGuardEnabled = config.riskGuardEnabled,
+            scopeMode = config.scopeMode,
         ),
         frames = frames,
         observer = observer,

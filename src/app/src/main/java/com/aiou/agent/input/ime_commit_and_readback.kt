@@ -119,6 +119,7 @@ class AccessibilityImeTextCommitter(
 /** 基于 `AccessibilityService` 实时刷新目标输入框并执行回读（密码框严格拒绝明文回读）。 */
 class AccessibilityNodeFieldInspector(
     private val serviceProvider: () -> AccessibilityService?,
+    private val passwordFieldsAllowed: () -> Boolean = { false },
 ) : NodeFieldInspector {
 
     override fun inspectTargetField(targetPoint: NormalizedPoint?): InputFieldSnapshot? =
@@ -130,7 +131,7 @@ class AccessibilityNodeFieldInspector(
     override fun clearFocusedField(): Boolean {
         val node = findFocusedEditableNode() ?: return false
         return try {
-            if (node.isPassword) return false
+            if (node.isPassword && !passwordFieldsAllowed()) return false
             val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
             }
@@ -148,7 +149,7 @@ class AccessibilityNodeFieldInspector(
             }
             val isPwd = node.isPassword
             val hint = node.hintText?.toString()?.takeIf { it.isNotEmpty() }
-            val actualText = if (isPwd) {
+            val actualText = if (isPwd && !passwordFieldsAllowed()) {
                 null
             } else {
                 extractCommittedEditableText(node, hint)

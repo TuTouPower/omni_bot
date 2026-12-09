@@ -935,6 +935,159 @@
                 </LinearLayout>
             </LinearLayout>
 
+            <!-- Sheet 9: 开放 API 与风险拦截 -->
+            <LinearLayout
+                android:id="@+id/panelOpenApi"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="开放 API（默认关闭）"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <Switch
+                    android:id="@+id/swOpenApi"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:text="允许外部 Agent 通过本机 HTTP API 驱动手机"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13.5sp" />
+
+                <TextView
+                    android:id="@+id/tvOpenApiEndpoint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_sheet_input"
+                    android:padding="11dp"
+                    android:text="未开启"
+                    android:textColor="@color/text_primary"
+                    android:textSize="12.5sp" />
+
+                <EditText
+                    android:id="@+id/etApiPort"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_sheet_input"
+                    android:hint="监听端口（1024..65535）"
+                    android:importantForAutofill="no"
+                    android:inputType="number"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:saveEnabled="false"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_muted"
+                    android:textSize="14sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSaveApiPort"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="38dp"
+                    android:layout_marginTop="8dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="保存端口"
+                    android:textSize="13sp"
+                    app:cornerRadius="10dp" />
+
+                <EditText
+                    android:id="@+id/etApiToken"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_sheet_input"
+                    android:hint="Bearer Token"
+                    android:importantForAutofill="no"
+                    android:inputType="textVisiblePassword"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:saveEnabled="false"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_muted"
+                    android:textSize="12sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnCopyApiToken"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="复制 Token"
+                        android:textSize="12.5sp"
+                        app:cornerRadius="9dp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnRegenerateApiToken"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_weight="1"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="重新生成并吊销旧 Token"
+                        android:textColor="@color/danger_accent"
+                        android:textSize="12sp"
+                        app:cornerRadius="9dp" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:text="风险拦截（默认开启）"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <Switch
+                    android:id="@+id/swRiskGuard"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:text="拦截密码框、支付/转账/删除、来电与受保护界面"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13.5sp" />
+
+                <TextView
+                    android:id="@+id/tvRiskGuardHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="关闭后软件层不再停手；锁屏与硬急停仍作为最小安全底线。"
+                    android:textColor="@color/text_muted"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tvRiskGuardState"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12.5sp" />
+
+                <TextView
+                    android:id="@+id/tvOpenApiStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12.5sp" />
+            </LinearLayout>
+
             <!-- Sheet 8: 开发调试 -->
             <LinearLayout
                 android:id="@+id/panelDebug"

@@ -68,6 +68,7 @@ internal fun buildUiSnapshot(
     packageAllowed: (String) -> Boolean = AgentPackages::isAllowed,
     screenWidth: Int = DEFAULT_SCREEN_WIDTH,
     screenHeight: Int = DEFAULT_SCREEN_HEIGHT,
+    allowProtectedFields: Boolean = false,
 ): UiSnapshot {
     val active = activeAppWindow(windows)
     val appWindows = ObservationIndexer.selectObservableAppWindows(windows).ifEmpty { listOfNotNull(active) }
@@ -82,7 +83,7 @@ internal fun buildUiSnapshot(
     }
     val editableFields = appWindows
         .flatMap { it.nodes }
-        .filter { it.editable && !it.password }
+        .filter { it.editable && (allowProtectedFields || !it.password) }
         .map { node ->
             EditableFieldState(
                 text = node.actualText,
@@ -133,6 +134,7 @@ internal class AccessibilityUiObserver(
     private val packageAllowed: (String) -> Boolean = AgentPackages::isAllowed,
     private val transitionRetries: Int = DEFAULT_TRANSITION_RETRIES,
     private val transitionRetryDelayMs: Long = DEFAULT_TRANSITION_RETRY_DELAY_MS,
+    private val protectedFieldsAllowed: () -> Boolean = { false },
     private val sleeper: (Long) -> Unit = { Thread.sleep(it) },
 ) : UiObserver {
     @Volatile
@@ -160,6 +162,7 @@ internal class AccessibilityUiObserver(
             packageAllowed = packageAllowed,
             screenWidth = metrics.widthPixels,
             screenHeight = metrics.heightPixels,
+            allowProtectedFields = protectedFieldsAllowed(),
         )
     }
 
@@ -170,6 +173,7 @@ internal class AccessibilityUiObserver(
             windows = collectObservedWindows(service),
             screenWidth = metrics.widthPixels,
             screenHeight = metrics.heightPixels,
+            allowPasswordTargets = protectedFieldsAllowed(),
         )
         latestIndexed = indexed
         return indexed
@@ -196,13 +200,14 @@ internal class AccessibilityUiObserver(
             screenHeight = metrics.heightPixels,
             maxNodes = maxNodes,
             maxBytes = maxNodes * (maxCharsPerNode + 48),
+            allowPasswordTargets = protectedFieldsAllowed(),
         )
         latestIndexed = indexed
         if (indexed.foregroundPackage.isEmpty() && indexed.elements.isEmpty()) {
             return "当前无可读应用窗口"
         }
         val lines = indexed.elements
-            .filter { !it.password && (it.label.isNotBlank() || it.editable) }
+            .filter { (protectedFieldsAllowed() || !it.password) && (it.label.isNotBlank() || it.editable) }
             .take(maxNodes)
             .map { el ->
                 val text = el.label.take(maxCharsPerNode)
@@ -229,6 +234,7 @@ internal class AccessibilityUiObserver(
             windows = collectObservedWindows(service),
             screenWidth = metrics.widthPixels,
             screenHeight = metrics.heightPixels,
+            allowPasswordTargets = protectedFieldsAllowed(),
         )
         val cached = latestIndexed
         val pool = if (query.startsWith("@") &&
@@ -241,7 +247,7 @@ internal class AccessibilityUiObserver(
             latestIndexed = live
             live.elements
         }
-        return ElementTargetResolver.resolve(query, pool)
+        return ElementTargetResolver.resolve(query, pool, allowPasswordFields = protectedFieldsAllowed())
     }
 
     /** 按 @编号、控件文本或 viewId 查找归一化中心坐标（兼容旧接口）。 */

@@ -82,6 +82,7 @@ internal object StandaloneAgentHost {
         Thread(runnable, "aiou-hard-stop").apply { isDaemon = true }
     }
     private val taskRunning = AtomicBoolean(false)
+    private val atomicRunning = AtomicBoolean(false)
     private val otaRunning = AtomicBoolean(false)
     private val executionLock = Any()
     private val otaCancelled = AtomicBoolean(false)
@@ -130,6 +131,10 @@ internal object StandaloneAgentHost {
     internal fun activeHidToken(): String = connectedHidToken
 
     fun isTaskRunning(): Boolean = taskRunning.get()
+
+    fun isExecutionBusy(): Boolean = taskRunning.get() || atomicRunning.get() || otaRunning.get()
+
+    internal fun isAtomicRunning(): Boolean = atomicRunning.get()
 
     fun ensureInitialized() {
         synchronized(lock) {
@@ -382,6 +387,178 @@ internal object StandaloneAgentHost {
     /** 后续开放 API（t0125）只读查询入口。 */
     internal fun runtimeLogReader(context: Context, store: LocalAgentStore): RuntimeLogReader =
         runtimeLogStore(context, store)
+
+    /** 开放 API 异步任务：同步抢占全机执行槽，终态回调一次。 */
+    internal fun startGoalForApi(
+        context: Context,
+        goal: String,
+        store: LocalAgentStore,
+        displayGoal: String = goal,
+        onFinished: (RunResult) -> Unit,
+    ): Boolean {
+        ensureInitialized()
+        val appContext = context.applicationContext
+        val config = store.loadConfig()
+        if (config.validationError() != null) return false
+        synchronized(executionLock) {
+            if (otaRunning.get() || taskRunning.get() || atomicRunning.get()) return false
+            taskRunning.set(true)
+        }
+        scope.launch {
+            val result = try {
+                runManagedGoal(
+                    appContext = appContext,
+                    goal = goal,
+                    store = store,
+                    onStatus = {},
+                    notifyVoiceFollowUp = false,
+                    reportTerminalOnStatus = false,
+                    source = TaskRecord.SOURCE_TYPED,
+                    displayGoal = displayGoal,
+                    presetExecutionClaim = true,
+                )
+            } catch (error: Exception) {
+                Log.w(TAG, "open api task failed: ${error.message}")
+                RunResult(
+                    LocalAgentRuntime.STATUS_BLOCKED_EXECUTION,
+                    0,
+                    blockedReason = error.message ?: error.javaClass.simpleName,
+                )
+            }
+            runCatching { onFinished(result) }
+        }
+        return true
+    }
+
+    /** 开放 API 追问续跑：与聊天框、语音续答共享同一上下文合并语义。 */
+    internal fun submitFollowUpForApi(
+        context: Context,
+        answer: String,
+        store: LocalAgentStore,
+        onFinished: (RunResult) -> Unit,
+    ): Boolean {
+        val snap = sessionFlow.value
+        val cleanAnswer = answer.trim()
+        if (cleanAnswer.isEmpty()) return false
+        voiceRuntime?.cancelAll()
+        val combinedGoal = if (snap.phase == CapsulePhase.ASKING && !snap.pendingQuestion.isNullOrBlank()) {
+            val base = snap.activeGoal.ifBlank { snap.displayGoal }
+            "$base\n（上一步向用户确认：${snap.pendingQuestion}；用户补充回答：$cleanAnswer）"
+        } else {
+            cleanAnswer
+        }
+        return startGoalForApi(
+            context = context,
+            goal = combinedGoal,
+            store = store,
+            displayGoal = cleanAnswer,
+            onFinished = onFinished,
+        )
+    }
+
+    /** 开放 API 原子操作：与本地任务共用全机执行槽，动作统一走 PeripheralActuator 外设边界。 */
+    internal fun executeAtomicAction(action: AgentAction, riskGuardEnabled: Boolean): ExecutionResult {
+        ensureInitialized()
+        synchronized(executionLock) {
+            if (otaRunning.get() || taskRunning.get() || atomicRunning.get()) {
+                return ExecutionResult(
+                    ok = false,
+                    reason = "已有任务或原子操作在执行，请先等待或急停",
+                )
+            }
+            atomicRunning.set(true)
+        }
+        val stop = AgentStopHub.controller().apply { reset() }
+        val appContext = lastAppContext
+        val scopeMode = appContext?.let {
+            runCatching { LocalAgentStore(it, AndroidKeystoreSecretStore(it)).loadConfig().scopeMode }.getOrDefault(AgentScopeMode.DAILY)
+        } ?: AgentScopeMode.DAILY
+        if (riskGuardEnabled) {
+            val service = AiOuAccessibilityService.instance
+            if (service != null) {
+                val snapshot = AccessibilityUiObserver(
+                    serviceProvider = { service },
+                    packageAllowed = { pkg -> AgentPackages.isPackageAllowed(pkg, scopeMode) },
+                ).snapshot()
+                val reason = RiskGuard.reason(snapshot, riskGuardEnabled = true)
+                if (reason != null) {
+                    releaseExecutionClaim(task = false)
+                    return ExecutionResult(false, "风险拦截：$reason")
+                }
+                if (AgentPackages.isSelfPackage(snapshot.foregroundPackage) &&
+                    !ActionGuardrailState.isAllowedOnSelfApp(action)
+                ) {
+                    releaseExecutionClaim(task = false)
+                    return ExecutionResult(false, "风险拦截：禁止对助手自身界面执行原子操作")
+                }
+            }
+        } else if (scopeMode == AgentScopeMode.DEV_TEST) {
+            val service = AiOuAccessibilityService.instance
+            if (service != null) {
+                val snapshot = AccessibilityUiObserver(serviceProvider = { service }).snapshot()
+                if (!snapshot.locked && !AgentPackages.isPackageAllowed(snapshot.foregroundPackage, scopeMode)) {
+                    releaseExecutionClaim(task = false)
+                    return ExecutionResult(false, "开发测试模式仅允许测试靶场与系统界面：${snapshot.foregroundPackage}")
+                }
+            }
+        }
+        val actuator = PeripheralActuator(
+            clientProvider = { activeClient() },
+            pointerProvider = { pointerExecutor },
+            textRouterProvider = { textRouter },
+            launcher = { target -> appContext != null && launchAllowedTarget(appContext, target, scopeMode) },
+            stop = stop,
+        )
+        return try {
+            actuator.execute(action)
+        } finally {
+            releaseExecutionClaim(task = false)
+        }
+    }
+
+    internal fun captureObservation(includeScreenshot: Boolean, allowProtectedFields: Boolean): HostObservation {
+        val service = AiOuAccessibilityService.instance
+            ?: return HostObservation(error = "无障碍服务未就绪")
+        val metrics = service.resources.displayMetrics
+        val observer = AccessibilityUiObserver(
+            serviceProvider = { service },
+            protectedFieldsAllowed = { allowProtectedFields },
+        )
+        val indexed = observer.observeIndexed()
+            ?: return HostObservation(error = "当前无可读应用窗口")
+        var screenshotBase64: String? = null
+        var screenshotError: String? = null
+        var width = 0
+        var height = 0
+        if (includeScreenshot) {
+            when (val shot = service.captureOnDemandShot()) {
+                is CaptureShotResult.Success -> {
+                    screenshotBase64 = shot.jpegBase64
+                    width = shot.width
+                    height = shot.height
+                }
+                CaptureShotResult.RateLimited -> screenshotError = "截图被系统限频，请稍后重试"
+                CaptureShotResult.SecureBlocked -> screenshotError = "受保护窗口禁止截图"
+                is CaptureShotResult.Failed -> screenshotError = shot.reason
+            }
+        }
+        return HostObservation(
+            ok = true,
+            foregroundPackage = indexed.foregroundPackage,
+            locked = service.isDeviceLocked(),
+            secureFrame = screenshotError == "受保护窗口禁止截图",
+            passwordField = indexed.elements.any { it.password },
+            elementsText = indexed.formattedText,
+            elementCount = indexed.elements.size,
+            screenshotBase64 = screenshotBase64,
+            screenshotError = screenshotError,
+            width = width.takeIf { it > 0 } ?: metrics.widthPixels,
+            height = height.takeIf { it > 0 } ?: metrics.heightPixels,
+        )
+    }
+
+    internal fun speakText(context: Context, text: String, store: LocalAgentStore): Boolean =
+        ensureVoiceRuntime(context.applicationContext, store).speech.speak(text)
 
     fun startGoal(
         context: Context,
@@ -1072,20 +1249,27 @@ internal object StandaloneAgentHost {
         displayGoal: String = goal,
         connectIfNeeded: (Context, String) -> PeripheralStatusSnapshot = ::connectPeripheral,
         runner: ((Context, String, LocalAgentStore, AgentConfig, HardStopController, (String) -> Unit, Boolean) -> RunResult)? = null,
+        presetExecutionClaim: Boolean = false,
     ): RunResult {
         ensureInitialized()
         val config = store.loadConfig()
         config.validationError()?.let { err ->
+            if (presetExecutionClaim) releaseExecutionClaim(task = true)
             onStatus(err)
             return RunResult(LocalAgentRuntime.STATUS_BLOCKED_EXECUTION, 0, blockedReason = err)
         }
-        val blockedReason = synchronized(executionLock) {
-            when {
-                otaRunning.get() -> "外设正在无线升级固件，请等待完成或中止后再启动任务"
-                taskRunning.get() -> "已有本地任务在执行，请先急停或等待结束"
-                else -> {
-                    taskRunning.set(true)
-                    null
+        val blockedReason = if (presetExecutionClaim) {
+            null
+        } else {
+            synchronized(executionLock) {
+                when {
+                    otaRunning.get() -> "外设正在无线升级固件，请等待完成或中止后再启动任务"
+                    taskRunning.get() -> "已有本地任务在执行，请先急停或等待结束"
+                    atomicRunning.get() -> "已有原子操作在执行，请先急停或等待结束"
+                    else -> {
+                        taskRunning.set(true)
+                        null
+                    }
                 }
             }
         }
@@ -1180,9 +1364,13 @@ internal object StandaloneAgentHost {
             onStatus("任务异常：$reason")
             RunResult(LocalAgentRuntime.STATUS_BLOCKED_EXECUTION, 0, blockedReason = reason)
         } finally {
-            synchronized(executionLock) {
-                taskRunning.set(false)
-            }
+            releaseExecutionClaim(task = true)
+        }
+    }
+
+    private fun releaseExecutionClaim(task: Boolean) {
+        synchronized(executionLock) {
+            if (task) taskRunning.set(false) else atomicRunning.set(false)
         }
     }
 
@@ -1318,6 +1506,7 @@ internal object StandaloneAgentHost {
             serviceProvider = { AiOuAccessibilityService.instance },
             secureFrameProvider = { frameSource.lastFrameSecure },
             packageAllowed = { pkg -> AgentPackages.isPackageAllowed(pkg, config.scopeMode) },
+            protectedFieldsAllowed = { !config.riskGuardEnabled },
         )
         val actuator = PeripheralActuator(
             clientProvider = { activeClient() },
@@ -1502,7 +1691,8 @@ internal object StandaloneAgentHost {
         session = newSession
         transport = newTransport
         registerInputDeviceMonitorLocked(appContext)
-        ensureVoiceRuntime(appContext, LocalAgentStore(appContext, AndroidKeystoreSecretStore(appContext)))
+        val agentStore = LocalAgentStore(appContext, AndroidKeystoreSecretStore(appContext))
+        ensureVoiceRuntime(appContext, agentStore)
         val prefs = SharedPrefsBlePointerPreferenceStore(appContext)
         val deviceKey = SharedPrefsBlePointerPreferenceStore.currentDeviceKey(
             newTransport.peripheralIdentity()?.address
@@ -1519,7 +1709,9 @@ internal object StandaloneAgentHost {
             },
         )
         pointerExecutor = executor
-        textRouter = buildStandaloneTextRouter(appContext, executor)
+        textRouter = buildStandaloneTextRouter(appContext, executor) {
+            agentStore.loadConfig().riskGuardEnabled
+        }
 
         return updatePeripheral {
             buildConnectedPeripheralSnapshot(newSession.client)

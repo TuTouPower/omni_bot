@@ -10,6 +10,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -137,6 +138,14 @@ class RuntimeLogStoreTest {
         assertTrue(read.stepsJsonl.contains("\"kind\":\"step\""))
         assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5), read.screenshots.getValue(1))
         assertTrue(store.usage().usedBytes > 0)
+
+        // 列表接口只拿元数据与步骤号，绝不读取截图字节。
+        val light = requireNotNull(store.readTaskMeta(taskId))
+        assertEquals(taskId, light.summary.taskId)
+        assertEquals(1, light.summary.stepCount)
+        assertEquals(listOf(1), light.screenshotSteps)
+        assertTrue(light.stepsJsonl.contains("\"kind\":\"step\""))
+        assertNull(store.readTaskMeta("missing"))
     }
 
     @Test

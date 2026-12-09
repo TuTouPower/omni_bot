@@ -100,10 +100,19 @@ internal class AgentObservationRuntime(
     }
 
     fun checkRiskPause(snapshot: UiSnapshot, session: AgentLoopSession?): RunResult? {
-        val reason = RiskGuard.reason(snapshot) ?: return null
+        val reason = riskReason(snapshot) ?: return null
         feedback.notify(riskPrompt(snapshot, reason), FeedbackCategory.RISK_PAUSE)
         return session?.finishWith(STATUS_BLOCKED_RISK, blockedReason = reason)
             ?: RunResult(STATUS_BLOCKED_RISK, 0, blockedReason = reason)
+    }
+
+    /** 风险拦截关闭后仍保留锁屏底线；DEV_TEST 模式的应用围栏不随风险开关放开。 */
+    private fun riskReason(snapshot: UiSnapshot): String? = when {
+        snapshot.locked -> "设备已锁定"
+        config.scopeMode == AgentScopeMode.DEV_TEST && !snapshot.allowedPackage ->
+            "前台不在允许清单：${snapshot.foregroundPackage}"
+        !config.riskGuardEnabled -> null
+        else -> RiskGuard.reason(snapshot, riskGuardEnabled = true)
     }
 
     fun terminateMissingFrame(session: AgentLoopSession, staleReason: String): RunResult {

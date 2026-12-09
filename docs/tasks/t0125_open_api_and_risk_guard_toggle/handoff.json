@@ -1,0 +1,18 @@
+{
+  "tid": "t0125",
+  "attempt": 1,
+  "execution_id": "5925691d9fb34890a874ab5da83af38b",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0125_open_api_and_risk_guard_toggle",
+  "base_sha": "372739cbb4e5707527e6217b3d8057270693c4ac",
+  "spec_source_sha": "01d3370d5ca3c11264387b4f5c19e75c659c7b62",
+  "tests": "`python3 -m py_compile scripts/*.py tests/e2e/*.py && pytest tests/unit -q`（552 passed）；`JAVA_HOME=... ANDROID_HOME=... ./src/gradlew -p src :app:testDebugUnitTest :testapp:testDebugUnitTest :testapp:processReleaseMainManifest assembleDebug lintDebug --console=plain`（BUILD SUCCESSFUL）；`pytest .repo_template/tests -q -m contract`（408 passed, 1 skipped）。",
+  "blackbox": "魅族 20 + ESP32-S3 真机局域网回环：开启开放 API 后缺/错 Token `401`；任务级下发返回 `task_id`，状态查询与 `runtime_log_id`、步骤 JSONL、JPEG 拉取成功；任务运行中原子动作 `409`、状态查询 `200`、急停后任务 `stopped` 且动作恢复；关闭风险拦截后 WebView 密码框经 API 定位、输入、提交成功并显示「密码提交成功：已输入」；关闭开放 API 后端口连接被拒绝。测试后恢复「开放 API 关闭、风险拦截开启」。",
+  "review": "Round 1 code FAIL（2 important）、test FAIL（3 important）；Round 2 test PASS、code FAIL（1 critical：空闲 accept 超时停服，已修）；Round 3 双轴 PASS，阻断 0；剩余 minor（HTTP 边界、回执诚实性、证据链、失败计数归零）统一转 `t0135`",
+  "review_scope": "d49691c5fdd8f7bb",
+  "follow_up_tasks": [
+    "t0135"
+  ],
+  "findings": []
+}

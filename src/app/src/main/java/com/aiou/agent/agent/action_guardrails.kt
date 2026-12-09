@@ -101,19 +101,21 @@ internal data class SubmittedTarget(
  * 3. 发送/提交/发布前校验文本是否真正上屏；
  * 4. 拦截紧邻上一轮同一发送按钮（含无文字图标短窗同坐标与软键盘收起后的同标签按钮）的连续重复点击。
  */
-internal class ActionGuardrailState {
+internal class ActionGuardrailState(
+    private val enforceRiskZones: Boolean = true,
+) {
     private var lastTypeAttempt: TypeAttemptState? = null
     private var lastSubmittedTarget: SubmittedTarget? = null
     private var lastExecutedAction: AgentAction? = null
 
     fun evaluateBeforeExecute(action: AgentAction, snapshot: UiSnapshot): GuardOutcome {
-        if (snapshot.callBannerRegions.isNotEmpty() && targetsAnyRegion(action, snapshot.callBannerRegions)) {
+        if (enforceRiskZones && snapshot.callBannerRegions.isNotEmpty() && targetsAnyRegion(action, snapshot.callBannerRegions)) {
             return GuardOutcome.BlockRiskImmediate(
                 reason = "禁止点击顶栏来电悬浮横幅区域",
                 feedbackMessage = "检测到动作指向顶栏来电悬浮横幅，已暂停，请本人操作",
             )
         }
-        if (AgentPackages.isSelfPackage(snapshot.foregroundPackage) && !isAllowedOnSelfApp(action)) {
+        if (enforceRiskZones && AgentPackages.isSelfPackage(snapshot.foregroundPackage) && !isAllowedOnSelfApp(action)) {
             return GuardOutcome.BlockRecoverable(
                 terminalStatus = LocalAgentRuntime.STATUS_BLOCKED_RISK,
                 reason = "禁止对本助手自身界面执行点击或输入动作",

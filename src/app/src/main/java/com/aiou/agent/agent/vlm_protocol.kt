@@ -162,7 +162,8 @@ internal object VlmRequestBuilder {
     fun systemPrompt(
         scopeMode: AgentScopeMode,
         enabledTools: Set<HarnessTool> = HarnessTool.DEFAULT_ALL,
-    ): String = PromptAssembler.assembleSystemPrompt(scopeMode, enabledTools)
+        riskGuardEnabled: Boolean = true,
+    ): String = PromptAssembler.assembleSystemPrompt(scopeMode, enabledTools, riskGuardEnabled)
 
     fun build(
         config: AgentConfig,
@@ -255,7 +256,7 @@ internal object VlmRequestBuilder {
             .put("model", profile?.model.orEmpty())
             .put(
                 "messages", JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", systemPrompt(config.scopeMode, enabledTools)))
+                    .put(JSONObject().put("role", "system").put("content", systemPrompt(config.scopeMode, enabledTools, config.riskGuardEnabled)))
                     .put(JSONObject().put("role", "user").put("content", content))
             )
             .put("temperature", 0)

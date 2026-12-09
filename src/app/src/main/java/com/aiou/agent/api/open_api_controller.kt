@@ -1,0 +1,639 @@
+package com.aiou.agent.api
+
+import com.aiou.agent.agent.AgentAction
+import com.aiou.agent.agent.AgentConfig
+import com.aiou.agent.agent.ExecutionLimitMode
+import com.aiou.agent.agent.ExecutionResult
+import com.aiou.agent.agent.SemanticSwipePlanner
+import com.aiou.agent.agent.SwipeDirection
+import com.aiou.agent.agent.SwipeMagnitude
+import com.aiou.agent.agent.VlmProbeOutcome
+import com.aiou.agent.agent.VlmProfile
+import com.aiou.agent.agent.VlmTemplate
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** 极简全局执行互斥：同一时刻仅一个任务或一个原子操作持有。 */
+internal class ApiExecutionGate {
+    private val lock = Any()
+    private var owner: String? = null
+
+    fun tryAcquire(candidate: String): Boolean = synchronized(lock) {
+        if (owner != null) return false
+        owner = candidate
+        true
+    }
+
+    fun release(candidate: String) = synchronized(lock) {
+        if (owner == candidate) owner = null
+    }
+
+    fun forceRelease() = synchronized(lock) {
+        owner = null
+    }
+
+    fun holder(): String? = synchronized(lock) { owner }
+
+    fun isBusy(): Boolean = synchronized(lock) { owner != null }
+}
+
+internal data class ApiTaskView(
+    val id: String,
+    val goal: String,
+    val status: String,
+    val steps: Int = 0,
+    val reply: String = "",
+    val blockedReason: String = "",
+    val notes: List<String> = emptyList(),
+    val noteProgress: String? = null,
+    val pendingQuestion: String = "",
+    val runtimeLogId: String? = null,
+    val createdAtMs: Long,
+    val finishedAtMs: Long? = null,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("task_id", id)
+        .put("goal", goal)
+        .put("status", status)
+        .put("steps", steps)
+        .put("reply", reply)
+        .put("blocked_reason", blockedReason)
+        .put("notes", JSONArray(notes))
+        .put("note_progress", noteProgress ?: JSONObject.NULL)
+        .put("pending_question", pendingQuestion)
+        .put("runtime_log_id", runtimeLogId ?: JSONObject.NULL)
+        .put("created_at_ms", createdAtMs)
+        .put("finished_at_ms", finishedAtMs ?: JSONObject.NULL)
+}
+
+/**
+ * 路由、互斥与任务账本。认证、限流、请求大小与审计由传输层处理。
+ * 只读查询与 stop 永不进入互斥闸门。
+ */
+internal class OpenApiController(
+    private val runtime: OpenApiRuntime,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val idFactory: () -> String = { "api-" + UUID.randomUUID().toString() },
+) {
+    private val gate = ApiExecutionGate()
+    private val lock = Any()
+    private val tasks = LinkedHashMap<String, ApiTaskView>()
+
+    fun handle(request: ApiHttpRequest): ApiHttpResponse = try {
+        route(request)
+    } catch (error: ApiBadRequest) {
+        ApiHttpResponse.error(400, error.message ?: "请求参数无效")
+    } catch (error: org.json.JSONException) {
+        ApiHttpResponse.error(400, "请求体不是合法 JSON")
+    } catch (error: Exception) {
+        ApiHttpResponse.error(500, "开放 API 内部错误：${error.message ?: error.javaClass.simpleName}")
+    }
+
+    private fun route(request: ApiHttpRequest): ApiHttpResponse {
+        val segments = request.path.trim('/').split('/').filter { it.isNotEmpty() }
+        if (segments.firstOrNull() != "v1") return ApiHttpResponse.error(404, "未知接口路径")
+        return when (val v1 = segments.drop(1)) {
+            emptyList<String>(), listOf("health") -> health()
+            listOf("tasks") -> when (request.method) {
+                "GET" -> listTasks()
+                "POST" -> createTask(request.bodyJson())
+                else -> methodNotAllowed()
+            }
+            listOf("tasks", "current") -> if (request.method == "GET") currentTask() else methodNotAllowed()
+            listOf("tasks", "stop") -> if (request.method == "POST") stopAll() else methodNotAllowed()
+            listOf("observation") -> observation(request)
+            listOf("actions", "tap") -> atomic(request) { body ->
+                AgentAction.Tap(coordinate(body, "x"), coordinate(body, "y"))
+            }
+            listOf("actions", "long_press") -> atomic(request) { body ->
+                val duration = body.optInt("duration_ms", AgentAction.LongPress.DEFAULT_LONG_PRESS_MS)
+                if (duration !in 100..5_000) throw ApiBadRequest("duration_ms 需在 100..5000")
+                AgentAction.LongPress(coordinate(body, "x"), coordinate(body, "y"), duration)
+            }
+            listOf("actions", "swipe") -> atomic(request) { body -> swipeAction(body) }
+            listOf("actions", "type") -> atomic(request) { body -> typeAction(body) }
+            listOf("actions", "key") -> atomic(request) { body ->
+                val combo = body.optString("combo", "").trim()
+                if (combo.isEmpty()) throw ApiBadRequest("缺少 combo")
+                AgentAction.Key(combo)
+            }
+            listOf("actions", "launch") -> atomic(request) { body ->
+                val pkg = body.optString("package", "").trim()
+                if (pkg.isEmpty()) throw ApiBadRequest("缺少 package")
+                AgentAction.Launch(pkg)
+            }
+            listOf("actions", "back") -> atomic(request) { AgentAction.Back }
+            listOf("actions", "home") -> atomic(request) { AgentAction.Home }
+            listOf("peripheral") -> readOnly(request) { ApiHttpResponse.ok(runtime.peripheralJson()) }
+            listOf("peripheral", "connect") -> writeAction(request) {
+                runtime.connectPeripheral(bodyOrNull(request)?.optString("token"))
+            }
+            listOf("peripheral", "disconnect") -> writeAction(request) { runtime.disconnectPeripheral() }
+            listOf("peripheral", "unpair") -> writeAction(request) { runtime.unpairPeripheral() }
+            listOf("wake-words") -> readOnly(request) {
+                if (request.method == "GET") ApiHttpResponse.ok(runtime.wakeWordsJson()) else methodNotAllowed()
+            }
+            listOf("wake-words", "select") -> writeAction(request) {
+                val word = bodyOrNull(request)?.optString("word_id", "").orEmpty()
+                if (word.isEmpty()) throw ApiBadRequest("缺少 word_id")
+                runtime.selectWakeWord(word)
+            }
+            listOf("speech") -> writeAction(request) {
+                val text = bodyOrNull(request)?.optString("text", "").orEmpty().trim()
+                if (text.isEmpty()) throw ApiBadRequest("缺少 text")
+                if (text.length > MAX_TEXT_CHARS) throw ApiBadRequest("text 过长")
+                runtime.speak(text)
+            }
+            listOf("voice", "listen") -> writeAction(request) { runtime.triggerListen() }
+            listOf("history") -> history(request)
+            listOf("settings") -> settings(request)
+            listOf("vlm-profiles") -> vlmProfiles(request)
+            listOf("runtime-logs") -> if (request.method == "DELETE") {
+                runtime.clearRuntimeLogs()
+                ApiHttpResponse.ok()
+            } else {
+                runtimeLogs(request, emptyList())
+            }
+            listOf("runtime-logs", "clear") -> {
+                if (request.method != "POST" && request.method != "DELETE") return methodNotAllowed()
+                runtime.clearRuntimeLogs()
+                ApiHttpResponse.ok()
+            }
+            else -> when {
+                v1.size == 2 && v1[0] == "tasks" -> taskStatus(v1[1])
+                v1.size == 3 && v1[0] == "tasks" && v1[2] == "reply" -> replyTask(request, v1[1])
+                v1.size == 3 && v1[0] == "tasks" && v1[2] == "stop" ->
+                    if (request.method == "POST") stopTask(v1[1]) else methodNotAllowed()
+                v1.size == 3 && v1[0] == "vlm-profiles" -> vlmProfileItem(request, v1[1], v1[2])
+                v1.size == 2 && v1[0] == "vlm-profiles" -> deleteVlmProfile(request, v1[1])
+                v1.size >= 2 && v1[0] == "runtime-logs" -> runtimeLogs(request, v1.drop(1))
+                else -> ApiHttpResponse.error(404, "未知接口路径")
+            }
+        }
+    }
+
+    private fun health(): ApiHttpResponse = ApiHttpResponse.ok(
+        JSONObject()
+            .put("ok", true)
+            .put("service", "aiou-open-api")
+            .put("version", "v1")
+            .put("busy", gate.isBusy() || runtime.isExecutionBusy()),
+    )
+
+    private fun createTask(body: JSONObject): ApiHttpResponse {
+        val goal = body.optString("goal", "").trim()
+        if (goal.isEmpty()) throw ApiBadRequest("缺少 goal")
+        if (goal.length > MAX_GOAL_CHARS) throw ApiBadRequest("goal 过长")
+        if (gate.isBusy() || runtime.isExecutionBusy()) {
+            return ApiHttpResponse.error(409, "已有任务或原子操作在执行，请稍后重试")
+        }
+        val id = idFactory()
+        val view = ApiTaskView(
+            id = id,
+            goal = goal,
+            status = "running",
+            createdAtMs = clockMs(),
+        )
+        synchronized(lock) {
+            tasks[id] = view
+            while (tasks.size > MAX_TASKS) tasks.remove(tasks.keys.first())
+        }
+        val owner = "task:$id"
+        if (!gate.tryAcquire(owner)) {
+            synchronized(lock) { tasks.remove(id) }
+            return ApiHttpResponse.error(409, "已有任务或原子操作在执行，请稍后重试")
+        }
+        val accepted = try {
+            runtime.startTask(goal) { result -> finishTask(id, result) }
+        } catch (error: Exception) {
+            gate.release(owner)
+            synchronized(lock) { tasks.remove(id) }
+            throw error
+        }
+        if (!accepted) {
+            gate.release(owner)
+            synchronized(lock) { tasks.remove(id) }
+            return ApiHttpResponse.error(409, "端侧拒绝执行：已有本地任务、无线升级或执行资源占用")
+        }
+        return ApiHttpResponse.json(202, JSONObject()
+            .put("task_id", id)
+            .put("status", "running")
+            .put("poll", "/v1/tasks/$id"))
+    }
+
+    private fun finishTask(id: String, result: ApiTaskResult) {
+        updateTask(id) { current ->
+            if (current.status == "stopped") {
+                current
+            } else {
+                current.copy(
+                    status = result.status,
+                    steps = result.steps,
+                    reply = result.reply,
+                    blockedReason = result.blockedReason,
+                    notes = result.notes,
+                    noteProgress = result.noteProgress,
+                    pendingQuestion = if (result.status == "ask_user") result.reply else "",
+                    runtimeLogId = result.runtimeLogId,
+                    finishedAtMs = if (result.status == "ask_user") null else clockMs(),
+                )
+            }
+        }
+        gate.release("task:$id")
+    }
+
+    private fun replyTask(request: ApiHttpRequest, id: String): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        val answer = request.bodyJson().optString("answer", "").trim()
+        if (answer.isEmpty()) throw ApiBadRequest("缺少 answer")
+        if (answer.length > MAX_GOAL_CHARS) throw ApiBadRequest("answer 过长")
+        val current = findTask(id) ?: return ApiHttpResponse.error(404, "任务不存在")
+        if (current.status != "ask_user") return ApiHttpResponse.error(409, "任务当前不在追问态")
+        if (gate.isBusy() || runtime.isExecutionBusy()) return ApiHttpResponse.error(409, "已有任务或原子操作在执行，请稍后重试")
+        val owner = "task:$id"
+        if (!gate.tryAcquire(owner)) return ApiHttpResponse.error(409, "已有任务或原子操作在执行，请稍后重试")
+        val accepted = try {
+            runtime.submitFollowUp(answer) { result -> finishTask(id, result) }
+        } catch (error: Exception) {
+            gate.release(owner)
+            throw error
+        }
+        if (!accepted) {
+            gate.release(owner)
+            return ApiHttpResponse.error(409, "端侧拒绝续跑：追问已失效或执行资源占用")
+        }
+        updateTask(id) {
+            if (it.status.isTerminal()) it else it.copy(status = "running", pendingQuestion = "", finishedAtMs = null)
+        }
+        return ApiHttpResponse.json(202, JSONObject().put("task_id", id).put("status", "running"))
+    }
+
+    private fun taskStatus(id: String): ApiHttpResponse {
+        val task = findTask(id) ?: return ApiHttpResponse.error(404, "任务不存在")
+        return ApiHttpResponse.ok(task.toJson())
+    }
+
+    private fun currentTask(): ApiHttpResponse {
+        val task = synchronized(lock) { tasks.values.lastOrNull() }
+            ?: return ApiHttpResponse.ok(JSONObject().put("ok", true).put("task", JSONObject.NULL))
+        return ApiHttpResponse.ok(task.toJson())
+    }
+
+    private fun listTasks(): ApiHttpResponse {
+        val list = synchronized(lock) { tasks.values.toList() }
+        return ApiHttpResponse.ok(
+            JSONObject()
+                .put("ok", true)
+                .put("tasks", JSONArray().apply { list.forEach { put(it.toJson()) } }),
+        )
+    }
+
+    private fun stopAll(): ApiHttpResponse {
+        val elapsed = runtime.stopAll()
+        gate.forceRelease()
+        synchronized(lock) {
+            tasks.replaceAll { _, task ->
+                if (task.status == "running" || task.status == "ask_user") {
+                    task.copy(status = "stopped", finishedAtMs = clockMs(), pendingQuestion = "")
+                } else {
+                    task
+                }
+            }
+        }
+        return ApiHttpResponse.ok(JSONObject().put("stopped", true).put("elapsed_ms", elapsed))
+    }
+
+    private fun stopTask(id: String): ApiHttpResponse {
+        val task = findTask(id) ?: return ApiHttpResponse.error(404, "任务不存在")
+        if (task.status.isTerminal()) return ApiHttpResponse.ok(JSONObject().put("stopped", false).put("status", task.status))
+        return stopAll()
+    }
+
+    private fun observation(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "GET") return methodNotAllowed()
+        val includeScreenshot = request.query["include_screenshot"]?.lowercase() in setOf("1", "true", "yes")
+        val body = runtime.observation(includeScreenshot)
+        if (!body.optBoolean("ok", false)) {
+            return ApiHttpResponse.json(body.optInt("status", 500), body)
+        }
+        return ApiHttpResponse.ok(body)
+    }
+
+    private fun atomic(request: ApiHttpRequest, build: (JSONObject) -> AgentAction): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        val action = build(request.bodyJson())
+        val owner = "atomic"
+        // tryAcquire 失败表示已有他人持有门闩，绝不能替对方释放。
+        if (!gate.tryAcquire(owner)) {
+            return ApiHttpResponse.error(409, "已有任务或原子操作在执行，请先等待或急停")
+        }
+        if (runtime.isExecutionBusy()) {
+            gate.release(owner)
+            return ApiHttpResponse.error(409, "已有任务或原子操作在执行，请先等待或急停")
+        }
+        return try {
+            val result = runtime.execute(action)
+            toActionResponse(action, result)
+        } catch (error: Exception) {
+            ApiHttpResponse.error(500, "原子操作执行异常：${error.message ?: error.javaClass.simpleName}")
+        } finally {
+            gate.release(owner)
+        }
+    }
+
+    private fun toActionResponse(action: AgentAction, result: ExecutionResult): ApiHttpResponse {
+        val json = JSONObject()
+            .put("ok", result.ok)
+            .put("action", actionType(action))
+            .put("detail", result.reason)
+            .put("text_committed", result.textCommitted)
+        result.textReceipt?.let { receipt ->
+            json.put("route", receipt.route.name)
+                .put("verified", receipt.verified)
+                .put("submitted", receipt.submitted)
+                .put("diagnostic", receipt.formatHonestSummary(""))
+        }
+        return if (result.ok) {
+            ApiHttpResponse.ok(json)
+        } else {
+            val status = if (result.reason.startsWith("已有任务或原子操作")) 409 else 400
+            ApiHttpResponse.json(status, json)
+        }
+    }
+
+    private fun swipeAction(body: JSONObject): AgentAction {
+        val hasCoordinates = body.has("x1") && body.has("y1") && body.has("x2") && body.has("y2")
+        if (hasCoordinates) {
+            val duration = body.optInt("duration_ms", 350)
+            if (duration !in 100..5_000) throw ApiBadRequest("duration_ms 需在 100..5000")
+            return AgentAction.Swipe(
+                coordinate(body, "x1"),
+                coordinate(body, "y1"),
+                coordinate(body, "x2"),
+                coordinate(body, "y2"),
+                duration,
+            )
+        }
+        val direction = SwipeDirection.fromWire(body.optString("direction", "up"))
+            ?: throw ApiBadRequest("direction 仅支持 up/down/left/right")
+        val magnitude = SwipeMagnitude.fromWire(body.optString("magnitude", "short"))
+            ?: throw ApiBadRequest("magnitude 仅支持 short/long")
+        val trajectory = SemanticSwipePlanner.plan(direction, magnitude)
+        return AgentAction.Swipe(
+            trajectory.x1,
+            trajectory.y1,
+            trajectory.x2,
+            trajectory.y2,
+            body.optInt("duration_ms", 350),
+        )
+    }
+
+    private fun typeAction(body: JSONObject): AgentAction {
+        val text = body.optString("text", "")
+        if (text.length > MAX_TEXT_CHARS) throw ApiBadRequest("text 过长")
+        if (text.contains('\n') || text.contains('\r')) throw ApiBadRequest("text 不支持换行符")
+        val action = AgentAction.Type(
+            text = text,
+            target = body.optString("target").takeIf { it.isNotBlank() },
+            clearFirst = body.optBoolean("clear_first", false),
+            submit = body.optBoolean("submit", false),
+        )
+        if (body.has("x") && body.has("y")) {
+            return action.withResolvedPoint(coordinate(body, "x"), coordinate(body, "y"))
+        }
+        return action
+    }
+
+    private fun history(request: ApiHttpRequest): ApiHttpResponse = when (request.method) {
+        "GET" -> ApiHttpResponse.ok(JSONObject().put("ok", true).put("tasks", runtime.historyJson()))
+        "DELETE" -> {
+            runtime.clearHistory()
+            ApiHttpResponse.ok()
+        }
+        else -> methodNotAllowed()
+    }
+
+    private fun settings(request: ApiHttpRequest): ApiHttpResponse {
+        return when (request.method) {
+            "GET" -> ApiHttpResponse.ok(
+                JSONObject().put("ok", true).put("settings", configJson(runtime.currentConfig())),
+            )
+            "PATCH", "POST" -> {
+                val body = request.bodyJson()
+                val config = runtime.currentConfig()
+                val updated = config.copy(
+                    scopeMode = body.optString("scope_mode").takeIf { it.isNotBlank() }?.let {
+                        runCatching { com.aiou.agent.agent.AgentScopeMode.valueOf(it.uppercase()) }.getOrNull()
+                            ?: throw ApiBadRequest("scope_mode 仅支持 DAILY/DEV_TEST")
+                    } ?: config.scopeMode,
+                    announceSteps = body.optBoolean("announce_steps", config.announceSteps),
+                    executionLimitMode = body.optString("execution_limit_mode").takeIf { it.isNotBlank() }?.let {
+                        runCatching { ExecutionLimitMode.valueOf(it.uppercase()) }.getOrNull()
+                            ?: throw ApiBadRequest("execution_limit_mode 仅支持 STEPS/TIME/BOTH")
+                    } ?: config.executionLimitMode,
+                    maxSteps = body.optInt("max_steps", config.maxSteps),
+                    maxDurationSec = body.optInt("max_duration_sec", config.maxDurationSec),
+                    stuckThreshold = body.optInt("stuck_threshold", config.stuckThreshold),
+                    captureMaxShortSide = body.optInt("capture_short_side", config.captureMaxShortSide),
+                    maxHistory = body.optInt("max_history", config.maxHistory),
+                    historyMaxAgeDays = body.optInt("history_max_age_days", config.historyMaxAgeDays),
+                    runtimeLogQuotaMb = body.optInt("runtime_log_quota_mb", config.runtimeLogQuotaMb),
+                )
+                updated.validationError()?.let { return ApiHttpResponse.error(400, it) }
+                if (!runtime.saveConfig(updated)) return ApiHttpResponse.error(500, "保存设置失败")
+                ApiHttpResponse.ok(JSONObject().put("ok", true).put("settings", configJson(updated)))
+            }
+            else -> methodNotAllowed()
+        }
+    }
+
+    private fun vlmProfiles(request: ApiHttpRequest): ApiHttpResponse {
+        return when (request.method) {
+            "GET" -> ApiHttpResponse.ok(
+                JSONObject()
+                    .put("ok", true)
+                    .put("active_profile_id", runtime.currentConfig().activeVlmProfileId ?: JSONObject.NULL)
+                    .put("profiles", JSONArray().apply { runtime.currentConfig().vlmProfiles.forEach { put(profileJson(it)) } }),
+            )
+            "POST" -> {
+                val profile = profileFromJson(request.bodyJson())
+                profile.validationError()?.let { return ApiHttpResponse.error(400, it) }
+                val config = runtime.currentConfig().upsertVlmProfile(profile)
+                if (!runtime.saveConfig(config)) return ApiHttpResponse.error(500, "保存模型配置失败")
+                ApiHttpResponse.ok(JSONObject().put("ok", true).put("profile", profileJson(profile)))
+            }
+            else -> methodNotAllowed()
+        }
+    }
+
+    private fun vlmProfileItem(request: ApiHttpRequest, id: String, action: String): ApiHttpResponse {
+        return when (action) {
+            "activate" -> {
+                if (request.method != "POST") return methodNotAllowed()
+                val config = runtime.currentConfig()
+                if (config.vlmProfiles.none { it.id == id }) return ApiHttpResponse.error(404, "模型配置不存在")
+                if (!runtime.saveConfig(config.activateVlmProfile(id))) return ApiHttpResponse.error(500, "切换模型失败")
+                ApiHttpResponse.ok(JSONObject().put("ok", true).put("active_profile_id", id))
+            }
+            "probe" -> {
+                if (request.method != "POST") return methodNotAllowed()
+                val profile = runtime.currentConfig().vlmProfiles.firstOrNull { it.id == id }
+                    ?: return ApiHttpResponse.error(404, "模型配置不存在")
+                val outcome = runtime.probeVlm(profile)
+                ApiHttpResponse.ok(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("passed", outcome.passed)
+                        .put("status", outcome.status.name)
+                        .put("message", outcome.message),
+                )
+            }
+            else -> ApiHttpResponse.error(404, "未知模型操作")
+        }
+    }
+
+    private fun deleteVlmProfile(request: ApiHttpRequest, id: String): ApiHttpResponse {
+        if (request.method != "DELETE") return methodNotAllowed()
+        val config = runtime.currentConfig()
+        if (config.vlmProfiles.none { it.id == id }) return ApiHttpResponse.error(404, "模型配置不存在")
+        if (!runtime.saveConfig(config.removeVlmProfile(id))) return ApiHttpResponse.error(500, "删除模型失败")
+        return ApiHttpResponse.ok(JSONObject().put("ok", true).put("active_profile_id", runtime.currentConfig().activeVlmProfileId ?: JSONObject.NULL))
+    }
+
+    private fun runtimeLogs(request: ApiHttpRequest, rest: List<String>): ApiHttpResponse {
+        if (request.method != "GET") return methodNotAllowed()
+        val reader = runtime.runtimeLogReader()
+        return when {
+            rest.isEmpty() -> {
+                val list = reader.listTasks()
+                val usage = reader.usage()
+                ApiHttpResponse.ok(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("used_bytes", usage.usedBytes)
+                        .put("quota_bytes", usage.quotaBytes)
+                        .put("tasks", JSONArray().apply { list.forEach { put(logSummaryJson(it)) } }),
+                )
+            }
+            rest.size == 1 -> {
+                val task = reader.readTaskMeta(rest[0]) ?: return ApiHttpResponse.error(404, "运行日志任务不存在")
+                ApiHttpResponse.ok(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("task", logSummaryJson(task.summary))
+                        .put("steps_jsonl", task.stepsJsonl)
+                        .put("screenshot_steps", JSONArray(task.screenshotSteps)),
+                )
+            }
+            rest.size == 3 && rest[1] == "screenshots" -> {
+                val step = rest[2].toIntOrNull() ?: return ApiHttpResponse.error(400, "步骤号无效")
+                val bytes = reader.readScreenshot(rest[0], step)
+                    ?: return ApiHttpResponse.error(404, "步骤截图不存在")
+                ApiHttpResponse.jpeg(bytes)
+            }
+            else -> ApiHttpResponse.error(404, "未知运行日志路径")
+        }
+    }
+
+    private fun writeAction(request: ApiHttpRequest, block: () -> Boolean): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        val ok = block()
+        return if (ok) ApiHttpResponse.ok() else ApiHttpResponse.error(400, "操作未执行：外设未连接或当前状态不允许")
+    }
+
+    private fun readOnly(request: ApiHttpRequest, block: () -> ApiHttpResponse): ApiHttpResponse =
+        if (request.method == "GET") block() else methodNotAllowed()
+
+    private fun methodNotAllowed(): ApiHttpResponse = ApiHttpResponse.error(405, "请求方法不支持")
+
+    private fun findTask(id: String): ApiTaskView? = synchronized(lock) { tasks[id] }
+
+    private fun updateTask(id: String, transform: (ApiTaskView) -> ApiTaskView) {
+        synchronized(lock) {
+            tasks[id]?.let { tasks[id] = transform(it) }
+        }
+    }
+
+    private fun bodyOrNull(request: ApiHttpRequest): JSONObject? =
+        if (request.body.isEmpty()) null else request.bodyJson()
+
+    private fun coordinate(body: JSONObject, key: String): Int {
+        if (!body.has(key)) throw ApiBadRequest("缺少 $key")
+        val value = body.optInt(key, Int.MIN_VALUE)
+        if (value !in 0..1000) throw ApiBadRequest("$key 需在 0..1000")
+        return value
+    }
+
+    private fun configJson(config: AgentConfig): JSONObject = JSONObject()
+        .put("scope_mode", config.scopeMode.name)
+        .put("announce_steps", config.announceSteps)
+        .put("execution_limit_mode", config.executionLimitMode.name)
+        .put("max_steps", config.maxSteps)
+        .put("max_duration_sec", config.maxDurationSec)
+        .put("stuck_threshold", config.stuckThreshold)
+        .put("capture_short_side", config.captureMaxShortSide)
+        .put("max_history", config.maxHistory)
+        .put("history_max_age_days", config.historyMaxAgeDays)
+        .put("runtime_log_quota_mb", config.runtimeLogQuotaMb)
+        .put("api_enabled", config.apiEnabled)
+        .put("api_port", config.apiPort)
+        .put("api_token_configured", config.apiToken.isNotBlank())
+        .put("risk_guard_enabled", config.riskGuardEnabled)
+
+    private fun profileJson(profile: VlmProfile): JSONObject = JSONObject()
+        .put("id", profile.id)
+        .put("display_name", profile.displayName)
+        .put("template", profile.template.name)
+        .put("base_url", profile.baseUrl)
+        .put("api_key_configured", profile.apiKey.isNotBlank())
+        .put("model", profile.model)
+
+    private fun profileFromJson(body: JSONObject): VlmProfile = VlmProfile(
+        id = body.optString("id").takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
+        displayName = body.optString("display_name", "").trim(),
+        template = body.optString("template").takeIf { it.isNotBlank() }?.let {
+            runCatching { VlmTemplate.valueOf(it.uppercase()) }.getOrNull()
+                ?: throw ApiBadRequest("template 仅支持 DEEPSEEK_OFFICIAL/CUSTOM_OPENAI_COMPATIBLE")
+        } ?: VlmTemplate.CUSTOM_OPENAI_COMPATIBLE,
+        baseUrl = body.optString("base_url", "").trim(),
+        apiKey = body.optString("api_key", ""),
+        model = body.optString("model", "").trim(),
+    )
+
+    private fun logSummaryJson(summary: com.aiou.agent.agent.RuntimeLogTaskSummary): JSONObject = JSONObject()
+        .put("task_id", summary.taskId)
+        .put("goal", summary.goal)
+        .put("status", summary.status)
+        .put("model", summary.model)
+        .put("started_at_ms", summary.startedAtMs)
+        .put("ended_at_ms", summary.endedAtMs ?: JSONObject.NULL)
+        .put("step_count", summary.stepCount)
+        .put("bytes", summary.bytes)
+
+    private fun actionType(action: AgentAction): String = when (action) {
+        is AgentAction.Tap -> "tap"
+        is AgentAction.LongPress -> "long_press"
+        is AgentAction.Swipe -> "swipe"
+        is AgentAction.Type -> "type"
+        is AgentAction.Key -> "key"
+        is AgentAction.Launch -> "launch"
+        AgentAction.Back -> "back"
+        AgentAction.Home -> "home"
+        else -> "other"
+    }
+
+    private fun String.isTerminal(): Boolean = this in setOf(
+        "finished", "finished_partial", "finished_blocked", "blocked_goal", "blocked_risk",
+        "blocked_stale", "blocked_decision", "blocked_execution", "stopped_stuck",
+        "blocked_non_multimodal", "stopped", "max_steps", "max_time", "rejected",
+    )
+
+    private class ApiBadRequest(message: String) : Exception(message)
+
+    companion object {
+        const val MAX_GOAL_CHARS = 4_000
+        const val MAX_TEXT_CHARS = 4_000
+        const val MAX_TASKS = 100
+    }
+}

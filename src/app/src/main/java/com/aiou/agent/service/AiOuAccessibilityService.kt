@@ -106,6 +106,15 @@ class AiOuAccessibilityService : AccessibilityService() {
             status.value = SharingState(connected = true)
         }
         StandaloneAgentHost.triggerAutoReconnectIfEligible(applicationContext, reason = "service_connected")
+        runCatching {
+            com.aiou.agent.api.OpenApiServiceHost.sync(
+                applicationContext,
+                com.aiou.agent.agent.LocalAgentStore(
+                    applicationContext,
+                    com.aiou.agent.agent.AndroidKeystoreSecretStore(applicationContext),
+                ),
+            )
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
@@ -119,6 +128,7 @@ class AiOuAccessibilityService : AccessibilityService() {
         capsuleController = null
         if (instance === this) {
             stopSharing()
+            com.aiou.agent.api.OpenApiServiceHost.stop()
             instance = null
             status.value = SharingState()
         }

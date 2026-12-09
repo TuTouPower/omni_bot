@@ -32,6 +32,7 @@ internal object PromptAssembler {
     fun assembleSystemPrompt(
         scopeMode: AgentScopeMode,
         enabledTools: Set<HarnessTool> = HarnessTool.DEFAULT_ALL,
+        riskGuardEnabled: Boolean = true,
     ): String {
         val orderedEnabled = HarnessTool.entries.filter { it in enabledTools }
         val activeSet = orderedEnabled.toSet()
@@ -70,8 +71,12 @@ internal object PromptAssembler {
                 appendLine("若用户输入属于日常聊天、知识问答或追问前序任务原因/结果（如「你好」「为什么无法打开」「刚才哪家更划算」），无需操作屏幕，直接结合「近期对话」在 reply 中自然回答用户问题，并输出 action 为 {\"type\":\"finish\",\"status\":\"success\"}。")
             }
 
-            appendLine("检测到支付、转账、密码、删除、受保护界面或全屏来电接听页时置 risk=true，绝不代接或代挂来电；顶栏出现来电悬浮横幅时严禁点击横幅区域。")
-            appendLine(buildSelfAppGuardLine(activeSet))
+            if (riskGuardEnabled) {
+                appendLine("检测到支付、转账、密码、删除、受保护界面或全屏来电接听页时置 risk=true，绝不代接或代挂来电；顶栏出现来电悬浮横幅时严禁点击横幅区域。")
+                appendLine(buildSelfAppGuardLine(activeSet))
+            } else {
+                appendLine("用户已关闭风险拦截：不再因密码框、支付/转账/付款/删除、受保护界面、来电界面或自身界面主动停手；仍需遵守设备锁定与急停等最小安全底线。")
+            }
             appendLine("请结合「最近 5 步轨迹」与「早期历史摘要」避免重复点进已排查过的列表项；若上下文给出「禁止重复动作（Avoid 清单）」或提示结构无变化/疑似到底，必须立即切换动作族（如点文字无效改点外层卡片或短滑，系统返回无效改点顶栏左上角返回控件，连续等待不超过 2 次），且仅在输入回读一致、表单无校验报错并观察到真实完成证据后才输出成功结束。")
 
             if (HarnessTool.SWIPE in activeSet || HarnessTool.SCROLL in activeSet) {
@@ -83,7 +88,7 @@ internal object PromptAssembler {
             if (HarnessTool.FINISH in activeSet) {
                 appendLine("遇到寻找「最便宜 / 最低价 / 最贵 / 最高 / 全部商品」等极值或全量检索任务时：优先查找「排序/价格」控件切换低价优先或高价优先；若无可用排序，严禁仅看首屏结果就输出 finish(success)，须逐屏用 notes 摘录候选并持续滑动直至确认到达真实底部、画面不再出现新条目后再汇总对比；遇到主体为自绘或无文本卡片的列表页，直接根据截图画面变化判断翻页推进。")
             }
-            append(buildScopeSection(scopeMode, activeSet))
+            append(buildScopeSection(scopeMode, activeSet, riskGuardEnabled))
         }.trimEnd()
     }
 
@@ -173,9 +178,14 @@ internal object PromptAssembler {
     private fun buildScopeSection(
         scopeMode: AgentScopeMode,
         activeSet: Set<HarnessTool>,
+        riskGuardEnabled: Boolean,
     ): String = when (scopeMode) {
         AgentScopeMode.DAILY -> buildString {
-            appendLine("当前为日常使用模式：允许操作常规第三方应用与系统界面；仅在锁屏、受保护界面、密码框、来电界面或涉及支付、转账、密码、删除等高风险动作时置 risk=true。")
+            if (riskGuardEnabled) {
+                appendLine("当前为日常使用模式：允许操作常规第三方应用与系统界面；仅在锁屏、受保护界面、密码框、来电界面或涉及支付、转账、密码、删除等高风险动作时置 risk=true。")
+            } else {
+                appendLine("当前为日常使用模式且风险拦截已关闭：可直接操作密码框、支付/转账/付款/删除等页面与自身界面，完成后如实汇报。")
+            }
             appendLine("日常应用实战防坑规范：")
             appendLine("1. 开屏广告、领券或促销弹窗：只点击外侧关闭按钮「×」或「跳过」，严禁点击弹窗卡片主体或立即领取按钮以免误跳转；")
             appendLine("2. 订单或商品列表卡片：点击卡片中部正文或金额区进入详情，避开顶部店铺名称、头像或进店链接；")

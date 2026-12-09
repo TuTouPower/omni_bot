@@ -51,6 +51,7 @@ internal object ObservationIndexer {
         screenHeight: Int,
         maxNodes: Int = DEFAULT_MAX_NODES,
         maxBytes: Int = DEFAULT_MAX_BYTES,
+        allowPasswordTargets: Boolean = false,
     ): IndexedObservation {
         val imeVisible = windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
         val active = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }
@@ -77,7 +78,8 @@ internal object ObservationIndexer {
         for (win in appWindows) {
             val isOverlay = win !== active
             for (node in win.nodes) {
-                val safeLabel = if (node.password) "***" else node.label.trim()
+                val passwordMasked = node.password && !allowPasswordTargets
+                val safeLabel = if (node.password && !allowPasswordTargets) "***" else node.label.trim()
                 val isScrollableContainer = node.scrollable && !node.password
                 val hasIdentity = safeLabel.isNotEmpty() || node.editable || node.password ||
                     (node.clickable && node.viewId.isNotBlank()) || isScrollableContainer
@@ -88,13 +90,13 @@ internal object ObservationIndexer {
                     continue
                 }
                 val normBounds = boundsToNormalizedRect(node.bounds, screenWidth, screenHeight) ?: continue
-                if (!node.password && safeLabel.isEmpty() && node.clickable) {
+                if (!passwordMasked && safeLabel.isEmpty() && node.clickable) {
                     unlabeledInteractiveCount++
                 }
                 val zone = classifyZone(center.y)
                 candidates.add(
                     CandidateNode(
-                        node = if (node.password) node.copy(label = "***", actualText = "") else node,
+                        node = if (passwordMasked) node.copy(label = "***", actualText = "") else node,
                         fromOverlay = isOverlay,
                         zone = zone,
                         centerX = center.x,
@@ -126,7 +128,7 @@ internal object ObservationIndexer {
                 index = number,
                 zone = item.zone,
                 role = role,
-                label = if (item.node.password) "***" else item.node.label.replace('\n', ' ').trim(),
+                label = if (item.node.password && !allowPasswordTargets) "***" else item.node.label.replace('\n', ' ').trim(),
                 viewId = item.node.viewId,
                 centerX = item.centerX,
                 centerY = item.centerY,

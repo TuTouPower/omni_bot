@@ -19,9 +19,10 @@ internal enum class RiskVerdict { ALLOW, PAUSE }
 internal object RiskGuard {
     private val HIGH_RISK_KEYWORDS = listOf("支付", "转账", "密码", "删除", "付款")
 
-    fun reason(snapshot: UiSnapshot): String? = when {
-        snapshot.incomingCall -> "全屏来电界面"
+    fun reason(snapshot: UiSnapshot, riskGuardEnabled: Boolean = true): String? = when {
         snapshot.locked -> "设备已锁定"
+        !riskGuardEnabled -> null
+        snapshot.incomingCall -> "全屏来电界面"
         snapshot.secureFrame -> "受保护黑屏帧（FLAG_SECURE）"
         snapshot.passwordField -> "检测到密码输入框"
         !snapshot.allowedPackage -> "前台不在允许清单：${snapshot.foregroundPackage}"
@@ -29,6 +30,6 @@ internal object RiskGuard {
         else -> null
     }
 
-    fun evaluate(snapshot: UiSnapshot): RiskVerdict =
-        if (reason(snapshot) == null) RiskVerdict.ALLOW else RiskVerdict.PAUSE
+    fun evaluate(snapshot: UiSnapshot, riskGuardEnabled: Boolean = true): RiskVerdict =
+        if (reason(snapshot, riskGuardEnabled) == null) RiskVerdict.ALLOW else RiskVerdict.PAUSE
 }

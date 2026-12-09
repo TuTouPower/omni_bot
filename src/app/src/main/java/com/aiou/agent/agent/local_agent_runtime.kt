@@ -26,13 +26,14 @@ internal class LocalAgentRuntime(
     fun run(goal: String): RunResult {
         val startedAtMs = clockMs()
         logTaskId = runtimeLog?.start(goal, startedAtMs)
-        val session = AgentLoopSession()
+        val session = AgentLoopSession(config.riskGuardEnabled)
         return try {
             val result = runLoop(goal, session)
+            val withLog = logTaskId?.let { result.copy(runtimeLogId = it) } ?: result
             logTaskId?.let { taskId ->
-                runtimeLog?.finish(taskId, result, session.logSnapshot(), clockMs())
+                runtimeLog?.finish(taskId, withLog, session.logSnapshot(), clockMs())
             }
-            result
+            withLog
         } catch (error: Exception) {
             logTaskId?.let { taskId ->
                 runtimeLog?.fail(taskId, error, session.logSnapshot(), clockMs())
@@ -223,7 +224,7 @@ internal class LocalAgentRuntime(
             }
             return AgentStepResolution.Continue
         }
-        if (decision.risk) {
+        if (decision.risk && config.riskGuardEnabled) {
             feedback.notify("检测到高风险，已暂停，请本人操作", FeedbackCategory.RISK_PAUSE)
             return AgentStepResolution.Terminate(session.finishWith(STATUS_BLOCKED_RISK, blockedReason = "模型标记高风险"))
         }

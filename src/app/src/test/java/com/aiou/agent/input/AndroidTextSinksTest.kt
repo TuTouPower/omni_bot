@@ -275,6 +275,75 @@ class AndroidTextSinksTest {
     }
 
     @Test
+    fun `field inspector gates password readback and clearing on the runtime policy`() {
+        val controller = Robolectric.buildService(AiOuAccessibilityService::class.java).create()
+        val service = controller.get()
+        try {
+            val container = AccessibilityNodeInfo.obtain().apply {
+                packageName = "com.aiou.testapp"
+                isFocused = true
+                setBoundsInScreen(Rect(40, 120, 1040, 1500))
+            }
+            val input = AccessibilityNodeInfo.obtain().apply {
+                packageName = "com.aiou.testapp"
+                className = "android.widget.EditText"
+                text = "••••••"
+                isEditable = true
+                isFocused = true
+                isEnabled = true
+                setBoundsInScreen(Rect(100, 600, 900, 720))
+            }
+            markAsPasswordNode(input)
+            shadowOf(container).addChild(input)
+            val window = AccessibilityWindowInfo.obtain()
+            shadowOf(window).apply {
+                setType(AccessibilityWindowInfo.TYPE_APPLICATION)
+                setActive(true)
+                setRoot(container)
+            }
+            shadowOf(service).setWindows(listOf(window))
+
+            var clearedText: CharSequence? = "未派发"
+            shadowOf(input).setOnPerformActionListener { action, arguments ->
+                if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) {
+                    clearedText = arguments.getCharSequence(
+                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                    )
+                    true
+                } else {
+                    false
+                }
+            }
+
+            // 风险拦截开启（默认 false 策略）：禁止明文回读，也禁止清空密码框。
+            val guarded = AccessibilityNodeFieldInspector(serviceProvider = { service })
+            val guardedSnapshot = requireNotNull(guarded.inspectTargetField())
+            assertTrue(guardedSnapshot.isPassword)
+            assertNull("风险拦截开启时密码框不得明文回读", guardedSnapshot.text)
+            assertFalse("风险拦截开启时密码框不得被清空", guarded.clearFocusedField())
+            assertEquals("未派发", clearedText)
+
+            // 风险拦截关闭：允许回读掩码原文，允许派发 ACTION_SET_TEXT 清空。
+            val opened = AccessibilityNodeFieldInspector(
+                serviceProvider = { service },
+                passwordFieldsAllowed = { true },
+            )
+            assertEquals("••••••", opened.refreshAndReadback()?.text)
+            assertTrue(opened.clearFocusedField())
+            assertEquals("", clearedText?.toString())
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    /** 真实 `AccessibilityNodeInfo.isPassword` 由 framework 位属性驱动，Robolectric 无 setter。 */
+    private fun markAsPasswordNode(node: AccessibilityNodeInfo) {
+        val field = AccessibilityNodeInfo::class.java.getDeclaredField("mBooleanProperties")
+        field.isAccessible = true
+        field.setInt(node, field.getInt(node) or 0x00000100)
+    }
+
+    @Test
     fun `transient clipboard activity writes clip on focus and writer cleans up on timeout`() {
         val app = RuntimeEnvironment.getApplication()
         var callbackFired = false

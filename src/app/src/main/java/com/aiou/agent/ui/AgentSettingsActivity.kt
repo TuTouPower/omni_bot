@@ -2,6 +2,8 @@ package com.aiou.agent.ui
 
 import android.Manifest
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -19,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.RadioGroup
 import android.widget.Spinner
+import android.widget.Switch
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,6 +31,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.aiou.agent.R
+import com.aiou.agent.agent.ApiTokenGenerator
 import com.aiou.agent.agent.AgentBackup
 import com.aiou.agent.agent.AgentConfig
 import com.aiou.agent.agent.AgentScopeMode
@@ -44,6 +48,8 @@ import com.aiou.agent.agent.VlmProbeOutcome
 import com.aiou.agent.agent.VlmProfile
 import com.aiou.agent.agent.VlmTemplate
 import com.aiou.agent.bridge.HidMode
+import com.aiou.agent.api.OpenApiEndpoints
+import com.aiou.agent.api.OpenApiServiceHost
 import com.aiou.agent.executor.BlePointerPolicy
 import com.aiou.agent.executor.BlePointerPreferenceStore
 import com.aiou.agent.executor.SharedPrefsBlePointerPreferenceStore
@@ -100,6 +106,7 @@ internal enum class SettingsSheetKind(val title: String) {
     RUN_SCOPE("运行模式"),
     STANDBY_CHECKUP("后台待命与四项体检"),
     RUNTIME_LOG("运行日志与截图"),
+    OPEN_API_SECURITY("开放 API 与风险拦截"),
     BACKUP("本机口令加密备份"),
     DEBUG("电脑画面共享与硬急停"),
 }
@@ -122,6 +129,7 @@ class AgentSettingsActivity : AppCompatActivity() {
     private var editingVlmProfileId: String? = null
     private var vlmEditorGeneration = 0
     private var runtimeLogUsedBytes: Long = 0L
+    private var renderingOpenApi: Boolean = false
     private val vlmTester: VlmMultimodalTester by lazy {
         vlmTesterFactory?.invoke(this) ?: VlmMultimodalProbe()
     }
@@ -328,6 +336,20 @@ class AgentSettingsActivity : AppCompatActivity() {
                 renderGroupedSummary()
             }
         }
+
+        val openApiSwitch = findViewById<Switch>(R.id.swOpenApi)
+        val riskGuardSwitch = findViewById<Switch>(R.id.swRiskGuard)
+        openApiSwitch.setOnCheckedChangeListener { _, checked ->
+            if (renderingOpenApi) return@setOnCheckedChangeListener
+            applyOpenApiToggle(checked)
+        }
+        riskGuardSwitch.setOnCheckedChangeListener { _, checked ->
+            if (renderingOpenApi) return@setOnCheckedChangeListener
+            applyRiskGuardToggle(checked)
+        }
+        findViewById<Button>(R.id.btnSaveApiPort).setOnClickListener { saveApiPort() }
+        findViewById<Button>(R.id.btnCopyApiToken).setOnClickListener { copyApiToken() }
+        findViewById<Button>(R.id.btnRegenerateApiToken).setOnClickListener { confirmRegenerateApiToken() }
 
         val wakeWords = mutableListOf<String>()
         val wakeDisplayLabels = mutableListOf<String>()
@@ -786,6 +808,156 @@ class AgentSettingsActivity : AppCompatActivity() {
         }
     }
 
+    private fun renderOpenApiSheet() {
+        val endpoint = findViewById<TextView>(R.id.tvOpenApiEndpoint)
+        val riskState = findViewById<TextView>(R.id.tvRiskGuardState)
+        val switch = findViewById<Switch>(R.id.swOpenApi)
+        val riskSwitch = findViewById<Switch>(R.id.swRiskGuard)
+        val token = findViewById<EditText>(R.id.etApiToken)
+        val port = findViewById<EditText>(R.id.etApiPort)
+        renderingOpenApi = true
+        try {
+            switch.isChecked = currentConfig.apiEnabled
+            riskSwitch.isChecked = currentConfig.riskGuardEnabled
+            port.setText(currentConfig.apiPort.toString())
+            token.setText(currentConfig.apiToken)
+        } finally {
+            renderingOpenApi = false
+        }
+        endpoint.text = when {
+            !currentConfig.apiEnabled -> "未开启（不监听任何端口）"
+            OpenApiServiceHost.isRunning() -> {
+                "监听中 · ${OpenApiEndpoints.display(currentConfig.apiPort)}\nBearer Token 鉴权，仅受控客户端可用"
+            }
+            else -> "已开启，等待无障碍前台服务启动监听；地址 ${OpenApiEndpoints.display(currentConfig.apiPort)}"
+        }
+        // 只回填风险状态；操作结果提示（tvOpenApiStatus）不得在重绘中被覆盖。
+        riskState.text = if (currentConfig.riskGuardEnabled) {
+            "风险拦截开启：高风险页面与密码框会立即停手。"
+        } else {
+            "风险拦截已关闭：软件层不再拦截；锁屏与硬急停仍是安全底线。"
+        }
+    }
+
+    internal fun applyOpenApiToggle(enabled: Boolean) {
+        val status = findViewById<TextView>(R.id.tvOpenApiStatus)
+        val next = if (enabled) {
+            currentConfig.withGeneratedApiToken().copy(apiEnabled = true)
+        } else {
+            currentConfig.copy(apiEnabled = false)
+        }
+        if (!saveOpenApiConfig(next)) {
+            status.text = "保存开放 API 开关失败，请重试。"
+            renderOpenApiSheet()
+            return
+        }
+        if (enabled) {
+            val running = OpenApiServiceHost.sync(this, store)
+            status.text = if (running) {
+                "已开启：${OpenApiEndpoints.display(next.apiPort)}"
+            } else {
+                "已保存开启状态；请确认无障碍服务已启用后自动开始监听。"
+            }
+        } else {
+            OpenApiServiceHost.stop()
+            status.text = "已关闭，端口已停止监听。"
+        }
+        renderOpenApiSheet()
+        renderGroupedSummary()
+    }
+
+    internal fun applyRiskGuardToggle(enabled: Boolean) {
+        if (enabled == currentConfig.riskGuardEnabled) return
+        if (enabled) {
+            saveOpenApiConfig(currentConfig.copy(riskGuardEnabled = true))
+            renderOpenApiSheet()
+            renderGroupedSummary()
+            return
+        }
+        val riskSwitch = findViewById<Switch>(R.id.swRiskGuard)
+        AlertDialog.Builder(this)
+            .setTitle("关闭风险拦截？")
+            .setMessage(
+                "关闭后软件层将不再拦截密码框、支付、转账、付款、删除、来电界面、受保护界面与自身界面操作，" +
+                    "外部 Agent 可执行这些动作。设备锁定与硬急停仍保留为最小安全底线。确定关闭？",
+            )
+            .setNegativeButton("保持开启") { _, _ ->
+                renderingOpenApi = true
+                riskSwitch.isChecked = true
+                renderingOpenApi = false
+            }
+            .setPositiveButton("确认关闭") { _, _ ->
+                saveOpenApiConfig(currentConfig.copy(riskGuardEnabled = false))
+                renderOpenApiSheet()
+                renderGroupedSummary()
+            }
+            .setOnCancelListener {
+                renderingOpenApi = true
+                riskSwitch.isChecked = true
+                renderingOpenApi = false
+            }
+            .show()
+    }
+
+    private fun saveApiPort() {
+        val status = findViewById<TextView>(R.id.tvOpenApiStatus)
+        val input = findViewById<EditText>(R.id.etApiPort).text.toString().trim().toIntOrNull()
+        if (input == null || input !in AgentConfig.MIN_API_PORT..AgentConfig.MAX_API_PORT) {
+            status.text = "端口需在 ${AgentConfig.MIN_API_PORT}..${AgentConfig.MAX_API_PORT}"
+            return
+        }
+        val next = currentConfig.copy(apiPort = input)
+        if (!saveOpenApiConfig(next)) {
+            status.text = "保存端口失败，请重试。"
+            return
+        }
+        if (next.apiEnabled) {
+            val running = OpenApiServiceHost.sync(this, store)
+            status.text = if (running) "端口已保存并重新监听。" else "端口已保存；等待无障碍服务启动监听。"
+        } else {
+            status.text = "端口已保存。"
+        }
+        renderOpenApiSheet()
+        renderGroupedSummary()
+    }
+
+    private fun copyApiToken() {
+        val status = findViewById<TextView>(R.id.tvOpenApiStatus)
+        val token = currentConfig.apiToken
+        if (token.isEmpty()) {
+            status.text = "尚未生成 Token，请先开启开放 API。"
+            return
+        }
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(ClipData.newPlainText("欧宝开放 API Token", token))
+        status.text = "Token 已复制到剪贴板，请仅在受控设备间传递。"
+    }
+
+    private fun confirmRegenerateApiToken() {
+        AlertDialog.Builder(this)
+            .setTitle("重新生成并吊销旧 Token？")
+            .setMessage("旧 Token 会立即失效，所有已挂载的外部 Agent 必须更新配置后才能继续访问。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("重新生成") { _, _ ->
+                val next = currentConfig.withGeneratedApiToken(force = true)
+                if (!saveOpenApiConfig(next)) {
+                    findViewById<TextView>(R.id.tvOpenApiStatus).text = "重新生成 Token 失败，请重试。"
+                    return@setPositiveButton
+                }
+                if (next.apiEnabled) OpenApiServiceHost.sync(this, store)
+                renderOpenApiSheet()
+                renderGroupedSummary()
+                findViewById<TextView>(R.id.tvOpenApiStatus).text = "已生成新 Token，旧 Token 立即失效。"
+            }
+            .show()
+    }
+
+    private fun saveOpenApiConfig(next: AgentConfig): Boolean = runCatching {
+        store.saveConfig(next)
+        currentConfig = next
+        true
+    }.getOrDefault(false)
+
     private fun renderGroupedSummary() {
         val peripheral = StandaloneAgentHost.peripheralState.value
         val ota = StandaloneAgentHost.otaState.value
@@ -978,8 +1150,32 @@ class AgentSettingsActivity : AppCompatActivity() {
             tagValue = SettingsUiBuilder.TAG_ROW_RUN_SCOPE,
             label = "运行模式",
             valueText = scopeLabel,
-            addBottomDivider = false,
             onClick = { openSheet(SettingsSheetKind.RUN_SCOPE) },
+        )
+
+        val apiLabel = if (currentConfig.apiEnabled) {
+            "已开启 · ${OpenApiEndpoints.display(currentConfig.apiPort)}"
+        } else {
+            "已关闭"
+        }
+        SettingsUiBuilder.addChevronRow(
+            context = this,
+            group = groupModel,
+            tagValue = SettingsUiBuilder.TAG_ROW_OPEN_API,
+            label = "开放 API",
+            valueText = apiLabel,
+            valueColorRes = if (currentConfig.apiEnabled) R.color.brand_primary else R.color.text_muted,
+            onClick = { openSheet(SettingsSheetKind.OPEN_API_SECURITY) },
+        )
+        SettingsUiBuilder.addChevronRow(
+            context = this,
+            group = groupModel,
+            tagValue = SettingsUiBuilder.TAG_ROW_RISK_GUARD,
+            label = "风险拦截",
+            valueText = if (currentConfig.riskGuardEnabled) "开启（默认）" else "已关闭",
+            valueColorRes = if (currentConfig.riskGuardEnabled) R.color.text_muted else R.color.danger_accent,
+            addBottomDivider = false,
+            onClick = { openSheet(SettingsSheetKind.OPEN_API_SECURITY) },
         )
 
         // 4. 外观与数据分组
@@ -1305,6 +1501,7 @@ class AgentSettingsActivity : AppCompatActivity() {
             SettingsSheetKind.RUN_SCOPE to findViewById<View>(R.id.panelRunScope),
             SettingsSheetKind.STANDBY_CHECKUP to findViewById<View>(R.id.panelStandbyCheckup),
             SettingsSheetKind.RUNTIME_LOG to findViewById<View>(R.id.panelRuntimeLog),
+            SettingsSheetKind.OPEN_API_SECURITY to findViewById<View>(R.id.panelOpenApi),
             SettingsSheetKind.BACKUP to findViewById<View>(R.id.panelBackup),
             SettingsSheetKind.DEBUG to findViewById<View>(R.id.panelDebug),
         )
@@ -1320,6 +1517,7 @@ class AgentSettingsActivity : AppCompatActivity() {
             refreshRuntimeLogUsage()
         }
         if (kind == SettingsSheetKind.DEBUG) renderDebugSheet()
+        if (kind == SettingsSheetKind.OPEN_API_SECURITY) renderOpenApiSheet()
         findViewById<View>(R.id.flSheetBackdrop).visibility = View.VISIBLE
     }
 

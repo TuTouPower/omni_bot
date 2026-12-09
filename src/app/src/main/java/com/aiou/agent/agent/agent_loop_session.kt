@@ -1,8 +1,8 @@
 package com.aiou.agent.agent
 
-internal class AgentLoopSession {
+internal class AgentLoopSession(enforceRiskZones: Boolean = true) {
     val executed = mutableListOf<AgentAction>()
-    val guardrails = ActionGuardrailState()
+    val guardrails = ActionGuardrailState(enforceRiskZones)
     val notebook = TaskNotebook()
     val ledger = StepMemoryLedger()
     val avoidGuard = AvoidGuard()

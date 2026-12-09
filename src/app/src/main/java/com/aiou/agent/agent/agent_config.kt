@@ -26,6 +26,10 @@ internal data class AgentConfig(
     val maxHistory: Int = DEFAULT_MAX_HISTORY,
     val historyMaxAgeDays: Int = DEFAULT_HISTORY_MAX_AGE_DAYS,
     val runtimeLogQuotaMb: Int = DEFAULT_RUNTIME_LOG_QUOTA_MB,
+    val apiEnabled: Boolean = false,
+    val apiPort: Int = DEFAULT_API_PORT,
+    val apiToken: String = "",
+    val riskGuardEnabled: Boolean = true,
 ) {
     fun isStandaloneReady(): Boolean = validationError() == null
 
@@ -75,8 +79,13 @@ internal data class AgentConfig(
         historyMaxAgeDays < 1 -> "清理天数须为正数"
         runtimeLogQuotaMb !in MIN_RUNTIME_LOG_QUOTA_MB..MAX_RUNTIME_LOG_QUOTA_MB ->
             "运行日志容量上限需在 $MIN_RUNTIME_LOG_QUOTA_MB..$MAX_RUNTIME_LOG_QUOTA_MB MB"
+        apiPort !in MIN_API_PORT..MAX_API_PORT -> "开放 API 端口需在 $MIN_API_PORT..$MAX_API_PORT"
+        apiEnabled && apiToken.length < API_TOKEN_MIN_LENGTH -> "开放 API 已开启时必须生成至少 $API_TOKEN_MIN_LENGTH 位的 Bearer Token"
         else -> null
     }
+
+    fun withGeneratedApiToken(force: Boolean = false): AgentConfig =
+        if (!force && apiToken.length >= API_TOKEN_MIN_LENGTH) this else copy(apiToken = ApiTokenGenerator.generate())
 
     companion object {
         const val DEFAULT_MAX_STEPS = 256
@@ -93,6 +102,10 @@ internal data class AgentConfig(
         const val DEFAULT_RUNTIME_LOG_QUOTA_MB = 100
         const val MIN_RUNTIME_LOG_QUOTA_MB = 10
         const val MAX_RUNTIME_LOG_QUOTA_MB = 1000
+        const val DEFAULT_API_PORT = 8765
+        const val MIN_API_PORT = 1024
+        const val MAX_API_PORT = 65535
+        const val API_TOKEN_MIN_LENGTH = 32
 
         internal fun endpoint(baseUrl: String, path: String): String {
             val trimmed = baseUrl.trim().trimEnd('/')

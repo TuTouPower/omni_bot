@@ -180,6 +180,7 @@ class TextInputRouter(
     private val keyTapIntervalMs: Long = 80L,
     private val focusSettleMs: Long = 200L,
     private val softKeyboardSettleMs: Long = 350L,
+    private val passwordFieldsAllowed: () -> Boolean = { false },
     private val sleeper: (Long) -> Unit = { Thread.sleep(it) },
 ) {
     fun dispatch(text: String, target: TextInputTarget = TextInputTarget()): InputRoute =
@@ -199,9 +200,10 @@ class TextInputRouter(
 
         val focusedTarget = ensureTargetFocused(target)
         val preField = fieldInspector?.inspectTargetField(focusedTarget.point)
-        if (preField?.isPassword == true && !options.clearFirst) {
+        // `clear_first` 不是风险拦截的写入豁免：拦截开启时任何非空文本都不得写入密码框。
+        if (preField?.isPassword == true && !passwordFieldsAllowed() && text.isNotEmpty()) {
             throw TextInputException(
-                "目标输入框为密码框，拒绝追加写入与明文回读，请交由本人手动输入",
+                "目标输入框为密码框，风险拦截开启时拒绝写入、清空与明文回读，请交由本人手动输入",
                 errorCode = ActionErrorCode.PASSWORD_FIELD_RESTRICTED,
             )
         }
@@ -452,8 +454,20 @@ class TextInputRouter(
     ): RouteReadback {
         val postField = fieldInspector?.refreshAndReadback(target.point)
             ?: return RouteReadback.Unobservable("输入已执行，但当前无可读输入框节点回读，未核验上屏")
-        if (postField.isPassword) {
+        if (postField.isPassword && !passwordFieldsAllowed()) {
             return RouteReadback.Unobservable("密码框已禁止明文回读，未核验上屏")
+        }
+        if (postField.isPassword && passwordFieldsAllowed()) {
+            val masked = postField.text.orEmpty()
+            val matched = if (requestedText.isEmpty()) masked.isEmpty() else masked.isNotEmpty()
+            return if (matched) {
+                RouteReadback.Matched(null)
+            } else {
+                RouteReadback.Mismatch(
+                    preview = null,
+                    note = "密码框回读为空，未确认写入",
+                )
+            }
         }
         val actual = postField.text.orEmpty()
         val normWanted = requestedText.replace(Regex("\\s+"), "")

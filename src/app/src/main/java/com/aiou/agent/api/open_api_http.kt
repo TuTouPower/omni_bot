@@ -1,0 +1,426 @@
+package com.aiou.agent.api
+
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketTimeoutException
+import java.security.MessageDigest
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.BlockingQueue
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 应用内置极简 HTTP/1.1 服务：只支持每个连接一次请求，强制 Bearer 鉴权、
+ * 请求体上限、固定窗口限流与 JSONL 审计；绝不记录 Token 或请求体。
+ */
+internal class OpenApiHttpServer(
+    private val controller: OpenApiController,
+    private val tokenProvider: () -> String,
+    private val auditLog: ApiAuditLog,
+    private val rateLimiter: ApiRateLimiter = ApiRateLimiter(),
+    private val maxBodyBytes: Int = DEFAULT_MAX_BODY_BYTES,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val maxWorkers: Int = DEFAULT_MAX_WORKERS,
+    private val maxQueuedConnections: Int = DEFAULT_MAX_QUEUED_CONNECTIONS,
+    private val clientTimeoutMs: Int = DEFAULT_CLIENT_TIMEOUT_MS,
+    private val serverSocketProvider: () -> ServerSocket = { ServerSocket() },
+) {
+    private val running = AtomicBoolean(false)
+    private val lock = Any()
+    private var serverSocket: ServerSocket? = null
+    private var executor: ExecutorService? = null
+
+    @Volatile
+    var boundPort: Int = 0
+        private set
+
+    /** 有界队列满时被拒绝的入站连接数，用于观测过载与测试断言。 */
+    @Volatile
+    var rejectedConnections: Int = 0
+        private set
+
+    fun isRunning(): Boolean = running.get()
+
+    fun start(port: Int, bindAddress: String = "0.0.0.0"): Boolean {
+        synchronized(lock) {
+            if (running.get()) return true
+            return try {
+                val socket = serverSocketProvider()
+                socket.reuseAddress = true
+                socket.bind(InetSocketAddress(InetAddress.getByName(bindAddress), port), DEFAULT_BACKLOG)
+                socket.soTimeout = ACCEPT_TIMEOUT_MS
+                val pool = buildWorkerPool()
+                serverSocket = socket
+                executor = pool
+                boundPort = socket.localPort
+                running.set(true)
+                Thread({ acceptLoop(socket, pool) }, "aiou-open-api-accept").apply { isDaemon = true }.start()
+                true
+            } catch (_: IOException) {
+                closeSocket()
+                false
+            } catch (_: SecurityException) {
+                closeSocket()
+                false
+            }
+        }
+    }
+
+    fun stop() {
+        synchronized(lock) {
+            running.set(false)
+            closeSocket()
+            executor?.shutdownNow()
+            executor = null
+            boundPort = 0
+        }
+    }
+
+    private fun closeSocket() {
+        runCatching { serverSocket?.close() }
+        serverSocket = null
+    }
+
+    /**
+     * 有界工作池：worker 数固定，等待队列有上限；队列满即拒绝而不是无限入队，
+     * 避免未认证连接耗尽内存与 fd（`maxQueuedConnections=0` 时退化为直接交接）。
+     */
+    private fun buildWorkerPool(): ExecutorService {
+        val queue: BlockingQueue<Runnable> = if (maxQueuedConnections <= 0) {
+            SynchronousQueue()
+        } else {
+            ArrayBlockingQueue(maxQueuedConnections)
+        }
+        return ThreadPoolExecutor(
+            maxWorkers.coerceAtLeast(1),
+            maxWorkers.coerceAtLeast(1),
+            0L,
+            TimeUnit.MILLISECONDS,
+            queue,
+            { runnable -> Thread(runnable, "aiou-open-api").apply { isDaemon = true } },
+            ThreadPoolExecutor.AbortPolicy(),
+        )
+    }
+
+    private fun acceptLoop(socket: ServerSocket, pool: ExecutorService) {
+        var consecutiveFailures = 0
+        while (running.get()) {
+            val client = try {
+                socket.accept().also { consecutiveFailures = 0 }
+            } catch (_: SocketTimeoutException) {
+                // 监听 socket 的空闲 accept 超时是正常心跳，不得计为失败或停止监听。
+                continue
+            } catch (_: IOException) {
+                // 主动 stop() 关闭监听 socket 时 running 已为 false，直接退出。
+                if (!running.get()) break
+                consecutiveFailures++
+                if (consecutiveFailures >= MAX_ACCEPT_FAILURES_BEFORE_STOP) break
+                if (!pauseAfterAcceptFailure()) break
+                continue
+            }
+            // 立刻设置读超时：连接排队期间同样受超时约束，静默客户端不会长期占用 fd。
+            runCatching { client.soTimeout = clientTimeoutMs }
+            try {
+                pool.execute { serve(client) }
+            } catch (_: RejectedExecutionException) {
+                rejectedConnections++
+                rejectOverloaded(client)
+            } catch (_: Exception) {
+                runCatching { client.close() }
+            }
+        }
+        // 非主动 stop 导致的退出必须如实反映监听状态，不能继续对外宣称 running。
+        if (running.get()) markListenerStopped(socket)
+    }
+
+    private fun pauseAfterAcceptFailure(): Boolean = try {
+        Thread.sleep(ACCEPT_FAILURE_BACKOFF_MS)
+        true
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        false
+    }
+
+    private fun markListenerStopped(socket: ServerSocket) {
+        running.set(false)
+        synchronized(lock) {
+            if (serverSocket === socket) {
+                closeSocket()
+                executor?.shutdown()
+                executor = null
+                boundPort = 0
+            }
+        }
+        android.util.Log.w(TAG, "开放 API 监听线程异常退出，已停止监听")
+    }
+
+    /** 队列已满：尽力回 503 后断开，绝不让新连接无限排队。 */
+    private fun rejectOverloaded(client: Socket) {
+        val startedAt = clockMs()
+        val remote = client.inetAddress?.hostAddress.orEmpty()
+        try {
+            val body = OVERLOADED_BODY.toByteArray(Charsets.UTF_8)
+            val header = buildString {
+                append("HTTP/1.1 503 Service Unavailable\r\n")
+                append("Content-Type: ").append(ApiHttpResponse.JSON_CONTENT_TYPE).append("\r\n")
+                append("Content-Length: ").append(body.size).append("\r\n")
+                append("Connection: close\r\n")
+                append("Retry-After: 1\r\n")
+                append("\r\n")
+            }
+            client.getOutputStream().run {
+                write(header.toByteArray(Charsets.UTF_8))
+                write(body)
+                flush()
+            }
+        } catch (_: Exception) {
+            // 对端已断开时直接关闭即可。
+        } finally {
+            runCatching { client.close() }
+        }
+        auditLog.append(
+            remoteAddress = remote,
+            method = "",
+            path = "",
+            status = 503,
+            requestBytes = 0,
+            elapsedMs = (clockMs() - startedAt).coerceAtLeast(0L),
+        )
+    }
+
+    private fun serve(client: Socket) {
+        val startedAt = clockMs()
+        var method = ""
+        var path = ""
+        var requestBytes = 0
+        var response: ApiHttpResponse = ApiHttpResponse.error(400, "请求解析失败")
+        try {
+            client.soTimeout = clientTimeoutMs
+            val input = BufferedInputStream(client.getInputStream())
+            val output = BufferedOutputStream(client.getOutputStream())
+            val requestLine = readLine(input, MAX_REQUEST_LINE_BYTES)
+            if (requestLine == null) {
+                response = ApiHttpResponse.error(400, "空请求")
+            } else {
+                val parts = requestLine.split(' ')
+                if (parts.size < 2) {
+                    response = ApiHttpResponse.error(400, "请求行无效")
+                } else {
+                    method = parts[0].uppercase()
+                    val rawTarget = parts[1]
+                    path = rawTarget.substringBefore('?')
+                    val headers = readHeaders(input)
+                    val authFailure = authenticateHeaders(headers, client.inetAddress?.hostAddress.orEmpty())
+                    if (authFailure != null) {
+                        response = authFailure
+                    } else {
+                        val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
+                        requestBytes = contentLength
+                        when {
+                            headers["transfer-encoding"] != null -> response = ApiHttpResponse.error(400, "不支持分块请求体")
+                            contentLength < 0 || contentLength > maxBodyBytes ->
+                                response = ApiHttpResponse.error(413, "请求体超出上限")
+                            else -> {
+                                val body = readBody(input, contentLength)
+                                if (body == null) {
+                                    response = ApiHttpResponse.error(400, "请求体读取不完整")
+                                } else {
+                                    val request = ApiHttpRequest(
+                                        method = method,
+                                        path = path,
+                                        query = parseQuery(rawTarget.substringAfter('?', "")),
+                                        headers = headers,
+                                        body = body,
+                                        remoteAddress = client.inetAddress?.hostAddress.orEmpty(),
+                                    )
+                                    response = controller.handle(request)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            writeResponse(output, response)
+        } catch (_: Exception) {
+            response = ApiHttpResponse.error(400, "连接处理失败")
+        } finally {
+            runCatching { client.close() }
+            auditLog.append(
+                remoteAddress = client.inetAddress?.hostAddress.orEmpty(),
+                method = method,
+                path = path,
+                status = response.status,
+                requestBytes = requestBytes,
+                elapsedMs = (clockMs() - startedAt).coerceAtLeast(0L),
+            )
+        }
+    }
+
+    private fun authenticateHeaders(headers: Map<String, String>, remoteAddress: String): ApiHttpResponse? {
+        if (!rateLimiter.allow(remoteAddress)) {
+            return ApiHttpResponse.error(429, "请求过于频繁，请稍后重试")
+        }
+        val token = tokenProvider()
+        if (token.isBlank()) return ApiHttpResponse.error(401, "开放 API 未就绪")
+        val header = headers["authorization"].orEmpty()
+        if (!header.startsWith("Bearer ", ignoreCase = true)) {
+            return ApiHttpResponse.error(401, "缺少 Authorization: Bearer <token>")
+        }
+        val provided = header.substring(7).trim()
+        if (provided.isEmpty() || !MessageDigest.isEqual(provided.toByteArray(), token.toByteArray())) {
+            return ApiHttpResponse.error(401, "Bearer Token 无效")
+        }
+        return null
+    }
+
+    private fun readHeaders(input: BufferedInputStream): Map<String, String> {
+        val headers = mutableMapOf<String, String>()
+        var total = 0
+        while (true) {
+            val line = readLine(input, MAX_HEADER_LINE_BYTES) ?: break
+            if (line.isEmpty()) break
+            total += line.length
+            if (total > MAX_HEADER_BYTES) break
+            val index = line.indexOf(':')
+            if (index <= 0) continue
+            val name = line.substring(0, index).trim().lowercase()
+            val value = line.substring(index + 1).trim()
+            if (name.isNotEmpty()) headers[name] = value
+        }
+        return headers
+    }
+
+    private fun readBody(input: BufferedInputStream, length: Int): ByteArray? {
+        if (length == 0) return ByteArray(0)
+        val body = ByteArray(length)
+        var offset = 0
+        while (offset < length) {
+            val read = input.read(body, offset, length - offset)
+            if (read < 0) return null
+            offset += read
+        }
+        return body
+    }
+
+    private fun readLine(input: BufferedInputStream, limit: Int): String? {
+        val out = ByteArrayOutputStream()
+        while (out.size() <= limit) {
+            val value = input.read()
+            if (value < 0) return if (out.size() == 0) null else out.toString(Charsets.UTF_8.name())
+            if (value == '\n'.code) {
+                val bytes = out.toByteArray()
+                val end = if (bytes.isNotEmpty() && bytes.last() == '\r'.code.toByte()) bytes.size - 1 else bytes.size
+                return String(bytes, 0, end, Charsets.UTF_8)
+            }
+            out.write(value)
+        }
+        return null
+    }
+
+    private fun parseQuery(raw: String): Map<String, String> {
+        if (raw.isEmpty()) return emptyMap()
+        return raw.split('&').mapNotNull { pair ->
+            if (pair.isEmpty()) return@mapNotNull null
+            val key = pair.substringBefore('=').trim()
+            if (key.isEmpty()) return@mapNotNull null
+            val value = java.net.URLDecoder.decode(pair.substringAfter('=', ""), "UTF-8")
+            key to value
+        }.toMap()
+    }
+
+    private fun writeResponse(output: BufferedOutputStream, response: ApiHttpResponse) {
+        val body = response.bytes ?: response.json?.toString()?.toByteArray(Charsets.UTF_8) ?: ByteArray(0)
+        val header = buildString {
+            append("HTTP/1.1 ").append(response.status).append(' ').append(response.reason()).append("\r\n")
+            append("Content-Type: ").append(response.contentType).append("\r\n")
+            append("Content-Length: ").append(body.size).append("\r\n")
+            append("Connection: close\r\n")
+            append("Cache-Control: no-store\r\n")
+            append("X-Content-Type-Options: nosniff\r\n")
+            if (response.status == 401) append("WWW-Authenticate: Bearer\r\n")
+            append("\r\n")
+        }
+        output.write(header.toByteArray(Charsets.UTF_8))
+        output.write(body)
+        output.flush()
+    }
+
+    companion object {
+        const val DEFAULT_MAX_BODY_BYTES = 64 * 1024
+        const val DEFAULT_MAX_WORKERS = 4
+        const val DEFAULT_MAX_QUEUED_CONNECTIONS = 8
+        const val DEFAULT_CLIENT_TIMEOUT_MS = 5_000
+        private const val DEFAULT_BACKLOG = 16
+        private const val MAX_REQUEST_LINE_BYTES = 8 * 1024
+        private const val MAX_HEADER_LINE_BYTES = 8 * 1024
+        private const val MAX_HEADER_BYTES = 32 * 1024
+        private const val ACCEPT_TIMEOUT_MS = 1_000
+        private const val ACCEPT_FAILURE_BACKOFF_MS = 100L
+        private const val MAX_ACCEPT_FAILURES_BEFORE_STOP = 3
+        private const val OVERLOADED_BODY = "{\"ok\":false,\"error\":\"开放 API 连接数已达上限，请稍后重试\"}"
+        private const val TAG = "AiOuOpenApi"
+    }
+}
+
+/** 端口监听生命周期：配置关闭时绝不占用端口。 */
+internal class OpenApiServerManager(
+    private val auditLog: (() -> ApiAuditLog)? = null,
+) {
+    private val lock = Any()
+    private var server: OpenApiHttpServer? = null
+    private var activeToken: String = ""
+
+    fun isRunning(): Boolean = synchronized(lock) { server?.isRunning() == true }
+
+    fun boundPort(): Int = synchronized(lock) { server?.boundPort ?: 0 }
+
+    fun apply(
+        enabled: Boolean,
+        port: Int,
+        token: String,
+        controller: OpenApiController?,
+        auditRoot: java.io.File?,
+    ): Boolean = synchronized(lock) {
+        val existing = server
+        if (!enabled) {
+            existing?.stop()
+            server = null
+            activeToken = ""
+            return true
+        }
+        if (controller == null) return false
+        if (existing != null && existing.isRunning() && activeToken == token && existing.boundPort == port) {
+            return true
+        }
+        existing?.stop()
+        server = null
+        activeToken = ""
+        val created = OpenApiHttpServer(
+            controller = controller,
+            tokenProvider = { token },
+            auditLog = auditLog?.invoke() ?: ApiAuditLog(auditRoot),
+        )
+        val started = created.start(port)
+        if (started) {
+            server = created
+            activeToken = token
+        }
+        started
+    }
+
+    fun stop() = synchronized(lock) {
+        server?.stop()
+        server = null
+        activeToken = ""
+    }
+}

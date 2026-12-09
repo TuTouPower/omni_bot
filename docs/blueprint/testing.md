@@ -138,3 +138,15 @@ python3 tests/e2e/test_testapp.py
     3. 选中损坏/不合法 `.bin` 文件，确认本地校验拦截（头部非法、芯片 ID 不符、体积超限或完整度错误被固件 `ota_end` 拒收）且不切换启动槽位。
     4. 选中新版本合一应用镜像（如 `hid_bridge_v0.4.1.bin`），点按「开始无线升级」：核验实时百分比进度（约 39.8 KiB/s、1.2 MB 约 30 s 内完成），升级中点按「中止升级」可在数秒内发送 `ota_abort` 安全取消；完整跑完后外设切换 `app1` 重启、手机自动回连并在新镜像自检通过后展示新版本号与 `app1 | valid`，原有蓝牙配对及 13 套 WakeNet9 唤醒词完好保留。
     5. 演练回滚：向非活跃槽位下发自检失败的测试镜像，外设重启后自检触发 `esp_ota_mark_app_invalid_rollback_and_reboot()` 自动切回上一健康分区，手机回连后界面显式提示已自动回滚及失败槽位名称。
+
+## 开放 API 与可关闭风险拦截验收
+
+离线侧由 `OpenApiServerTest`/`OpenApiSkillContractTest` 在本机回环真实 `ServerSocket` 上覆盖：开关关闭不监听、开启绑定与关闭释放端口、缺失/错误/重置后旧 Token 返回 `401`、全任务级/原子级/App 自身与运行日志截图路由、任务或原子占用时 `409`、只读与急停豁免、请求体上限、限流与审计日志不含 Token/请求体、有界连接池过载 `503` 与 accept 异常不再假报监听、运行日志详情只读元数据不加载截图字节，并核对 Skill 文档路径与契约片段。`RiskGuardToggleTest`/`OpenApiRiskConfigTest`/`OpenApiSettingsUiTest` 覆盖风险拦截双态、锁屏底线、开发测试模式包名围栏、密码框定位/输入/提交放行、提示词切换、配置与口令备份往返、设置页开关/Token 生成复制重置与关闭确认。
+
+真机验收（魅族 20 + ESP32-S3，仅在设备空闲时执行，只操作本 App 与 `com.aiou.testapp`）：
+
+1. 设置页开启「开放 API」，复制 Token 与地址；关闭开关后 `nc -z <手机IP> <端口>` 失败，重新开启后从同一局域网 Mac `curl -H "Authorization: Bearer $TOKEN" http://<手机IP>:<端口>/v1/health` 返回 `ok=true`。
+2. `POST /v1/tasks` 下发测试靶场多步任务，轮询 `GET /v1/tasks/{id}` 观察 `steps`/`notes` 增长；任务结束后用返回的 `runtime_log_id` 拉取 `/v1/runtime-logs/{id}` 与步骤 JPEG。
+3. 关闭「风险拦截」并确认后，用 `/v1/observation?include_screenshot=true` 定位密码框与提交按钮，经 `/v1/actions/tap`、`/v1/actions/type`（`clear_first=true,submit=true`）实测 ESP32 硬件点击与密码框上屏提交。
+4. 任务运行期间并发提交原子动作与第二个任务，均返回 `409`；`GET /v1/tasks/{id}` 保持可读；调用急停后任务转 `stopped`，随后原子动作立即恢复可执行。
+5. 重置 Token 后旧 Token 立即 `401`，新 Token 正常；检查 `filesDir/api_audit/audit.jsonl` 不含 Token、密码或请求体内容。

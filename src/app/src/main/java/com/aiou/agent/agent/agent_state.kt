@@ -34,7 +34,11 @@ internal data class AgentState(
             .put("capture_short_side", config.captureMaxShortSide)
             .put("max_history", config.maxHistory)
             .put("history_days", config.historyMaxAgeDays)
-            .put("runtime_log_quota_mb", config.runtimeLogQuotaMb))
+            .put("runtime_log_quota_mb", config.runtimeLogQuotaMb)
+            .put("api_enabled", config.apiEnabled)
+            .put("api_port", config.apiPort)
+            .put("api_token", config.apiToken)
+            .put("risk_guard_enabled", config.riskGuardEnabled))
         .put("task_records", JSONArray().apply {
             records.forEach { record ->
                 put(JSONObject()
@@ -61,11 +65,12 @@ internal data class AgentState(
         .toString()
 
     companion object {
-        private const val VERSION = 2
+        private const val VERSION = 3
 
         fun decode(raw: String): AgentState {
             val root = JSONObject(raw)
-            require(root.get("version") == VERSION) { "此版本无法读取存储格式" }
+            val version = root.get("version") as Int
+            require(version in 2..VERSION) { "此版本无法读取存储格式" }
             val config = root.getJSONObject("config")
             return AgentState(
                 config = AgentConfig(
@@ -105,6 +110,18 @@ internal data class AgentState(
                         }
                     } else {
                         AgentConfig.DEFAULT_RUNTIME_LOG_QUOTA_MB
+                    },
+                    apiEnabled = if (config.has("api_enabled")) config.getBoolean("api_enabled") else false,
+                    apiPort = if (config.has("api_port")) {
+                        config.int("api_port").also { require(it in AgentConfig.MIN_API_PORT..AgentConfig.MAX_API_PORT) }
+                    } else {
+                        AgentConfig.DEFAULT_API_PORT
+                    },
+                    apiToken = if (config.has("api_token")) config.string("api_token") else "",
+                    riskGuardEnabled = if (config.has("risk_guard_enabled")) {
+                        config.getBoolean("risk_guard_enabled")
+                    } else {
+                        true
                     },
                 ),
                 records = readRecords(root.getJSONArray("task_records")),

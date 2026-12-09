@@ -80,6 +80,7 @@ task 状态读取优先级：登记 worktree → 未合并 task 分支 ref → �
 
 |skill|角色|
 |---|---|
+|`omni-bot-api`|用户入口|
 |`repo-cleanup`|用户入口|
 |`repo-template-sync`|用户入口|
 |`repo-template-sync-core`|内部正文流程|

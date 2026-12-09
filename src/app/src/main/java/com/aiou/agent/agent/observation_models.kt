@@ -160,9 +160,13 @@ internal object ElementTargetResolver {
         return sb.toString().lowercase(Locale.ROOT)
     }
 
-    fun resolve(target: String, elements: List<IndexedElement>): TargetResolution {
+    fun resolve(
+        target: String,
+        elements: List<IndexedElement>,
+        allowPasswordFields: Boolean = false,
+    ): TargetResolution {
         val query = target.trim()
-        val usable = elements.filter { !it.password && it.enabled }
+        val usable = elements.filter { (allowPasswordFields || !it.password) && it.enabled }
         val interactive = usable.filter { it.clickable || it.editable }
         if (query.isEmpty()) {
             val top = interactive.take(MAX_CANDIDATES)
@@ -176,7 +180,7 @@ internal object ElementTargetResolver {
         REF_REGEX.matchEntire(query)?.let { m ->
             val refNum = m.groupValues[1].toIntOrNull()
             val byRef = if (refNum != null) elements.firstOrNull { it.index == refNum } else null
-            if (byRef != null && !byRef.password && byRef.enabled) {
+            if (byRef != null && (allowPasswordFields || !byRef.password) && byRef.enabled) {
                 return TargetResolution.Matched(byRef, byRef.centerX, byRef.centerY, matchedBy = "ref")
             }
             val top = interactive.take(MAX_CANDIDATES)

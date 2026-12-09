@@ -26,6 +26,8 @@ internal object SettingsUiBuilder {
     const val TAG_ROW_RUN_SCOPE = "row_run_scope"
     const val TAG_ROW_STANDBY_CHECKUP = "row_standby_checkup"
     const val TAG_ROW_RUNTIME_LOG = "row_runtime_log"
+    const val TAG_ROW_OPEN_API = "row_open_api"
+    const val TAG_ROW_RISK_GUARD = "row_risk_guard"
     const val TAG_ROW_CLEAR_HISTORY = "row_clear_history"
     const val TAG_ROW_BACKUP = "row_backup"
     const val TAG_ROW_DEBUG = "row_debug"

@@ -34,6 +34,16 @@ internal data class RuntimeLogTask(
     val screenshots: Map<Int, ByteArray>,
 )
 
+/**
+ * 单任务轻量元数据：只含摘要、步骤日志原文与可下载截图步骤号，
+ * 绝不读取 JPEG 字节；供 HTTP 列表接口在长任务上避免整任务截图入堆。
+ */
+internal data class RuntimeLogTaskMeta(
+    val summary: RuntimeLogTaskSummary,
+    val stepsJsonl: String,
+    val screenshotSteps: List<Int>,
+)
+
 internal data class RuntimeLogUsage(
     val usedBytes: Long,
     val quotaBytes: Long,
@@ -45,6 +55,9 @@ internal data class RuntimeLogUsage(
 internal interface RuntimeLogReader {
     fun listTasks(): List<RuntimeLogTaskSummary>
     fun readTask(taskId: String): RuntimeLogTask?
+
+    /** 只读元数据：列步骤号与日志原文，不读取任何截图字节。 */
+    fun readTaskMeta(taskId: String): RuntimeLogTaskMeta?
     fun readScreenshot(taskId: String, step: Int): ByteArray?
     fun usage(): RuntimeLogUsage
 }
@@ -356,6 +369,18 @@ internal class RuntimeLogStore(
             stepNumberOf(file.name) to file.readBytes()
         }
         RuntimeLogTask(summary, steps, screenshots)
+    }
+
+    override fun readTaskMeta(taskId: String): RuntimeLogTaskMeta? = synchronized(lock) {
+        val dir = taskDir(taskId)
+        if (!dir.isDirectory) return@synchronized null
+        val summary = readSummary(dir) ?: return@synchronized null
+        val steps = File(dir, STEPS_FILE).takeIf { it.isFile }?.readText(Charsets.UTF_8).orEmpty()
+        RuntimeLogTaskMeta(
+            summary = summary,
+            stepsJsonl = steps,
+            screenshotSteps = stepFiles(dir).map { stepNumberOf(it.name) }.filter { it >= 0 }.sorted(),
+        )
     }
 
     override fun readScreenshot(taskId: String, step: Int): ByteArray? = synchronized(lock) {
