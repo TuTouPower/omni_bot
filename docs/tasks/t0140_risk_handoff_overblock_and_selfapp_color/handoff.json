@@ -1,0 +1,16 @@
+{
+  "tid": "t0140",
+  "attempt": 1,
+  "execution_id": "22fe8702e73b4f85943d84678022aecd",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0140_risk_handoff_overblock_and_selfapp_color",
+  "base_sha": "cbd4164ea81d5974fe8e63d5b345d5f73676aa34",
+  "spec_source_sha": "cbd4164ea81d5974fe8e63d5b345d5f73676aa34",
+  "tests": "Python 单测 431 passed；Gradle 全量 `:app:testDebugUnitTest :testapp:testDebugUnitTest :testapp:processReleaseMainManifest assembleDebug lintDebug` BUILD SUCCESSFUL（构建前在 worktree 拉取本地 ASR 缓存资产、软链主仓内置固件资产并复制本地 secrets.h，均 gitignored）；模板 contract 415 passed、1 failed（既存 `omni-bot-api` 未登记 registry，主仓基线同现）",
+  "blackbox": "未执行真机黑盒；5 条 AC 全部由 JVM 单测自动覆盖（`task.md` 可测试性声明：全部 AC 可自动测试）",
+  "review": "Round 1 code PASS（0 finding）、test PASS（1 minor 已修）；Round 2 双轴 PASS，阻断 0",
+  "review_scope": "e1bc46f6b146166a",
+  "follow_up_tasks": [],
+  "findings": []
+}

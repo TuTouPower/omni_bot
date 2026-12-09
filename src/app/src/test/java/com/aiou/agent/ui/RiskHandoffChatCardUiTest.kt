@@ -22,6 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
@@ -161,7 +162,18 @@ class RiskHandoffChatCardUiTest {
         assertFalse("自身界面卡不得套用安全风险标题: $cardText", cardText.contains("安全风险已停手"))
         assertFalse("自身界面卡不得套用待本人确认标题: $cardText", cardText.contains("待本人确认"))
 
+        // SELF_APP 卡片状态色为第三色，区别于 CONFIRM 琥珀与 SAFETY 红。
         val context = RuntimeEnvironment.getApplication()
+        val selfStatus = findTextViewByExactText(render(records = listOf(record)), "自身界面已停手")
+        assertNotNull(selfStatus)
+        assertEquals(
+            ContextCompat.getColor(context, R.color.self_app_accent),
+            selfStatus!!.currentTextColor,
+        )
+        assertFalse(
+            selfStatus.currentTextColor == ContextCompat.getColor(context, R.color.amber_accent),
+        )
+
         val capsule = EdgeCapsuleViewBuilder.createAndBind(
             context,
             LiveSessionState(
@@ -180,6 +192,40 @@ class RiskHandoffChatCardUiTest {
         assertTrue("胶囊须展示自身界面标题: $capsuleText", capsuleText.contains("自身界面"))
         assertFalse("胶囊不得展示 home 技术指令: $capsuleText", capsuleText.lowercase().contains("home"))
         assertFalse("胶囊不得展示 launch 技术指令: $capsuleText", capsuleText.lowercase().contains("launch"))
+        // 标题前缀互斥：主标题必须以「自身界面 ·」开头，不得套用 CONFIRM/SAFETY 前缀。
+        assertFalse("胶囊不得套用待本人确认前缀: $capsuleText", capsuleText.contains("待本人确认"))
+        assertFalse("胶囊不得套用安全风险前缀: $capsuleText", capsuleText.contains("安全风险"))
+        val capsuleTitle = capsule.findViewWithTag<TextView>(EdgeCapsuleViewBuilder.TAG_MAIN_TEXT)
+        assertNotNull(capsuleTitle)
+        assertTrue(
+            "胶囊主标题须以自身界面前缀开头: ${capsuleTitle!!.text}",
+            capsuleTitle.text.toString().startsWith("自身界面 ·"),
+        )
+        assertEquals(
+            android.graphics.Color.parseColor("#C4B5FD"),
+            capsuleTitle.currentTextColor,
+        )
+        assertFalse(
+            capsuleTitle.currentTextColor == android.graphics.Color.parseColor("#FDE68A"),
+        )
+        // 胶囊边框与圆点同为 SELF_APP 第三色（与标题三处独立分支，单独回退 CONFIRM 色须变红）。
+        val rootCardBg = (capsule as ViewGroup).getChildAt(0).background as android.graphics.drawable.GradientDrawable
+        assertEquals(
+            android.graphics.Color.parseColor("#8B5CF6"),
+            Shadows.shadowOf(rootCardBg).strokeColor,
+        )
+        val gradientFills = mutableListOf<Int>()
+        fun collectFills(view: View) {
+            (view.background as? android.graphics.drawable.GradientDrawable)?.let { gradientFills += it.color?.defaultColor ?: 0 }
+            if (view is ViewGroup) {
+                for (i in 0 until view.childCount) collectFills(view.getChildAt(i))
+            }
+        }
+        collectFills(capsule)
+        assertTrue(
+            "胶囊圆点须为 SELF_APP 第三色填充: $gradientFills",
+            gradientFills.contains(android.graphics.Color.parseColor("#8B5CF6")),
+        )
     }
 
     @Test
@@ -213,6 +259,31 @@ class RiskHandoffChatCardUiTest {
     }
 
     @Test
+    fun `self app live session bar primary button uses third color distinct from confirm`() {
+        val context = RuntimeEnvironment.getApplication()
+        val stream = render(
+            liveSession = LiveSessionState(
+                phase = CapsulePhase.HANDOFF,
+                handoffKind = RiskHandoffKind.SELF_APP,
+                handoffReason = "检测到当前停留在欧宝自身界面",
+            ),
+        )
+        val resume = stream.findViewWithTag<TextView>(ChatStreamRenderer.TAG_RESUME_HANDOFF_BTN)
+        assertNotNull(resume)
+        val bg = resume!!.background as? android.graphics.drawable.GradientDrawable
+        assertNotNull(bg)
+        assertEquals(
+            ContextCompat.getColor(context, R.color.self_app_accent),
+            bg!!.color?.defaultColor,
+        )
+        assertFalse(
+            bg.color?.defaultColor == ContextCompat.getColor(context, R.color.amber_accent),
+        )
+        // 前景为白色（区别于 CONFIRM 的深色 amber_button_text），单独回退须变红。
+        assertEquals(android.graphics.Color.WHITE, resume.currentTextColor)
+    }
+
+    @Test
     fun `handoff card with three button bar fits 330dp column width`() {
         val context = RuntimeEnvironment.getApplication()
         val stream = render(
@@ -235,17 +306,25 @@ class RiskHandoffChatCardUiTest {
 
         val density = context.resources.displayMetrics.density
         val limitPx = (330 * density).toInt()
-        val screen = FrameLayout(context).apply { addView(stream) }
-        screen.measure(
-            View.MeasureSpec.makeMeasureSpec(limitPx, View.MeasureSpec.EXACTLY),
+
+        // 判别性量测：UNSPECIFIED 取内在宽度，错误实现把按钮做宽时下列断言必红
+        // （EXACTLY 约束下 measuredWidth 恒不超过上限，属恒真断言，故不使用）。
+        stream.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
         )
-        screen.layout(0, 0, limitPx, screen.measuredHeight)
-        assertTrue("聊天流在 330dp 列宽下不得超宽: measured=${stream.measuredWidth} limit=$limitPx", stream.measuredWidth <= limitPx)
+        assertTrue(
+            "聊天流内在宽度不得超过 330dp 列宽: measured=${stream.measuredWidth} limit=$limitPx",
+            stream.measuredWidth <= limitPx,
+        )
         for (i in 0 until stream.childCount) {
             val child = stream.getChildAt(i)
+            child.measure(
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            )
             assertTrue(
-                "330dp 列宽下子行不得溢出: index=$i measured=${child.measuredWidth} limit=$limitPx",
+                "330dp 列宽下子行内在宽度不得溢出: index=$i measured=${child.measuredWidth} limit=$limitPx",
                 child.measuredWidth <= limitPx,
             )
         }
@@ -265,9 +344,19 @@ class RiskHandoffChatCardUiTest {
             "HANDOFF 三按钮条内在总宽 ${totalPx + marginPx}px 不得超过 330dp 列宽 $limitPx}px",
             totalPx + marginPx <= limitPx,
         )
-        assertTrue(
-            "「我已处理，继续」按钮右缘不得超出 330dp 列宽: right=${resume.right}",
-            resume.right <= limitPx,
+
+        // EXACTLY 330dp 布局后三按钮右缘均不得超宽（右缘断言可失败，非量测恒真）。
+        val screen = FrameLayout(context).apply { addView(stream) }
+        screen.measure(
+            View.MeasureSpec.makeMeasureSpec(limitPx, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
         )
+        screen.layout(0, 0, limitPx, screen.measuredHeight)
+        for ((index, btn) in buttons.withIndex()) {
+            assertTrue(
+                "三按钮条第 $index 个按钮右缘不得超出 330dp 列宽: right=${btn.right} limit=$limitPx",
+                btn.right <= limitPx,
+            )
+        }
     }
 }

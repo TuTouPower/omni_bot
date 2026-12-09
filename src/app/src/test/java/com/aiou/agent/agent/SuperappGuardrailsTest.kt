@@ -247,6 +247,63 @@ class SuperappGuardrailsTest {
     }
 
     @Test
+    fun `typed exact payment keyword and long descriptive text do not trigger handoff while short labels still block`() {
+        fun notice(text: String, typed: Boolean = false) = RiskGuard.notice(
+            UiSnapshot(
+                "com.sankuai.meituan",
+                suspiciousText = text,
+                suspiciousTextIsTypedInput = typed,
+                allowedPackage = true,
+            ),
+        )
+
+        // Type 恰输单个「付款」只是待填内容，不判提交；非输入语境的「付款」按钮标签仍拦截。
+        assertEquals(null, notice("付款", typed = true))
+        assertTrue(RiskGuard.reason(UiSnapshot("com.sankuai.meituan", suspiciousText = "付款", allowedPackage = true)) != null)
+
+        // 非提交中间页长尾（详/单/账/中）放行，不误判为新的提交动作；下游确认入口仍拦（见既有用例）。
+        for (label in listOf("支付详情", "付款单", "支付账户", "付款账户", "结算中")) {
+            assertEquals("「$label」为中间页不应判提交", null, notice(label))
+        }
+
+        // 删除/密码长描述文本不再靠全文子串误停；短标签仍 SAFETY 拦截（含 Type 输入的支付密码确认）。
+        assertEquals(null, notice("删除说明：请先备份数据后再删除不需要的附件", typed = true))
+        assertEquals(null, notice("密码提示：请勿把密码告诉任何人"))
+        assertEquals(RiskHandoffKind.SAFETY, notice("删除订单")?.kind)
+        assertEquals(RiskHandoffKind.SAFETY, notice("确认删除")?.kind)
+        assertEquals(RiskHandoffKind.SAFETY, notice("支付密码确认", typed = true)?.kind)
+
+        // 收银台/提交订单按短标签语境判定：短标签拦截，长描述放行。
+        assertEquals(RiskHandoffKind.CONFIRM, notice("收银台")?.kind)
+        assertEquals(RiskHandoffKind.CONFIRM, notice("提交订单")?.kind)
+        assertEquals(null, notice("收银台页面说明文字请查看订单详情"))
+        assertEquals(null, notice("提交订单的步骤说明请查看帮助页面"))
+
+        // 否定前缀是取消动作，不判提交。
+        assertEquals(null, notice("取消支付"))
+        assertEquals(null, notice("放弃付款"))
+
+        // 真实运行时：Type("付款") 应执行上屏而非停手。
+        val typedActuator = RecordingActuator()
+        val typedScript = ArrayDeque(
+            listOf(
+                AgentAction.Type("付款"),
+                AgentAction.Finish,
+            ),
+        )
+        val typedResult = runTestRuntime(
+            goal = "填写备注",
+            snapshotProvider = { UiSnapshot(foregroundPackage = "com.sankuai.meituan", allowedPackage = true) },
+            actuator = typedActuator,
+        ) { frame, _ ->
+            val act = typedScript.removeFirst()
+            Decision(action = act, reply = "已填写", frameSeq = frame.seq)
+        }
+        assertEquals(LocalAgentRuntime.STATUS_FINISHED, typedResult.status)
+        assertTrue(typedActuator.actions.contains(AgentAction.Type("付款")))
+    }
+
+    @Test
     fun `transfer label is a hard gate with confirm handoff`() {
         val feedback = mutableListOf<String>()
         val transfer = runTestRuntime(

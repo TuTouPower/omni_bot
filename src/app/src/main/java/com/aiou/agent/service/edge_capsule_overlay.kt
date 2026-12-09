@@ -88,10 +88,10 @@ internal object EdgeCapsuleViewBuilder {
         val borderColor = when (state.phase) {
             CapsulePhase.SPEAKING -> Color.parseColor("#8010B981")
             CapsulePhase.ASKING -> Color.parseColor("#A606B6D4")
-            CapsulePhase.HANDOFF -> if (handoffKind == RiskHandoffKind.SAFETY) {
-                Color.parseColor("#EF4444")
-            } else {
-                Color.parseColor("#F59E0B")
+            CapsulePhase.HANDOFF -> when (handoffKind) {
+                RiskHandoffKind.SAFETY -> Color.parseColor("#EF4444")
+                RiskHandoffKind.SELF_APP -> Color.parseColor("#8B5CF6")
+                else -> Color.parseColor("#F59E0B")
             }
             else -> Color.parseColor("#2EFFFFFF")
         }
@@ -126,10 +126,10 @@ internal object EdgeCapsuleViewBuilder {
             CapsulePhase.RUNNING, CapsulePhase.SPEAKING -> Color.parseColor("#10B981")
             CapsulePhase.ASKING -> Color.parseColor("#22D3EE")
             CapsulePhase.STOPPED -> Color.parseColor("#9CA3AF")
-            CapsulePhase.HANDOFF -> if (handoffKind == RiskHandoffKind.SAFETY) {
-                Color.parseColor("#EF4444")
-            } else {
-                Color.parseColor("#F59E0B")
+            CapsulePhase.HANDOFF -> when (handoffKind) {
+                RiskHandoffKind.SAFETY -> Color.parseColor("#EF4444")
+                RiskHandoffKind.SELF_APP -> Color.parseColor("#8B5CF6")
+                else -> Color.parseColor("#F59E0B")
             }
             CapsulePhase.HIDDEN -> Color.TRANSPARENT
         }
@@ -149,10 +149,10 @@ internal object EdgeCapsuleViewBuilder {
         val titleColor = when (state.phase) {
             CapsulePhase.SPEAKING -> Color.parseColor("#A7F3D0")
             CapsulePhase.ASKING -> Color.parseColor("#67E8F9")
-            CapsulePhase.HANDOFF -> if (handoffKind == RiskHandoffKind.SAFETY) {
-                Color.parseColor("#FCA5A5")
-            } else {
-                Color.parseColor("#FDE68A")
+            CapsulePhase.HANDOFF -> when (handoffKind) {
+                RiskHandoffKind.SAFETY -> Color.parseColor("#FCA5A5")
+                RiskHandoffKind.SELF_APP -> Color.parseColor("#C4B5FD")
+                else -> Color.parseColor("#FDE68A")
             }
             else -> Color.parseColor("#F8FAFC")
         }

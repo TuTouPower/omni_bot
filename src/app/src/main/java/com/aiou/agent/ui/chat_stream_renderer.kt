@@ -237,14 +237,21 @@ internal object ChatStreamRenderer {
                 container.addView(buildSystemHintPill(context, hint))
             }
             CapsulePhase.HANDOFF -> {
-                val safety = liveSession.effectiveHandoffKind() == RiskHandoffKind.SAFETY
+                val handoffKind = liveSession.effectiveHandoffKind()
                 container.addView(
                     buildSessionActionBar(
                         context = context,
                         primaryLabel = "我已处理，继续",
                         primaryTag = TAG_RESUME_HANDOFF_BTN,
-                        primaryBgRes = if (safety) R.color.danger_accent else R.color.amber_accent,
-                        primaryFgRes = if (safety) android.R.color.white else R.color.amber_button_text,
+                        primaryBgRes = when (handoffKind) {
+                            RiskHandoffKind.SAFETY -> R.color.danger_accent
+                            RiskHandoffKind.SELF_APP -> R.color.self_app_accent
+                            else -> R.color.amber_accent
+                        },
+                        primaryFgRes = when (handoffKind) {
+                            RiskHandoffKind.SAFETY, RiskHandoffKind.SELF_APP -> android.R.color.white
+                            else -> R.color.amber_button_text
+                        },
                         onPrimary = onResumeHandoff,
                         secondaryLabel = "返回欧宝",
                         secondaryTag = TAG_RETURN_APP_BTN,
@@ -543,6 +550,7 @@ internal object ChatStreamRenderer {
             CardVariant.READY -> ContextCompat.getColor(context, R.color.brand_emerald)
             CardVariant.AMBER -> ContextCompat.getColor(context, R.color.amber_accent)
             CardVariant.RED -> ContextCompat.getColor(context, R.color.danger_accent)
+            CardVariant.SELF_APP -> ContextCompat.getColor(context, R.color.self_app_accent)
         }
 
         val outerCard = FrameLayout(context).apply {
@@ -975,13 +983,14 @@ internal object ChatStreamRenderer {
             layoutParams = LinearLayout.LayoutParams(dp(context, 34), dp(context, 34))
         }
 
-    private enum class CardVariant { READY, AMBER, RED }
+    private enum class CardVariant { READY, AMBER, RED, SELF_APP }
 
     private fun classifyVariant(record: TaskRecord): CardVariant = when (record.status) {
         LocalAgentRuntime.STATUS_FINISHED -> CardVariant.READY
         LocalAgentRuntime.STATUS_BLOCKED_RISK -> when (recordHandoffKind(record)) {
             RiskHandoffKind.SAFETY -> CardVariant.RED
-            RiskHandoffKind.CONFIRM, RiskHandoffKind.SELF_APP -> CardVariant.AMBER
+            RiskHandoffKind.CONFIRM -> CardVariant.AMBER
+            RiskHandoffKind.SELF_APP -> CardVariant.SELF_APP
         }
         LocalAgentRuntime.STATUS_ASK_USER, LocalAgentRuntime.STATUS_FINISHED_PARTIAL -> CardVariant.AMBER
         else -> CardVariant.RED

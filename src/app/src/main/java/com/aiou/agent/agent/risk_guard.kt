@@ -7,6 +7,8 @@ internal data class UiSnapshot(
     val passwordField: Boolean = false,
     val suspiciousText: String = "",
     val allowedPackage: Boolean = true,
+    /** suspiciousText 来自 Type 输入内容而非点击标签时为 true：纯输入内容不按按钮标签语境判定。 */
+    val suspiciousTextIsTypedInput: Boolean = false,
     val incomingCall: Boolean = false,
     val callBannerRegions: List<NormalizedRect> = emptyList(),
     val editableFields: List<EditableFieldState> = emptyList(),
@@ -60,7 +62,10 @@ internal object RiskGuard {
 
     fun notice(snapshot: UiSnapshot, riskGuardEnabled: Boolean = true): RiskHandoffNotice? {
         // 动作标签按提交场景判定：品牌子串（如「支付宝」的「支付」）与输入内容不构成支付确认场景。
-        val actionNotice = noticeForText(snapshot.suspiciousText)
+        val actionNotice = noticeForText(
+            text = snapshot.suspiciousText,
+            isTypedInput = snapshot.suspiciousTextIsTypedInput,
+        )
         return when {
             snapshot.incomingCall && riskGuardEnabled -> handoff(
                 RiskHandoffKind.SAFETY,
@@ -120,81 +125,97 @@ internal object RiskGuard {
         )
     }
 
-    private fun noticeForText(text: String): RiskHandoffNotice? = when {
-        text.isBlank() -> null
-        text.contains("删除") -> handoff(
-            RiskHandoffKind.SAFETY,
-            reason = "动作涉及删除操作",
-            message = "动作涉及删除，为避免数据丢失，请本人操作核对后我再继续",
-        )
-        text.contains("密码") -> handoff(
-            RiskHandoffKind.SAFETY,
-            reason = "动作涉及密码输入",
-            message = "操作涉及密码，请本人操作输入或核对后我再继续",
-        )
-        text.contains("系统保护") -> handoff(
-            RiskHandoffKind.SAFETY,
-            reason = "界面受系统保护",
-            message = "当前界面受系统保护，我无法继续操作，请本人操作后我再继续",
-        )
-        text.contains("防截屏") || text.contains("受保护") || text.contains("黑屏") -> handoff(
-            RiskHandoffKind.SAFETY,
-            reason = "受保护黑屏帧（FLAG_SECURE）",
-            message = "当前应用开启了防截屏保护，我无法读取画面，请本人操作后我再继续",
-        )
-        text.contains("来电") -> handoff(
-            RiskHandoffKind.SAFETY,
-            reason = "全屏来电界面",
-            message = "检测到来电界面，已暂停以免误触，请本人操作接听或处理后我再继续",
-        )
-        isTransferCommit(text) -> handoff(
-            RiskHandoffKind.CONFIRM,
-            reason = "涉及转账操作",
-            message = "涉及转账操作，请本人操作核对收款方与金额后我再继续",
-        )
-        isPaymentCommit(text) -> handoff(
-            RiskHandoffKind.CONFIRM,
-            reason = "等待本人确认支付",
-            message = "已到支付确认环节，请本人操作核对金额并完成支付后我再继续",
-        )
-        else -> null
+    private fun noticeForText(text: String, isTypedInput: Boolean = false): RiskHandoffNotice? {
+        val clean = cleanForCommitCheck(text)
+        if (clean.isEmpty()) return null
+        // 删除/密码/收银台/提交订单仅在短标签语境下拦截：长描述文本（如「删除说明…」「密码提示…」）
+        // 不是待执行的按钮标签，不再靠全文子串误停；真实短标签（删除订单/支付密码确认）仍拦截。
+        val isShortLabel = clean.length <= SHORT_LABEL_MAX_CHARS
+        return when {
+            isShortLabel && clean.contains("删除") -> handoff(
+                RiskHandoffKind.SAFETY,
+                reason = "动作涉及删除操作",
+                message = "动作涉及删除，为避免数据丢失，请本人操作核对后我再继续",
+            )
+            isShortLabel && clean.contains("密码") -> handoff(
+                RiskHandoffKind.SAFETY,
+                reason = "动作涉及密码输入",
+                message = "操作涉及密码，请本人操作输入或核对后我再继续",
+            )
+            text.contains("系统保护") -> handoff(
+                RiskHandoffKind.SAFETY,
+                reason = "界面受系统保护",
+                message = "当前界面受系统保护，我无法继续操作，请本人操作后我再继续",
+            )
+            text.contains("防截屏") || text.contains("受保护") || text.contains("黑屏") -> handoff(
+                RiskHandoffKind.SAFETY,
+                reason = "受保护黑屏帧（FLAG_SECURE）",
+                message = "当前应用开启了防截屏保护，我无法读取画面，请本人操作后我再继续",
+            )
+            text.contains("来电") -> handoff(
+                RiskHandoffKind.SAFETY,
+                reason = "全屏来电界面",
+                message = "检测到来电界面，已暂停以免误触，请本人操作接听或处理后我再继续",
+            )
+            // Type 恰输单个支付/转账关键词只是待填内容，不是收银台提交动作，不判提交。
+            isTypedInput && clean in TYPED_EXACT_EXEMPT_KEYWORDS -> null
+            isTransferCommit(clean) -> handoff(
+                RiskHandoffKind.CONFIRM,
+                reason = "涉及转账操作",
+                message = "涉及转账操作，请本人操作核对收款方与金额后我再继续",
+            )
+            isPaymentCommit(clean, isShortLabel) -> handoff(
+                RiskHandoffKind.CONFIRM,
+                reason = "等待本人确认支付",
+                message = "已到支付确认环节，请本人操作核对金额并完成支付后我再继续",
+            )
+            else -> null
+        }
     }
 
     private val PAYMENT_COMMIT_KEYWORDS = listOf("支付", "付款", "结算", "下单")
+    private val TYPED_EXACT_EXEMPT_KEYWORDS = PAYMENT_COMMIT_KEYWORDS + "转账"
     private val COMMIT_EXACT_PHRASES = listOf("提交订单", "确认订单")
     private val COMMIT_SUFFIX_FIRST_CHARS = setOf(
         '页', '面', '确', '成', '完', '订', '环', '界', '流', '台', '给', '到', '向', '购',
         // 真实收款按钮/标签续接：付款码、转账至银行卡、转账汇款、支付方式、支付金额、付款人
         '码', '至', '汇', '方', '金', '人', '户',
+        // 「详/单/账/中」续接为非提交中间页（支付详情/付款单/支付账户/结算中），有意不纳入：
+        // 它们本身不执行付款，下游「确认支付/确认转账」入口仍会被拦截。
     )
+    private val COMMIT_NEGATION_PREFIXES = listOf("取消", "放弃")
+    private val WHITESPACE_REGEX = Regex("\\s+")
 
-    private fun cleanForCommitCheck(text: String): String = text.trim().replace(Regex("\\s+"), "")
+    private fun cleanForCommitCheck(text: String): String = text.trim().replace(WHITESPACE_REGEX, "")
 
     /**
      * 提交场景词边界：关键词位于串尾（确认支付/去付款）或其后首字为场景后缀（支付页/付款成功/转账给…）才算提交。
      * 「支付宝」中「支付」后接「宝」既非串尾也非场景后缀，不构成支付确认；「付款后联系我」中「付款」后接「后」同理。
+     * 关键词紧前为「取消/放弃」时是取消动作（取消支付/放弃付款），不算提交。
      */
     private fun containsCommitKeyword(clean: String, keyword: String): Boolean {
         var index = clean.indexOf(keyword)
         while (index >= 0) {
-            val afterIndex = index + keyword.length
-            if (afterIndex >= clean.length) return true
-            val next = clean[afterIndex]
-            // 场景后缀、金额数字或标点紧随关键词表明提交语境（转账100元/付款：100元）；「宝」「后」等汉字续接不算。
-            if (next in COMMIT_SUFFIX_FIRST_CHARS || !next.isLetter()) return true
+            val negated = index >= 2 && clean.substring(index - 2, index) in COMMIT_NEGATION_PREFIXES
+            if (!negated) {
+                val afterIndex = index + keyword.length
+                if (afterIndex >= clean.length) return true
+                val next = clean[afterIndex]
+                // 场景后缀、金额数字或标点紧随关键词表明提交语境（转账100元/付款：100元）；「宝」「后」等汉字续接不算。
+                if (next in COMMIT_SUFFIX_FIRST_CHARS || !next.isLetter()) return true
+            }
             index = clean.indexOf(keyword, index + 1)
         }
         return false
     }
 
-    private fun isTransferCommit(text: String): Boolean =
-        containsCommitKeyword(cleanForCommitCheck(text), "转账")
+    private fun isTransferCommit(clean: String): Boolean =
+        containsCommitKeyword(clean, "转账")
 
-    private fun isPaymentCommit(text: String): Boolean {
-        val clean = cleanForCommitCheck(text)
+    private fun isPaymentCommit(clean: String, isShortLabel: Boolean): Boolean {
         if (clean.isEmpty()) return false
-        if (clean.contains("收银台")) return true
-        if (COMMIT_EXACT_PHRASES.any { clean.contains(it) }) return true
+        if (isShortLabel && clean.contains("收银台")) return true
+        if (isShortLabel && COMMIT_EXACT_PHRASES.any { clean.contains(it) }) return true
         return PAYMENT_COMMIT_KEYWORDS.any { containsCommitKeyword(clean, it) }
     }
 
@@ -208,6 +229,9 @@ internal object RiskGuard {
     }
 
     const val MAX_HANDOFF_MESSAGE_CHARS = 80
+
+    /** 短标签语境上限：按钮/标签文案通常在此长度内，长描述句不按标签子串判定。 */
+    const val SHORT_LABEL_MAX_CHARS = 12
 
     fun evaluate(snapshot: UiSnapshot, riskGuardEnabled: Boolean = true): RiskVerdict =
         if (reason(snapshot, riskGuardEnabled) == null) RiskVerdict.ALLOW else RiskVerdict.PAUSE
