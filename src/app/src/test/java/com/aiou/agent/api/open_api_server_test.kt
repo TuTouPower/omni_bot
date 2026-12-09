@@ -52,6 +52,7 @@ class OpenApiServerTest {
         var lastObservationIncludeScreenshot = false
         var unpairCalls = 0
         var disconnectCalls = 0
+        var firmwareUpgradeCalls = 0
         var speakCalls = 0
         var executeStarted: CountDownLatch? = null
         var executeGate: CountDownLatch? = null
@@ -108,6 +109,7 @@ class OpenApiServerTest {
         override fun connectPeripheral(token: String?): Boolean = true
         override fun disconnectPeripheral(): Boolean = run { disconnectCalls++; true }
         override fun unpairPeripheral(): Boolean = run { unpairCalls++; true }
+        override fun upgradePeripheralFirmware(token: String?): Boolean = run { firmwareUpgradeCalls++; true }
 
         override fun wakeWordsJson(): JSONObject = JSONObject()
             .put("active_wake_word", "hi")
@@ -360,6 +362,11 @@ class OpenApiServerTest {
         val (port, _) = startServer(runtime)
         assertEquals(200, request(port, "GET", "/v1/peripheral").first)
         assertEquals(200, request(port, "POST", "/v1/peripheral/connect", """{"token":"hid"}""").first)
+        assertEquals(202, request(port, "POST", "/v1/peripheral/firmware-upgrade", """{"token":"hid"}""").first)
+        assertEquals(1, runtime.firmwareUpgradeCalls)
+        runtime.busy = true
+        assertEquals(409, request(port, "POST", "/v1/peripheral/firmware-upgrade", """{"token":"hid"}""").first)
+        runtime.busy = false
         assertEquals(200, request(port, "GET", "/v1/wake-words").first)
         assertEquals(200, request(port, "POST", "/v1/wake-words/select", """{"word_id":"hi"}""").first)
         assertEquals(200, request(port, "POST", "/v1/speech", """{"text":"你好"}""").first)

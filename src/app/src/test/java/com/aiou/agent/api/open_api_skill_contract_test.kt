@@ -36,6 +36,7 @@ class OpenApiSkillContractTest {
             "/v1/peripheral/connect",
             "/v1/peripheral/disconnect",
             "/v1/peripheral/unpair",
+            "/v1/peripheral/firmware-upgrade",
             "/v1/wake-words",
             "/v1/wake-words/select",
             "/v1/speech",

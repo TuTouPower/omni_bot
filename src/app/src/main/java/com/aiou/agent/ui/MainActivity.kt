@@ -34,6 +34,8 @@ import com.aiou.agent.agent.SecretStore
 import com.aiou.agent.agent.StandaloneAgentHost
 import com.aiou.agent.agent.TaskRecord
 import com.aiou.agent.agent.TaskSummaryFormatter
+import com.aiou.agent.bridge.BundledFirmwareComparator
+import com.aiou.agent.bridge.FirmwareUpdateAvailability
 import com.aiou.agent.bridge.HidMicState
 import com.aiou.agent.bridge.HidMode
 import com.aiou.agent.databinding.ActivityMainBinding
@@ -159,6 +161,7 @@ class MainActivity : AppCompatActivity() {
         ThemePreferences.applySaved(this)
         super.onCreate(savedInstanceState)
         StandaloneAgentHost.ensureInitialized()
+        StandaloneAgentHost.refreshBundledFirmware(applicationContext)
         binding = ActivityMainBinding.inflate(layoutInflater)
         binding.root.applyEdgeToEdgeInsets()
         setContentView(binding.root)
@@ -230,6 +233,9 @@ class MainActivity : AppCompatActivity() {
                 }
                 launch {
                     StandaloneAgentHost.peripheralState.collect { render() }
+                }
+                launch {
+                    StandaloneAgentHost.otaState.collect { render() }
                 }
                 launch {
                     StandaloneAgentHost.sessionState.collect { render() }
@@ -609,7 +615,19 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val bannerText = message ?: localDataError
+        val firmwareUpdate = BundledFirmwareComparator.compare(
+            peripheral.fwVersion,
+            StandaloneAgentHost.otaState.value.bundledManifest,
+        )
+        val firmwareHint = if (
+            peripheral.connected &&
+            firmwareUpdate.availability == FirmwareUpdateAvailability.UPDATE_AVAILABLE
+        ) {
+            "外设可升级至配套固件 v${firmwareUpdate.bundledVersion}，不影响当前使用"
+        } else {
+            null
+        }
+        val bannerText = message ?: localDataError ?: firmwareHint
         if (!bannerText.isNullOrBlank()) {
             binding.tvStatus.text = bannerText
             binding.tvStatus.visibility = View.VISIBLE

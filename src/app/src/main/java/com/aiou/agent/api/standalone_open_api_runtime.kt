@@ -10,6 +10,8 @@ import com.aiou.agent.agent.StandaloneAgentHost
 import com.aiou.agent.agent.VlmMultimodalProbe
 import com.aiou.agent.agent.VlmProbeOutcome
 import com.aiou.agent.agent.VlmProfile
+import com.aiou.agent.bridge.BundledFirmwareComparator
+import com.aiou.agent.bridge.FirmwareUpdateAvailability
 import com.aiou.agent.service.AiOuAccessibilityService
 import org.json.JSONArray
 import org.json.JSONObject
@@ -69,6 +71,8 @@ internal class StandaloneOpenApiRuntime(
 
     override fun peripheralJson(): JSONObject {
         val snap = StandaloneAgentHost.peripheralState.value
+        val ota = StandaloneAgentHost.otaState.value
+        val comparison = BundledFirmwareComparator.compare(snap.fwVersion, ota.bundledManifest)
         return JSONObject()
             .put("connected", snap.connected)
             .put("link_summary", snap.linkSummary)
@@ -83,8 +87,22 @@ internal class StandaloneOpenApiRuntime(
             .put("firmware_version", snap.fwVersion)
             .put("ota_slot", snap.otaSlot)
             .put("ota_state", snap.otaState)
+            .put("bundled_firmware_version", ota.bundledManifest?.version ?: JSONObject.NULL)
+            .put("bundled_firmware_sha256", ota.bundledManifest?.sha256 ?: JSONObject.NULL)
+            .put("bundled_firmware_error", ota.bundledError ?: JSONObject.NULL)
+            .put("firmware_update_available", comparison.availability == FirmwareUpdateAvailability.UPDATE_AVAILABLE)
+            .put("firmware_update_status", comparison.availability.name.lowercase())
+            .put("ota_active", ota.active)
+            .put("ota_progress_percent", ota.progressPercent)
             .put("last_error", snap.lastError ?: JSONObject.NULL)
             .put("wake_catalog_error", snap.wakeCatalogError ?: JSONObject.NULL)
+    }
+
+    override fun upgradePeripheralFirmware(token: String?): Boolean {
+        val resolved = token?.trim()?.takeIf { it.isNotEmpty() }
+            ?: store.loadConfig().hidToken
+        if (resolved.isBlank()) return false
+        return StandaloneAgentHost.startBundledOtaUpgrade(context, resolved)
     }
 
     override fun connectPeripheral(token: String?): Boolean {

@@ -20,6 +20,7 @@ android {
 
     androidResources {
         noCompress += "onnx"
+        noCompress += "bin"
     }
 
     buildTypes {
@@ -97,4 +98,28 @@ tasks.register("verifyAsrAssets") {
 // 不能把缺模型错误提前到单测门禁（AC-0004 要求未拉取模型时单测仍可通过）。
 tasks.matching { it.name == "packageDebug" || it.name == "packageRelease" }.configureEach {
     dependsOn("verifyAsrAssets")
+}
+
+// t0126: APK 必须内置当前配套 ESP32-S3 合一固件；缺失或 SHA-256 不符时在打包阶段显式失败。
+val bundledFirmwareDir = layout.projectDirectory.dir("src/main/assets/firmware")
+val firmwareAssetScript = rootProject.projectDir.parentFile.resolve("scripts/sync_firmware_asset.py")
+tasks.register("verifyBundledFirmware") {
+    val outputDir = bundledFirmwareDir.asFile
+    doLast {
+        val execution = providers.exec {
+            commandLine("python3", firmwareAssetScript.absolutePath, "--check", "--output", outputDir.absolutePath)
+            isIgnoreExitValue = true
+        }
+        val result = execution.result.get()
+        if (result.exitValue != 0) {
+            val detail = execution.standardOutput.asText.get() + execution.standardError.asText.get()
+            throw GradleException(
+                "内置配套固件资产缺失或校验失败，已阻断 APK 打包：\n$detail\n" +
+                    "请先运行 ./src/firmware/build.sh，再运行 python3 scripts/sync_firmware_asset.py",
+            )
+        }
+    }
+}
+tasks.matching { it.name == "packageDebug" || it.name == "packageRelease" }.configureEach {
+    dependsOn("verifyBundledFirmware")
 }

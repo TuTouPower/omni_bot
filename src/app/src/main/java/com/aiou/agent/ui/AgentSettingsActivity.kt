@@ -27,6 +27,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -47,6 +48,8 @@ import com.aiou.agent.agent.VlmMultimodalTester
 import com.aiou.agent.agent.VlmProbeOutcome
 import com.aiou.agent.agent.VlmProfile
 import com.aiou.agent.agent.VlmTemplate
+import com.aiou.agent.bridge.BundledFirmwareComparator
+import com.aiou.agent.bridge.FirmwareUpdateAvailability
 import com.aiou.agent.bridge.HidMode
 import com.aiou.agent.api.OpenApiEndpoints
 import com.aiou.agent.api.OpenApiServiceHost
@@ -173,6 +176,7 @@ class AgentSettingsActivity : AppCompatActivity() {
         val activeTheme = ThemePreferences.applySaved(this)
         super.onCreate(savedInstanceState)
         StandaloneAgentHost.ensureInitialized()
+        StandaloneAgentHost.refreshBundledFirmware(applicationContext)
         setContentView(R.layout.activity_agent_settings)
         findViewById<View>(android.R.id.content).applyEdgeToEdgeInsets()
 
@@ -203,7 +207,9 @@ class AgentSettingsActivity : AppCompatActivity() {
         val applyWakeButton = findViewById<Button>(R.id.btnApplyWakeWord)
         val unpairButton = findViewById<Button>(R.id.btnUnpairPeripheral)
         val otaFirmwareInfo = findViewById<TextView>(R.id.tvOtaFirmwareInfo)
+        val otaUpgradeBanner = findViewById<TextView>(R.id.tvOtaUpgradeBanner)
         val otaPackageStatus = findViewById<TextView>(R.id.tvOtaPackageStatus)
+        val oneClickOtaBtn = findViewById<Button>(R.id.btnOneClickOta)
         val selectOtaBtn = findViewById<Button>(R.id.btnSelectOtaFirmware)
         val startOtaBtn = findViewById<Button>(R.id.btnStartOta)
         val abortOtaBtn = findViewById<Button>(R.id.btnAbortOta)
@@ -419,7 +425,32 @@ class AgentSettingsActivity : AppCompatActivity() {
         fun renderOta() {
             val otaSnap = StandaloneAgentHost.otaState.value
             val peripheral = StandaloneAgentHost.peripheralState.value
+            val comparison = BundledFirmwareComparator.compare(
+                peripheral.fwVersion,
+                otaSnap.bundledManifest,
+            )
             otaPackageStatus.text = otaSnap.selectedSummary
+            otaUpgradeBanner.text = when {
+                otaSnap.bundledError != null -> otaSnap.bundledError
+                otaSnap.bundledManifest == null -> "内置配套固件清单尚未生成，请重新安装完整 App"
+                else -> comparison.message
+            }
+            otaUpgradeBanner.setTextColor(
+                ContextCompat.getColor(
+                    this,
+                    if (comparison.availability == FirmwareUpdateAvailability.UPDATE_AVAILABLE) {
+                        R.color.amber_accent
+                    } else {
+                        R.color.text_primary
+                    },
+                )
+            )
+            oneClickOtaBtn.isEnabled = !otaSnap.active && peripheral.connected
+            oneClickOtaBtn.text = if (comparison.availability == FirmwareUpdateAvailability.UPDATE_AVAILABLE) {
+                "一键蓝牙无线升级"
+            } else {
+                "重新刷写内置固件"
+            }
             selectOtaBtn.isEnabled = !otaSnap.active
             startOtaBtn.isEnabled = !otaSnap.active && otaSnap.selectedImage != null && peripheral.connected
             abortOtaBtn.isEnabled = otaSnap.active
@@ -513,6 +544,7 @@ class AgentSettingsActivity : AppCompatActivity() {
             hidToken = hidToken,
             otaProgressText = otaProgressText,
             status = status,
+            oneClickOtaBtn = oneClickOtaBtn,
             selectOtaBtn = selectOtaBtn,
             startOtaBtn = startOtaBtn,
             abortOtaBtn = abortOtaBtn,
@@ -952,23 +984,32 @@ class AgentSettingsActivity : AppCompatActivity() {
             ttsProbe = ttsProbe ?: DisabledTtsHealthProbe,
         )
         val report = ReadinessDiagnostics.evaluate(checkupInput)
+        val guardFirmwareComparison = BundledFirmwareComparator.compare(
+            peripheral.fwVersion,
+            ota.bundledManifest,
+        )
+        val firmwareHint = if (guardFirmwareComparison.availability == FirmwareUpdateAvailability.UPDATE_AVAILABLE) {
+            " · 固件可升级"
+        } else {
+            ""
+        }
         val guardValue: String
         val guardValueColorRes: Int
         val guardDotColorRes: Int?
         if (!report.allReady) {
-            guardValue = "${report.abnormalCount} 项待处理"
+            guardValue = "${report.abnormalCount} 项待处理$firmwareHint"
             guardValueColorRes = R.color.amber_accent
             guardDotColorRes = if (serviceState.sharing) R.color.brand_emerald else R.color.amber_accent
         } else {
             val totalLights = report.lights.size
             when (serviceState.standbyMode) {
                 StandbyMode.STANDALONE -> {
-                    guardValue = "独立待命 · $totalLights/$totalLights 就绪"
+                    guardValue = "独立待命 · $totalLights/$totalLights 就绪$firmwareHint"
                     guardValueColorRes = R.color.esp_online_fg
                     guardDotColorRes = R.color.brand_emerald
                 }
                 StandbyMode.NONE -> {
-                    guardValue = "未开启 · $totalLights/$totalLights 就绪"
+                    guardValue = "未开启 · $totalLights/$totalLights 就绪$firmwareHint"
                     guardValueColorRes = R.color.text_muted
                     guardDotColorRes = null
                 }
@@ -1062,20 +1103,33 @@ class AgentSettingsActivity : AppCompatActivity() {
             onClick = { openSheet(SettingsSheetKind.VOICE_SOURCE) },
         )
 
+        val firmwareComparison = BundledFirmwareComparator.compare(
+            peripheral.fwVersion,
+            ota.bundledManifest,
+        )
         val otaVal = when {
             ota.active -> "升级中 ${ota.progressPercent}%"
-            peripheral.connected && peripheral.fwVersion.isNotBlank() -> "v${peripheral.fwVersion}"
+            firmwareComparison.availability == FirmwareUpdateAvailability.UPDATE_AVAILABLE ->
+                "v${peripheral.fwVersion.removePrefix("v")} → v${firmwareComparison.bundledVersion} 可升级"
+            peripheral.connected && peripheral.fwVersion.isNotBlank() -> "v${peripheral.fwVersion} · 已最新"
             peripheral.connected -> "已连接"
             else -> "未连接"
         }
-        val showOtaDot = peripheral.otaRollbackDetected || ota.selectedImage != null
+        val showOtaDot = peripheral.otaRollbackDetected ||
+            ota.selectedImage != null ||
+            firmwareComparison.availability == FirmwareUpdateAvailability.UPDATE_AVAILABLE
         SettingsUiBuilder.addChevronRow(
             context = this,
             group = groupPeripheral,
             tagValue = SettingsUiBuilder.TAG_ROW_FIRMWARE_OTA,
             label = "固件更新",
             valueText = otaVal,
-            trailingDotColorRes = if (showOtaDot) R.color.danger_accent else null,
+            valueColorRes = if (firmwareComparison.availability == FirmwareUpdateAvailability.UPDATE_AVAILABLE) {
+                R.color.amber_accent
+            } else {
+                R.color.text_muted
+            },
+            trailingDotColorRes = if (showOtaDot) R.color.amber_accent else null,
             addBottomDivider = false,
             onClick = { openSheet(SettingsSheetKind.OTA) },
         )
@@ -1721,18 +1775,32 @@ class AgentSettingsActivity : AppCompatActivity() {
         hidToken: EditText,
         otaProgressText: TextView,
         status: TextView,
+        oneClickOtaBtn: Button,
         selectOtaBtn: Button,
         startOtaBtn: Button,
         abortOtaBtn: Button,
     ) {
+        fun currentToken(): String = hidToken.text.toString().trim().ifEmpty {
+            StandaloneAgentHost.activeHidToken()
+        }
+
+        oneClickOtaBtn.setOnClickListener {
+            val token = currentToken()
+            if (token.isEmpty()) {
+                val msg = "请先填写外设鉴权口令（HID Token）"
+                otaProgressText.text = msg
+                status.text = msg
+                return@setOnClickListener
+            }
+            StandaloneAgentHost.startBundledOtaUpgrade(applicationContext, token)
+        }
+
         selectOtaBtn.setOnClickListener {
             pickOtaFirmware.launch(arrayOf("application/octet-stream", "*/*"))
         }
 
         startOtaBtn.setOnClickListener {
-            val token = hidToken.text.toString().trim().ifEmpty {
-                StandaloneAgentHost.activeHidToken()
-            }
+            val token = currentToken()
             if (token.isEmpty()) {
                 val msg = "请先填写外设鉴权口令（HID Token）"
                 otaProgressText.text = msg

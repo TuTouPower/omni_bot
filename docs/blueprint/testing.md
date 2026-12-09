@@ -12,6 +12,8 @@ project_configured
 
 手机端内置离线语音识别模型需先运行 `python3 scripts/fetch_asr_models.py`（固定 URL + SHA-256，缓存于 `local/sherpa`，产物写入 `src/app/src/main/assets/asr/` 与 `src/app/src/main/jniLibs/arm64-v8a/`）；未拉取模型时 JVM 单测仍可运行，`assembleDebug` 会显式报缺包。合一固件默认禁用 Wi-Fi 且不编译实体键盘。首次运行 `./src/firmware/build.sh --download-models` 获取固定版本模型，之后运行 `./src/firmware/build.sh` 验证离线构建及镜像分区。实机 BLE 控制需在本地提供 `HID_TOKEN`。Wi-Fi TCP 调试通道在同一合一镜像上通过显式 `ENABLE_WIFI_DEBUG=1` 启用。刷写已有数据的控制板前须先用 `scripts/firmware_flash.py backup` 与 `verify-backup` 完成全盘备份校验。
 
+手机端另内置当前配套 ESP32-S3 合一固件应用镜像：先运行 `./src/firmware/build.sh`，再运行 `python3 scripts/sync_firmware_asset.py` 生成被 `.gitignore` 忽略的 `src/app/src/main/assets/firmware/firmware.bin` 与 `manifest.json`（语义版本、芯片 ID、字节数、SHA-256）。`scripts/sync_firmware_asset.py --check` 由 Gradle `verifyBundledFirmware` 在 `packageDebug`/`packageRelease` 阶段执行，缺失、篡改或清单不符即阻断 APK；`:app:testDebugUnitTest` 不依赖该资产，仍可离线运行。设置页连接读取 `ota_info` 后自动比较外设与内置版本，低于内置版本时置顶提供「一键蓝牙无线升级」，一致或更高时显示已最新并允许重刷；手动选择本地 `.bin` 保留为高级调试入口。
+
 `tests/unit/test_firmware_dual_mode.py`、`tests/unit/test_firmware_ble_touch.py` 与 `tests/unit/test_hid_session_firmware.py` 覆盖三路径模式路由（`usb_abs` / `ble_abs` / `ble_rel`）、`ble_mode` 动态切换、BLE 绝对触控报告构造、GATT 越界拒绝、未订阅触控时相对鼠标就绪、按住断连、手势中急停、跨路径点击拒绝及 BLE 配对安全窗超时/主人锁/受控解绑恢复边界；`tests/unit/test_firmware_pairing_window.py` 用可控时钟验证 `PairingWindow`（180s 边界、32 位 `millis()` 回绕、主人回连豁免）与 `PairingResetButton`（20ms 消抖、8s 阈值、录音/人声互斥与释放误触发防护）；`tests/unit/test_firmware_audio.py`、`tests/unit/test_firmware_wake.py` 和 `tests/unit/test_wake_model_package.py` 覆盖音频压缩、分包、VAD、静音、断链清理、模型选择和分区写入。`t0118` 在 `tests/unit/test_hid_session_firmware.py` 增补 `status` 的 `usb`/`ble` 字段、未订阅 HID 时 `ble=unavailable` 与订阅状态变化即时推送断言。`t0127` 在该套件与 `tests/unit/test_firmware_audio.py` 增补 I2S 有效抖动/全零/恒定 DC 的 `mic` 判定、无麦挂起与热恢复、`status.mic` 推送、BOOT 短按无麦请求手机麦、任务态急停释放与带麦启动板载收音；`test_firmware_pairing_window.py` 增补短按释放边沿与 8 秒长按互斥断言；`:app:testDebugUnitTest` 的 `VoiceDialogCoordinatorTest`、`PhoneMicCaptureTest`、`ReadinessCheckupTest`、`BleHogpReadinessAndReconnectTest` 覆盖双形态路由、手机麦 VAD/释放与预卷字节级裁剪、权限懒申请与待命态透明 Activity/通知引导、手机麦单飞与播报态守卫、无麦体检与徽章、状态通知事件分发；`StandaloneStandbyUiTest` 覆盖待命态 `microphone` 前台服务类型切换与启动期零录音权限索取。`t0119` 由 `tests/unit/test_asr_model_fetch.py` 覆盖模型 SHA 校验/缓存命中/缺包退出码，`:app:testDebugUnitTest` 覆盖 `OfflineAsrEngine` 的 PCM 转换、懒加载/预热、取消、空闲释放与重载及资产缺失诊断；真机离线语音链路见「语音交互闭环与日常/测试双模式验收」。
 
 唤醒自愈真机验收前置：一次性通过 `adb shell pm grant com.aiou.agent android.permission.WRITE_SECURE_SETTINGS` 授权（重装机需重授）。该权限只用于刷新 `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES` 重绑 `AiOuAccessibilityService`，不授予手势能力。真机用例见「唤醒自愈真机验收」。
@@ -135,17 +137,17 @@ python3 tests/e2e/test_testapp.py
 |语音与唤醒单测|`pytest tests/unit/test_firmware_audio.py tests/unit/test_firmware_wake.py tests/unit/test_wake_model_package.py -q`（含 `t0127` 麦克风存在性探测）|
 |双形态收音单测|`pytest tests/unit/test_firmware_audio.py tests/unit/test_firmware_pairing_window.py tests/unit/test_hid_session_firmware.py -q` 与 `./src/gradlew -p src :app:testDebugUnitTest --tests "*.VoiceDialogCoordinatorTest" --tests "*.PhoneMicCaptureTest" --tests "*.ReadinessCheckupTest"`|
 |固件离线构建|`./src/firmware/build.sh`（首次 `--download-models`；构建产物 `src/firmware/hid_bridge/build/unified`）|
-|BLE OTA 升级单测|`pytest tests/unit/test_firmware_ota.py tests/unit/test_ble_gatt_uuid_contract.py -q` 与 `./src/gradlew -p src :app:testDebugUnitTest --tests "*.BleOtaTest" --tests "*.OtaSettingsUiTest"`|
+|BLE OTA 升级单测|`pytest tests/unit/test_firmware_ota.py tests/unit/test_firmware_asset_sync.py tests/unit/test_ble_gatt_uuid_contract.py -q` 与 `./src/gradlew -p src :app:testDebugUnitTest --tests "*.BleOtaTest" --tests "*.BundledFirmwareTest" --tests "*.OtaSettingsUiTest"`|
 |真机回归|`python3 tests/e2e/test_testapp.py`（确定性回归，覆盖范围见 `blackbox_verify`）与 `python3 tests/e2e/run_regression.py --mode all`（经端侧开放 API 的多步模型回归，需解锁设备与已开启 API）|
 
 ## BLE OTA 无线升级与回滚验收
 
-- 离线单测由 `tests/unit/test_firmware_ota.py` 覆盖镜像头、字节长度/分块越界、乱序偏移、SHA-256 核验、中断取消、命令互斥与双分区/NVS 保护，由 `BleOtaTest` / `OtaSettingsUiTest` 覆盖手机端 `OtaImageValidator` 校验、窗口确认重传、取消与回滚 UI 反馈、升级与本地任务互斥。
+- 离线单测由 `tests/unit/test_firmware_ota.py` 覆盖镜像头、字节长度/分块越界、乱序偏移、SHA-256 核验、中断取消、命令互斥与双分区/NVS 保护，由 `tests/unit/test_firmware_asset_sync.py` 覆盖内置固件版本/芯片/SHA-256 清单生成与篡改检测，由 `BleOtaTest` / `BundledFirmwareTest` / `OtaSettingsUiTest` 覆盖手机端语义版本比对、`OtaImageValidator` 校验、内置资产双重核验、窗口确认重传、取消与回滚 UI 反馈、升级与本地任务互斥。
 - 真机无线升级验收流程（魅族 20 + ESP32-S3 N16R8，仅依赖电源或充电口且无需电脑）：
-    1. 先经串口使用 `scripts/firmware_flash.py backup` + `verify-backup` 保留 16 MiB 完整备份并确保板载已有 `v0.4.0` 以上支持 OTA 的合一固件。
-    2. 打开取屏 App「端侧 Agent 设置」并连接已配对的 `AI Fei Bluetooth HID`，核验显示当前固件版本号、活动槽位（`app0`）与 `valid` 状态。
-    3. 选中损坏/不合法 `.bin` 文件，确认本地校验拦截（头部非法、芯片 ID 不符、体积超限或完整度错误被固件 `ota_end` 拒收）且不切换启动槽位。
-    4. 选中新版本合一应用镜像（如 `hid_bridge_v0.4.1.bin`），点按「开始无线升级」：核验实时百分比进度（约 39.8 KiB/s、1.2 MB 约 30 s 内完成），升级中点按「中止升级」可在数秒内发送 `ota_abort` 安全取消；完整跑完后外设切换 `app1` 重启、手机自动回连并在新镜像自检通过后展示新版本号与 `app1 | valid`，原有蓝牙配对及 13 套 WakeNet9 唤醒词完好保留。
+    1. 先经串口使用 `scripts/firmware_flash.py backup` + `verify-backup` 保留 16 MiB 完整备份并确保板载已有支持 OTA 的较低版本合一固件；APK 需已执行 `./src/firmware/build.sh` 与 `python3 scripts/sync_firmware_asset.py`。
+    2. 打开取屏 App「端侧 Agent 设置」并连接已配对的 `AI Fei Bluetooth HID`，核验显示当前固件版本号、活动槽位（`app0`）与 `valid` 状态；设置页应自动提示「发现配套新版固件：外设 v旧版本 → 内置 v新版本」并置顶「一键蓝牙无线升级」。
+    3. 点按「一键蓝牙无线升级」：全程不打开系统文件选择器，核验实时百分比进度（约 39.8 KiB/s、1.2 MB 约 30 s 内完成），升级中点按「中止升级」可在数秒内发送 `ota_abort` 安全取消；完整跑完后外设切换 `app1` 重启、手机自动回连并在新镜像自检通过后展示新版本号与 `app1 | valid`，原有蓝牙配对及 13 套 WakeNet9 唤醒词完好保留。
+    4. 回到设置页确认提示切换为「当前外设固件已是最新」，高级入口仍可选本地 `.bin`；选中损坏/不合法 `.bin`，确认本地校验拦截（头部非法、芯片 ID 不符、体积超限或完整度错误被固件 `ota_end` 拒收）且不切换启动槽位。
     5. 演练回滚：向非活跃槽位下发自检失败的测试镜像，外设重启后自检触发 `esp_ota_mark_app_invalid_rollback_and_reboot()` 自动切回上一健康分区，手机回连后界面显式提示已自动回滚及失败槽位名称。
 
 ## 开放 API 与可关闭风险拦截验收

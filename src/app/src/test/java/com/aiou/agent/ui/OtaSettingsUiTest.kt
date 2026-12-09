@@ -421,6 +421,191 @@ class OtaSettingsUiTest {
         assertTrue(snap.lastError?.contains("app1") == true)
     }
 
+    private fun bundledManifestJson(
+        version: String,
+        size: Int,
+        sha: String,
+    ): String = """
+        {
+          "schema": 1,
+          "version": "$version",
+          "chip": "esp32-s3",
+          "chipId": 9,
+          "fileName": "firmware.bin",
+          "sizeBytes": $size,
+          "sha256": "$sha"
+        }
+    """.trimIndent()
+
+    private fun installFakePeripheral(version: String = "0.4.0") {
+        val fakeClient = BleHidClient(object : HidTransport {
+            override fun write(line: String): String = "ok hello"
+            override fun state(): LinkState = LinkState.CONNECTED
+            override fun close() = Unit
+        }, "tok123").apply { connect() }
+        StandaloneAgentHost.installTestPeripheral(
+            client = fakeClient,
+            snapshot = PeripheralStatusSnapshot(
+                connected = true,
+                fwVersion = version,
+                otaSlot = "app0",
+                otaState = "valid",
+            ),
+        )
+    }
+
+    @Test
+    fun `settings shows one click upgrade when peripheral is older and latest status when equal`() {
+        AgentSettingsActivity.secretStoreFactory = { MemorySecrets() }
+        val bundled = makeEsp32S3Binary(2048, version = "0.5.0")
+        StandaloneAgentHost.installTestBundledFirmware(
+            bundledManifestJson("0.5.0", bundled.size, sha256Hex(bundled)),
+            bundled,
+        )
+        installFakePeripheral("0.4.0")
+
+        val controller = Robolectric.buildActivity(AgentSettingsActivity::class.java).setup()
+        val activity = controller.get()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val banner = activity.findViewById<TextView>(R.id.tvOtaUpgradeBanner)
+        val oneClick = activity.findViewById<Button>(R.id.btnOneClickOta)
+        val manualSelect = activity.findViewById<Button>(R.id.btnSelectOtaFirmware)
+        assertTrue(banner.text.toString().contains("0.4.0"))
+        assertTrue(banner.text.toString().contains("0.5.0"))
+        assertTrue(oneClick.isEnabled)
+        assertEquals("一键蓝牙无线升级", oneClick.text.toString())
+        assertTrue("手动选包高级入口必须保留", manualSelect.isEnabled)
+        assertEquals("未选择固件包", activity.findViewById<TextView>(R.id.tvOtaPackageStatus).text.toString())
+
+        installFakePeripheral("0.5.0")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(banner.text.toString().contains("已是最新"))
+        assertEquals("重新刷写内置固件", oneClick.text.toString())
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `one click upgrade reads bundled asset streams progress and completes without file picker`() {
+        AgentSettingsActivity.secretStoreFactory = { MemorySecrets() }
+        val bundled = makeEsp32S3Binary(2048, version = "0.5.0")
+        val sha = sha256Hex(bundled)
+        StandaloneAgentHost.installTestBundledFirmware(
+            bundledManifestJson("0.5.0", bundled.size, sha),
+            bundled,
+        )
+        installFakePeripheral("0.4.0")
+        val commands = java.util.Collections.synchronizedList(mutableListOf<String>())
+        var expectedTotal = 0
+        StandaloneAgentHost.installTestOtaTransport { _, _ ->
+            object : OtaTransport {
+                var reconnected = false
+                var pending = 0
+                var rxTotal = 0
+                val acks = java.util.concurrent.LinkedBlockingQueue<String>()
+
+                override fun isConnected(): Boolean = true
+                override fun maxChunkPayloadBytes(): Int = 496
+                override fun sendControl(command: String): String {
+                    commands.add(command)
+                    return when {
+                        command == "ota_info" && !reconnected ->
+                            """{"version":"0.4.0","slot":"app0","next_slot":"app1","state":"valid","max_bytes":3145728,"rollback_possible":false,"rollback_detected":false,"last_invalid":null,"running_sha256":""}"""
+                        command == "ota_info" && reconnected ->
+                            """{"version":"0.5.0","slot":"app1","next_slot":"app0","state":"valid","max_bytes":3145728,"rollback_possible":true,"rollback_detected":false,"last_invalid":null,"running_sha256":"$sha"}"""
+                        command.startsWith("ota_begin ") -> {
+                            expectedTotal = command.split(' ')[1].toInt()
+                            """{"slot":"app1","chunk_max":496,"window_bytes":960}"""
+                        }
+                        command == "ota_end" -> """{"slot":"app1","reboot":true}"""
+                        else -> "ok"
+                    }
+                }
+
+                override fun writeDataChunk(packet: ByteArray, withResponse: Boolean) {
+                    val payloadLen = packet.size - 4
+                    rxTotal += payloadLen
+                    pending += payloadLen
+                    if (rxTotal == expectedTotal || pending >= 960 || withResponse) {
+                        pending = 0
+                        acks.offer("ack $rxTotal")
+                    }
+                }
+
+                override fun flushAck(expectedTotal: Int, windowAckExpected: Boolean, timeoutMs: Long): String =
+                    acks.poll(timeoutMs, TimeUnit.MILLISECONDS) ?: throw HidLinkException("timeout")
+
+                override fun waitRebootAndReconnect(timeoutMs: Long): Boolean {
+                    reconnected = true
+                    return true
+                }
+            }
+        }
+
+        val controller = Robolectric.buildActivity(AgentSettingsActivity::class.java).setup()
+        val activity = controller.get()
+        activity.findViewById<EditText>(R.id.etHidToken).setText("tok123")
+        activity.findViewById<Button>(R.id.btnOneClickOta).performClick()
+
+        val progressText = activity.findViewById<TextView>(R.id.tvOtaProgress)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline && !progressText.text.toString().contains("升级成功")) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertTrue(progressText.text.toString().contains("升级成功"))
+        assertTrue(progressText.text.toString().contains("0.5.0"))
+        assertTrue(commands.contains("ota_begin ${bundled.size} $sha 4096"))
+        assertEquals(bundled.size, expectedTotal)
+        assertEquals(
+            "一键升级不得影响手动选包高级入口",
+            "未选择固件包",
+            activity.findViewById<TextView>(R.id.tvOtaPackageStatus).text.toString(),
+        )
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `one click refuses corrupted bundled asset before any ota_begin is sent`() {
+        AgentSettingsActivity.secretStoreFactory = { MemorySecrets() }
+        val bundled = makeEsp32S3Binary(2048, version = "0.5.0")
+        StandaloneAgentHost.installTestBundledFirmware(
+            bundledManifestJson("0.5.0", bundled.size, "0".repeat(64)),
+            bundled,
+        )
+        installFakePeripheral("0.4.0")
+        var transportCreated = false
+        val commands = java.util.Collections.synchronizedList(mutableListOf<String>())
+        StandaloneAgentHost.installTestOtaTransport { _, _ ->
+            transportCreated = true
+            object : OtaTransport {
+                override fun isConnected(): Boolean = true
+                override fun maxChunkPayloadBytes(): Int = 496
+                override fun sendControl(command: String): String {
+                    commands.add(command)
+                    return "ok"
+                }
+                override fun writeDataChunk(packet: ByteArray, withResponse: Boolean) = Unit
+                override fun flushAck(expectedTotal: Int, windowAckExpected: Boolean, timeoutMs: Long): String =
+                    "ack $expectedTotal"
+                override fun waitRebootAndReconnect(timeoutMs: Long): Boolean = false
+            }
+        }
+
+        val controller = Robolectric.buildActivity(AgentSettingsActivity::class.java).setup()
+        val activity = controller.get()
+        activity.findViewById<EditText>(R.id.etHidToken).setText("tok123")
+        activity.findViewById<Button>(R.id.btnOneClickOta).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val progressText = activity.findViewById<TextView>(R.id.tvOtaProgress)
+        assertTrue(progressText.text.toString().contains("内置固件"))
+        assertTrue(progressText.text.toString().contains("SHA-256"))
+        assertFalse(transportCreated)
+        assertTrue(commands.none { it.startsWith("ota_begin ") })
+        controller.pause().stop().destroy()
+    }
+
     @Test
     fun `startOta button shows token error on tvOtaProgress when no token is provided`() {
         AgentSettingsActivity.secretStoreFactory = { MemorySecrets() }

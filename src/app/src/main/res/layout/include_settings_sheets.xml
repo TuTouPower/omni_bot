@@ -278,10 +278,43 @@
                     android:textSize="13sp" />
 
                 <TextView
-                    android:id="@+id/tvOtaPackageStatus"
+                    android:id="@+id/tvOtaUpgradeBanner"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_sheet_input"
+                    android:padding="10dp"
+                    android:text="正在读取内置配套固件版本…"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnOneClickOta"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="8dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="一键蓝牙无线升级"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/brand_primary"
+                    app:cornerRadius="10dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:text="高级 / 调试：手动选择本地 .bin 固件"
+                    android:textColor="@color/text_muted"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tvOtaPackageStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
                     android:text="未选择固件包"
                     android:textColor="@color/text_secondary"
                     android:textSize="12.5sp" />
@@ -294,7 +327,7 @@
                     android:layout_marginTop="8dp"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
-                    android:text="选择固件包（.bin）"
+                    android:text="高级：选择本地 .bin 固件"
                     android:textSize="13sp"
                     app:cornerRadius="10dp" />
 
@@ -323,7 +356,7 @@
                         android:layout_weight="1"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
-                        android:text="开始无线升级"
+                        android:text="升级所选文件"
                         android:textColor="#FFFFFF"
                         android:textSize="13.5sp"
                         android:textStyle="bold"

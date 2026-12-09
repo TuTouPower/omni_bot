@@ -180,6 +180,7 @@ Token 是手机上的唯一凭据。不得写入仓库、示例或日志；泄�
 |POST|`/v1/peripheral/connect`|`{"token":"<HID Token>"}`，可省略用本机已存口令|连接外设|
 |POST|`/v1/peripheral/disconnect`|—|断开外设|
 |POST|`/v1/peripheral/unpair`|—|解除外设绑定|
+|POST|`/v1/peripheral/firmware-upgrade`|`{"token":"<HID Token>"}`，可省略用本机已存口令|校验 APK 内置配套固件并一键蓝牙无线升级（202 已开始）|
 |GET|`/v1/wake-words`|—|板载唤醒词与当前词|
 |POST|`/v1/wake-words/select`|`{"word_id":"…"}`|切换板载唤醒词|
 |POST|`/v1/speech`|`{"text":"…"}`|本机离线中文 TTS 播报|

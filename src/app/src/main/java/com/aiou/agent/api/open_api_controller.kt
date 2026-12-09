@@ -131,6 +131,7 @@ internal class OpenApiController(
             }
             listOf("peripheral", "disconnect") -> writeAction(request) { runtime.disconnectPeripheral() }
             listOf("peripheral", "unpair") -> writeAction(request) { runtime.unpairPeripheral() }
+            listOf("peripheral", "firmware-upgrade") -> firmwareUpgrade(request)
             listOf("wake-words") -> readOnly(request) {
                 if (request.method == "GET") ApiHttpResponse.ok(runtime.wakeWordsJson()) else methodNotAllowed()
             }
@@ -540,6 +541,22 @@ internal class OpenApiController(
         if (request.method != "POST") return methodNotAllowed()
         val ok = block()
         return if (ok) ApiHttpResponse.ok() else ApiHttpResponse.error(400, "操作未执行：外设未连接或当前状态不允许")
+    }
+
+    private fun firmwareUpgrade(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        if (gate.isBusy() || runtime.isExecutionBusy()) {
+            return ApiHttpResponse.error(409, "已有任务、原子操作或无线升级在执行，请稍后再试")
+        }
+        val token = bodyOrNull(request)?.optString("token")
+        val accepted = runtime.upgradePeripheralFirmware(token)
+        return if (accepted) {
+            ApiHttpResponse.json(202, JSONObject()
+                .put("status", "running")
+                .put("poll", "/v1/peripheral"))
+        } else {
+            ApiHttpResponse.error(400, "内置固件不可用、外设未连接或当前状态不允许升级")
+        }
     }
 
     private fun readOnly(request: ApiHttpRequest, block: () -> ApiHttpResponse): ApiHttpResponse =

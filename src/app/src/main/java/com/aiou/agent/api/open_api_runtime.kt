@@ -43,6 +43,7 @@ internal interface OpenApiRuntime {
     fun connectPeripheral(token: String?): Boolean
     fun disconnectPeripheral(): Boolean
     fun unpairPeripheral(): Boolean
+    fun upgradePeripheralFirmware(token: String?): Boolean
 
     fun wakeWordsJson(): JSONObject
     fun selectWakeWord(wordId: String): Boolean
