@@ -2,20 +2,23 @@
 
 ## 背景
 
-产品定版：ESP32-S3 控制板由项目方预刷合一固件后整板出售，用户到手只通电绑手机，不接触任何刷机工具。当前固件广播无唯一设备名（`ble_hid.h` 未设名），App 以统一前缀 `AI Fei` 扫描（`ble_gatt_transport.kt` DEVICE_NAME_PREFIX）。用户购买多块板连多台手机时，同场多板同名不可区分，且全部未绑定板配对窗同时打开时存在绑错板、NVS 锁死他机的风险。本 task 固定出厂身份规则：每块板广播名带 MAC 后 6 位十六进制唯一尾缀，板面标签印同尾缀与可扫 QR（内容为蓝牙 MAC），工厂规范保证未绑定出厂。
+无麦 ESP32-S3 外设现行构建脚本（`src/firmware/build.sh`）与分区表（`partitions.csv`）硬编码依赖 `16MB Flash + OPI PSRAM + 6MB srmodels 唤醒词分区`、统一广播名 `AI Fei Bluetooth HID`（多板同场不可区分）、编译期手工 `HID_TOKEN` 口令以及默认满功率无退避广播（10～20 块板同排插近距离通电时易发生广播碰撞与近场邻道阻塞）。同时，无麦控制固件关闭离线语音（`ENABLE_VOICE=0`）后完全不使用外部 PSRAM，应用体积仅约 `1.1 MiB`。本 task 新增无麦通用 4MB 双槽 OTA 构建模式（单一镜像同时兼容 4MB 单口板与 16MB 双口板），并落地基于 MAC 的唯一 BLE 广播名、免手工 `HID_TOKEN` 控制会话、多板射频降功率与错峰广播，以及出厂烧录核验技术文档。
 
 ## 契约区
 
 ### 范围
 
-- 固件 BLE 广播设备名由 MAC 派生唯一尾缀：`AI Fei-<MAC 后 6 位大写十六进制>`，保持 `AI Fei` 前缀不变以兼容现行 App 扫描过滤；派生逻辑抽纯函数头文件（仿 `pairing_window.h` 风格）并补宿主单测。
-- 工厂规范文档 `docs/guides/factory_board.md`：板面 QR 内容格式（蓝牙 MAC 明文或约定 URI）、尾号标签、测试流程（产测机验证后解绑 `unpair`、再装箱）、出厂未绑定检查项（`status` 的 `ble_paired=false`）。
+- 无麦通用 4MB 双槽 OTA 构建档：新增 `partitions_4m.csv`（含 `nvs`、`otadata` 与双应用槽 `app0` / `app1`，不分配 `model` 分区），`src/firmware/build.sh` 支持无麦通用构建模式（`ENABLE_VOICE=0`、`FlashSize=4M`、`PSRAM=disabled`），跳过 `pack_wake_models.py`；保留默认 16MB 带麦合一构建模式不破坏 `standalone` 链路。`scripts/firmware_flash.py` 与 `scripts/sync_firmware_asset.py` 支持 4MB Flash 容量参数与无麦通用镜像校验。
+- 唯一 BLE 广播设备名：由芯片蓝牙 MAC 后 3 字节派生 `AI Fei-<MAC 后 6 位大写十六进制>`，保持 `AI Fei` 前缀兼容扫描过滤；派生逻辑抽独立纯函数头文件并补宿主单测。
+- 免手工 `HID_TOKEN` 控制握手：当编译期 `HID_TOKEN` 为空字符串时，`GattControlSession` 在已通过 BLE SMP 链路加密且命中 NVS 主人（`ownerLink` 有效）的控制会话上接受免口令 `hello` 握手；当编译期显式注入非空 `HID_TOKEN` 时仍严格校验口令，保持既有口令单测兼容。
+- 多板 2.4GHz 射频抗干扰：BLE 初始化将发射功率下调至近场防饱和档位（如 `0 dBm`），并在上电首次广播及断连重广播时引入由蓝牙 MAC 派生的有界确定性抖动退避（如 `0..600 ms`），避免同排插多板集体上电广播信道同步碰撞。
+- 技术规范文档 `docs/guides/factory_board.md`：记录 4MB 通用镜像烧录与回读校验命令、板面 QR 载荷格式（蓝牙 MAC 标准格式）、6 位尾号标签对应规则、产测机验证后 `unpair` 解绑流程与出厂未绑定检查项（`ble_paired=false`）。
 
 ### 非范围
 
-- NFC 贴纸（已弃用，改扫 QR；App 扫码能力归 t0145）。
-- Web Serial 网页刷机站（t0121 parked，不复活）。
-- 固件 OTA 协议与配对窗 180 秒所有权模型不变；USB 描述符不变。
+- USB CDC 虚拟串口控制通道与 Android 双模传输切换（归 `t0149`）。
+- Android App 扫码配对 UI 与 `hidToken` 门禁移除（归 `t0145` / `t0150`）。
+- BLE OTA 传输协议本身与 180 秒配对窗 NVS 主人所有权模型保持不变。
 
 ### 验收标准
 
@@ -25,10 +28,11 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：任意已烧录新固件的 ESP32-S3 板广播名为 `AI Fei-<MAC 后 6 位大写十六进制>`，且 App 以 `AI Fei` 前缀扫描仍可发现该板。
-- [ ] AC-0002：名称派生纯函数宿主单测覆盖：大写十六进制输出、尾缀取 MAC 后 6 位、空/异常 MAC 输入的确定行为；两块不同 MAC 派生名互不相同。
-- [ ] [deploy] AC-0003：真机同场两块板通电，手机 BLE 扫描列表显示两个不同尾缀名，与各自板面标签尾缀一致。
-- [ ] AC-0004：`docs/guides/factory_board.md` 存在且写明 QR 内容格式、尾号标签、产测后解绑再装箱、未绑定出厂检查（`ble_paired=false`）；与固件实现一致。
+- [ ] AC-0001：`src/firmware/build.sh` 无麦 4MB 通用模式离线编译通过，产出的应用镜像小于 `partitions_4m.csv` 单应用槽上限且通过 `sync_firmware_asset.py` 头部/SHA-256 校验；既有 16MB 带麦模式离线编译照常通过。
+- [ ] AC-0002：广播名派生与广播退避纯函数宿主单测覆盖：6 位大写十六进制尾缀、空/异常 MAC 确定性回退、不同 MAC 派生不同名称与不同退避毫秒值（有界区间内确定可复现）。
+- [ ] AC-0003：免口令握手宿主单测覆盖：`HID_TOKEN=""` 时已授权加密链路发送无口令 `hello` 可进入已认证态并执行 `status`/`tap`，未授权链路仍被拒绝；非空 `HID_TOKEN` 构建下错误或空口令仍被拒绝。
+- [ ] [deploy] AC-0004：将 4MB 通用无麦镜像烧录至真板并验证正常启动自检 `valid`、BLE 广播名为 `AI Fei-<6 位尾缀>`、手机扫描可见且免口令握手与 BLE OTA `ota_info` 正常返回。
+- [ ] AC-0005：`docs/guides/factory_board.md` 存在且完整写明 4MB 通用镜像烧录回读校验、QR 内容格式、尾号标签、产测后 `unpair` 解绑及 `ble_paired=false` 出厂检查，无商业无关内容且与固件实现一致。
 
 ### 可测试性声明
 
@@ -38,24 +42,22 @@
 
 <!-- /规范 -->
 
-- AC-0001：广播名派生逻辑可自动测试（宿主单测）；真实射频广播名以 AC-0003 真机替代验证。
-- AC-0003：需备两块真板与目标手机，不可自动测试；以真机扫描截图/日志留证替代，证据路径登记在 progress.md。
+- AC-0004：真实射频广播名、BLE 发射功率生效与真板 4MB 分区表启动自检需物理 ESP32-S3 板与真机验证，以烧录校验日志、扫描截图与 `status`/`ota_info` 回执留证替代，登记于 `progress.md`。其余 AC 均可由编译门禁与宿主单测自动验证。
 
 ## 上下文区
 
-- 关联 spec：docs/specs/standalone_voice_assistant.md
+- 关联 spec：docs/specs/lan_bridge_fleet_control.md
 - 来源：无
 
 ### 有意不测
 
-- 全 MAC 极端碰撞（尾缀相同）：6 位十六进制空间 1677 万，同场百块板碰撞概率约 0.03%，且 App 扫描可展开完整 MAC、标签印全 MAC 兜底，不单列测试。
-- USB 形态设备名：USB HID 无 BLE 名概念，不测。
+- 全 MAC 后 6 位碰撞（1677 万空间同场 20 块板碰撞概率可忽略，板面二维码承载完整 48 位 MAC 精确锁定）。
 
 ### 测试策略
 
-- 固件宿主单测：新增名称派生纯函数头单测，纳入既有固件测试跑法（`tests/unit` 固件相关或固件目录既有测试入口，实施时按现行跑法登记）。
-- 真机验证 AC-0003：两块板接独立供电，魅族 20 扫描截图留证。
-- 文档 AC 一致性：人工核对 QR 格式与固件派生规则、App 契约。
+- 固件宿主单测：新增设备名派生与广播抖动退避单测，扩充 `control_session` 免口令/有口令双分支单测及 `firmware_flash` 4MB 容量参数单测。
+- 离线双档编译校验：分别跑通无麦 4MB 通用构建与 16MB 带麦构建。
+- 真板验证：在 ESP32-S3 真板执行全盘备份校验后刷入 4MB 通用无麦镜像核验 AC-0004。
 
 ### 未知契约清单
 
@@ -65,20 +67,19 @@
 
 <!-- /规范 -->
 
-- ESP-IDF/NimBLE 广播名长度与扫描响应承载 13 字符名称：`UNVERIFIED-SPIKE`，以 AC-0003 真机扫描结果核实；若被截断则改尾缀长度并同步规范文档（属契约内调整，不另立项）。
+- NimBLE 广播载荷承载 13 字符名称 `AI Fei-XXXXXX` 与 `0x1812` HID UUID 是否触发截断：`UNVERIFIED-SPIKE`，以 AC-0004 真机 BLE 扫描核实；若主广播包空间紧缺则将完整名放入 Scan Response 包以确保前缀过滤 100% 可见。
 
 ### 风险与回退
 
-- 风险：改广播名触发 Android 缓存旧绑定（README 已记升级旧 HID 描述符须先移除旧绑定的已知坑）；已售旧板靠既有 BLE OTA 升级后名变化，用户重绑一次。
-- 回退：固件 revert 该 commit 并重烧；App 前缀过滤未变，未升级板仍可被发现。
+- 风险：旧配对手机缓存了旧广播名与旧 GATT 表；文档与 App 侧保留重刷不同分区布局或描述符变更后重新绑定的标准指引。
+- 回退：用 `scripts/firmware_flash.py rollback` 经已校验 16MB 备份字节级恢复真板，代码侧 revert 本提交。
 
 ### 依赖与约束
 
-- 平台：ESP32-S3 N16R8 合一固件；名称尾缀由蓝牙 MAC 后 3 字节派生，不新增 NVS 字段。
-- 安全：配对窗与 NVS 主人所有权不变；出厂未绑定靠工厂流程保证，不靠固件发售模式。
+- 平台：ESP32-S3（`esp32:esp32@4.0.0`），严禁在未执行 `firmware_flash.py backup` + `verify-backup` 前覆盖非空白开发板。
+- 安全：180 秒配对窗与 NVS 主人锁闭机制保持不变。
 
 ### Finalization 时更新的 blueprint
 
-- `docs/blueprint/architecture.md`：单板外设广播名与出厂身份段落补唯一尾缀规则。
-- `src/firmware/hid_bridge/README.md`：配对设备名由统一名改为尾缀名说明。
-- `docs/specs/standalone_voice_assistant.md`：§1 单板形态补出厂唯一名与扫码绑板（t0145 协同）。
+- `docs/blueprint/architecture.md`：固件章节补充无麦 4MB 通用双槽构建档、唯一 BLE 尾缀广播名、免口令加密会话与射频功率/错峰广播说明。
+- `src/firmware/hid_bridge/README.md`：补充 4MB 无麦通用构建参数与广播名规则。

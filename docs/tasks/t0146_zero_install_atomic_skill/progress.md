@@ -1,7 +1,7 @@
 ---
 tid: "t0146"
 slug: "zero_install_atomic_skill"
-title: "零安装 Skill：发现脚本与原子级多设备操控规范"
+title: "双平台零安装群控 Skill：混合发现与多设备操控规范"
 kind: "entry"
 created_at: "2026-12-09T23:40:45+08:00"
 status: "todo"
@@ -14,7 +14,7 @@ review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
-depends_on: "t0148"
+depends_on: "t0151"
 conflicts_with: ""
 note: ""
 ---

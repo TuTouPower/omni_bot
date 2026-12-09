@@ -2,21 +2,25 @@
 
 ## 背景
 
-开放动作面当前只有单点类手势（tap/long_press/swipe）与返回/回桌面及提交类键位（`peripheral_actuator.kt` handleKey 仅 back/home/enter 类）。电脑 Agent 原子操控地图、图片等双指场景时无捏合可用；多任务切换、音量、锁屏也无键位。用户定版要求全部开放。本 task 补捏合手势（跨固件双触点协议）与新键位（最近任务/通知、音量增减、电源键语义），沿用既有三路径（usb_abs/ble_abs/ble_rel）保护与急停可中断约束；ble_rel 相对鼠标无双触点，捏合在该路径显式拒绝并回类型化错误。
+现行开放动作面仅提供单点点击（`tap`）、长按（`long_press`）、惯性滑动（`swipe`）以及基础返回/桌面/提交键位（`peripheral_actuator.kt`）。外部电脑 Agent 在原子级操控地图/图片缩放、短视频双击点赞、滑块验证码与列表拖拽排序、多任务切换、展开通知栏、调节音量或远程锁屏时缺少对应物理手势与系统按键能力。本 task 跨固件双触点协议与 Android 执行桥补齐双指捏合（`pinch`）、双击（`double_tap`）、慢速按住精准拖拽（`drag`）以及五项系统功能键位。
 
 ## 契约区
 
 ### 范围
 
-- 固件：双模 HID 在既有双触点报告基础上增加捏合序列—两触点以中心对称方式同帧移动（放大：间距增大；缩小：间距减小），全程受 `in_mode` 路径保护与 reset/断连/热切换中断释放约束；私有控制协议新增编号 pinch 指令，参数为归一化中心、方向与幅度档。
-- App：新增 `AgentAction.Pinch` 并经 PointerExecutor 三路径分派（相对鼠标路径拒绝）；API 新增 `POST /v1/actions/pinch`（中心 x/y、direction=in|out、magnitude=short|long）。
-- 键位：`POST /v1/actions/key` 新增 combo：`recents`（最近任务）、`notifications`（通知栏）、`volume_up`、`volume_down`、`power`；实现通路按平台能力选定并在契约中写明语义（见验收，power 为锁屏语义，非真实电源键时序）。
-- 兼容：旧固件板收到 pinch 返回明确错误（非静默失败）；既有 tap/swipe/home 归零与回退逻辑单测不回归。
+- 双指捏合缩放 `POST /v1/actions/pinch`：
+    - 固件：在 `usb_abs`（Report ID 10，`MAX_CONTACTS=2`）与 `ble_abs`（Report ID 4，`Contact Count Maximum=2`）多点触控描述符基础上新增 `pinch` 编号控制指令（中心坐标、方向 `in|out`、幅度/起止间距与持续时长），按 MT Protocol B 同步更新 Contact 0 与 Contact 1 的对称移动与抬起报告；全程受 `in_mode` 路径保护、`reset` 急停、断连与 USB/BLE 热切换立即双指释放保护；`ble_rel` 路径在固件与 App 两侧显式拒绝；
+    - App 与 API：新增 `AgentAction.Pinch` 与 `POST /v1/actions/pinch`（归一化中心 `x/y`、`direction=in|out`、`magnitude=short|long`），同步重新生成内置 4MB/16MB 配套固件资产；连接尚未升级的旧固件板时返回明确不支持错误而非静默吞掉。
+- 双击与精准拖拽动作：
+    - `POST /v1/actions/double_tap`：接受归一化 `x/y`（或可选 `interval_ms`，有界默认约 `110 ms`），经 `PointerExecutor` 连续下发两次物理点击，中间受急停即时中断；
+    - `POST /v1/actions/drag`：接受 `x1,y1,x2,y2` 与可选 `hold_ms`（默认约 `450 ms` 触发长按拾取态）、`duration_ms`（默认约 `600 ms` 匀速移动），在起点按下保持进入拾取态后平滑移动至终点并稳态停顿后释放，避免快速 `swipe` 的飞出惯性（同时支持绝对路径与 `ble_rel` 相对路径）。
+- 扩展系统功能键 `POST /v1/actions/key`：在既有 `back`、`home`、`enter`、`search`、`send`、`done`、`go` 基础上新增 `combo`：
+    - `recents`（打开最近任务视图）、`notifications`（展开系统通知栏）、`power`（执行系统锁屏，基于 `AccessibilityService.performGlobalAction` 系统全局动作，非无障碍手势注入，不声明 `canPerformGestures`）；
+    - `volume_up`、`volume_down`（通过外设 Consumer Control 音量键值或系统 `AudioManager` 媒体流步进调节并回读真实音量变化，诚实回报回执）。
 
 ### 非范围
 
-- 三指手势、悬停 hover、压感模拟；真实电源键长按时序（关机菜单）不在范围。
-- 固件 OTA 协议本身不变（新固件经既有 bundled OTA 分发，版本清单由 t0139 链路维护）。
+- 三指及以上多指手势、压感或悬停模拟；真实物理电源键长按关机菜单与息屏硬件唤醒（亮屏唤醒归 `t0151` `/v1/screen/wake`）。
 
 ### 验收标准
 
@@ -26,11 +30,10 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：固件 pinch 指令在 usb_abs 与 ble_abs 路径产生两触点同步对称移动报告；捏合期间 reset、断连或路径热切换立即释放双触点（固件宿主单测覆盖中断语义）。
-- [ ] AC-0002：`POST /v1/actions/pinch` 在 ble_rel 路径返回类型化拒绝（相对鼠标双触点不支持）且不产生任何指针报告；在 abs 路径按 direction/magnitude 下发且回执诚实。
-- [ ] [deploy] AC-0003：真机地图页中心点 pinch out/in 各一次，地图缩放等级变化且中心不漂移（留证：捏合前后截图与手势日志）。
-- [ ] AC-0004：`key` 新增 `recents`、`notifications` 打开对应系统面，`volume_up/down` 实际增减媒体音量，`power` 锁屏；五者回执与真实结果一致，不支持的机型/路径返回类型化错误。
-- [ ] AC-0005：旧固件（无 pinch 能力位）板执行 pinch 返回明确错误而非成功；既有 tap/long_press/swipe 与 home 归零行为单测全绿。
+- [ ] AC-0001：固件宿主单测覆盖 `pinch` 指令：在 `usb_abs` 与 `ble_abs` 产生 Contact 0/1 中心对称同步移动与双触点完整抬起报告；中途收到 `reset`、断连或路径切换立即释放双触点；在 `ble_rel` 返回明确错误且零报告发出。
+- [ ] AC-0002：`POST /v1/actions/pinch`、`POST /v1/actions/double_tap`、`POST /v1/actions/drag` JVM 单测覆盖参数边界、`in_mode` 下发序列、`ble_rel` 对 `pinch` 的类型化拒绝、旧固件不兼容回执、风险护栏复核与急停中断。
+- [ ] AC-0003：`POST /v1/actions/key` 新增 `recents`、`notifications`、`volume_up`、`volume_down`、`power` 五项路由分派与失败回执单测全绿；既有 `tap`/`long_press`/`swipe`/`home` 测试零回归。
+- [ ] [deploy] AC-0004：真机连接已刷入新固件的 ESP32-S3 板，在测试靶场 `testapp` 画板/手势页（或图片/地图页）实测 `pinch` 放大与缩小、`double_tap` 双击识别、`drag` 长按拖拽，以及五项新 `key` 动作均真实生效且留证完整。
 
 ### 可测试性声明
 
@@ -40,23 +43,22 @@
 
 <!-- /规范 -->
 
-- AC-0003：需真板+真机+地图类应用，不可自动测试；以真机捏合前后截图与固件日志留证替代。
-- AC-0004：系统面打开与音量增减可用 JVM 替身测分派逻辑；真实系统行为以真机抽验留证替代（实施时登记）。
+- AC-0004：Android `EventHub` 对双触点 MT Protocol B 缩放手势及系统音量/最近任务/锁屏的真实响应依赖真板与真机系统服务，以真机 `testapp` 手势检测回读/前后截图与日志留证替代，登记于 `progress.md`。其余 AC 均自动测试。
 
 ## 上下文区
 
-- 关联 spec：docs/specs/standalone_voice_assistant.md
+- 关联 spec：docs/specs/lan_bridge_fleet_control.md
 - 来源：无
 
 ### 有意不测
 
-- iOS 目标设备：无（产品仅 Android）。
+- `ble_rel` 相对鼠标模拟双指缩放：单指针鼠标协议在物理与内核层无双触点概念，契约明确拒绝，不测降级模拟。
 
 ### 测试策略
 
-- 固件宿主单测：pinch 指令解析、双触点坐标对称计算、中断释放、旧版本能力位拒绝。
-- App JVM 单测：AgentAction.Pinch 分派与 ble_rel 拒绝、key 新 combo 路由、API 参数校验（沿用既有原子动作测试组织）。
-- 真机 [deploy]：魅族 20 + N16R8 地图缩放与五键位逐项留证。
+- 固件宿主探针单测：双触点对称插值、边界钳制（`0..32767` 不溢出）、`reset` 中断释放、`drag` 保持+移动时序（若固件侧新增或复用 `hold`+`swipe` 组合需验证中间不意外抬指！注：在绝对触控下 `drag` 须保证「按下 → 静止保持 `hold_ms` → 不抬指平滑移至终点 → 释放」，固件侧补充带 `pre_hold_ms` 的 `drag` 指令可确保全程 `Tip Switch=1` 零断触）。
+- App JVM 单测：执行器、路由参数校验与 `ROUTE_SPECS` 契约测试。
+- 真机验证：魅族 20 + `testapp` 手势画板页确定性验证双指缩放、双击、拖拽与系统五键。
 
 ### 未知契约清单
 
@@ -66,20 +68,19 @@
 
 <!-- /规范 -->
 
-- BLE 绝对触控双报告同帧双触点在目标 ROM 的缩放识别（EventHub 是否归类为双指）：`UNVERIFIED-SPIKE`，以 AC-0003 真机为准；若 ROM 不识别则收缩契约为 usb_abs 路径可用、ble_abs 显式回报不可用。
+- BLE HOGP 绝对触控（Report ID 4）双触点分帧/同帧上报在目标 ROM `ScaleGestureDetector` 的识别率：`UNVERIFIED-SPIKE`，实施时在魅族 20 `testapp` 画板手势页实测 `USB_ABS` 与 `BLE_ABS` 双路径缩放事件；若 BLE ATT 单包报告时序需配对 `contactCount=2` 首帧与 `0` 续帧（Linux `hid-multitouch` MT Protocol B 混合模式规范），在宿主探针与真机一次性对齐。
 
 ### 风险与回退
 
-- 风险：双触点报告时序缺陷可能被目标 App 误读为双击或长按；缓解为固件同帧更新与真机地图实证、幅度档有界。
-- 回退：revert App 与固件两侧 commit 并重烧旧固件；API 旧客户端不受新增端点/键位影响。
+- 风险：`drag` 若简单串联独立 `hold` 与 `swipe` 指令会导致中间抬指（`Tip Switch` 归零），使图标拖拽或长按排序失效；实现必须在单条连续按压会话内完成「按下驻留 + 匀速移动 + 释放」。
+- 回退：revert App 与固件提交并重同步旧内置固件资产。
 
 ### 依赖与约束
 
-- depends_on：t0147（原子端点面先行补齐，避免同文件并发冲突；本 task 契约与鉴权基线依赖 t0145 经 t0147 传递）。
-- 约束：捏合必须经既有 `in_mode` 路径保护下发；`power` 语义为锁屏（经系统能力实现），不得伪称真实电源键时序，Skill（t0146）在其后引用此语义。
+- depends_on：t0147（与 `t0147` 顺序修改 `open_api_controller.kt` 避免冲突，并为后续 `t0151` `batch` 提供全量原子手势）。
+- 约束：严禁引入 `canPerformGestures`；所有触控手势必须 100% 经 ESP32 外设硬件产生。
 
 ### Finalization 时更新的 blueprint
 
-- `docs/blueprint/architecture.md`：动作面补捏合与新键位、三路径可用性矩阵。
-- `src/firmware/hid_bridge/README.md`：pinch 指令与双触点时序说明。
-- `docs/specs/standalone_voice_assistant.md`：§2 动作面补双指与系统键位。
+- `docs/blueprint/architecture.md`：动作执行章节补充 `pinch`、`double_tap`、`drag`（不抬指驻留拖拽）与五项系统键的三路径支持矩阵。
+- `src/firmware/hid_bridge/README.md`：补充 `pinch` 与 `drag` 固件协议命令及参数范围。

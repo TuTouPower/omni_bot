@@ -2,25 +2,26 @@
 
 ## 背景
 
-MVP 定版路径：用户只装 App、绑预刷板子、开启「电脑控制」；电脑侧只放一个 Skill，Agent 用系统自带 curl 经 HTTP 操控手机，不在电脑装任何软件、不配对、不抄码。现开放 API 为「Bearer Token 唯一凭据 + 手动抄 IP/Token + 风险拦截仅手机端可改」模型（`docs/blueprint/decisions/20261209_open_api_listen_surface.md`），与定版冲突：局域网内发现即可用、不做验证；风险拦截需可经 API 读写（现状 GET `/v1/settings` 已回 `risk_guard_enabled`，PATCH 写入字段表不含该字段，`open_api_controller.kt` settings 处理）。手机端 VLM 模型配置退出 MVP 主路径（电脑 Agent 为多模态大脑、走原子级端点），首装不再以模型配置拦截就绪态。
+现行开放 API 采用「手动抄写手机 IP + Bearer Token 唯一凭据 + 风险拦截仅限手机设置页修改 + 就绪体检强校验端侧 VLM 模型与手工 `hidToken`」设计（`docs/blueprint/decisions/20261209_open_api_listen_surface.md`），不满足局域网多设备即开即控架构：外部电脑 Agent 需要在局域网零配置自动发现 10～20 台手机、远程批量设置设备名称与分组编号、按需读写 `risk_guard_enabled` 开关；手机端也需要免口令 App 内扫码一键触发系统蓝牙配对。同时，去鉴权后必须收口评审识别的三项安全底线（无障碍快照为空时原子动作 fail-closed、系统锁屏底线与风险开关解耦、急停豁免入站限流）。
 
 ## 契约区
 
 ### 范围
 
-- 「电脑控制」主开关：现开放 API 开关更名/提级为电脑控制（默认关，关 = 不监听），编入首装流程末步的开启动作；开启后局域网请求不校验 Authorization（无头或任意头），端口/限流/体上限/审计日志保持既有；Token 生成、复制、轮换的设置页入口从主路径移除（字段仅作旧快照兼容保留，不再参与鉴权）。
-- 局域网发现广播：电脑控制开启期间经 NsdManager 广播 mDNS 服务 `_aiou._tcp`，实例名 = 设备名；TXT 含 `device_id`、端口、绑定板蓝牙 MAC 与广播名（未绑为 `none`）；板绑定/解绑变化与关闭开关时同步注销或重注册。
-- 设备身份与命名：新增持久 `device_id`（随机生成、随加密快照往返、旧快照缺失时惰性生成）与可编辑设备名（默认机型+短尾）；`GET /v1/health` 增回 `device_id`、`device_name` 与板绑定概要（MAC、广播名、已绑未绑）。
-- 风险拦截 API 可控：PATCH `/v1/settings` 新增可写 `risk_guard_enabled`（布尔），写入即对后续原子与任务闸门生效，须写审计（来源、旧值→新值，不含请求体）；GET `/v1/settings` 回读一致；锁屏与硬急停底线行为保持既有不可关语义。
-- 绑板扫码：App 内扫板面 QR（内容为蓝牙 MAC，格式依 t0144 工厂规范）锁定目标板并发起连接；扫码不可用时列表按广播名尾缀选择（t0144 名规则）。相机权限仅扫码瞬间按需申请。
-- 首装就绪去 VLM 拦截：电脑控制相关就绪判定不再要求 VLM 已配置（原子级路径本不依赖）；未配模型时本地任务入口的既有未配置文案保持，最终以实施时 UI 现状收敛为准并在本 task 记明。
+- 「电脑控制」开关与局域网零鉴权 HTTP：开放 API 开关升级为「电脑控制」（默认关闭，关闭即不监听端口）；开启后局域网 HTTP 请求不再校验 `Authorization` 头（无头或任意头均放行），保留单机执行互斥（`409 BUSY`）、请求体上限、按来源限流与不含请求体正文的 `audit.jsonl` 审计日志；从主设置流移除 Token 生成/复制/轮换入口（配置字段仅作旧快照兼容读取）。
+- 局域网 mDNS 服务广播：电脑控制开启期间经 `NsdManager` 注册 `_aiou._tcp` 服务，实例名跟随 `device_name`；TXT 记录包含 `device_id`、`port`、`edition`、`link`（`usb_cdc` / `ble_gatt` / `none`）及外设标识（已连/已绑板广播名或 MAC，未绑为 `none`）；设备改名、外设链路状态变化或关闭监听时同步刷新或注销服务。
+- 持久设备身份与远程批量命名编组：`AgentConfig` 新增持久 `device_id`（首次生成后随加密快照与备份往返，旧快照升级惰性补齐）、`device_name`（默认机型+短尾）与 `device_group`（默认空字符串）；`GET /v1/health` 返回 `device_id`、`device_name`、`device_group`、`edition`、`busy` 与外设链路概要；新增 `PATCH /v1/device` 允许远程修改 `device_name` 与 `device_group`（校验非空名称与长度上界），立即落盘并更新 mDNS 广播。
+- 风险拦截 API 读写与护栏/急停底线收口：
+    - `PATCH /v1/settings` 新增布尔字段 `risk_guard_enabled` 写入并记录审计日志（来源、旧值→新值），`GET /v1/settings` 回读一致；
+    - 护栏 fail-closed 收口（`review_20261209_231201` A1）：无障碍观察快照为空时拒绝执行除 `Wait`/`Home`/释放外的效应动作；系统锁屏禁触控底线与 `riskGuardEnabled` 解耦（关闭风险拦截后锁屏态依然硬拒绝触控/输入）；
+    - 急停豁免限流（`review_20261209_231201` A5）：`/v1/tasks/stop` 与 `/v1/tasks/{id}/stop` 豁免入站 `429` 限流，确保高频调用下急停永远可达。
+- 免口令 App 内扫码一键配对与尾号列表选板：彻底移除 `ReadinessDiagnostics` 与连接链路中的 `hidTokenConfigured` 拦截项，电脑控制就绪判定不再因未配置端侧 VLM 阻断；新增内置相机扫码解析板面蓝牙 MAC（兼容明文 MAC 或 `aiou://` 参数格式）并直接调用 `BluetoothDevice.createBond()` 在当前界面拉起系统配对弹窗、配对成功后自动建连控制通道；扫码取消或无相机权限时提供按 RSSI 信号强度降序排列的 `AI Fei-*` 候选列表选板配对。
 
 ### 非范围
 
-- 任何配对/批准/连接码/TOFU 流程（已明确放弃）。
-- TLS、公网穿透、云中继、多电脑授权列表。
-- 任务级端点与 LocalAgentRuntime 行为改造（保留现状；MVP Skill 不以任务级为主路径，归 t0146）。
-- 固件广播名改造（t0144）；Skill 文本与发现脚本（t0146）。
+- TLS、公网穿透、云端中继或连接配对码机制。
+- Gradle `bridge` / `standalone` 双变体资产剥离与专属受控首屏重构（归 `t0150`）。
+- 外部电脑端 Skill 文档与跨平台发现脚本（归 `t0146`）。
 
 ### 验收标准
 
@@ -30,14 +31,12 @@ MVP 定版路径：用户只装 App、绑预刷板子、开启「电脑控制」
 
 <!-- /规范 -->
 
-- [ ] AC-0001：电脑控制开启时，局域网客户端无 Authorization 头调用 `/v1/health`、`/v1/observation`、原子动作、`/v1/settings` 均不返回 401；关闭开关后端口停止监听、无响应。
-- [ ] AC-0002：开启期间 mDNS 可发现 `_aiou._tcp` 服务，实例名等于设备名，TXT 含 `device_id`、端口与板 MAC/广播名（未绑板为 `none`）；改设备名后实例名同步变化；关闭开关后服务不再可发现。
-- [ ] AC-0003：`GET /v1/health` 返回 `device_id`、`device_name`、板绑定概要；`device_id` 在重启与快照往返后不变，旧快照升级后自动生成且不丢既有设置。
-- [ ] AC-0004：`PATCH /v1/settings {"risk_guard_enabled": false}` 后 GET 回读为 false 且后续密码框/支付类原子动作不再被风险闸门拦截；改回 true 后拦截恢复；两次写入在审计日志留来源与新旧值；非布尔值返回 400 且配置不变。
-- [ ] AC-0005：风险拦截经 API 关闭后，锁屏状态下原子动作仍被拒、硬急停仍可用（既有底线回归通过）。
-- [ ] AC-0006：App 内扫描板面 QR（蓝牙 MAC）后发起连接目标为该 MAC 板；扫码取消/无相机权限时拒绝原因明确且列表选尾缀路径可用。
-- [ ] AC-0007：未配置任何 VLM 模型时，开启电脑控制并完成绑板后，首页/设置就绪判定给出「电脑控制就绪」且不显示模型未配为阻断项；无障碍未启、外设未连仍显示为缺失项。
-- [ ] [deploy] AC-0008：同一局域网第二台设备运行发现命令，列出的手机名、IP、板尾缀与手机端显示一致；换手机 IP 后重新发现结果随之更新。
+- [ ] AC-0001：电脑控制开启时，无 `Authorization` 头调用 `/v1/health`、`/v1/observation`、原子动作与 `/v1/settings` 均正常响应且不返回 `401`；关闭开关后监听立即停止。
+- [ ] AC-0002：mDNS 广播组装与生命周期单测覆盖：开启期间注册 `_aiou._tcp`，实例名等于 `device_name`，TXT 含 `device_id`、`port`、`edition`、`link` 与外设标识；经 `PATCH /v1/device` 修改 `device_name` / `device_group` 后快照往返一致且触发 mDNS 重注册；关闭监听后注销广播。
+- [ ] AC-0003：`PATCH /v1/settings {"risk_guard_enabled": false}` 后 GET 回读为 `false` 且密码框/支付类原子动作放行，改回 `true` 后恢复拦截，两次变更均写入审计日志（含新旧值）；非布尔输入返回 `400` 且原值不变。
+- [ ] AC-0004：底线回归单测覆盖：(1) `risk_guard_enabled=false` 时锁屏快照下原子点击/输入仍被硬拒绝；(2) 无障碍服务或快照为 `null` 时原子点击/输入被 fail-closed 拒绝（不再跳过护栏直发外设）；(3) 同一来源触发 `429` 限流期间调用 `POST /v1/tasks/stop` 仍返回 `200` 并触发外设释放。
+- [ ] AC-0005：免口令与绑板单测覆盖：空 `hidToken` 与零 VLM 配置下外设已连且无障碍就绪时电脑控制判定为就绪；QR 载荷解析支持标准大小写分隔 MAC 并拒绝非法字符串；RSSI 候选列表按信号由强到弱排序且仅收录 `AI Fei` 前缀设备。
+- [ ] [deploy] AC-0006：真机开启电脑控制并经扫码（或列表选尾号）免口令连上预刷板后，同局域网电脑可发现 `_aiou._tcp` 服务、无鉴权读取 `/v1/health` 并经 `PATCH /v1/device` 将手机改名为 `#01号机` 后重新发现生效。
 
 ### 可测试性声明
 
@@ -47,26 +46,21 @@ MVP 定版路径：用户只装 App、绑预刷板子、开启「电脑控制」
 
 <!-- /规范 -->
 
-- AC-0002：mDNS 注册/注销的 Android 系统行为与 TXT 组装逻辑分离：组装纯逻辑自动测试，真实广播发现以 AC-0008 真机替代验证。
-- AC-0006：相机扫码依赖硬件与权限弹窗，以真机手扫留证替代；MAC 解析与目标锁定逻辑自动测试。
-- AC-0008：需第二台设备与同网环境，不可自动测试；以发现输出留证替代。
+- AC-0006：依赖真机相机/蓝牙配对弹窗、Android `NsdManager` 组播广播与同网电脑联调，不可在 JVM 自动测试；以真机发现输出、改名回读与配对录屏/截图留证替代，登记于 `progress.md`。其余 AC 均通过 JVM 单测自动验证。
 
 ## 上下文区
 
-- 关联 spec：docs/specs/standalone_voice_assistant.md
-- 来源：无
+- 关联 spec：docs/specs/lan_bridge_fleet_control.md
+- 来源：review_20261209_231201（吸收 A1 护栏 fail-closed 与锁屏解耦、A5 急停豁免入站限流、D3 局域网无鉴权裁决）
 
 ### 有意不测
 
-- 蜂窝/VPN/热点异网段发现互通：组播发现受网段限制，MVP 只承诺同局域网；回访地址可达性由既有 0.0.0.0 监听承担。
-- iOS 客户端：无。
+- 跨子网/企业路由器屏蔽组播时的纯 mDNS 互通：组播受网段边界限制，客户端侧同网段 `/24` HTTP 并发探活兜底归 `t0146` 实现与测试。
 
 ### 测试策略
 
-- JVM 单测：HTTP 层无鉴权矩阵（开/关、无头/任意头）、settings PATCH 风险字段校验与回读、health 新字段、快照 v3→新字段兼容往返；沿用现有 OpenApi 单测组织。
-- mDNS TXT 组装与服务名派生纯逻辑单测；NsdManager 注册回调接线以 fake/seam 测状态推进（实施时定 seam）。
-- 风险闸门回归：复用既有 RiskGuard/原子动作单测矩阵，增 API 改关后放行与锁屏底线两用例。
-- 真机 [deploy]：魅族 20 + 电脑同网发现与扫码绑板留证。
+- JVM 单测：无鉴权请求矩阵、`PATCH /v1/device` 与快照升级兼容往返、`risk_guard_enabled` 读写与审计、锁屏/空快照 fail-closed 门禁、限流耗尽下 `stop` 豁免、QR MAC 解析与 RSSI 排序、mDNS TXT 构造与注册回调 seam 测试。
+- 真机联调：魅族 20 + 同网电脑实测扫码免口令配对、mDNS 发现与远程改名。
 
 ### 未知契约清单
 
@@ -76,21 +70,20 @@ MVP 定版路径：用户只装 App、绑预刷板子、开启「电脑控制」
 
 <!-- /规范 -->
 
-- NsdManager 在目标 OEM（Flyme）上多网卡/Wi-Fi 直连场景的注册稳定性与 TXT 更新时效：`UNVERIFIED-SPIKE`，以 AC-0008 真机在 Wi-Fi 与手机热点两种拓扑各验一次；失效时降级为「仅广告不保证 TXT 实时板信息，板状态以 /v1/health 为准」的契约并同步 t0146。
+- Android 原生相机扫码依赖选型（优先检查零模型体积开销的轻量 ZXing core 纯 QR 解码以避免引入数 MB Google Play Services 动态依赖）：`UNVERIFIED-SPIKE`，实施首步核实依赖体积（确保兼容 `t0150` `< 15 MiB` 包体积预算）并在真机实测扫码延迟。
 
 ### 风险与回退
 
-- 风险：去鉴权后同 LAN 任意设备可驱动手机（支付/密码靠风险拦截与锁屏底线兜底）；此为产品明示取舍，需新决策记录取代 `20261209_open_api_listen_surface.md`，且暴露面包含 0.0.0.0 全接口。风险开关可经 API 关闭进一步放大该面，缓解在 t0146 Skill 强制「改关前对话确认+改后回读」与手机端审计留痕。
-- 回退：revert 本 task 实现 commit 即恢复 Token 鉴权与旧设置入口；配置新增字段向后兼容读取可忽略。
+- 风险：零鉴权下同局域网任意主机均可调用开放接口并修改 `risk_guard_enabled`；此为明确架构决策，须新建 `docs/blueprint/decisions/<date>_lan_noauth_discovery.md` 取代 `20261209_open_api_listen_surface.md` 的 Token 条款，并以默认关闭监听、锁屏/硬急停底线与全请求审计作为边界控制。
+- 回退：revert 本提交即可恢复 Bearer Token 校验与旧设置行为；快照新增字段向后兼容可安全忽略。
 
 ### 依赖与约束
 
-- 依赖 t0144 的广播名尾缀与 QR 内容格式（扫码与 TXT 板名以之为准；t0144 未完成时可用完整 MAC 临时对齐，合并前对齐格式）。
-- 约束：HTTP 监听面、限流、体上限、审计格式沿用 t0135 加固结果；快照版本只增字段不删字段。
+- depends_on：t0149（依赖 `t0144` 唯一板名/免口令握手及 `t0149` 的 `usb_cdc`/`ble_gatt` 链路状态字段，使 `/v1/health` 与 mDNS `link` TXT 一次到位）。
+- 约束：严禁因新增扫码组件引入 Google Play Services / GMS 强依赖（国产无 GMS 二手真机必须 100% 离线可用）。
 
 ### Finalization 时更新的 blueprint
 
-- `docs/blueprint/decisions/<date>_lan_noauth_discovery.md`：新增决策，取代 20261209 明文 HTTP+Token 条款，写明无验证威胁模型与风险开关 API 可控边界。
-- `docs/blueprint/architecture.md`：开放 API 段更新为电脑控制模型（去鉴权、mDNS 发现、风险 API 可控、设备身份）。
-- `docs/specs/standalone_voice_assistant.md`：§6 按定版重写（去鉴权与发现、风险拦截双端可控），并登记本 task。
-- `docs/guides/open_api.md`：重写为面向用户的电脑控制说明（同网前提、开关位置、风险提示）。
+- `docs/blueprint/decisions/<date>_lan_noauth_discovery.md`：记录局域网零鉴权发现、风险开关双端可控及 fail-closed 底线决策，标注取代 `20261209_open_api_listen_surface.md` 中 Token 鉴权条款。
+- `docs/blueprint/architecture.md`：更新开放 API 鉴权/发现模型、设备身份与免口令绑板链路。
+- `docs/guides/open_api.md`：更新为零鉴权电脑控制开启、发现与风险边界指南。

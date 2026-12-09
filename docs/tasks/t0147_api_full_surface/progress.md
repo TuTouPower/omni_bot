@@ -1,7 +1,7 @@
 ---
 tid: "t0147"
 slug: "api_full_surface"
-title: "开放 API 全量补齐（应用列表/剪贴板/备份/设置全字段等）"
+title: "开放 API 基础能力全量补齐与二进制直出截图端点"
 kind: "entry"
 created_at: "2026-12-09T23:44:56+08:00"
 status: "todo"
@@ -14,7 +14,7 @@ review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
-depends_on: "t0145"
+depends_on: "t0150"
 conflicts_with: ""
 note: ""
 ---

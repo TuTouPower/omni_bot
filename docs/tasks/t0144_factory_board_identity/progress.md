@@ -1,7 +1,7 @@
 ---
 tid: "t0144"
 slug: "factory_board_identity"
-title: "预刷出售板唯一 BLE 名与板面标签规范"
+title: "无麦通用 4MB 双槽固件、唯一 BLE 广播名、免口令与多板射频错峰"
 kind: "entry"
 created_at: "2026-12-09T23:40:44+08:00"
 status: "todo"

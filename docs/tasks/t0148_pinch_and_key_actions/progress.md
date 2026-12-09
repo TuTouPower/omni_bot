@@ -1,7 +1,7 @@
 ---
 tid: "t0148"
 slug: "pinch_and_key_actions"
-title: "捏合手势与最近任务/音量/电源键动作补齐"
+title: "双指捏合、双击、精准拖拽手势与系统功能键补齐"
 kind: "entry"
 created_at: "2026-12-09T23:44:57+08:00"
 status: "todo"

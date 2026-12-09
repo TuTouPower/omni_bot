@@ -1,7 +1,7 @@
 ---
 tid: "t0145"
 slug: "lan_discovery_noauth_risk_api"
-title: "电脑控制去鉴权、局域网 mDNS 发现与风险拦截 API 可控"
+title: "局域网零鉴权电脑控制、mDNS 发现、设备身份编组与护栏底线收口"
 kind: "entry"
 created_at: "2026-12-09T23:40:45+08:00"
 status: "todo"
@@ -14,7 +14,7 @@ review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
-depends_on: ""
+depends_on: "t0149"
 conflicts_with: ""
 note: ""
 ---
