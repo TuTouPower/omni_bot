@@ -62,8 +62,12 @@ import com.aiou.agent.service.SeamlessRecoveryCoordinator
 import com.aiou.agent.service.StandbyMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import java.util.concurrent.atomic.AtomicReference
 import okio.buffer
 import okio.source
 import java.util.zip.ZipInputStream
@@ -130,6 +134,8 @@ class AgentSettingsActivity : AppCompatActivity() {
     private var pendingConnectAction: (() -> Unit)? = null
     private var editingVlmProfileId: String? = null
     private var vlmEditorGeneration = 0
+    private var activeProbeJob: Job? = null
+    private val activeProbeCall = AtomicReference<Call?>()
     private var runtimeLogUsedBytes: Long = 0L
     private var renderingOpenApi: Boolean = false
     private val vlmTester: VlmMultimodalTester by lazy {
@@ -1293,6 +1299,8 @@ class AgentSettingsActivity : AppCompatActivity() {
         findViewById<EditText>(R.id.etVlmKey).setText(profile?.apiKey.orEmpty())
         findViewById<EditText>(R.id.etVlmModel).setText(profile?.model.orEmpty())
         findViewById<TextView>(R.id.tvVlmProbeStatus).text = ""
+        findViewById<Button>(R.id.btnTestVlm).isEnabled = true
+        findViewById<Button>(R.id.btnSaveVlmProfile).isEnabled = true
         findViewById<View>(R.id.llVlmEditor).visibility = View.VISIBLE
         findViewById<View>(R.id.btnDeleteVlmProfile).visibility = if (profile == null) View.GONE else View.VISIBLE
     }
@@ -1300,6 +1308,8 @@ class AgentSettingsActivity : AppCompatActivity() {
     private fun closeVlmEditor() {
         editingVlmProfileId = null
         vlmEditorGeneration++
+        activeProbeJob?.cancel()
+        activeProbeCall.get()?.cancel()
         findViewById<View>(R.id.llVlmEditor).visibility = View.GONE
         findViewById<TextView>(R.id.tvVlmProbeStatus).text = ""
     }
@@ -1328,11 +1338,31 @@ class AgentSettingsActivity : AppCompatActivity() {
         saveButton.isEnabled = false
         probeStatus.text = "正在测试连接与多模态看图能力…"
         val generation = vlmEditorGeneration
-        lifecycleScope.launch {
-            val outcome = withContext(Dispatchers.IO) { vlmTester.probe(profile) }
+        val probeCall = AtomicReference<Call?>()
+        val probeCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val job = lifecycleScope.launch {
+            val deferred = async(Dispatchers.IO) {
+                vlmTester.probe(
+                    profile,
+                    { call ->
+                        probeCall.set(call)
+                        activeProbeCall.set(call)
+                        // 登记前已被取消的竞态窗口：登记瞬间立即取消已登记的 Call。
+                        if (probeCancelled.get()) call.cancel()
+                    },
+                    { probeCancelled.get() },
+                )
+            }
+            val outcome = try {
+                deferred.await()
+            } catch (error: CancellationException) {
+                // 外层取消（销毁/关闭编辑器）时 await 立即恢复，先取消本轮在途 Call 再向上抛。
+                probeCancelled.set(true)
+                probeCall.get()?.cancel()
+                throw error
+            }
             if (generation != vlmEditorGeneration) {
-                testButton.isEnabled = true
-                saveButton.isEnabled = true
+                // 旧探测迟到返回：当前编辑器状态可能正由新一轮探测占用，不触碰按钮。
                 return@launch
             }
             probeStatus.text = outcome.message
@@ -1342,6 +1372,7 @@ class AgentSettingsActivity : AppCompatActivity() {
             testButton.isEnabled = true
             saveButton.isEnabled = true
         }
+        activeProbeJob = job
     }
 
     private suspend fun persistVlmProfile(profile: VlmProfile, outcome: VlmProbeOutcome) {
@@ -1357,10 +1388,9 @@ class AgentSettingsActivity : AppCompatActivity() {
         currentConfig = updated
         renderVlmProfiles()
         renderGroupedSummary()
-        findViewById<TextView>(R.id.tvVlmProbeStatus).text = outcome.message + "，已保存。"
         closeVlmEditor()
         findViewById<TextView>(R.id.tvConfigStatus).text =
-            "已保存模型：${profile.displayName}（当前激活：${currentConfig.activeVlmProfile()?.displayName ?: "无"}）"
+            "已保存模型：${profile.displayName}（当前激活：${currentConfig.activeVlmProfile()?.displayName ?: "无"}）。${outcome.message}"
     }
 
     private fun deleteEditingProfile() {
