@@ -429,7 +429,7 @@ internal object StandaloneAgentHost {
         }
     }
 
-    /** 清空全部任务对话记录并同步刷新界面流，保留配置、密钥、用户记忆与调试配对。 */
+    /** 清空全部任务对话记录并同步刷新界面流，保留配置、密钥与用户记忆。 */
     fun clearTaskHistory(store: LocalAgentStore) {
         store.clearRecords()
         sessionFlow.update { current ->

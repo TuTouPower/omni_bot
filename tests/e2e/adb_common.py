@@ -8,13 +8,6 @@ import re
 import shlex
 import shutil
 import subprocess
-import sys
-from pathlib import Path
-
-_SCRIPT_DIR = Path(__file__).resolve().parent
-_SCRIPTS_DIR = _SCRIPT_DIR.parents[1] / "scripts"
-if str(_SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(_SCRIPTS_DIR))
 
 TEST_APP = "com.aiou.testapp"
 TEST_APP_SET_TEXT_ACTION = "com.aiou.testapp.action.SET_TEXT"

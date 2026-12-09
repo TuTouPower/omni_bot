@@ -175,6 +175,3 @@ class OpenApiClient:
 
     def get_runtime_log(self, log_id: str) -> dict:
         return self._request("GET", f"/v1/runtime-logs/{log_id}")
-
-    def stop_task(self, task_id: str) -> dict:
-        return self._request("POST", f"/v1/tasks/{task_id}/stop")

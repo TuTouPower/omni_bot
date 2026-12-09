@@ -1,10 +1,15 @@
 package com.aiou.agent.agent
 
+import com.aiou.agent.api.ApiAuditLog
 import com.aiou.agent.ui.MainActivity
 import com.aiou.agent.ui.SettingsSheetKind
 import com.aiou.agent.service.AiOuAccessibilityService
 import com.aiou.agent.service.StandbyMode
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.Executor
 import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -67,7 +72,43 @@ class MacScreenSharingRemovalTest {
 
     @Test
     fun `api audit and runtime log json do not embed retired receiver fields`() {
-        val encoded = JSONObject(AgentState().encode())
-        assertFalse(encoded.has("pairing"))
+        val root = Files.createTempDirectory("pairing-fence").toFile()
+
+        ApiAuditLog(root).append(
+            remoteAddress = "127.0.0.1:1",
+            method = "GET",
+            path = "/v1/tasks/current",
+            status = 200,
+            requestBytes = 0,
+            elapsedMs = 3,
+        )
+        val auditLine = File(root, ApiAuditLog.FILE_NAME).readText().trim()
+        val audit = JSONObject(auditLine)
+        assertFalse("审计 JSON 不得含已退役 pairing 字段: $auditLine", audit.has("pairing"))
+        assertEquals("GET", audit.optString("method"))
+        assertEquals("/v1/tasks/current", audit.optString("path"))
+        assertEquals(200, audit.optInt("status"))
+
+        val direct = Executor { it.run() }
+        val store = RuntimeLogStore(
+            root = File(root, "logs"),
+            quotaBytes = { 100L * 1024 * 1024 },
+            ioExecutor = direct,
+        )
+        store.beginTask(
+            goal = "打开列表页",
+            model = "vlm-1",
+            baseUrl = "https://vlm.example.com/v1",
+            startedAtMs = 1_000L,
+            taskId = "task-pairing",
+        )
+        val steps = File(File(root, "logs"), "task-pairing")
+            .resolve(RuntimeLogStore.STEPS_FILE)
+            .readText()
+        val firstLine = steps.lineSequence().first()
+        val taskStart = JSONObject(firstLine)
+        assertEquals(RuntimeLogStore.KIND_TASK_START, taskStart.optString("kind"))
+        assertFalse("运行日志 JSONL 不得含已退役 pairing 字段: $firstLine", taskStart.has("pairing"))
+        assertFalse(steps.contains("pairing"))
     }
 }

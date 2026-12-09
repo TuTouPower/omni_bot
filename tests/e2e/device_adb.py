@@ -63,11 +63,6 @@ class DeviceAdb(AdbBase):
         if state != "device":
             raise DeviceError(f"ADB 设备状态为 {state}，请先连接并授权")
 
-    def installed_version(self, package: str = APP) -> str:
-        output = self.shell_text(f"dumpsys package {package}")
-        match = re.search(r"versionName=(\S+)", output)
-        return match.group(1) if match else "unknown"
-
     def ensure_test_app(self) -> None:
         if not self.shell_text(f"pm path {TEST_APP}").startswith("package:"):
             raise DeviceError("测试 App 未安装，请先运行 ./src/gradlew -p src :testapp:installDebug")
@@ -95,11 +90,6 @@ class DeviceAdb(AdbBase):
     def _parse_screen_size(window: str) -> tuple[int, int] | None:
         size = re.search(r"\bcur=(\d+)x(\d+)", window)
         return (int(size.group(1)), int(size.group(2))) if size else None
-
-    def is_unlocked(self) -> bool:
-        power = self.shell_text("dumpsys power")
-        window = self.shell_text("dumpsys window")
-        return bool(self._parse_unlocked(power, window))
 
     def screen_state(self) -> DeviceWindowState:
         power = self.shell_text("dumpsys power")

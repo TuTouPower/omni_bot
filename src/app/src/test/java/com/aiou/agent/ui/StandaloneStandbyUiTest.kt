@@ -189,6 +189,37 @@ class StandaloneStandbyUiTest {
         assertTrue("通知栏急停必须下发外设 reset 释放", resetLatch.await(2, TimeUnit.SECONDS))
     }
 
+    @Test
+    fun `main page hard stop button cancels in-flight callback and releases host peripheral`() {
+        val secrets = InMemorySecrets()
+        MainActivity.secretStoreFactory = { secrets }
+        LocalAgentStore(RuntimeEnvironment.getApplication(), secrets).saveConfig(
+            testAgentConfig(
+                vlmBaseUrl = "https://vlm.example.com",
+                vlmApiKey = "test-key",
+                vlmModel = "vlm-1",
+            )
+        )
+        val resetLatch = CountDownLatch(1)
+        val transport = StubTransport(onReset = { resetLatch.countDown() })
+        val client = BleHidClient(transport, "tok").apply { connect() }
+        StandaloneAgentHost.installTestPeripheral(client)
+        StandaloneAgentHost.ensureInitialized()
+
+        var inFlightCancelled = false
+        AgentStopHub.controller().register { inFlightCancelled = true }
+
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
+            shadowOf(Looper.getMainLooper()).idle()
+            controller.get().findViewById<Button>(R.id.btnMainHardStop).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+
+        assertTrue("主页急停按钮必须取消在途请求", inFlightCancelled)
+        assertTrue(AgentStopHub.controller().isStopped())
+        assertTrue("主页急停按钮必须下发外设 reset 释放", resetLatch.await(2, TimeUnit.SECONDS))
+    }
+
     // 原 `settings applies connected board wake word and releases HID through hard stop` 断言界面直出原始拼音 "nihaoxiaozhi"/"sophia"，随唤醒词中文化语义失效，已按 AGENTS.md 替换为中文展示 + 底层 ID 下发验证。
     @Test
     fun `settings displays localized chinese wake words while sending firmware word ids and releases HID`() {

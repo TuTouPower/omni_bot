@@ -7,10 +7,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-SCRIPTS_DIR = SCRIPT_DIR.parents[1] / "scripts"
-for _path in (SCRIPTS_DIR, SCRIPT_DIR):
-    if str(_path) not in sys.path:
-        sys.path.insert(0, str(_path))
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 from adb_common import TEST_APP
 from device_adb import DeviceAdb as Adb
 

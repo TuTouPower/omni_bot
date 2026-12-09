@@ -1,0 +1,11 @@
+{
+  "tid": "t0137",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "bc2a4992df376e64e2a6c1757de66165ef5e42dd",
+  "tests": "`pytest tests/unit/test_adb_common.py tests/unit/test_harness_api.py tests/unit/test_e2e_regression.py -q` → 27 passed；新增 4 用例单独复跑 → 4 passed；`./src/gradlew -p src :app:testDebugUnitTest --tests 'com.aiou.agent.agent.MacScreenSharingRemovalTest' --tests 'com.aiou.agent.ui.StandaloneStandbyUiTest'` → BUILD SUCCESSFUL；`py_compile` 相关 Python 文件通过；基线复现脚本修复后 12 项全 absent",
+  "blackbox": "无（死代码删除与离线测试补缺，未触及用户可观察行为）",
+  "review": "无（delivery_mode=direct，跳过独立审阅）",
+  "follow_up_tasks": [],
+  "findings": []
+}

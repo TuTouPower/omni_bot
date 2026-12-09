@@ -43,10 +43,6 @@ internal class SharingNotification(private val context: Context) {
             .build()
     }
 
-    fun show(standalone: Boolean = false) {
-        manager.notify(ID, build(standalone))
-    }
-
     private fun openIntent(): PendingIntent = PendingIntent.getActivity(
         context,
         0,

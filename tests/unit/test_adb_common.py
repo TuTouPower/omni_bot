@@ -87,7 +87,6 @@ def test_device_adb_and_testapp_share_adb_common_layer(monkeypatch):
     assert "input tap 120 340" in shell_cmds
     assert "input swipe 10 20 30 40 250" in shell_cmds
     assert "input keyevent KEYCODE_BACK" in shell_cmds
-    assert "input keyevent KEYCODE_BACK" in shell_cmds
     assert "input tap 200 300" in shell_cmds
     assert "input swipe 200 300 200 300 700" in shell_cmds
     assert "input swipe 200 300 150 310 300" in shell_cmds

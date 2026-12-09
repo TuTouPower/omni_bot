@@ -5,6 +5,7 @@ import pytest
 from flow_benchmark import ObservationSample, WindowState
 from flow_kpis import HarnessRunResult, HarnessStepRecord
 from harness_api import HarnessApiError
+import run_regression
 from run_regression import (
     DEFAULT_SCENARIOS,
     FORM_TEXT,
@@ -12,6 +13,7 @@ from run_regression import (
     RegressionScenario,
     build_api_runner,
     build_parser,
+    resolve_api_client,
     run_scenarios,
     select_scenarios,
 )
@@ -388,3 +390,55 @@ def test_runner_result_history_is_exposed_for_kpi_aggregation():
             duration_ms=200,
         )
     ]
+
+
+class _FakeOkClient:
+    def __init__(self, base_url, token, timeout=15.0):
+        self.base_url = base_url
+        self.token = token
+
+    def health(self):
+        return {"ok": True}
+
+
+class _FakeUnhealthyClient(_FakeOkClient):
+    def health(self):
+        return {"ok": False}
+
+
+def test_resolve_api_client_rejects_missing_token(monkeypatch):
+    monkeypatch.delenv("OMNI_BOT_API_TOKEN", raising=False)
+    args = build_parser().parse_args([])
+
+    with pytest.raises(HarnessApiError, match="缺少开放 API Token"):
+        resolve_api_client(args)
+
+
+def test_resolve_api_client_rejects_unhealthy_api(monkeypatch):
+    monkeypatch.setattr(run_regression, "OpenApiClient", _FakeUnhealthyClient)
+    args = build_parser().parse_args(
+        ["--api-url", "http://127.0.0.1:9999", "--api-token", "token"]
+    )
+
+    with pytest.raises(HarnessApiError, match="健康检查未通过"):
+        resolve_api_client(args)
+
+
+def test_resolve_api_client_defaults_to_adb_forward(monkeypatch):
+    calls = []
+
+    class FakeAdb:
+        def __init__(self, serial=None):
+            pass
+
+        def run(self, *argv):
+            calls.append(argv)
+
+    monkeypatch.setattr(run_regression, "DeviceAdb", FakeAdb)
+    monkeypatch.setattr(run_regression, "OpenApiClient", _FakeOkClient)
+    args = build_parser().parse_args(["--api-token", "token", "--api-port", "8766"])
+
+    client = resolve_api_client(args)
+
+    assert calls == [("forward", "tcp:8766", "tcp:8766")]
+    assert client.base_url == "http://127.0.0.1:8766"

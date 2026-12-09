@@ -73,6 +73,11 @@ def test_open_api_client_sends_bearer_and_parses_json(api_server):
     assert handler.requests[1]["body"] == {"goal": "打开列表页"}
 
 
+def test_open_api_client_rejects_empty_token():
+    with pytest.raises(HarnessApiError, match="缺少开放 API Bearer Token"):
+        OpenApiClient("http://127.0.0.1:8765", "")
+
+
 def test_open_api_client_surfaces_status_and_body_on_error(api_server):
     server, handler = api_server
     handler.routes["/v1/health"] = (401, {"error": "缺少或错误 Token"})
