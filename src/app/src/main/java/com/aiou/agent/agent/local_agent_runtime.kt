@@ -68,7 +68,7 @@ internal class LocalAgentRuntime(
             }
             when (val resolution = runSingleStep(goal, actionStep, session)) {
                 is AgentStepResolution.Terminate -> {
-                    if (loggedBlockedStep != actionStep) {
+                    if (loggedBlockedStep != actionStep && !isNormalTerminalStatus(resolution.result.status)) {
                         recordBlocked(
                             actionStep,
                             "terminal",
@@ -368,5 +368,14 @@ internal class LocalAgentRuntime(
         const val STATUS_MAX_STEPS = "max_steps"
         const val STATUS_MAX_TIME = "max_time"
         private const val MAX_CONSECUTIVE_TOOL_CALLS = 4
+
+        /** 正常收尾终态不写 blocked/terminal 风险行，仅风险停手与异常终止写入。 */
+        internal fun isNormalTerminalStatus(status: String): Boolean = status in setOf(
+            STATUS_FINISHED,
+            STATUS_FINISHED_PARTIAL,
+            STATUS_ASK_USER,
+            STATUS_MAX_STEPS,
+            STATUS_MAX_TIME,
+        )
     }
 }

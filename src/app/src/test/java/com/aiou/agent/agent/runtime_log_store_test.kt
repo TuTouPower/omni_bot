@@ -234,7 +234,8 @@ class RuntimeLogStoreTest {
         store.finishTask(taskId, RunResult(LocalAgentRuntime.STATUS_FINISHED, 1), RuntimeStepSnapshot(), 1_300L)
 
         val output = ByteArrayOutputStream()
-        store.exportZip(output)
+        val exportedCount = store.exportZip(output)
+        assertEquals(3, exportedCount)
 
         val entries = mutableMapOf<String, ByteArray>()
         ZipInputStream(output.toByteArray().inputStream()).use { zip ->
@@ -245,10 +246,212 @@ class RuntimeLogStoreTest {
                 entry = zip.nextEntry
             }
         }
+        assertEquals(entries.size, exportedCount)
         assertTrue(entries.containsKey("zip-task/task.json"))
         assertTrue(entries.containsKey("zip-task/steps.jsonl"))
         assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5), entries.getValue("zip-task/step_0001.jpg"))
         assertTrue(entries.getValue("zip-task/steps.jsonl").toString(Charsets.UTF_8).contains("\"kind\":\"step\""))
+    }
+
+    @Test
+    fun `retry step keeps both frames under attempt-suffixed names`() {
+        val root = newRoot()
+        val store = store(root)
+        val taskId = store.beginTask("重试", "m", "u", 1_000L, taskId = "retry-task")
+        store.appendStep(taskId, 1, frame(bytes = byteArrayOf(1)), observation(), stepPayload(), null, emptySet(), 1_100L)
+        store.appendStep(taskId, 1, frame(seq = 8, bytes = byteArrayOf(2, 2)), observation(), stepPayload(frameDecision(8)), null, emptySet(), 1_200L)
+        store.appendStep(taskId, 2, frame(seq = 9, bytes = byteArrayOf(3)), observation(), stepPayload(frameDecision(9)), null, emptySet(), 1_300L)
+
+        val dir = File(root, taskId)
+        val stepLines = File(dir, "steps.jsonl").readLines().map { JSONObject(it) }.filter { it.getString("kind") == "step" }
+        assertEquals(
+            listOf("step_0001.jpg", "step_0001_2.jpg", "step_0002.jpg"),
+            stepLines.map { it.getString("screenshot") },
+        )
+        assertArrayEquals(byteArrayOf(1), File(dir, "step_0001.jpg").readBytes())
+        assertArrayEquals(byteArrayOf(2, 2), File(dir, "step_0001_2.jpg").readBytes())
+        stepLines.forEach { line -> assertTrue(File(dir, line.getString("screenshot")).isFile) }
+
+        val read = requireNotNull(store.readTask(taskId))
+        assertArrayEquals(byteArrayOf(2, 2), read.screenshots.getValue(1))
+        assertArrayEquals(byteArrayOf(2, 2), requireNotNull(store.readScreenshot(taskId, 1)))
+        val light = requireNotNull(store.readTaskMeta(taskId))
+        assertEquals(listOf(1, 2), light.screenshotSteps)
+    }
+
+    @Test
+    fun `attempt numbering resumes from persisted files after store restart`() {
+        val root = newRoot()
+        val first = store(root)
+        val taskId = first.beginTask("重启任务", "m", "u", 1_000L, taskId = "restart-task")
+        first.appendStep(taskId, 1, frame(bytes = byteArrayOf(1)), observation(), stepPayload(), null, emptySet(), 1_100L)
+        first.appendStep(taskId, 1, frame(seq = 8, bytes = byteArrayOf(2)), observation(), stepPayload(frameDecision(8)), null, emptySet(), 1_200L)
+
+        val restarted = store(root)
+        restarted.appendStep(taskId, 1, frame(seq = 9, bytes = byteArrayOf(3)), observation(), stepPayload(frameDecision(9)), null, emptySet(), 1_300L)
+
+        val dir = File(root, taskId)
+        assertArrayEquals(byteArrayOf(1), File(dir, "step_0001.jpg").readBytes())
+        assertArrayEquals(byteArrayOf(2), File(dir, "step_0001_2.jpg").readBytes())
+        assertArrayEquals(byteArrayOf(3), File(dir, "step_0001_3.jpg").readBytes())
+        val stepLines = File(dir, "steps.jsonl").readLines().map { JSONObject(it) }.filter { it.getString("kind") == "step" }
+        assertEquals(
+            listOf("step_0001.jpg", "step_0001_2.jpg", "step_0001_3.jpg"),
+            stepLines.map { it.getString("screenshot") },
+        )
+    }
+
+    @Test
+    fun `active task trimming evicts screenshot and its step line as a pair`() {
+        val root = newRoot()
+        val dir = File(root, "paired-task").apply { mkdirs() }
+        File(dir, "task.json").writeText(
+            JSONObject().put("task_id", "paired-task").put("started_at_ms", 1_000L).put("status", "running").toString(),
+        )
+        File(dir, "step_0001.jpg").writeBytes(ByteArray(1_000))
+        File(dir, "step_0002.jpg").writeBytes(ByteArray(1_000))
+        val line1 = JSONObject().put("kind", "step").put("step", 1).put("screenshot", "step_0001.jpg").toString()
+        val line2 = JSONObject().put("kind", "step").put("step", 2).put("screenshot", "step_0002.jpg").toString()
+        val start = JSONObject().put("kind", "task_start").toString()
+        File(dir, "steps.jsonl").writeText("$start\n$line1\n$line2\n")
+        val totalBefore = root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        val quota = totalBefore - 1_000L - (line1 + "\n").toByteArray(Charsets.UTF_8).size
+
+        val enforcement = RuntimeLogRetention.enforce(root, quotaBytes = quota, activeTaskId = "paired-task")
+
+        assertFalse(File(dir, "step_0001.jpg").exists())
+        assertTrue(File(dir, "step_0002.jpg").exists())
+        val lines = File(dir, "steps.jsonl").readLines().map { JSONObject(it) }
+        assertTrue(lines.none { it.optString("screenshot") == "step_0001.jpg" })
+        assertTrue(lines.any { it.optString("screenshot") == "step_0002.jpg" })
+        lines.filter { it.optString("screenshot").isNotBlank() }.forEach { line ->
+            assertTrue(File(dir, line.getString("screenshot")).isFile)
+        }
+        val summary = store(root).listTasks().single()
+        assertEquals(1, summary.stepCount)
+        assertEquals(enforcement.bytesAfter, root.walkTopDown().filter { it.isFile }.sumOf { it.length() })
+    }
+
+    @Test
+    fun `log-only active task trims oldest lines and keeps the newest`() {
+        val root = newRoot()
+        val dir = File(root, "log-only").apply { mkdirs() }
+        File(dir, "task.json").writeText(
+            JSONObject().put("task_id", "log-only").put("started_at_ms", 1_000L).put("status", "running").toString(),
+        )
+        val lines = (0 until 20).map { index -> """{"kind":"step","step":$index,"pad":"${"x".repeat(200)}"}""" }
+        File(dir, "steps.jsonl").writeText(lines.joinToString("\n", postfix = "\n"))
+        val totalBefore = root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+        val enforcement = RuntimeLogRetention.enforce(root, quotaBytes = totalBefore - 3_000L, activeTaskId = "log-only")
+
+        val kept = File(dir, "steps.jsonl").readText()
+        assertFalse(kept.contains("\"step\":0"))
+        assertTrue(kept.contains("\"step\":19"))
+        assertTrue(enforcement.bytesAfter <= totalBefore - 3_000L)
+        assertTrue(enforcement.trimmedFiles.any { it.startsWith("steps.jsonl#") })
+    }
+
+    @Test
+    fun `blocked and failure branches persist their screenshots and error fields`() {
+        val root = newRoot()
+        val store = store(root)
+        val taskId = store.beginTask("风险任务", "m", "u", 1_000L, taskId = "risk-task")
+        store.appendStep(taskId, 1, frame(bytes = byteArrayOf(1)), observation(), stepPayload(), null, emptySet(), 1_100L)
+        store.appendBlocked(
+            taskId = taskId,
+            step = 1,
+            kind = "risk_pause",
+            reason = "支付风险拦截",
+            snapshot = UiSnapshot("com.MobileTicket", passwordField = true),
+            frame = frame(seq = 9, bytes = byteArrayOf(7, 7, 7)),
+            atMs = 1_200L,
+        )
+
+        val dir = File(root, taskId)
+        val lines = File(dir, "steps.jsonl").readLines().map { JSONObject(it) }
+        val blocked = lines.single { it.getString("kind") == "blocked" }
+        assertEquals("risk_pause", blocked.getString("blocked_kind"))
+        assertEquals("支付风险拦截", blocked.getString("reason"))
+        assertTrue(blocked.getBoolean("password_field"))
+        assertArrayEquals(byteArrayOf(7, 7, 7), File(dir, blocked.getString("screenshot")).readBytes())
+        assertArrayEquals(byteArrayOf(1), File(dir, "step_0001.jpg").readBytes())
+
+        store.failTask(taskId, IllegalStateException("boom"), RuntimeStepSnapshot(), 1_300L)
+        val afterFail = File(dir, "steps.jsonl").readLines().map { JSONObject(it) }
+        val end = afterFail.single { it.getString("kind") == "task_end" }
+        assertEquals("failed", end.getString("status"))
+        assertEquals("boom", end.getString("error"))
+        assertEquals(IllegalStateException::class.java.name, end.getString("error_type"))
+        assertEquals("failed", JSONObject(File(dir, "task.json").readText()).getString("status"))
+        assertEquals("failed", store.listTasks().single().status)
+    }
+
+    @Test
+    fun `usage reads the in-memory index exactly and resolves quota once per task`() {
+        val root = newRoot()
+        var quotaCalls = 0
+        val store = RuntimeLogStore(root = root, quotaBytes = { quotaCalls++; 100L * 1024 * 1024 }, ioExecutor = direct)
+        val taskId = store.beginTask("索引任务", "m", "u", 1_000L, taskId = "index-task")
+        repeat(3) { index ->
+            store.appendStep(
+                taskId, index + 1, frame(seq = (index + 1).toLong()), observation(),
+                stepPayload(frameDecision((index + 1).toLong())), null, emptySet(), 1_100L + index,
+            )
+        }
+        store.finishTask(taskId, RunResult(LocalAgentRuntime.STATUS_FINISHED, 3), RuntimeStepSnapshot(), 2_000L)
+
+        val realBytes = root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        assertEquals(realBytes, store.usage().usedBytes)
+        assertEquals(100L * 1024 * 1024, store.usage().quotaBytes)
+        assertEquals(1, quotaCalls)
+
+        // 第二个任务开始时配额重新解析一次，任务内步进仍复用缓存。
+        val secondTask = store.beginTask("第二任务", "m", "u", 3_000L, taskId = "index-task-2")
+        store.appendStep(secondTask, 1, frame(seq = 9), observation(), stepPayload(frameDecision(9)), null, emptySet(), 3_100L)
+        assertEquals(2, quotaCalls)
+        assertEquals(root.walkTopDown().filter { it.isFile }.sumOf { it.length() }, store.usage().usedBytes)
+    }
+
+    @Test
+    fun `byte level quota of 1001 trims back to the limit with exact index`() {
+        val root = newRoot()
+        val store = store(root) { 1001L }
+        val taskId = store.beginTask("字节阈值", "m", "u", 1_000L, taskId = "byte-threshold")
+        store.appendStep(taskId, 1, frame(bytes = ByteArray(2_000) { 1 }), observation(), stepPayload(), null, emptySet(), 1_100L)
+
+        assertTrue(store.usage().usedBytes <= 1001L)
+        assertEquals(root.walkTopDown().filter { it.isFile }.sumOf { it.length() }, store.usage().usedBytes)
+        assertTrue(File(root, "byte-threshold/task.json").isFile)
+    }
+
+    @Test
+    fun `sink adapter stamps the active model and forwards the raw response`() {
+        val root = newRoot()
+        val store = store(root)
+        val adapter = RuntimeLogSinkAdapter(store) {
+            testAgentConfig(vlmModel = "adapter-model", vlmBaseUrl = "https://adapter.example.com/v1")
+        }
+        val taskId = adapter.start("适配器任务", 1_000L)
+        // 篡改 meta 中的模型为哨兵值：step 行若走 store 的 meta 回退会得到哨兵，
+        // 只有 adapter 按启动时捕获的模型转发时才得到 adapter-model，以此区分两条路径。
+        val metaFile = File(File(root, taskId), "task.json")
+        metaFile.writeText(JSONObject(metaFile.readText()).put("model", "tampered-meta-model").toString())
+        adapter.step(
+            taskId, 1, frame(), observation(),
+            Decision(
+                actions = listOf(AgentAction.Tap(1, 2)), thought = "点击", frameSeq = 7,
+                rawResponse = "{\"raw\":\"adapter-response\"}",
+            ),
+            null, setOf(HarnessTool.TAP),
+        )
+        adapter.finish(taskId, RunResult(LocalAgentRuntime.STATUS_FINISHED, 1), RuntimeStepSnapshot(), 1_500L)
+
+        val lines = File(File(root, taskId), "steps.jsonl").readLines().map { JSONObject(it) }
+        val step = lines.single { it.getString("kind") == "step" }
+        assertEquals("adapter-model", step.getString("model"))
+        assertEquals("https://adapter.example.com/v1", step.getString("base_url"))
+        assertEquals("{\"raw\":\"adapter-response\"}", step.getString("raw_response"))
     }
 
     @Test

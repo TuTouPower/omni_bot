@@ -47,9 +47,7 @@ internal data class RuntimeLogTaskMeta(
 internal data class RuntimeLogUsage(
     val usedBytes: Long,
     val quotaBytes: Long,
-) {
-    fun summary(): String = "${RuntimeLogStore.formatBytes(usedBytes)} / ${RuntimeLogStore.formatBytes(quotaBytes)}"
-}
+)
 
 /** 供后续开放 API（t0125）直接复用的只读查询面。 */
 internal interface RuntimeLogReader {
@@ -122,6 +120,14 @@ internal class RuntimeLogStore(
     @Volatile
     private var activeTaskId: String? = null
 
+    // 内存体积索引与配额缓存：首次使用时一次性对账，之后按写盘增量累加，避免每步递归统计与解密配置。
+    private var cachedQuotaBytes: Long? = null
+    private var indexTotalBytes: Long = 0L
+    private val indexBytesByTask = mutableMapOf<String, Long>()
+    private var indexInitialized = false
+    private val stepAttempts = mutableMapOf<Pair<String, Int>, Int>()
+    private val attemptSeededTasks = mutableSetOf<String>()
+
     fun beginTask(
         goal: String,
         model: String,
@@ -131,6 +137,9 @@ internal class RuntimeLogStore(
     ): String {
         activeTaskId = taskId
         execute {
+            refreshQuotaLocked()
+            stepAttempts.keys.removeAll { it.first == taskId }
+            attemptSeededTasks.remove(taskId)
             val dir = taskDir(taskId).apply { mkdirs() }
             writeMeta(
                 dir,
@@ -173,7 +182,7 @@ internal class RuntimeLogStore(
     ) {
         execute {
             val dir = taskDir(taskId).apply { mkdirs() }
-            val screenshotName = stepFileName(step)
+            val screenshotName = nextStepFileName(taskId, step, dir)
             val journalModel = model.ifBlank { metaString(dir, "model") }
             val journalBaseUrl = baseUrl.ifBlank { metaString(dir, "base_url") }
             val screenshotLine = writeScreenshot(dir, screenshotName, frame.jpegBase64)
@@ -252,7 +261,7 @@ internal class RuntimeLogStore(
                     .put("suspicious_text_present", snap.suspiciousText.isNotBlank())
             }
             frame?.let { shot ->
-                val name = stepFileName(step)
+                val name = nextStepFileName(taskId, step, dir)
                 line.put("screenshot", writeScreenshot(dir, name, shot.jpegBase64))
                     .put("digest", shot.digest)
                     .put("frame_seq", shot.seq)
@@ -321,6 +330,8 @@ internal class RuntimeLogStore(
             // 收尾写入仍以本任务为活跃目录执行滚动裁剪，避免整目录被当作最旧任务删除。
             enforceLocked(taskId)
             if (activeTaskId == taskId) activeTaskId = null
+            stepAttempts.keys.removeAll { it.first == taskId }
+            attemptSeededTasks.remove(taskId)
         }
     }
 
@@ -329,16 +340,26 @@ internal class RuntimeLogStore(
         execute {
             root.deleteRecursively()
             root.mkdirs()
+            indexBytesByTask.clear()
+            indexTotalBytes = 0L
+            indexInitialized = true
+            stepAttempts.clear()
+            attemptSeededTasks.clear()
             latch.countDown()
         }
         latch.await(10, java.util.concurrent.TimeUnit.SECONDS)
     }
 
-    fun enforceQuota(): RuntimeLogEnforcement = synchronized(lock) { enforceLocked(activeTaskId) }
+    fun enforceQuota(): RuntimeLogEnforcement = synchronized(lock) {
+        refreshQuotaLocked()
+        enforceLocked(activeTaskId)
+    }
 
-    fun exportZip(output: OutputStream) {
+    /** 流式写 ZIP 并返回已写条目数，调用方无需为计数整包回读。 */
+    fun exportZip(output: OutputStream): Int {
         awaitIdle()
-        synchronized(lock) {
+        return synchronized(lock) {
+            var count = 0
             ZipOutputStream(output.buffered()).use { zip ->
                 zip.setLevel(java.util.zip.Deflater.DEFAULT_COMPRESSION)
                 listTaskDirs().forEach { dir ->
@@ -347,10 +368,12 @@ internal class RuntimeLogStore(
                         zip.putNextEntry(ZipEntry(entryName))
                         BufferedInputStream(FileInputStream(file)).use { it.copyTo(zip) }
                         zip.closeEntry()
+                        count++
                     }
                 }
                 zip.finish()
             }
+            count
         }
     }
 
@@ -365,9 +388,9 @@ internal class RuntimeLogStore(
         if (!dir.isDirectory) return@synchronized null
         val summary = readSummary(dir) ?: return@synchronized null
         val steps = File(dir, STEPS_FILE).takeIf { it.isFile }?.readText(Charsets.UTF_8).orEmpty()
-        val screenshots = stepFiles(dir).associate { file ->
-            stepNumberOf(file.name) to file.readBytes()
-        }
+        val screenshots = stepFiles(dir)
+            .sortedWith(compareBy({ stepNumberOf(it.name) }, { stepAttemptOf(it.name) }))
+            .associate { file -> stepNumberOf(file.name) to file.readBytes() }
         RuntimeLogTask(summary, steps, screenshots)
     }
 
@@ -379,16 +402,22 @@ internal class RuntimeLogStore(
         RuntimeLogTaskMeta(
             summary = summary,
             stepsJsonl = steps,
-            screenshotSteps = stepFiles(dir).map { stepNumberOf(it.name) }.filter { it >= 0 }.sorted(),
+            screenshotSteps = stepFiles(dir).map { stepNumberOf(it.name) }.filter { it >= 0 }.distinct().sorted(),
         )
     }
 
     override fun readScreenshot(taskId: String, step: Int): ByteArray? = synchronized(lock) {
-        File(taskDir(taskId), stepFileName(step)).takeIf { it.isFile }?.readBytes()
+        // 同一步多次尝试时返回最新尝试帧，保证回读到重试后的画面。
+        stepFiles(taskDir(taskId))
+            .filter { stepNumberOf(it.name) == step }
+            .maxByOrNull { stepAttemptOf(it.name) }
+            ?.takeIf { it.isFile }
+            ?.readBytes()
     }
 
     override fun usage(): RuntimeLogUsage = synchronized(lock) {
-        RuntimeLogUsage(RuntimeLogRetention.totalBytes(root), quotaBytes())
+        ensureIndexLocked()
+        RuntimeLogUsage(indexTotalBytes, resolvedQuotaBytes())
     }
 
     internal fun awaitIdle() {
@@ -408,8 +437,69 @@ internal class RuntimeLogStore(
     }
 
     private fun enforceLocked(active: String?): RuntimeLogEnforcement {
-        val enforcement = RuntimeLogRetention.enforce(root, quotaBytes(), active)
-        return enforcement
+        ensureIndexLocked()
+        val quota = resolvedQuotaBytes()
+        if (indexTotalBytes <= quota) {
+            return RuntimeLogEnforcement(indexTotalBytes, emptyList(), emptyList())
+        }
+        val enforcement = RuntimeLogRetention.enforce(root, quota, active)
+        rebuildIndexLocked()
+        stepAttempts.keys.removeAll { it.first !in indexBytesByTask }
+        attemptSeededTasks.retainAll(indexBytesByTask.keys)
+        return enforcement.copy(bytesAfter = indexTotalBytes)
+    }
+
+    private fun resolvedQuotaBytes(): Long = cachedQuotaBytes ?: quotaBytes().also { cachedQuotaBytes = it }
+
+    private fun refreshQuotaLocked() {
+        cachedQuotaBytes = quotaBytes()
+    }
+
+    private fun ensureIndexLocked() {
+        if (!indexInitialized) rebuildIndexLocked()
+    }
+
+    private fun rebuildIndexLocked() {
+        indexBytesByTask.clear()
+        var total = 0L
+        root.listFiles()?.forEach { child ->
+            if (child.isDirectory) {
+                val size = RuntimeLogRetention.totalBytes(child)
+                indexBytesByTask[child.name] = size
+                total += size
+            } else if (child.isFile) {
+                total += child.length()
+            }
+        }
+        indexTotalBytes = total
+        indexInitialized = true
+    }
+
+    private fun addIndexedBytesLocked(taskId: String, delta: Long) {
+        if (delta == 0L) return
+        indexTotalBytes += delta
+        indexBytesByTask[taskId] = (indexBytesByTask[taskId] ?: 0L) + delta
+    }
+
+    private fun nextStepFileName(taskId: String, step: Int, dir: File): String {
+        ensureAttemptsSeededLocked(taskId, dir)
+        val key = taskId to step
+        val attempt = (stepAttempts[key] ?: 0) + 1
+        stepAttempts[key] = attempt
+        return stepFileName(step, attempt)
+    }
+
+    private fun ensureAttemptsSeededLocked(taskId: String, dir: File) {
+        if (!attemptSeededTasks.add(taskId)) return
+        dir.listFiles { file ->
+            file.isFile && file.name.startsWith(STEP_PREFIX) && file.name.endsWith(STEP_SUFFIX)
+        }?.forEach { file ->
+            val step = stepNumberOf(file.name)
+            if (step >= 0) {
+                val key = taskId to step
+                stepAttempts[key] = maxOf(stepAttempts[key] ?: 0, stepAttemptOf(file.name))
+            }
+        }
     }
 
     private fun taskDir(taskId: String): File = File(root, taskId)
@@ -424,6 +514,7 @@ internal class RuntimeLogStore(
         taskFiles(dir).filter { it.name.startsWith(STEP_PREFIX) && it.name.endsWith(STEP_SUFFIX) }
 
     private fun readSummary(dir: File): RuntimeLogTaskSummary? {
+        ensureIndexLocked()
         val meta = readMeta(dir)
         val taskId = meta.optString("task_id", dir.name).ifBlank { dir.name }
         val startedAtMs = meta.optLong("started_at_ms", dir.lastModified())
@@ -436,7 +527,7 @@ internal class RuntimeLogStore(
             startedAtMs = startedAtMs,
             endedAtMs = endedAt,
             stepCount = countStepLines(dir),
-            bytes = RuntimeLogRetention.dirSize(dir),
+            bytes = indexBytesByTask[dir.name] ?: RuntimeLogRetention.dirSize(dir),
         )
     }
 
@@ -461,7 +552,9 @@ internal class RuntimeLogStore(
     private fun metaString(dir: File, key: String): String = readMeta(dir).optString(key, "")
 
     private fun writeMeta(dir: File, meta: JSONObject) {
+        ensureIndexLocked()
         val target = File(dir, META_FILE)
+        val before = target.takeIf { it.isFile }?.length() ?: 0L
         val temp = File.createTempFile(META_FILE, ".tmp", dir)
         try {
             temp.writeText(meta.toString(), Charsets.UTF_8)
@@ -474,15 +567,28 @@ internal class RuntimeLogStore(
         } finally {
             temp.delete()
         }
+        addIndexedBytesLocked(dir.name, target.length() - before)
     }
 
     private fun appendLine(dir: File, line: JSONObject) {
-        File(dir, STEPS_FILE).appendText(line.toString() + "\n", Charsets.UTF_8)
+        ensureIndexLocked()
+        val text = line.toString() + "\n"
+        val file = File(dir, STEPS_FILE)
+        val before = file.takeIf { it.isFile }?.length() ?: 0L
+        try {
+            file.appendText(text, Charsets.UTF_8)
+        } finally {
+            // 按实际落盘长度增量记账：部分写失败时索引也不漂移。
+            val after = file.takeIf { it.isFile }?.length() ?: before
+            addIndexedBytesLocked(dir.name, after - before)
+        }
     }
 
     private fun writeScreenshot(dir: File, name: String, jpegBase64: String): String {
         val bytes = decodeBase64(jpegBase64) ?: return ""
+        ensureIndexLocked()
         val target = File(dir, name)
+        val before = target.takeIf { it.isFile }?.length() ?: 0L
         val temp = File.createTempFile(STEP_PREFIX, ".tmp", dir)
         try {
             temp.writeBytes(bytes)
@@ -495,6 +601,7 @@ internal class RuntimeLogStore(
         } finally {
             temp.delete()
         }
+        addIndexedBytesLocked(dir.name, bytes.size.toLong() - before)
         return name
     }
 
@@ -520,10 +627,20 @@ internal class RuntimeLogStore(
         const val MB = 1024L * 1024L
         private const val TAG = "AiOuRuntimeLog"
 
-        fun stepFileName(step: Int): String = "%s%04d%s".format(STEP_PREFIX, step, STEP_SUFFIX)
+        fun stepFileName(step: Int): String = stepFileName(step, 1)
+
+        fun stepFileName(step: Int, attempt: Int): String =
+            if (attempt <= 1) {
+                "%s%04d%s".format(STEP_PREFIX, step, STEP_SUFFIX)
+            } else {
+                "%s%04d_%d%s".format(STEP_PREFIX, step, attempt, STEP_SUFFIX)
+            }
 
         fun stepNumberOf(name: String): Int =
-            name.removePrefix(STEP_PREFIX).removeSuffix(STEP_SUFFIX).toIntOrNull() ?: -1
+            name.removePrefix(STEP_PREFIX).removeSuffix(STEP_SUFFIX).substringBefore('_').toIntOrNull() ?: -1
+
+        fun stepAttemptOf(name: String): Int =
+            name.removePrefix(STEP_PREFIX).removeSuffix(STEP_SUFFIX).substringAfter('_', "1").toIntOrNull() ?: 1
 
         fun formatBytes(bytes: Long): String = when {
             bytes >= MB -> String.format(java.util.Locale.US, "%.1f MB", bytes.toDouble() / MB)
@@ -564,42 +681,127 @@ internal object RuntimeLogRetention {
         val activeDir = activeTaskId?.let { File(root, it) }?.takeIf { it.isDirectory }
             ?: return RuntimeLogEnforcement(total, removed, trimmed)
 
-        val stepFiles = activeDir.listFiles { file ->
-            file.isFile && file.name.startsWith(RuntimeLogStore.STEP_PREFIX)
-        }?.sortedBy { it.name }.orEmpty()
-        for (file in stepFiles) {
-            if (total <= quotaBytes) break
-            val size = file.length()
-            if (file.delete()) {
-                total -= size
-                trimmed += file.name
-            }
-        }
-
-        if (total > quotaBytes) {
-            total = trimOldestLogLines(activeDir, total, quotaBytes, trimmed)
-        }
+        total = trimActiveTask(activeDir, total, quotaBytes, trimmed)
         return RuntimeLogEnforcement(total, removed, trimmed)
     }
 
-    private fun trimOldestLogLines(dir: File, total: Long, quotaBytes: Long, trimmed: MutableList<String>): Long {
-        val log = File(dir, RuntimeLogStore.STEPS_FILE).takeIf { it.isFile } ?: return total
-        val lines = runCatching { log.readLines() }.getOrElse { return total }
-        if (lines.isEmpty()) return total
-        val sizes = lines.map { (it + "\n").toByteArray(Charsets.UTF_8).size }
-        var remaining = total
+    private fun trimActiveTask(
+        activeDir: File,
+        initialTotal: Long,
+        quotaBytes: Long,
+        trimmed: MutableList<String>,
+    ): Long {
+        val logFile = File(activeDir, RuntimeLogStore.STEPS_FILE)
+        val keptLines = if (logFile.isFile) {
+            runCatching { logFile.readLines() }.getOrDefault(emptyList()).toMutableList()
+        } else {
+            mutableListOf()
+        }
+        val lineCountBefore = keptLines.size
+        var total = evictPairedSteps(activeDir, keptLines, initialTotal, quotaBytes, trimmed)
+        total = removeOrphanStepLines(activeDir, keptLines, total)
+        total = dropOldestLogLines(keptLines, total, quotaBytes, trimmed)
+        if (keptLines.size != lineCountBefore && logFile.isFile) {
+            logFile.writeText(
+                if (keptLines.isEmpty()) "" else keptLines.joinToString("\n", postfix = "\n"),
+                Charsets.UTF_8,
+            )
+        }
+        return total
+    }
+
+    // 单任务裁剪按步成对淘汰：截图与其 steps.jsonl 行同删，避免失效引用与步数不一致。
+    private fun evictPairedSteps(
+        activeDir: File,
+        keptLines: MutableList<String>,
+        initialTotal: Long,
+        quotaBytes: Long,
+        trimmed: MutableList<String>,
+    ): Long {
+        var total = initialTotal
+        val stepFiles = activeDir.listFiles { file ->
+            file.isFile && file.name.startsWith(RuntimeLogStore.STEP_PREFIX) && file.name.endsWith(RuntimeLogStore.STEP_SUFFIX)
+        }?.sortedWith(
+            compareBy(
+                { RuntimeLogStore.stepNumberOf(it.name) },
+                { RuntimeLogStore.stepAttemptOf(it.name) },
+                { it.name },
+            ),
+        ).orEmpty()
+        for (file in stepFiles) {
+            if (total <= quotaBytes) break
+            val size = file.length()
+            val lineIndex = keptLines.indexOfFirst { line -> isPairedStepLine(line, file.name) }
+            val lineBytes = if (lineIndex >= 0) {
+                (keptLines[lineIndex] + "\n").toByteArray(Charsets.UTF_8).size.toLong()
+            } else {
+                0L
+            }
+            if (file.delete()) {
+                total -= size + lineBytes
+                trimmed += file.name
+                if (lineIndex >= 0) keptLines.removeAt(lineIndex)
+            }
+        }
+        return total
+    }
+
+    // 清除指向已不存在截图的孤儿行；无截图引用的行保留。
+    private fun removeOrphanStepLines(activeDir: File, keptLines: MutableList<String>, initialTotal: Long): Long {
+        var total = initialTotal
+        val orphanIterator = keptLines.listIterator()
+        while (orphanIterator.hasNext()) {
+            val line = orphanIterator.next()
+            val screenshot = pairedScreenshotOf(line)
+            if (screenshot != null && !File(activeDir, screenshot).isFile) {
+                total -= (line + "\n").toByteArray(Charsets.UTF_8).size.toLong()
+                orphanIterator.remove()
+            }
+        }
+        return total
+    }
+
+    private fun dropOldestLogLines(
+        keptLines: MutableList<String>,
+        initialTotal: Long,
+        quotaBytes: Long,
+        trimmed: MutableList<String>,
+    ): Long {
+        var total = initialTotal
         var drop = 0
-        while (drop < lines.size && remaining > quotaBytes) {
-            remaining -= sizes[drop]
+        while (drop < keptLines.size && total > quotaBytes) {
+            total -= (keptLines[drop] + "\n").toByteArray(Charsets.UTF_8).size.toLong()
             drop++
         }
         if (drop > 0) {
-            val kept = lines.drop(drop)
-            log.writeText(if (kept.isEmpty()) "" else kept.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
+            keptLines.subList(0, drop).clear()
             trimmed += "${RuntimeLogStore.STEPS_FILE}#$drop"
         }
-        return remaining
+        return total
     }
+
+    private fun isPairedStepLine(line: String, screenshotName: String): Boolean = runCatching {
+        val obj = JSONObject(line)
+        val kind = obj.optString("kind")
+        if (kind != RuntimeLogStore.KIND_STEP && kind != RuntimeLogStore.KIND_BLOCKED) {
+            false
+        } else {
+            val screenshot = obj.optString("screenshot")
+            screenshot == screenshotName ||
+                (screenshot.isBlank() && obj.optInt("step", -1) == RuntimeLogStore.stepNumberOf(screenshotName))
+        }
+    }.getOrDefault(false)
+
+    private fun pairedScreenshotOf(line: String): String? = runCatching {
+        val obj = JSONObject(line)
+        val kind = obj.optString("kind")
+        val screenshot = obj.optString("screenshot")
+        if ((kind == RuntimeLogStore.KIND_STEP || kind == RuntimeLogStore.KIND_BLOCKED) && screenshot.isNotBlank()) {
+            screenshot
+        } else {
+            null
+        }
+    }.getOrNull()
 
     fun totalBytes(root: File): Long {
         if (!root.exists()) return 0L

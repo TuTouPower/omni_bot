@@ -87,6 +87,27 @@ class VlmClientTest {
     }
 
     @Test
+    fun `raw response body is retained on success and http failure paths`() {
+        val okClient = OkHttpClient.Builder().addInterceptor { chain ->
+            response(chain.request(), tapResponse)
+        }.build()
+        val ok = VlmClient(config(), okClient).decide(
+            "点击", AgentFrame(1, "QUJD", "d1", 1), ObservationView("com.aiou.testapp"), emptyList(), 1, 1L,
+        )
+        assertEquals(tapResponse, ok.rawResponse)
+
+        val failBody = """{"error":"upstream boom"}"""
+        val failClient = OkHttpClient.Builder().addInterceptor { chain ->
+            response(chain.request(), failBody, 503)
+        }.build()
+        val failed = VlmClient(config(), failClient).decide(
+            "点击", AgentFrame(1, "QUJD", "d1", 1), ObservationView("com.aiou.testapp"), emptyList(), 1, 1L,
+        )
+        assertEquals("http_503", failed.error)
+        assertEquals(failBody, failed.rawResponse)
+    }
+
+    @Test
     fun `requests carry the app user agent and a stable session header`() {
         val seen = mutableListOf<Pair<String?, String?>>()
         val client = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
