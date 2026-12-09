@@ -15,21 +15,23 @@ internal data class UiSnapshot(
 
 internal enum class RiskVerdict { ALLOW, PAUSE }
 
-/** 停手接管的用户语义：常规待本人确认 vs 真实安全风险。 */
+/** 停手接管的用户语义：常规待本人确认、真实安全风险，以及自身界面防自噬停手。 */
 internal enum class RiskHandoffKind {
     CONFIRM,
-    SAFETY;
+    SAFETY,
+    SELF_APP;
 
     companion object {
         fun fromWire(raw: String?): RiskHandoffKind? = when (raw?.trim()?.lowercase()) {
             null, "" -> null
             "confirm", "handoff", "payment", "checkout", "确认", "待确认", "交接", "待支付" -> CONFIRM
             "safety", "risk", "danger", "secure", "安全", "高危", "风险" -> SAFETY
+            "self_app", "self", "self_guard", "自身界面", "防自噬" -> SELF_APP
             else -> null
         }
 
         private val SAFETY_TOKENS = listOf(
-            "密码", "受保护", "黑屏", "防截屏", "删除", "来电", "锁定", "隐私", "安全风险", "高危",
+            "密码", "受保护", "系统保护", "支付限额", "黑屏", "防截屏", "删除", "来电", "锁定", "隐私", "安全风险", "高危",
         )
         private val CONFIRM_TOKENS = listOf(
             "支付", "付款", "转账", "下单", "订单", "收银台", "结算", "确认",
@@ -52,46 +54,43 @@ internal data class RiskHandoffNotice(
 
 /** Hard safety gate: never emit an input action when any protected condition holds. */
 internal object RiskGuard {
-    private val HIGH_RISK_KEYWORDS = listOf("支付", "转账", "密码", "删除", "付款")
 
     fun reason(snapshot: UiSnapshot, riskGuardEnabled: Boolean = true): String? =
         notice(snapshot, riskGuardEnabled)?.reason
 
-    fun notice(snapshot: UiSnapshot, riskGuardEnabled: Boolean = true): RiskHandoffNotice? = when {
-        snapshot.incomingCall && riskGuardEnabled -> handoff(
-            RiskHandoffKind.SAFETY,
-            reason = "全屏来电界面",
-            message = "检测到全屏来电界面，已暂停以免误触，请本人操作接听或处理后我再继续",
-        )
-        snapshot.locked -> handoff(
-            RiskHandoffKind.SAFETY,
-            reason = "设备已锁定",
-            message = "手机已锁定，请本人操作解锁后我再继续",
-        )
-        !riskGuardEnabled -> null
-        snapshot.secureFrame -> handoff(
-            RiskHandoffKind.SAFETY,
-            reason = "受保护黑屏帧（FLAG_SECURE）",
-            message = "当前应用开启了防截屏保护，我无法读取画面，请本人操作后我再继续",
-        )
-        snapshot.passwordField -> handoff(
-            RiskHandoffKind.SAFETY,
-            reason = "检测到密码输入框",
-            message = "检测到密码输入框，为保护隐私请本人操作，输入密码后我再继续",
-        )
-        !snapshot.allowedPackage -> handoff(
-            RiskHandoffKind.SAFETY,
-            reason = "前台不在允许清单：${snapshot.foregroundPackage}",
-            message = "当前应用不在允许操作范围，已暂停，请本人操作确认后我再继续",
-        )
-        HIGH_RISK_KEYWORDS.any { snapshot.suspiciousText.contains(it) } ->
-            noticeForText(snapshot.suspiciousText)
-                ?: handoff(
-                    RiskHandoffKind.SAFETY,
-                    reason = "动作含高风险关键词",
-                    message = "这一步涉及高风险操作，已暂停，请本人操作确认后我再继续",
-                )
-        else -> null
+    fun notice(snapshot: UiSnapshot, riskGuardEnabled: Boolean = true): RiskHandoffNotice? {
+        // 动作标签按提交场景判定：品牌子串（如「支付宝」的「支付」）与输入内容不构成支付确认场景。
+        val actionNotice = noticeForText(snapshot.suspiciousText)
+        return when {
+            snapshot.incomingCall && riskGuardEnabled -> handoff(
+                RiskHandoffKind.SAFETY,
+                reason = "全屏来电界面",
+                message = "检测到全屏来电界面，已暂停以免误触，请本人操作接听或处理后我再继续",
+            )
+            snapshot.locked -> handoff(
+                RiskHandoffKind.SAFETY,
+                reason = "设备已锁定",
+                message = "手机已锁定，请本人操作解锁后我再继续",
+            )
+            !riskGuardEnabled -> null
+            snapshot.secureFrame -> handoff(
+                RiskHandoffKind.SAFETY,
+                reason = "受保护黑屏帧（FLAG_SECURE）",
+                message = "当前应用开启了防截屏保护，我无法读取画面，请本人操作后我再继续",
+            )
+            snapshot.passwordField -> handoff(
+                RiskHandoffKind.SAFETY,
+                reason = "检测到密码输入框",
+                message = "检测到密码输入框，为保护隐私请本人操作，输入密码后我再继续",
+            )
+            !snapshot.allowedPackage -> handoff(
+                RiskHandoffKind.SAFETY,
+                reason = "前台不在允许清单：${snapshot.foregroundPackage}",
+                message = "当前应用不在允许操作范围，已暂停，请本人操作确认后我再继续",
+            )
+            actionNotice != null -> actionNotice
+            else -> null
+        }
     }
 
     /**
@@ -133,6 +132,11 @@ internal object RiskGuard {
             reason = "动作涉及密码输入",
             message = "操作涉及密码，请本人操作输入或核对后我再继续",
         )
+        text.contains("系统保护") -> handoff(
+            RiskHandoffKind.SAFETY,
+            reason = "界面受系统保护",
+            message = "当前界面受系统保护，我无法继续操作，请本人操作后我再继续",
+        )
         text.contains("防截屏") || text.contains("受保护") || text.contains("黑屏") -> handoff(
             RiskHandoffKind.SAFETY,
             reason = "受保护黑屏帧（FLAG_SECURE）",
@@ -143,18 +147,55 @@ internal object RiskGuard {
             reason = "全屏来电界面",
             message = "检测到来电界面，已暂停以免误触，请本人操作接听或处理后我再继续",
         )
-        text.contains("转账") -> handoff(
+        isTransferCommit(text) -> handoff(
             RiskHandoffKind.CONFIRM,
             reason = "涉及转账操作",
             message = "涉及转账操作，请本人操作核对收款方与金额后我再继续",
         )
-        text.contains("支付") || text.contains("付款") || text.contains("收银台") ||
-            text.contains("结算") || text.contains("订单") || text.contains("下单") -> handoff(
+        isPaymentCommit(text) -> handoff(
             RiskHandoffKind.CONFIRM,
             reason = "等待本人确认支付",
             message = "已到支付确认环节，请本人操作核对金额并完成支付后我再继续",
         )
         else -> null
+    }
+
+    private val PAYMENT_COMMIT_KEYWORDS = listOf("支付", "付款", "结算", "下单")
+    private val COMMIT_EXACT_PHRASES = listOf("提交订单", "确认订单")
+    private val COMMIT_SUFFIX_FIRST_CHARS = setOf(
+        '页', '面', '确', '成', '完', '订', '环', '界', '流', '台', '给', '到', '向', '购',
+        // 真实收款按钮/标签续接：付款码、转账至银行卡、转账汇款、支付方式、支付金额、付款人
+        '码', '至', '汇', '方', '金', '人', '户',
+    )
+
+    private fun cleanForCommitCheck(text: String): String = text.trim().replace(Regex("\\s+"), "")
+
+    /**
+     * 提交场景词边界：关键词位于串尾（确认支付/去付款）或其后首字为场景后缀（支付页/付款成功/转账给…）才算提交。
+     * 「支付宝」中「支付」后接「宝」既非串尾也非场景后缀，不构成支付确认；「付款后联系我」中「付款」后接「后」同理。
+     */
+    private fun containsCommitKeyword(clean: String, keyword: String): Boolean {
+        var index = clean.indexOf(keyword)
+        while (index >= 0) {
+            val afterIndex = index + keyword.length
+            if (afterIndex >= clean.length) return true
+            val next = clean[afterIndex]
+            // 场景后缀、金额数字或标点紧随关键词表明提交语境（转账100元/付款：100元）；「宝」「后」等汉字续接不算。
+            if (next in COMMIT_SUFFIX_FIRST_CHARS || !next.isLetter()) return true
+            index = clean.indexOf(keyword, index + 1)
+        }
+        return false
+    }
+
+    private fun isTransferCommit(text: String): Boolean =
+        containsCommitKeyword(cleanForCommitCheck(text), "转账")
+
+    private fun isPaymentCommit(text: String): Boolean {
+        val clean = cleanForCommitCheck(text)
+        if (clean.isEmpty()) return false
+        if (clean.contains("收银台")) return true
+        if (COMMIT_EXACT_PHRASES.any { clean.contains(it) }) return true
+        return PAYMENT_COMMIT_KEYWORDS.any { containsCommitKeyword(clean, it) }
     }
 
     private fun handoff(kind: RiskHandoffKind, reason: String, message: String): RiskHandoffNotice =

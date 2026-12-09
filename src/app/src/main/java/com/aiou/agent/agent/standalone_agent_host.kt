@@ -1573,7 +1573,7 @@ internal object StandaloneAgentHost {
         }
     }
 
-    private fun applyTerminalSessionState(
+    internal fun applyTerminalSessionState(
         fullGoal: String,
         shownGoal: String,
         source: String,
@@ -1631,7 +1631,11 @@ internal object StandaloneAgentHost {
                     source = source,
                     wakeWord = wakeWord,
                     phase = CapsulePhase.HANDOFF,
-                    stepText = if (kind == RiskHandoffKind.SAFETY) "安全风险已停手" else "待本人确认",
+                    stepText = when (kind) {
+                        RiskHandoffKind.SAFETY -> "安全风险已停手"
+                        RiskHandoffKind.SELF_APP -> "自身界面已停手"
+                        RiskHandoffKind.CONFIRM -> "待本人确认"
+                    },
                     stepsCompleted = result.stepsExecuted,
                     liveNotes = result.notes,
                     liveProgress = result.noteProgress,

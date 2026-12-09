@@ -220,12 +220,28 @@ class VlmProtocolTest {
     }
 
     @Test
+    fun `risk response without kind prefers safety wording over bare confirm`() {
+        val decision = ActionParser.parse(
+            response(
+                JSONObject()
+                    .put("risk", true)
+                    .put("thought", "界面受保护")
+                    .put("reply", "受系统保护，请确认后继续")
+            )
+        )
+        assertTrue(decision.risk)
+        assertEquals(RiskHandoffKind.SAFETY, decision.riskKind)
+        assertEquals("受系统保护，请确认后继续", decision.reply)
+    }
+
+    @Test
     fun `prompt guides checkout handoff only when risk guard is enabled`() {
         val guarded = PromptAssembler.assembleSystemPrompt(AgentScopeMode.DAILY, riskGuardEnabled = true)
         assertTrue(guarded.contains("待付款"))
         assertTrue(guarded.contains("risk_kind"))
         assertTrue(guarded.contains("confirm"))
         assertTrue(guarded.contains("reply"))
+        assertTrue("提示词须约束 reply 在 80 字以内: $guarded", guarded.contains("80 字"))
 
         val open = PromptAssembler.assembleSystemPrompt(AgentScopeMode.DAILY, riskGuardEnabled = false)
         assertFalse(open.contains("risk_kind"))

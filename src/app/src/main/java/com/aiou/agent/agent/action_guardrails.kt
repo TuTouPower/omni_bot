@@ -78,6 +78,8 @@ internal sealed class GuardOutcome {
         val terminalStatus: String,
         val reason: String,
         val feedbackMessage: String,
+        val handoffKind: RiskHandoffKind? = null,
+        val userMessage: String? = null,
     ) : GuardOutcome()
 }
 
@@ -118,10 +120,13 @@ internal class ActionGuardrailState(
             )
         }
         if (enforceRiskZones && AgentPackages.isSelfPackage(snapshot.foregroundPackage) && !isAllowedOnSelfApp(action)) {
+            val userMessage = "检测到当前停留在欧宝自身界面，已暂停以免误操作，请切换到目标应用后我再继续"
             return GuardOutcome.BlockRecoverable(
                 terminalStatus = LocalAgentRuntime.STATUS_BLOCKED_RISK,
-                reason = "禁止对本助手自身界面执行点击或输入动作",
-                feedbackMessage = "已拦截对本助手自身界面的动作：禁止操作自身按钮或设置项，仅允许 home 回桌面或 launch 切往目标应用",
+                reason = "禁止对本助手自身界面执行点击或输入动作，请切换到目标应用",
+                feedbackMessage = userMessage,
+                handoffKind = RiskHandoffKind.SELF_APP,
+                userMessage = userMessage,
             )
         }
 

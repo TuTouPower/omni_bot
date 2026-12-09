@@ -1,6 +1,7 @@
 package com.aiou.agent.agent
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -180,6 +181,93 @@ class SuperappGuardrailsTest {
     }
 
     @Test
+    fun `brand substring and typed payment text do not trigger payment confirmation handoff`() {
+        // TapElement("支付宝")：品牌名子串「支付」不得被套用支付确认环节文案与 CONFIRM 分级。
+        val brandActuator = RecordingActuator()
+        val brandScript = ArrayDeque(
+            listOf(
+                AgentAction.TapElement("支付宝", 500, 400),
+                AgentAction.Finish,
+            ),
+        )
+        val brandResult = runTestRuntime(
+            goal = "打开支付宝",
+            snapshotProvider = { UiSnapshot(foregroundPackage = "com.sankuai.meituan", allowedPackage = true) },
+            actuator = brandActuator,
+        ) { frame, _ ->
+            val act = brandScript.removeFirst()
+            Decision(action = act, reply = "已打开支付宝", frameSeq = frame.seq)
+        }
+        assertEquals(LocalAgentRuntime.STATUS_FINISHED, brandResult.status)
+        assertEquals(listOf<AgentAction>(AgentAction.Tap(500, 400)), brandActuator.actions)
+        assertFalse(brandResult.reply.contains("支付确认环节"))
+
+        // 输入文本含「付款」只是待填内容，不是收银台提交场景，不得触发支付确认停手。
+        val typedActuator = RecordingActuator()
+        val typedScript = ArrayDeque(
+            listOf(
+                AgentAction.Type("备注写付款后联系我"),
+                AgentAction.Tap(500, 600),
+                AgentAction.Finish,
+            ),
+        )
+        val typedResult = runTestRuntime(
+            goal = "填写备注",
+            snapshotProvider = { UiSnapshot(foregroundPackage = "com.sankuai.meituan", allowedPackage = true) },
+            actuator = typedActuator,
+        ) { frame, _ ->
+            val act = typedScript.removeFirst()
+            Decision(action = act, reply = "备注已填写", frameSeq = frame.seq)
+        }
+        assertEquals(LocalAgentRuntime.STATUS_FINISHED, typedResult.status)
+        assertTrue(typedActuator.actions.contains(AgentAction.Type("备注写付款后联系我")))
+        assertFalse(typedResult.reply.contains("支付确认环节"))
+
+        // 直接门禁判定：品牌子串不触发，真正的提交标签仍触发。
+        assertEquals(
+            null,
+            RiskGuard.reason(
+                UiSnapshot("com.sankuai.meituan", suspiciousText = "支付宝", allowedPackage = true),
+            ),
+        )
+        assertTrue(
+            RiskGuard.reason(
+                UiSnapshot("com.sankuai.meituan", suspiciousText = "确认支付", allowedPackage = true),
+            ) != null,
+        )
+        // 真实收款续接（码/至/汇/方/金）仍是提交场景，不得被新词边界漏放行。
+        for (label in listOf("付款码", "转账至银行卡", "转账汇款", "支付方式", "支付金额")) {
+            assertTrue(
+                "「$label」应触发支付/转账停手",
+                RiskGuard.reason(
+                    UiSnapshot("com.sankuai.meituan", suspiciousText = label, allowedPackage = true),
+                ) != null,
+            )
+        }
+    }
+
+    @Test
+    fun `transfer label is a hard gate with confirm handoff`() {
+        val feedback = mutableListOf<String>()
+        val transfer = runTestRuntime(
+            goal = "转账给张三",
+            snapshotProvider = { UiSnapshot(foregroundPackage = "com.tencent.mm", allowedPackage = true) },
+            feedbackMessages = feedback,
+        ) { frame, _ -> Decision(action = AgentAction.TapElement("转账"), frameSeq = frame.seq) }
+        assertEquals(LocalAgentRuntime.STATUS_BLOCKED_RISK, transfer.status)
+        assertEquals(RiskHandoffKind.CONFIRM, transfer.handoffKind)
+        assertTrue("转账硬门禁须点明收款方与金额核对: ${transfer.reply}", transfer.reply.contains("转账"))
+        assertTrue(transfer.reply.contains("收款方"))
+        assertTrue(feedback.any { it.contains("转账") && it.contains("本人") })
+
+        val notice = RiskGuard.notice(
+            UiSnapshot("com.tencent.mm", suspiciousText = "转账", allowedPackage = true),
+        )
+        assertEquals(RiskHandoffKind.CONFIRM, notice?.kind)
+        assertTrue(notice?.message?.contains("转账") == true)
+    }
+
+    @Test
     fun `floating call banner blocks taps and swipes inside banner while allowing taps below`() {
         val banner = NormalizedRect(0, 0, 1000, 180)
         val bannerSnap = UiSnapshot(
@@ -260,6 +348,10 @@ class SuperappGuardrailsTest {
         val blocked = blockedRuntime.run("打开美团")
         assertEquals(LocalAgentRuntime.STATUS_BLOCKED_RISK, blocked.status)
         assertTrue("不得对本助手自身界面执行点击或输入", blockedActuator.actions.isEmpty())
+        assertEquals(RiskHandoffKind.SELF_APP, blocked.handoffKind)
+        assertTrue("自身界面停手须用户化说明: ${blocked.reply}", blocked.reply.contains("自身界面"))
+        assertFalse("卡片/胶囊不得展示模型技术指令 home: ${blocked.reply}", blocked.reply.lowercase().contains("home"))
+        assertFalse("卡片/胶囊不得展示模型技术指令 launch: ${blocked.reply}", blocked.reply.lowercase().contains("launch"))
 
         // 当模型先误点自身界面被拦截后，收到上下文提示改用 Launch 切出本应用则允许执行
         var currentPkg = AgentPackages.SELF_APP
