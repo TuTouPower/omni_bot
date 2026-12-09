@@ -44,7 +44,7 @@ tasks: [t0144, t0149, t0145, t0150, t0147, t0148, t0151, t0146]
 - **二进制直出截图与基础查询/配置面（`t0147`）**：
     - `GET /v1/screenshot`：按需实时截帧并直接返回 `image/jpeg` 二进制字节（支持 `max_short_side` 与 `quality` 查询参数），供外部 Agent 用单条 `curl -o` 命令零解码落盘看图；
     - `GET /v1/apps?query=`（可启动应用包名与名称枚举，遵守 `DEV_TEST` 围栏）、`GET /v1/readiness`（同源就绪诊断）、`GET /v1/device`（机型、系统版本、电量与充电态、身份标签）、`GET /v1/audit?limit=`（审计日志读取）；
-    - `POST /v1/actions/tap_element`（按当屏 `@编号` 或控件文本实时解析中心点并校验内容签名防跳页误点）、`POST /v1/actions/wait`（受急停中断的有界自适应等待）、`POST /v1/actions/open_url`（深链打开并回读前台包名）；
+    - `POST /v1/actions/tap_element`（按当屏 `@编号` 或控件文本实时解析中心点，支持剥离无障碍状态词缀与排除反义词的唯一前缀匹配，多命中返回 `TARGET_AMBIGUOUS`，并校验内容签名防跳页误点）、`POST /v1/actions/wait`（受急停中断的有界自适应等待）、`POST /v1/actions/open_url`（深链打开并回读前台包名）；
     - `GET/POST /v1/clipboard`（纯文本剪贴板读写，API 33+ 写敏感标记）、`GET/PUT/DELETE /v1/memory`（加密键值偏好）、`GET/PATCH /v1/settings`（全量安全配置字段及端口/监听开关热更新）、口令加密备份导入/导出端点与空闲态运行日志清理端点。
 - **扩展物理手势与系统按键（`t0148`）**：
     - `POST /v1/actions/pinch`：固件在 `usb_abs` 与 `ble_abs` 路径生成双触点中心对称同步缩放报告（`in` / `out`，`short` / `long`），受 `in_mode` 与急停中断释放保护，`ble_rel` 路径显式返回类型化不支持错误；

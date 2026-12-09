@@ -4,7 +4,7 @@ slug: "vlm_coordinate_clamp_page_cycle"
 title: "买车票任务坐标越界截断引发首页列表循环且停滞检测不触发"
 kind: "bug"
 created_at: "2026-12-09T23:18:59+08:00"
-status: "draft"
+status: "parked"
 delivery_mode: ""
 resolution: ""
 branch: ""
@@ -16,7 +16,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
-note: ""
+note: "用户确认方案A：共享底层 resolveTarget 状态词缀剥离与唯一前缀匹配已并入 t0147 先行实施；剩余端侧 VLM 坐标越界拒绝与跨页乒乓循环熔断属 standalone 变体专属，暂搁待第二阶段恢复"
 ---
 
 # Task 进展
@@ -29,7 +29,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-10T01:03:42+08:00 | parked: 用户确认方案A：共享底层 resolveTarget 状态词缀剥离与唯一前缀匹配已并入 t0147 先行实施；剩余端侧 VLM 坐标越界拒绝与跨页乒乓循环熔断属 standalone 变体专属，暂搁待第二阶段恢复
 
 ## Review 处置
 
