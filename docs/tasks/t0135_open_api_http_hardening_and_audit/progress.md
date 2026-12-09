@@ -4,18 +4,18 @@ slug: "open_api_http_hardening_and_audit"
 title: "开放 API HTTP 边界加固与审计完善"
 kind: "entry"
 created_at: "2026-12-09T10:29:37+08:00"
-status: "draft"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "full"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
-conflicts_with: ""
+conflicts_with: "t0134"
 note: "承接 t0125 首轮 review 剩余 minor：secure_frame 推导、掩码回读语义、来电横幅提示词、409 类型化、死代码、日志清空端点范围、监听暴露面与端点排序、Token 重置/429/端点/契约/Skill 契约与真机证据测试缺口"
 ---
 
@@ -29,7 +29,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-09T20:48:53+08:00 | promoted: draft -> todo (review_level=full)
 
 ## Review 处置
 

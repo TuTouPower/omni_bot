@@ -5,8 +5,8 @@
 ## 2026-12-09T12:00:00+08:00 agent → 接手人 / 接手 agent
 
 - 当前焦点：t0128 在 worktree `../omni_bot_t0128` 实施「移除电脑画面共享与双轨编排、靶场回归迁移端侧开放 API」；代码与文档收口中，尚未提交与评审。
-- branch：`t0128_remove_mac_screen_sharing_debug_entry`
-- head_commit：`823737c69223341759bfba51d5548c6a57b22253`
+- branch：`main`
+- head_commit：`ceb1a3fa97bf80e0945613e9b76bf27d094b601c`
 - 已完成：
     - **`t0118`（分支已合入 `main`，merge `b90d3c7e167d`，实现 commit `52b1f05a0650be51c9dfa469e2b38926a6e10817`）**：固件广播 `0x1812` 并即时推送 `usb`/`ble` 状态；Android 拆分控制连接与 HID 就绪、统一异常态 UI/任务门禁、错峰建链与有界 ACL 释放自愈、`BLE_ABS` 探测缓存迁移。魅族 20 + 独立供电 ESP32-S3 上 3 轮蓝牙开关 `HOGP=2`、关闭/重开系统「输入设备」告警与恢复、打开/点击/滑动任务通过；code/test 双审 PASS。旁支新增 `t0129` 接线补测草稿（在该分支内）。
     - **`t0119`（分支已合入 `main`，merge `a424e334a369`，基于 t0118，实现 commit `223c1af5da8d599e9faf7e9519770cab398bb027`）**：内置 `sherpa-onnx v2.0.3` arm64-v8a JNI 与 `Paraformer-zh-small` int8 模型，`OfflineAsrEngine` 直接消费 16kHz PCM，支持 `FLAG_START` 预热、空闲 60 秒释放、硬急停取消与再次加载；彻底删除云端 `AsrClient`/`WavEncoder`/ASR 配置、设置项、体检字段与旧测试；新增 `scripts/fetch_asr_models.py` 与 APK 资产/JNI 打包门禁。最终 124 MB APK 在断移动数据的魅族 20 上经外设麦克风说「打开设置」离线识别并完成任务，日志确认 `offline paraformer model loaded` 与 60 秒 `released after idle`；用户明确豁免取消口令/中英混合/释放后重载的剩余真机子项。code/test 双审 PASS。

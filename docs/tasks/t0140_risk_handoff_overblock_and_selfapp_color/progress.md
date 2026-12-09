@@ -4,18 +4,18 @@ slug: "risk_handoff_overblock_and_selfapp_color"
 title: "收敛风险接管过拦残留与 SELF_APP 配色区分"
 kind: "entry"
 created_at: "2026-12-09T20:03:04+08:00"
-status: "draft"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "full"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
-conflicts_with: ""
+conflicts_with: "t0135"
 note: ""
 ---
 
@@ -29,7 +29,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-09T20:48:53+08:00 | promoted: draft -> todo (review_level=full)
 
 ## Review 处置
 
