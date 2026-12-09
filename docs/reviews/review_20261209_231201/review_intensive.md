@@ -1,0 +1,1562 @@
+# Intensive Review
+
+- Coverage: completed_with_limitations
+
+- Scope: {"mode": "all", "base": null, "head": "dc722c478b5054cd2e1f12d379531c6c87c6e893", "include_untracked": false, "paths": [], "exclude_paths": [".agents/skills", ".claude/skills", "docs/reviews/review_20261209_231201"]}
+
+- Targets: 1069; units: 20
+
+- Verdict: REQUEST CHANGES
+
+- Findings: {"Critical": 0, "High": 6, "Medium": 100, "Low": 119, "Info": 1}
+
+## Global conclusions
+
+- strategy: 战略适配总体成立但投入定级被分发形态缺口与非运行时 backlog 稀释：核心架构（无无障碍手势、ESP32 纯指针 HID、手机端离线 ASR/TTS、Mac 仅调试回归、加密快照）与随身离线助手目标一致，未见范围外产品扩张；但板载麦声学唤醒这一核心承诺尚无真机验收（仅按键/控制触发转写有 1 句真机成功记录且无尝试分母，t0127 声学唤醒 AC-0004 经豁免未执行），声学触发率与距离补验属核心承诺阻塞项，优先级高于一般语音 Medium 与文档口径问题；任何形态下必须先修的主题是护栏完整性（f_agent_decision_loop_01 坐标 Tap/语义 Swipe 绕过风险硬门禁、f_agent_host_vlm_02 无障碍为空时原子动作 fail-open、f_api_01 远程自解除 DEV_TEST 围栏）和急停可达性（f_api_03/f_api_05 慢速滴灌与限流饿死急停、f_agent_decision_loop_08、f_service_11），其次诚实回执假成功簇（f_bridge_02/f_bridge_04/f_bridge_05、f_agent_decision_loop_03）与 Mac 侧破坏性路径（f_hoste2e_01 刷写无回读、f_hoste2e_02 备份非原子覆盖唯一好备份）——后者虽非交付运行时，但会摧毁个人单板/唯一备份且修复便宜，应早于一般 Medium。个人单机侧载、受控 LAN、APK 与内置固件不外传、开放 API 默认关、设计信任为受控网络内完整 Token 持有者且实际拓扑与该假设一致（实际持有者与持有时长仍待用户明示）这一条件成立时，可接受残余风险包括已决策的明文 0.0.0.0 监听（f_api_02，决策文档明确拒绝 TLS 与接口收窄）、烘焙 HID_TOKEN 与空口令构建门禁（f_hoste2e_09、f_firmware_01，前提 Wi-Fi debug 默认关且镜像不外传）、180 秒配对窗首绑为 owner（f_firmware_02，前提近场物理可控）、testapp/debug 广播面（f_testapp_01、f_appbuild_06，前提 debug 变体不分发）、release 无签名/无 minify（f_appbuild_05，前提不对外发布），以及 f_ui_settings_01 解绑无确认在单人自用下 High 定级偏高（仍建议便宜修复）。现行操作证据偏个人 debug 侧载、量产售卖仅 parked 于 t0121，但当前预构建 APK 与内置 firmware.bin 的接收者仍未裁决，故 f_global_strategy_01 维持 Medium 且不降级；一旦分发形态变为对外共享 APK/固件或多用户部署，上述残余风险全部升级为发布阻塞。210 条中运行时产品 112 条、Mac 调试与测试靶场 39 条、开发机模板工具链 35 条、文档与历史 task 24 条；按总量等权处置会把 98 条非交付运行时问题与 59 条模板/历史文档问题置于护栏簇之前，定级应改按主题批次（护栏与围栏→急停→诚实回执→密钥出网与备份域→刷写备份完整性→上游模板通道→历史文档冻结）而非纯 severity 排序；.repo_template 修复通道在模板仓、本仓硬同步会覆盖，历史 task 552 文件以冻结不回写为准。
+- architecture: 宏观判断：分层意图成立、物理执行底线成立，但信任边界未统一成立，根因是缺少两类全局收口层——来源证明层（provenance）与强制策略层（fail-closed policy enforcement）——导致每条边界由各调用方自行拼装、强度不一。正面基础（有源码证据）：无障碍禁手势+HID纯指针执行闭环真实成立，固件侧 path_guard/单owner/hello会话自成权威且与App仅经512B行协议耦合，为全仓边界最完整的一层；手机端 AES-GCM单快照原子写+回读自检、ROUTE_SPECS单一路由来源、OpenApiRuntime/Bridge的端口-适配器分层均为已落地的单源范例。问题不在分层方向而在收口缺位：(1)风险护栏应收敛到 PeripheralActuator 这一物理效应点（抽查确认三条执行链共用 actuator.execute：agent_action_chain.kt:224 VLM链、local_agent_runtime.kt:338 系统意图快路径、standalone_agent_host.kt:621 API原子操作），而非只收敛在ActionChain或Host准入层；现ActionChain的GuardOutcome仅为建议性拦截（且坐标Tap/语义Swipe绕过风险文本门禁 f_agent_decision_loop_01），Host原子路径在无障碍服务为空时整段跳过护栏（standalone_agent_host.kt:564-594 已亲验，服务为null无else拒绝分支），快路径仅入口checkRiskPause一次；精查confirmed（限main/release）：穷举调用点三分类确认三链全部汇聚PeripheralActuator.execute单点、无main直调绕行，但单点收敛须两层保留语义且满足三条件——上层GuardOutcome的BlockRiskImmediate/BlockRecoverable、handoffKind与状态防呆属session层，ExecutionResult无相应字段，naive下沉必塌缩为BLOCKED_EXECUTION，上层预检须保留、效应点仅保底线拦截并保留原子路径RISK_BLOCKED错误码；Host构造时注入自有实时snapshotProvider+scopeMode+riskGuardEnabled、禁止调用方传快照或布尔自证（无服务时snapshot的fg空/locked=false须判不可得而拒），风险文本由Actuator自快照按坐标匹配标签自推、不得信调用方copy的suspiciousText；豁免清单只拦效应动作，Wait/纯回执分支/Home逃生动作及不经execute的急停release/reset不得一刀切误拒、护栏不得下沉至sendPointer层。残余绕行：debug变体BleHidDebugReceiver经Host暴露的activePointer()/activeTextRouter()直调PointerExecutor完全绕过单点，Type级联在入口检查后数秒逐次点击且submit无复核构成TOCTOU（精查新增f_followup_arch01_01，须同步收窄暴露面/改走execute/级联每tap前复核才算收口）；且围栏自解除（f_api_01，远程PATCH scope_mode DEV_TEST→DAILY，open_api_controller.kt:438已亲验）不是护栏问题而是配置面与执行面共用同一Bearer能力——须另立能力分级（配置权≠执行权），收敛到执行点不能替代它。(2)唤醒入口需要统一来源证明层——精查confirmed其定性为迁移残留而非既定远程唤醒形态（554147a有意引入matching deep link与ADB模拟兜底，t0035抽WakeIntentRouter时固化VIEW->NFC映射，t0127新增NFC开麦耦合时直接继承抹平；t0035/spec/blueprint只写NFC贴碰/USB插入物理拉起、architecture.md:28明说只识别物理唤醒Intent，全仓无网页远程唤醒产品表述）：WakeIntentRouter把ACTION_VIEW与NFC同等映射为NFC（wake_intent.kt:19-23已亲验），WakeTrigger仅{NFC,USB,NONE}在下游MainActivity.handleWakeIntent处（MainActivity.kt:327-363）已把VIEW/NFC/USB证明强度抹平为一枚举，后续即使想按来源分级（VIEW仅待命不开麦、物理触发才拉起手机麦）也无信息可依；叠加BootRecoveryReceiver exported无权限门、USB仅Espressif VID过滤（f_appbuild_01/07），物理存在证明在软件层不成立。落地为WakeTrigger拆PHYSICAL_NFC/PHYSICAL_USB/VIEW三态、VIEW仅autoStandby不开手机麦（或加确认门）；注意targetSdk35下无法密码学证明物理性——导出Activity对显式伪造ACTION_NDEF_DISCOVERED/USB_DEVICE_ATTACHED一律接收、callingPackage对非forResult启动恒null不可作门禁，按动作分级只能关闭浏览器VIEW向量，物理态须以NFC extras核对/USB EXTRA_DEVICE与deviceList交叉核对压低App伪造残余（USB内存核最强），证明层目标应为按意图来源类型分级授权而非绝对证明；移除VIEW支路前须真机核验NTAG215碰卡主路径在各系统分发下是否恒走NDEF_DISCOVERED（部分路径可能回落VIEW）。(3)敏感数据缺统一收口层——精查confirmed必须收口：逐跳核查9个敏感目的地跳中8跳不一致、0跳完全干净（VLM跳仅riskGuardEnabled=true子模式一致、开关关闭即不一致，其余落盘/API/日志下载/剪贴板三跳无条件或假清除不一致；源头capture本身无passwordField入参为共因不另计），其中locked最稳、secureFrame仅靠系统错误码6被动保证、passwordField最差（文本脱敏而图直通、落盘仅留布尔、剪贴板无标记，四目的地四待遇）。脱敏只在文本面（密码节点\*\*\*），不覆盖图像面——截图同一jpegBase64流向远端VLM（允许http端点 f_agent_host_vlm_06）、RuntimeLogStore明文filesDir留存（runtime_log_store.kt:587写盘）、API observation（captureObservation仅以passwordField置标志、截图本体不随密码字段门禁，standalone_agent_host.kt:627-674已亲验；allowProtectedFields=!riskGuardEnabled把文本保护与风险开关耦合，standalone_open_api_runtime.kt:47）；备份提取跳精查单列insufficient降格（allowBackup=false在targetSdk35下对cloud-backup与device-transfer的确切生效范围仓内无官方/真机证据、两bundle表述相悖不可确认不可否证，仅配置层面确认两路data_extraction_rules均未排除file域runtime_logs、与secret_store选noBackupFilesDir不一致，须真机adb backup/换机转移核对后定案，f_appbuild_04按此降格）；剪贴板三写入点（android_text_sinks.kt:489粘贴文本、AgentSettingsActivity.kt:975 Token复制、MainActivity.kt:781摘要复制）均无EXTRA_IS_SENSITIVE标记且无真清除（精查纠正：Main的1.5s clearCopyRunnable仅清copiedRecordId/渲染状态不碰剪贴板本体属假清除，粘贴写入后仅删暂存表、Token复制无清除定时），Token另有设置页明文回填（f_ui_settings_02）与HID_TOKEN烘焙进APK内置固件（f_hoste2e_09）；缺的是capture/Frame层一次分类后按信号×目的地矩阵不可升级传播的类型化帧统一出口、与riskGuard开关解耦（其语义是动作拦截，不应被图出口/落盘/API/剪贴板继承成放行语义）、以及单一Clipboard/Secret出口辅助件（API33+敏感标记、粘贴回读后条件清除、Token定时自清）——各消费者现自行决定必然漂移；各目的地若需放行须显式字段、不再借riskGuard开关顺带放行；但严重度条件未定：规格明示日志含风险画面原样留存、0.0.0.0明文API为已记录决策（20261209_open_api_listen_surface）、备份范围insufficient、分发形态与远端可见性未知，收口应区分目的地（VLM/日志/API/备份/剪贴板）许可而非一律禁captures。(4)巨型类与双套桩是同一'单源声明未在全调用点强制'模式的症状而非孤立坏味道：standalone_agent_host 2222行（亲验wc）集BLE重连/OTA/语音运行时/执行槽互斥（task/atomic/ota三标志）/会话/日志单例/全局测试接缝于一身，策略以方法内分支形式嵌在其中（原子路径595行DEV_TEST仅在风险开关关闭时判定的分支级联即此产物），精查confirmed切口共21个（Host7：ExecutionGate前置抽取task/atomic/ota共享原语后拆PeripheralSessionManager/BackgroundReconnectScheduler/OtaController/VoiceRuntimeManager/SessionStateStore/GoalExecutionRunner，保留约40个main面向成员+4 StateFlow门面委托；Settings10以SettingsRepository前置加12面板切分；integration.py4个纯模块行段），三巨类均按职责拆、否决按调用方拆，任何收口改造都先撞ExecutionGate/SettingsRepository这两个前置切口；AgentSettingsActivity 1955行直接持有配置写语义，与设置API PATCH、Main快捷偏好三处写入口语义分叉（回滚不一致 f_ui_settings_05、就绪修复分发与主页双实现 f_ui_settings_04），数据存储权威单一（加密快照）但写入权威不单一；integration.py 1532行属开发机模板工具链（非交付运行面），危害在工具链变更放大与锁域不一致（f_taskops_09/f_tasklifecycle_05），修复通道须走模板仓而非消费仓。双套固件桩无单一现成权威（firmware_stubs与hid_session/arduino_stubs.h并存，String.substring重载集亲验不同），精查逐API核查后假绿咬合收窄至2项——Preferences.phone静态后门（session_cases.cpp 42处直读直写以静态播种代替store往返模拟重启，绿依赖双桩共有的miss回退）与BLE reportMap只捕获零断言/firmware桩直接丢弃（手工核对当前字节一致、无实害属结构性假绿）；其余漂移（substring/键码/WiFi可用字节/esp_ota桩放行越界写/onWrite路由差异）未被探针断言路径触及而未咬合，其中esp_ota拒绝断言全在生产OtaSession层且该头已单源——原'OTA桩放行'表述在此收窄，其余主机绿保证问题限于上述2项结构性假绿。统一建议以firmware_stubs为基底（真实键码/WL_CONNECTED/精确UUID加密门/USB原始报告记录/wake走ns store），移植hid故障钩子与Touch/Voice解码并补reportMap断言，删phone后门，Preferences.clear双桩现均错须一并改ns作用域、esp_ota_ops.h保留单源并补handle/分区/顺序校验；与git受控环境单源失效（f_taskops_01 High）、guardrail调用方拼装、就绪分发双实现同构：全仓反复出现'声明单源、调用点漂移'，架构治理的杠杆是把已成功的单源范例（ROUTE_SPECS、加密快照写协议）推广为新收口层的强制点，其余按此模式收敛。不新增global findings（保持0条）：精查四问根因均已由单元/followup findings以具体位点filed（f_agent_decision_loop_01、f_agent_host_vlm_02、f_api_01、f_followup_arch01_01 debug直调绕行+Type级联TOCTOU、f_service_14/f_appbuild_01/02、f_service_05、f_bridge_03、f_ui_settings_02/03、f_hostunit_03/04/05/08、f_agent_host_vlm_14、f_ui_settings_13、f_taskops_09），备份子问insufficient亦不新定级；全局层新定severity须待分发形态/远端可见性/备份真机核对等条件裁决（repository_summary §1/§5未决项），现定级即重复计分且可能误判。
+- system_properties: 系统性质判断（精查回判后；原静态判断+四问精查证据）：急停1秒预算不成立为端到端性质——HardStopController仅内部计时无强制(hard_stop.kt:3,37-48)，AgentStopHub.hardStop须等全部串行回调后才松HID(:89-92)；API入站可被固定窗口限流(f_api_05)与慢速滴灌占满worker饿死(f_api_03)，在途截图不复检急停(f_service_11)、手机麦阻塞read无打断注册(f_voice_04)，最坏停机延迟为多无界项之和且无一层拥有端到端deadline。安全承诺逐路径不一致：主任务循环在风险拦截关闭时仍保锁屏底线(agent_observation_runtime.kt:124-125)、RiskGuard锁屏分支优先于riskGuardEnabled(risk_guard.kt:75-80)，但原子API路径在风险拦截关闭时锁屏与DEV_TEST围栏同时放行、PeripheralActuator无锁屏检查(见f_global_system_01，与f_agent_host_vlm_02服务为空场景不同)；DEV_TEST远程自解除(f_api_01,High)、坐标Tap绕过风险门禁(f_agent_decision_loop_01,High)为局部已报不重复计数，组合结论是锁屏/围栏/风险拦截无系统级硬门禁。设置一致性不成立：整表替换无版本/CAS，三方写入后写者胜且均回成功(见f_global_system_03)。离线边界已精查确认(q01)：VLM代理停/断网时决策链fail-closed、无迟到/重放动作，离线承诺仅覆盖唤醒/ASR/TTS语音面（规格docs/specs/standalone_voice_assistant.md:45明示外部仅连用户配置多模态模型）；唯一缺口TIME上限非硬顶，步首检查与单步调用超时组合超预算静态上界+95~123s。性能退化已精查确认(q02)：每步全量解密快照×无界记忆/档案×超配额全扫日志×索引O(n²)构成supralinear结构且中度触顶可达，HistoryPruner/配额封顶只限制量级不改变增长阶。可靠性已精查确认组合窗口不成立(q03)：断连重发非幂等动作+固件排队8s看门狗panic+播报孤儿静音三链窗口可达，epoch/releaseAll/双槽回滚单点机制未闭合组合。诚实回执端到端已精查确认不成立(q04)：污染链12放行/1拦、最短假成功链已构造，TextRouter假verified可达同链Finish终态，原'FinishVerifier多项拦截/flow图独立裁决'反证基本失效。精查未直接复核f01锁屏/DEV_TEST原子分叉，四问均未提供f01/f02/f03升格High依据，三条维持Medium，理由见question_decisions。
+- evolution: 演进判断（精查回判后）：恢复路径强弱不一且与升级路径不对齐；四问回判中三问confirmed、一问needs_user。正面：加密快照原子写+回读自检、口令备份与Keystore设备密钥解耦、固件双槽OTA pending_verify回滚、模板同步单FileTransaction+干净树/expected-commit预检，均有源码证据。(1)备份/快照：aiou-agent-backup-v1标记存在，但PBKDF2迭代数600000/盐长/密钥长未写入文件而硬编码，未来硬化上调迭代数时旧备份将以错误口令或损坏误报失效；AgentState decode仅接受2..3且后加字段靠has()默认值、必填字段靠get()+as强转，无旧版金标准夹具证据。此项与问题回判无关、保持Medium（f_global_evolution_01）。(2)OTA与烧录：OTA防传输损坏与启动失败回滚，但无镜像签名/版本单调性（f_firmware_03），主机flash刷后无回读校验（f_hoste2e_01 High）、备份直写可摧毁既有好备份（f_hoste2e_02）；OTA适合完整性升级、不适合作为可信升级通道，烧录回滚源本身需先原子化。(3)HID_TOKEN（q_evolution_01=needs_user）：精查确认机制与耦合无争议——无NVS存储、无运行时轮换/双口令/epoch，核心耦合3处（设备镜像、APK内置资产、手机加密配置）加构建源头secrets.h为必改第4点，启用host Wi-Fi调试客户端时local.properties/env为条件第5点，unpair仅清owner/bonds不换口令。但分发形态与token共享范围仓内不可裁定（缺口A分发接收方、B共享范围、C单设备撤销粒度与Wi-Fi debug出机面，耦合f_firmware_01/03、f_hoste2e_09、f_appbuild_05与f_global_evolution_02），故f_global_evolution_02保持Medium不降级、按秘密件管理APK内置镜像，不以假设个人侧载降级；用户明示对外分发、批次/全局共享或要求单体撤销任一成立时，须口令epoch/双口令窗口改造，评级上调待裁定后执行。(4)工具链三轨：Android冻结2024带（AGP 8.5.2/Kotlin 1.9.24/Gradle 8.7）以suppressUnsupportedCompileSdk压制compileSdk 35告警、wrapper无checksum/无锁文件（f_appbuild_08/09）；ESP32声明esp32:esp32@4.0.0却在build.sh FQBN中不钉版本（f_firmware_07）；模板Python单一定义>=3.15.2、低版本SystemExit(2)。问题不在版本号新旧，而在无版本矩阵预演与升级演练门（f_global_evolution_03保持Low）。(5)模板通道（q_evolution_02=confirmed，时效子项insufficient作限制保留）：.repo_template整树硬同步、AGENTS明文仅模板演进时修改且缺陷不自改不绕过、t0029/t0090回执实证上游修复随同步进入且本仓零实现增量、apply单FileTransaction为唯一写入口——模板缺陷代码修复的唯一持久通道成立，PROTECT_NAMES仅保sync_manifest/sync_policy元数据不承载代码修复，omni-bot-api手工恢复不构成例外。但通道时效/回合时长子项insufficient：仓内无SLA、无issue→fix时长台账，仅2026-12-02单日 anecdote与六次同步提交节奏，不足以证明可保证时效；临时处置边界亦无正面明文（仅禁令+上报停发+同步失败停跑）。该insufficient作为未决限制保留在本回判中：不得据通道成立推定High缺陷（f_taskops_01等）可及时收敛，apply仅跑contract测试且无同步迁移直接覆盖（f_templatesync_06）、manifest直写绕事务边界（f_templatesync_01）仍为预演强度缺口。(6)双套测试桩（q_evolution_03=confirmed）：23项逐API差异中12项咬合现有探针断言，收敛裁定为逐子系统超集合并而非任一套整套胜出，时机为独立分阶段清理task（阶段1 additive共享超集头、阶段2 Preferences纯存储+改写session播种），不顺带下次固件改动捆绑，C++17多TU与C++20单TU编译矩阵可共存。(7)文档门禁（q_evolution_04=confirmed）：新增链接存在性与handoff新鲜度门禁归消费仓tests/unit/test_docs_consistency.py（经testing.md test_cmd运行），不归模板pre-commit/md_format/contract套件；覆盖仅现行层（抽样20文件9条相对链接0失效，正文手写路径architecture.md:50一处失效），历史层docs/tasks/\*\*与docs/reviews/review\_\*/\*\*合计444项（125+108+211，单位不一）只加superseded/迁移注记不回写正文。但历史不回写政策当前无统一明文须落字（写入testing.md verification_notes与测试docstring），handoff新鲜度须以祖先成立且距HEAD≤小阈值、不得严格相等。
+
+## Findings
+
+- [High][80] src/app/src/main/java/com/aiou/agent/agent/agent_action_chain.kt:192 — 坐标 Tap 与语义 Swipe 绕过风险文本硬门禁
+    - Sources: bundle_local_agent_decision_loop.md (f_agent_decision_loop_01)
+    - f_agent_decision_loop_01: src/app/src/main/java/com/aiou/agent/agent/action_chaining.kt:58 textOf 对 Tap/Swipe 返回空串，LongPress 无目标亦为空; src/app/src/main/java/com/aiou/agent/agent/agent_action_chain.kt:191 每步风险文本仅取 textOf(原始动作)，且在语义解析前执行 checkRiskPause; src/app/src/main/java/com/aiou/agent/agent/risk_guard.kt:65 actionNotice 仅来自 snapshot.suspiciousText；坐标落点匹配到的按钮 label/viewId 从未进入 RiskGuard; src/app/src/main/java/com/aiou/agent/agent/agent_action_chain.kt:210 解析为坐标后只过 ActionGuardrailState 与 AvoidGuard，未对匹配目标做支付/删除/密码类文本判定
+        - Impact: 触发条件：模型以 risk=false 输出 Tap(x,y)/坐标 LongPress 或带 containerTarget 的 Swipe，目标为确认支付、删除订单等短标签按钮且页面无锁屏/密码框/黑屏/来电等快照硬条件。此时端侧不暂停直接执行不可逆动作，仅剩模型自报 risk 的单层保护，与 RiskGuard 硬门禁定位不符。
+        - Fix: 语义解析后、护栏前，用 stepSnap.clickableTargets/IndexedElement 匹配落点 label+viewId 并以 suspiciousText（非输入语境）重跑 RiskGuard.notice；Swipe containerTarget 纳入风险文本。修复位置：agent_action_chain runChainStep 解析后复检段，并复用/提取 action_guardrails 的目标匹配逻辑。
+        - Verification: static
+- [High][90] src/app/src/main/java/com/aiou/agent/ui/AgentSettingsActivity.kt:546 — 解除外设绑定无确认弹窗，成功后重开 3 分钟配对窗
+    - Sources: bundle_local_ui_settings_readiness.md (f_ui_settings_01)
+    - f_ui_settings_01: btnUnpairPeripheral 点击处理 546-565 行直接 lifecycleScope.launch 调用 StandaloneAgentHost.unpairPeripheral()，全程无 AlertDialog 确认; 对照同页危险操作均有确认：关闭风险拦截 907-926 行、清空记录 1480-1494 行、重新生成 Token 979-995 行; 上游 standalone_agent_host.kt:1250-1257 unpair 成功后写入 pairingWindowOpen=true、pairingWindowRemainingSec=180
+        - Impact: 误触即断开已绑定外设并向 BLE 范围内设备开放 3 分钟配对窗，恢复需重新配对；配对窗期间存在被近场设备抢绑的风险
+        - Fix: 增加确认对话框说明后果（解绑+重开配对窗、需重新配对），确认后才调用 unpairPeripheral；删除模型配置（1442 行）与固件升级启动建议同等确认
+        - Verification: static
+- [High][90] src/app/src/main/java/com/aiou/agent/api/open_api_controller.kt:438 — 远程设置可把 DEV_TEST 切成 DAILY，被围栏的调用方能自行解除围栏
+    - Sources: bundle_local_api_openapi.md (f_api_01)
+    - f_api_01: open_api_controller.kt:434-457 PATCH/POST /v1/settings 接受 scope_mode 并 saveConfig 持久化，无本机确认、无 gate/busy 检查，任务运行中同样可达; open_api_controller.kt:437-454 copy 保留 riskGuardEnabled（该安全开关仅本机），scope_mode 却在远程可改字段内; docs/guides/open_api.md:19 声明开发测试模式仍只允许测试靶场与系统界面；SKILL.md:196 将 scope_mode 列为远程可改、风险开关列为仅本机，两处安全边界不一致; standalone_agent_host.kt:561-569（单元外上下文）executeAtomicAction 每次从持久化配置读 scopeMode 作 packageAllowed，切换对后续原子与任务即刻生效
+        - Impact: DEV_TEST 部署下，持 Token 的测试/自动化调用方无需手机持有人到场即可切 DAILY，操作任意第三方应用与账号，围栏目的被远程自解除；运行中改设置还可在任务途中放开后续步骤。
+        - Fix: 将 scope_mode 移出远程可改字段，与 risk_guard_enabled 同级仅本机 UI 修改（GET 仍可报告当前值）；如确需远程切换，须本机二次确认且 busy 时拒绝 409 并写审计。
+        - Verification: static
+- [High][90] scripts/firmware_flash.py:268 — flash 刷写后无任何回读校验即报告成功
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_01)
+    - f_hoste2e_01: run_flash 执行 write-flash 后直接 return cmd（:266-269），main 随即输出 {"flashed": true}（:368）; 同一文件 run_rollback 在回写后执行 verify-flash 并失败即报错（:304-317），两条破坏性路径校验强度不对称; fresh 合并镜像与 preserve-nvs 分段镜像均无刷后分区表复读或 SHA 核对
+        - Impact: esptool 返回 0 但镜像部分扇区损坏/错位时脚本仍报成功，后续按新固件状态运行或 preserve 备份语义被误判，故障延迟到真机表现为随机 HID 异常
+        - Fix: run_flash 成功执行 write-flash 后对各 segment 执行 verify-flash（或读回相关分区比对 SHA-256），全部通过才返回成功；fresh 合并镜像至少回读 0x0 段校验
+        - Verification: static
+- [High][95] .repo_template/scripts/repo_task/git_ops.py:81 — git 中央封装 \_git/_git_bytes 未使用 controlled_git_env，宿主 GIT_\* 重定向与动态配置直达全部 git 操作
+    - Sources: bundle_local_repo_task_ops_view.md (f_taskops_01)
+    - f_taskops_01: git_ops.py:12-13 注释称生产入口统一剥离 GIT_DIR 等重定向，:37-49 定义 controlled_git_env()，但 :73-86 \_git() 与 :92-106 \_git_bytes() 的 subprocess.run 均未传 env 参数，继承宿主环境; grep controlled_git_env 于 .repo_template/scripts：仅 \_id_scan.py:112、md_format.py:88、repo_cleanup.py:99、repo_state.py:56 四处包装层调用，repo_task 包内 \_git 调用面（integration/monitoring/commit_txn 等全部经 \_git）无一剥离; commit_txn.py:317-321 stage() 与 :361-367 _write_tree_with_index() 用 os.environ.copy() 仅覆写 GIT_INDEX_FILE，其余 GIT_CONFIG_PARAMETERS/GIT_CONFIG_KEY_\* 照常透传；file_transaction.py:214,239,281,307,316,325 的 git 子进程同样无 env; controlled_git_env 本身（git_ops.py:37-49）也未中和 GIT_CONFIG_GLOBAL/GIT_CONFIG_SYSTEM 指向任意配置文件
+        - Impact: hook/IDE 宿主透传的 GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE 可把 merge、commit、worktree remove、branch 删除重定向到错误仓库执行破坏性操作；GIT_CONFIG\_\* 注入 core.hooksPath/core.fsmonitor 等配置可达任意程序执行，与模块自述的安全边界直接矛盾。开发铁律要求 git 操作安全边界成立，此缺口使全部守卫在被污染环境下失效
+        - Fix: \_git/\_git_bytes 默认 env=controlled_git_env()（需保留 index 的 hook 场景走 preserve_index=True 变体）；commit_txn 私有 index 路径改为在 controlled_git_env() 基础上覆写 GIT_INDEX_FILE；file_transaction 全部 git 调用改走 \_git/\_git_bytes 或传 controlled_git_env()；同时补 GIT_CONFIG_GLOBAL/GIT_CONFIG_SYSTEM 的中和（置空或 /dev/null），并新增以 \_git 为被测对象的环境剥离测试
+        - Verification: static
+- [High][90] src/app/src/main/java/com/aiou/agent/service/AiOuAccessibilityService.kt:288 — 截图/剪贴板/Token敏感出口无统一信号×目的地收口，passwordField在图/盘/API/剪贴板待遇不一致
+    - Sources: bundle_followup_q_architecture_03.md (f_followup_arch03_01)
+    - f_followup_arch03_01: src/app/src/main/java/com/aiou/agent/service/AiOuAccessibilityService.kt:288-311 completeOnDemandBitmapShot无passwordField入参，普通密码页非FLAG_SECURE即出JPEG；错误码6才SecureBlocked（:313-317）; src/app/src/main/java/com/aiou/agent/agent/vlm_protocol.kt:190-191,246-253 locked/secure/password只拼文本，附图唯一条件为tier，vlm_client.kt:30-32零信号门；agent_observation_runtime.kt:124-133 guard关闭仅locked保留; src/app/src/main/java/com/aiou/agent/agent/runtime_log_store.kt:188,587-606 appendStep无条件writeScreenshot写明文jpg，password_field只记布尔；local_agent_runtime.kt:92,100风险停手仍frames.latest()/cachedFrame捕帧落盘; src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:645-669 captureObservation无RiskGuard，passwordField与screenshot_base64同对象返回；open_api_controller.kt:541-545日志截图下载不回查password/secure标记; src/app/src/main/java/com/aiou/agent/input/android_text_sinks.kt:489、ui/AgentSettingsActivity.kt:975、ui/MainActivity.kt:781-789三处setPrimaryClip均无敏感标记；MainActivity.kt:90-96 clearCopyRunnable仅清UI状态不碰剪贴板本体
+        - Impact: 九个敏感目的地跳中八跳在可达模式下不一致：唯一分级开关riskGuardEnabled语义为动作拦截，却被远端图出口、明文落盘、API直出、剪贴板各自继承为放行语义，密码屏可送远端、可落盘、可经API取回，粘贴文本与Token在系统剪贴板滞留至被覆盖，从未经目的地逐一同意；locked最稳、secureFrame仅靠系统错误码、passwordField四目的地四种待遇。
+        - Fix: 建统一信号×目的地出口并与riskGuard开关解耦：passwordField=true时默认不向远端附图、不落明文jpg（或加密/仅留布尔行）、API observation不回screenshot_base64、日志截图下载回查标记后拒绝或脱敏；secureFrame改主动信号消费而非被动错误码；剪贴板三写点共用一函数，API33+加EXTRA_IS_SENSITIVE，粘贴于Ctrl+V回调与回读完成后仅当仍为本请求时clearPrimaryClip，Token复制加定时自清，clearCopyRunnable改真清本体或更名；各目的地放行须显式字段（如用户确认后标记retention），不再借riskGuard开关顺带放行。
+        - Verification: static
+- [Medium][92] src/app/src/main/java/com/aiou/agent/agent/semantic_actions.kt:137 — 长滑小容器时 coerceIn 上下界倒置抛异常中断任务
+    - Sources: bundle_local_agent_decision_loop.md (f_agent_decision_loop_02)
+    - f_agent_decision_loop_02: src/app/src/main/java/com/aiou/agent/agent/semantic_actions.kt:127 availH/availW 仅下限 160，LONG 分支在 :137 与 :153 调用 coerceIn(220, availH/availW); src/app/src/main/java/com/aiou/agent/agent/semantic_actions.kt:194 clampContainerToSafeZone 对高度/宽度 160..219 的容器原样保留（小于160才扩为240）; src/app/src/main/java/com/aiou/agent/agent/agent_action_chain.kt:210 SemanticActionResolver.resolve 调用无 try/catch，异常穿透 runChainStep 与 executeActionChain
+        - Impact: 容器高度或宽度在 160..219（归一化）且 magnitude=long 时，coerceIn(220, avail) 的 min 大于 max 必然抛 IllegalArgumentException，动作链以未捕获异常终止而非返回可恢复的 TARGET_NOT_FOUND 类错误；短滑不受影响。
+        - Fix: SPAN 上界改为 max(220, availH/availW) 或按比例先 clamp 上限；并补小容器 long 四方向单测。修复位置：semantic_actions.kt SemanticSwipePlanner.plan 纵/横 LONG 分支。
+        - Verification: static
+- [Medium][62] src/app/src/main/java/com/aiou/agent/agent/agent_action_chain.kt:41 — 同链 Finish 仅凭 priorChain 非空即强制放行多项终态核对
+    - Sources: bundle_local_agent_decision_loop.md (f_agent_decision_loop_03)
+    - f_agent_decision_loop_03: src/app/src/main/java/com/aiou/agent/agent/agent_action_chain.kt:41 inChainAfterProgress 时强制 hasUnsubmittedTypedDraft=false、lastOutcome=PROGRESSED，blocked/swipeBoundary/digest/visual/hasUnconfirmedScroll 均置假; src/app/src/main/java/com/aiou/agent/agent/agent_action_chain.kt:202 priorChain.isNotEmpty() 即视为 true，其中可含纯 Wait 或 submit=false 的 Type; src/app/src/main/java/com/aiou/agent/agent/agent_action_chain.kt:277 Type 未 submit 时同步动作已将 hasUnsubmittedTypedDraft 置 true，随后被强制覆盖; src/app/src/main/java/com/aiou/agent/agent/finish_verifier.kt:104 独立轮次下未提交草稿与极值滑动未确认到底（:159）都会拒绝 success，同链行为不一致
+        - Impact: 单轮 actions=[Wait/Type(submit=false)/Swipe, Finish(success)] 可绕过上一轮 NO_CHANGE/blocked、未提交草稿、未确认触底检查直接结案；仅表单校验错误与未确认上屏检查仍保留。属静态推断的疑似绕过，设计意图未在单元内确证。
+        - Fix: 仅覆盖尚无链内回读的陈旧读回字段（lastOutcomeTier 等），保留同步更新的 hasUnsubmittedTypedDraft/hasUnconfirmedScroll 语义；纯 Wait 不计作 progress，或对链内 Finish 先 AbortAndReadback 再复核。修复位置：verifyAndFinishOrContinue 的参数构造与 runChainStep 的 inChainAfterProgress 传参。
+        - Verification: static
+- [Medium][62] src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:460 — 运行日志位于filesDir而备份提取规则未排除file域，敏感截图可能随备份迁移
+    - Sources: bundle_local_agent_host_vlm_storage.md (f_agent_host_vlm_01)
+    - f_agent_host_vlm_01: src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:460 运行日志根为filesDir/runtime_logs; src/app/src/main/java/com/aiou/agent/agent/secret_store.kt:97 加密状态特意使用noBackupFilesDir，与日志目录选择不一致; src/app/src/main/java/com/aiou/agent/agent/runtime_log_store.kt:149-165,215 meta与步骤行明文保存goal/model/base_url/raw_response，:188保存截图字节; src/app/src/main/res/xml/data_extraction_rules.xml:3-8 cloud-backup与device-transfer仅exclude sharedpref，无file域排除（上游）; src/app/src/main/AndroidManifest.xml:33-34 allowBackup=false与dataExtractionRules并存（上游），targetSdk35见src/app/build.gradle.kts
+        - Impact: 当平台按提取规则执行云备份或设备迁移时，runtime_logs文件域默认纳入范围，明文goal、模型原始响应与含密码/支付画面的逐步截图（规格声明照常留存）可离开设备进入备份域，与allowBackup=false的表面意图冲突
+        - Fix: 将运行日志改放noBackupFilesDir，或在data_extraction_rules.xml的cloud-backup与device-transfer两节均增加file域runtime_logs排除，并以真机备份规则核对验证
+        - Verification: static
+- [Medium][82] src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:564 — 原子动作在无障碍服务为空时跳过全部风险护栏（fail-open）
+    - Sources: bundle_local_agent_host_vlm_storage.md (f_agent_host_vlm_02)
+    - f_agent_host_vlm_02: src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:564-594 riskGuardEnabled时仅当service!=null才做RiskGuard与自身界面检查，无else分支; src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:595-612 DEV_TEST分支同样在service==null时整段跳过; src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:613-624 两分支落空后直接构造PeripheralActuator并execute; src/app/src/test/java/com/aiou/agent/service/OnDemandCaptureTest.kt:319,367 既有原子护栏用例均建有无障碍服务，未覆盖空服务路径（上游）
+        - Impact: 无障碍服务未绑定或运行中解绑时，riskGuardEnabled=true的原子Tap/Launch/Type不再检查锁屏、密码框与DEV_TEST包围栏；开放API在服务启动时有入口门禁但运行中解绑无再同步，Launch路径仅剩启动器自身作用域检查
+        - Fix: standalone_agent_host.kt:564起改为fail-closed：风险护栏启用或DEV_TEST模式且service==null时立即返回RISK_BLOCKED类型化错误并释放执行槽；补空服务用例
+        - Verification: static
+- [Medium][88] src/app/src/main/java/com/aiou/agent/agent/vlm_client.kt:51 — VLM与探测响应体无大小上限整包读入内存
+    - Sources: bundle_local_agent_host_vlm_storage.md (f_agent_host_vlm_03)
+    - f_agent_host_vlm_03: src/app/src/main/java/com/aiou/agent/agent/vlm_client.kt:51 response.body?.string()全量读取; src/app/src/main/java/com/aiou/agent/agent/vlm_probe.kt:255 探测同样body?.string()全量读取; src/app/src/main/java/com/aiou/agent/agent/vlm_protocol.kt:303-312 ActionParser.parse以整响应字符串解析，无长度门槛; src/app/src/main/java/com/aiou/agent/agent/runtime_log_store.kt:215 raw_response整串写入运行日志放大留存
+        - Impact: 用户配置的（或被劫持的）上游端点返回超大响应体时String全量入堆可触发OOM杀死助手进程，且正文还被原样写入运行日志；端点允许http时网络中间人也可触发
+        - Fix: vlm_client.kt:50与vlm_probe.kt:254改为限量读取（如边读边计数上限2-4MB，超限按transport/invalid_response归类），解析前先校验长度
+        - Verification: static
+- [Medium][82] src/app/src/main/java/com/aiou/agent/agent/local_agent_store.kt:36 — 持久记忆无条数与长度上限，可被模型反复remember撑大
+    - Sources: bundle_local_agent_host_vlm_storage.md (f_agent_host_vlm_04)
+    - f_agent_host_vlm_04: src/app/src/main/java/com/aiou/agent/agent/vlm_protocol.kt:640-650 remember仅校验key/value非空，无长度限制; src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:1873-1875 工具箱remember直通store.putMemory; src/app/src/main/java/com/aiou/agent/agent/local_agent_store.kt:36 putMemory无限累加Map，无淘汰与上限; src/app/src/main/java/com/aiou/agent/agent/local_agent_controller.kt:72 每步把全部记忆拼入决策上下文；vlm_protocol.kt:239-241全量记忆写入提示词
+        - Impact: 屏幕内容提示注入或模型失控可反复remember大段值：快照无限增长、每次写入全量encode/decode/加密/读回校验，且每步提示词携带全部记忆推高时延与模型费用；跨任务不清零
+        - Fix: 在vlm_protocol.kt解析层与local_agent_store.kt:36存储层双重设上限（条目数、key/value字符数），存储层超限拒绝或淘汰最旧条目并补注入重复调用用例
+        - Verification: static
+- [Medium][75] src/app/src/main/java/com/aiou/agent/agent/runtime_log_store.kt:439 — 超配额后每步全量扫描并整文件重写活跃任务日志
+    - Sources: bundle_local_agent_host_vlm_storage.md (f_agent_host_vlm_05)
+    - f_agent_host_vlm_05: src/app/src/main/java/com/aiou/agent/agent/runtime_log_store.kt:235 每步appendStep后调用enforceLocked; src/app/src/main/java/com/aiou/agent/agent/runtime_log_store.kt:439-450 超配额走Retention.enforce并rebuildIndexLocked全树重扫; src/app/src/main/java/com/aiou/agent/agent/runtime_log_store.kt:688-710 trimActiveTask整读steps.jsonl行并writeText整文件覆写; src/app/src/main/java/com/aiou/agent/agent/runtime_log_store.kt:734 evictPairedSteps逐文件indexOfFirst线性扫描全日志行; src/app/src/main/java/com/aiou/agent/agent/runtime_log_store.kt:653-656 单线程无界队列执行写盘，裁剪慢于步进时任务积压并持有帧引用
+        - Impact: 低配额（如10MB）或长任务中活跃任务单独超配额后，每步产生O(文件数+日志行数)扫描与整文件重写，闪存写入与队列积压随步数二次增长，慢IO下运行日志线程追赶不上任务节奏
+        - Fix: runtime_log_store.kt:439改为节流执行（超限余量阈值/每N步/收尾时触发）、维护内存行索引增量淘汰截图与行对，避免整文件重写
+        - Verification: static
+- [Medium][90] src/app/src/main/res/layout/include_settings_sheets.xml:1099 — 开放 API Token 明文可见且字段不可回写
+    - Sources: bundle_local_ui_settings_readiness.md (f_ui_settings_02)
+    - f_ui_settings_02: etApiToken inputType=textVisiblePassword（1099 行），而 HID Token（68 行）与 VLM Key（489 行）均为 textPassword; AgentSettingsActivity.kt:854 renderOpenApiSheet 每次重绘 token.setText(currentConfig.apiToken) 明文回填；全仓生产代码中 etApiToken 仅此处 setText、无任何读取回写点，复制/轮换均使用 currentConfig.apiToken（967-995 行）
+        - Impact: Bearer Token 常驻明文于肩窥、录屏/截图与无障碍树可见范围，该 Token 本身即外部 Agent 控制面凭据；可编辑却不生效还会误导用户以为已改 Token
+        - Fix: 改 textPassword 掩码，只读展示，点击显示/复制时才明文呈现，移除不可回写的 Token 输入框或明确只读
+        - Verification: static
+- [Medium][85] src/app/src/main/java/com/aiou/agent/ui/AgentSettingsActivity.kt:975 — API Token 复制到剪贴板无敏感标记且不自动清除
+    - Sources: bundle_local_ui_settings_readiness.md (f_ui_settings_03)
+    - f_ui_settings_03: copyApiToken 967-977 行 ClipData.newPlainText("欧宝开放 API Token", token) 后仅改状态文本，未设置 ClipDescription.EXTRA_IS_SENSITIVE、无清除定时器; 上游 MainActivity.kt:788-789 复制任务摘要后 postDelayed(clearCopyRunnable, 1500L) 自动清剪贴板，设置页无同类收口
+        - Impact: Android 13+ 剪贴板预览可直接显示 Token，且 Token 在剪贴板长期留存，可被当前前台输入法/应用读取
+        - Fix: API 33+ 设置 EXTRA_IS_SENSITIVE=true 并复制后定时清除剪贴板（仅当剪贴板仍为本 Token 时清除），状态文本提示敏感性
+        - Verification: static
+- [Medium][95] src/app/src/main/java/com/aiou/agent/ui/AgentSettingsActivity.kt:1659 — 设置页体检修复分发与主页契约分叉：自愈/权限请求被合并为打开设置、且忽略 focusSection
+    - Sources: bundle_local_ui_settings_readiness.md (f_ui_settings_04)
+    - f_ui_settings_04: 1658-1663 行 SELF_HEAL_ACCESSIBILITY 与 OPEN_ACCESSIBILITY_SETTINGS 合并为打开无障碍设置，从不调用 AccessibilitySelfHeal::applyRebind/重试策略；1664-1680 行 REQUEST_NOTIFICATION_PERMISSION/REQUEST_BLUETOOTH_PERMISSION/REQUEST_RECORD_PERMISSION 同样合并为打开系统设置页; 1696 行 OPEN_AGENT_SETTINGS 硬编码 openSheet(MODEL_KEYS)，忽略 item.focusSection；而 readiness_checkup.kt:355-364 外设口令项 focusSection=SECTION_PERIPHERAL、542-554 收音源/唤醒词项同为 PERIPHERAL; 上游 MainActivity.kt:822-882 executeQuickFix 对每个动作分别实现自愈重绑、真实权限请求、重连，并以 openSettingsSection(item.focusSection) 路由（877-880 行）；蓝牙设置页本身无法授予 BLUETOOTH_CONNECT 运行时权限
+        - Impact: 设置页「一键恢复看屏/授予蓝牙权限/去填外设口令」分别落到错误页面或死循环：蓝牙权限项点开蓝牙设置永远授不了权，去填口令落到模型页
+        - Fix: 复用主页分发语义：设置页实现自愈重绑与 ActivityResult 权限请求，OPEN_AGENT_SETTINGS 按 item.focusSection 经 routeInitialFocusSection 同款映射开页
+        - Verification: static
+- [Medium][90] src/app/src/main/java/com/aiou/agent/ui/AgentSettingsActivity.kt:832 — 快捷偏好在配置不合法时静默不落盘且失败不回滚，界面与持久化分叉
+    - Sources: bundle_local_ui_settings_readiness.md (f_ui_settings_05)
+    - f_ui_settings_05: persistQuickPreferenceIfValid 832-840 行仅当 validationError()==null 才 saveConfig，且无 else 分支、无失败反馈（runCatching 仅 onSuccess 改状态文本）; agent_config.kt:79 validationError 先判 vlmValidationError，新用户无 VLM 配置时恒非空：范围模式监听 354-358 行、步骤播报监听 360-366 行、连接前 HID Token 落盘 514-518 行均先改内存 currentConfig 并重绘、随后静默不保存; 对照同文件收音源 1762-1781 行、风险拦截 933-943 行、切换模型 1316-1320 行均实现保存失败回滚+提示
+        - Impact: 新用户先填 HID Token/切模式再加模型时，界面显示已生效、连接却在临时态运行，进程死亡或重开设置后输入丢失且无任何提示
+        - Fix: 快捷偏好落盘失败或配置不合法时回滚内存值与控件并明确提示（与收音源同模式）；HID Token 应在 connect 前独立于 VLM 合法性校验单独持久化
+        - Verification: static
+- [Medium][80] src/app/src/main/java/com/aiou/agent/ui/AgentSettingsActivity.kt:1851 — 备份恢复后断开外设失败残留旧配置，后续保存可覆盖已恢复配置
+    - Sources: bundle_local_ui_settings_readiness.md (f_ui_settings_06)
+    - f_ui_settings_06: 恢复成功分支 1843-1853 行：hardStop/disconnectPeripheral 失败时仅禁用 btnSaveConfig 并改状态文本，未从 store 重载 currentConfig、未置 storeReadable=false; 此时 currentConfig 仍为恢复前快照（onCreate 277-288 行加载值），而 saveOpenApiConfig 998-1002 行及执行上限/日志配额/VLM 保存路径均可继续整表保存；LocalAgentStore.update（local_agent_store.kt:18,58-60）以传入 config 整体替换持久化配置
+        - Impact: 恢复备份后用户再拨开放API/风险开关或保存执行上限，会把恢复前的旧配置写回，备份恢复成果被静默冲掉（记录与记忆保留、配置字段回滚）
+        - Fix: 恢复成功后无论断开成败都应重载 snapshot 或直接 recreate/finish；失败分支至少置 storeReadable=false 并禁用全部保存入口直至重开页面
+        - Verification: static
+- [Medium][85] src/app/src/main/java/com/aiou/agent/ui/AgentSettingsActivity.kt:1485 — 清空对话记录无异常捕获，清理失败崩溃页面且状态不收口
+    - Sources: bundle_local_ui_settings_readiness.md (f_ui_settings_07)
+    - f_ui_settings_07: confirmAndClearHistory 正向按钮 1485-1492 行 lifecycleScope.launch 内直接 clearTaskHistory 并置 historyCount=0，无 try/catch; clearTaskHistory 上游走 store.clearRecords()->persist，其 check（数据验证/读回校验，local_agent_store.kt:92-97）抛错时无捕获；对照 confirmAndClearRuntimeLogs 1530-1542 行与各保存路径均有 catch+CancellationException 透传
+        - Impact: 存储写入/校验失败时协程异常未处理导致 Activity 崩溃，用户既不见失败提示、historyCount 与界面行标签也不更新
+        - Fix: 按 confirmAndClearRuntimeLogs 模式补 try/catch：成功才清零计数并提示，失败提示重试，CancellationException 向上抛
+        - Verification: static
+- [Medium][90] src/app/src/main/java/com/aiou/agent/ui/AgentSettingsActivity.kt:998 — 开放 API 保存路径在主线程同步执行整表加密写入与回读校验
+    - Sources: bundle_local_ui_settings_readiness.md (f_ui_settings_08)
+    - f_ui_settings_08: saveOpenApiConfig 998-1002 行直接 store.saveConfig(next)，由开关/端口/轮换点击处理在主线程同步调用（873-996 行），无 Dispatchers.IO; LocalAgentStore.persist（local_agent_store.kt:92-97）含 encode+decode 全量校验+写入后读回校验，底层 EncryptedAgentFile.write 含临时文件落盘、fd.sync、解密校验、原子替换与两次目录 fsync；OpenApiServiceHost.sync（standalone_open_api_runtime.kt:199-200）又在主线程 loadConfig 全量解密
+        - Impact: 每次拨开关/改端口/轮换 Token 都在 UI 线程做整表加解密与多次 fsync，低端机可感卡顿甚至 ANR，与其它保存按钮走 IO 调度（611/655/684 行）不一致
+        - Fix: 将 saveOpenApiConfig 与 host.sync 移入 Dispatchers.IO 协程，完成后回主线程渲染；失败回滚逻辑保持 CancellationException 透传
+        - Verification: static
+- [Medium][80] src/app/src/main/java/com/aiou/agent/ui/AgentSettingsActivity.kt:1374 — VLM 探测期间编辑器仍可改、通过后按快照保存，且删除可与探测并发写表
+    - Sources: bundle_local_ui_settings_readiness.md (f_ui_settings_10)
+    - f_ui_settings_10: probeEditorProfile 1381-1384 行仅禁用 btnTestVlm/btnSaveVlmProfile，模板 Spinner（296-325 行监听自动回填字段）与各 EditText、删除按钮保持可用；1415-1416 行通过后 persistVlmProfile 保存启动时读取的 profile 快照（1375 行）并关闭编辑器; deleteEditingProfile 1442-1469 行无确认且不取消 activeProbeJob（取消只发生在 closeVlmEditor 1354-1361 行、即删除保存之后），在途 saveOnPass 探测可与删除并发执行整表 saveConfig（1427/1450 行），后写者胜
+        - Impact: 探测期间改的字段被旧快照覆盖且编辑器关闭丢失输入；删除与探测并发时已删模型可被迟到保存复活，结果不确定
+        - Fix: 探测期间禁用输入区/模板/删除或在落盘前比对编辑指纹不一致则弃存提示；删除入口先取消在途探测并加确认对话框，落盘串行化
+        - Verification: static
+- [Medium][85] src/app/src/test/java/com/aiou/agent/ui/ReadinessCheckupTest.kt:188 — 设置页修复分发与剪贴板敏感性无测试覆盖，现有断言只验枚举与明文复制
+    - Sources: bundle_local_ui_settings_readiness.md (f_ui_settings_11)
+    - f_ui_settings_11: ReadinessCheckupTest 188-197 行仅断言 evaluate() 产出的 fixAction 枚举与 reason 文案，单元内测试未点击 AgentSettingsActivity 体检页修复按钮验证 SELF_HEAL/REQUEST\_\*/focusSection 路由（grep 单元测试无 btnSheetToggleStandby 类设置页修复点击断言）; open_api_settings_ui_test.kt:92-94 断言剪贴板明文等于 Token，未断言敏感标记或自动清除；agent_backup_ui_test 未覆盖恢复后断开失败的残留配置路径; WakeAutoStandbyTest 虽在本单元文件清单内，实际只测 MainActivity 唤醒意图（64-147 行），设置页待命开关由单元外 StandaloneStandbyUiTest 覆盖，易造成本单元覆盖率误判
+        - Impact: f_ui_settings_04/06/03 三类问题在现有测试下可长期绿灯存在
+        - Fix: 补设置页体检修复点击的 Robolectric 用例（分发结果下一 Activity/权限请求/打开面板逐项断言）、Token 剪贴板敏感标记断言、恢复断开失败用例；修正单元说明或将跨页测试归位
+        - Verification: static
+- [Medium][92] src/app/src/main/java/com/aiou/agent/ui/MainActivity.kt:84 — Toast 自动清除只隐藏视图不清除 message 字段，下次 render 复活横幅且遮蔽本地数据错误
+    - Sources: bundle_local_ui_main_chat.md (f_ui_main_01)
+    - f_ui_main_01: MainActivity.kt:84-88 clearToastRunnable 仅设置 tvStatus.visibility=GONE，未将 message 置 null; MainActivity.kt:546-554 showMessage 把文本存入 message 并延时 2800ms 调该 runnable; MainActivity.kt:628-635 render 以 message ?: localDataError ?: firmwareHint 为 bannerText，非空即重新 VISIBLE——状态流再次排放（223-250）便复活已过期 toast，且非空 message 还优先于 localDataError 显示
+        - Impact: 2.8 秒后应消失的提示随任意状态变化反复重现，长期遮挡顶栏下方内容，且使「无法读取本机配置」等本地错误横幅无法上屏，误导用户判断故障来源
+        - Fix: clearToastRunnable 同步 message=null 再 render（或为 message 记录到期时间、render 时过期即丢弃），并补一条「toast 到期后状态流排放不再复显」的测试
+        - Verification: static
+- [Medium][85] src/app/src/main/java/com/aiou/agent/ui/MainActivity.kt:713 — 聊天渲染 digest 只含 id/status/notes.size，同记录内容更新时界面陈旧不刷新
+    - Sources: bundle_local_ui_main_chat.md (f_ui_main_02)
+    - f_ui_main_02: MainActivity.kt:713-722 digest 仅含 nightBit、scopeMode、copiedRecordId、activeWakeWord、liveSession.hashCode 与每条 rec.id:status:notes.size，未含 goal/reply/notes 内容/blockedReason/handoffKind/source/wakeWord/steps; chat_stream_renderer.kt:180-208 渲染分支依赖 reply 文本（ask_user 空 notes 时显示 reply）、blockedReason 与 handoffKind 分类，与 digest 键集不一致; MainActivity.kt:244-247 recordVersion 排放后 reloadLocalSettings 换入新 records 列表，但内容变化未改 id/status/notes 数量时 digest 相等直接 return
+        - Impact: 已落盘记录的回复被修正、风险原因/类型被改写、条目数不变仅内容变动时，聊天流保持旧文案与旧卡片颜色，与存储真相不一致
+        - Fix: digest 改为对全量记录做内容哈希（goal/reply/notes/blockedReason/handoffKind/source/wakeWord/steps/noteProgress），或直接用 records==lastRenderedRecords 等完整相等比较
+        - Verification: static
+- [Medium][88] src/app/src/main/java/com/aiou/agent/ui/MainActivity.kt:74 — pending 权限/待命状态仅存实例字段，重建或进程死亡后授权回调丢失待办
+    - Sources: bundle_local_ui_main_chat.md (f_ui_main_03)
+    - f_ui_main_03: MainActivity.kt:74-80 pendingAutoStandby/pendingStandaloneStart/pendingNotificationCheck/pendingBluetoothReconnect/pendingGoal/awaitingStandby/highlightedCheckupId 均为普通实例 var; 全文件无 onSaveInstanceState（onCreate 仅在 :160 接收 savedInstanceState 且未读取），旋转/系统主题切换重建或进程被回收后均为默认值; MainActivity.kt:98-158 权限回调依赖上述字段分发 pendingGoal/自动待命；新实例回调时 pendingGoal=null 只提示已授权，awaitingStandby 也使唤醒自动待命链断裂（:228-231）
+        - Impact: 权限系统弹窗期间发生重建/进程死亡时，已输入的目标丢失、已触发的自动待命/外设重连不再继续，用户以为授权完成即自动执行而实际无事发生
+        - Fix: 将 pending\* 与 awaitingStandby/highlightedCheckupId/message 纳入 onSaveInstanceState 或 SavedStateHandle/ViewModel，回调读取恢复后的值并在消费后清除
+        - Verification: static
+- [Medium][85] src/app/src/main/java/com/aiou/agent/ui/chat_stream_renderer.kt:158 — 聊天流每次变更全量销毁重建并强制滚到底部，单条长文本无截断
+    - Sources: bundle_local_ui_main_chat.md (f_ui_main_04)
+    - f_ui_main_04: chat_stream_renderer.kt:158-167 renderChatStream 先 removeAllViews 再 sortedBy 全量复制排序并逐条 buildUserMessageRow/buildBotTaskCardRow，无 RecyclerView/增量更新; MainActivity.kt:718 digest 含 liveSession.hashCode，RUNNING 期间 stepText/步数每变一次即全量重建至多 50 条历史卡（每卡含自定义 Drawable/Paint，多见 :1106-1122）; chat_stream_renderer.kt:433-450/:497-524/:622-634 气泡与标题均无 maxLines/ellipsize/长度上限，notes 在 :792-853 无上限逐条建 View；activity_main.xml:118-135 为 ScrollView+LinearLayout 全量测量; MainActivity.kt:770-774 每次聊天重绘后无条件 fullScroll(FOCUS_DOWN)，用户上翻阅读历史时任意新状态都会把视图拽回底部
+        - Impact: 长会话/长小账本下滚动与运行期刷新掉帧、内存随历史线性膨胀；长 reply 是否截断取决于上游，用户无法停留在历史位置阅读
+        - Fix: 改 RecyclerView+DiffUtil 或追加式增量渲染，长文本在气泡内截断并提供展开，自动滚底仅当用户已在底部或刚发出新消息时
+        - Verification: static
+- [Medium][80] src/app/src/main/java/com/aiou/agent/ui/MainActivity.kt:526 — 每次 onResume/recordVersion 都在主线程同步解密解码整包本地存储
+    - Sources: bundle_local_ui_main_chat.md (f_ui_main_05)
+    - f_ui_main_05: MainActivity.kt:524-536 reloadLocalSettings 在调用线程直接 agentStore.loadSnapshot()，失败才降级; 调用点全在主线程路径：onCreate :183、onResume :263、onNewIntent :302、recordVersion collect :244-247、发送/连接前 :475/:935; 上下文 agent/local_agent_store.kt:62-66 load() 同步 secrets.read(STATE) 后 AgentState.decode 整串，含记忆与全部历史记录解析
+        - Impact: 返回前台与每条记录落盘后，UI 线程承担解密、整包 JSON 解码与列表重建，结果不可见的字面卡顿直接落在交互路径，数据量越大越明显
+        - Fix: loadSnapshot 移至 IO 调度器异步加载并经 StateFlow 驱动渲染，主线程只消费已加载快照；记录增量更新优先用增量通知替代整包重解码
+        - Verification: static
+- [Medium][80] src/app/src/main/java/com/aiou/agent/ui/MainActivity.kt:358 — 任意 ACTION_VIEW aiou://wake 链接/app 显式 Intent 即可触发自动待命并可能在无应用内手势时拉起收音
+    - Sources: bundle_local_ui_main_chat.md (f_ui_main_06)
+    - f_ui_main_06: MainActivity.kt:327-363 handleWakeIntent 对 WakeTrigger 直接 autoStandby；:357-362 当 localConfigReady 且为 NFC 触发、且外设已连或 voiceSourceMode=PHONE 时 triggerDetachedVoiceCapture(); 上下文 service/wake_intent.kt:19-23 将 Intent.ACTION_VIEW+aiou://wake 与真实 NFC 动作同等映射为 NFC 触发，无调用方校验; 上下文 AndroidManifest.xml:40-58 MainActivity exported=true 且声明 BROWSABLE+VIEW 的 aiou://wake 过滤器，浏览器链接或任意 app 的显式 Intent 均可达
+        - Impact: 第三方 app 或网页深链在用户无应用内操作时即可把欧宝拉入自动待命、finish 交还屏幕，并在已配手机麦/已连外设时直接开启一段收音窗口，唤醒入口不可归因、不可审计
+        - Fix: 仅信任系统分发的 NDEF_DISCOVERED/TAG_DISCOVERED 与 USB_ATTACHED（移除 ACTION_VIEW 的 NFC 映射或降级为需用户确认的入口），VIEW 深链触发收音前加显式确认，理想用签名级权限限定拉起方
+        - Verification: static
+- [Medium][90] src/app/src/test/java/com/aiou/agent/ui/OmniVisualAndEndToEndTest.kt:78 — UI 测试全锁 sdk32，API33 通知权限与 API35 边到边路径无覆盖
+    - Sources: bundle_local_ui_main_chat.md (f_ui_main_09)
+    - f_ui_main_09: OmniVisualAndEndToEndTest.kt:78、RiskHandoffChatCardUiTest.kt:30、StandaloneStandbyUiTest.kt:55、TaskNotebookUiTest.kt:36、TtsReplyVisibilityAndStopUiTest.kt:76 均为 @Config(sdk=[32]); edge_to_edge.kt:8 在 SDK\<VANILLA_ICE_CREAM(35) 直接 return，全部测试下 applyEdgeToEdgeInsets 为空操作; MainActivity.kt:384-387(notificationGranted 假定 \<33 免检)/:136-137/:401-408 的 POST_NOTIFICATIONS 申请与永久拒绝分支在 sdk32 恒走已授权路径，:538-540 notificationGranted 在 \<TIRAMISU 恒真
+        - Impact: targetSdk 35 的现役设备上，通知权限拒绝/永久拒绝、边到边上/下内边距与 IME 退避、导航栏避让均为零自动化证据，回归只能靠真机偶遇
+        - Fix: 为通知权限路径增加 sdk33 用例、为边到边增加 sdk35 Robolectric（或 instrumentation）用例断言根布局 padding 与 IME 显隐变化
+        - Verification: static
+- [Medium][90] src/app/src/main/res/values/colors.xml:2 — 日间主题主按钮白字对比度 2.38、弱化文字 2.92，未达 AA
+    - Sources: bundle_local_ui_main_chat.md (f_ui_main_11)
+    - f_ui_main_11: values/colors.xml:2 brand_primary=#07C160 配 activity_main.xml:244-248 发送按钮白字（13.5sp）与 chat_stream_renderer.kt:971-982 头像白字 on avatar_bot_bg 同色，静态核算对比度 2.38:1; values/colors.xml:19 text_muted=#8E8E93 配 app_bg=#F2F2F7（:8），用于时间标头/来源小字（chat_stream_renderer.kt:390/:463，11sp/10sp），对比度 2.92:1; values-night/colors.xml 同名色在夜底 #111113 上 text_muted 为 5.78:1 日夜不一致；user_bubble #059669 白字 3.77:1 同低于 4.5:1 常规门槛
+        - Impact: 日间模式下发送按钮、机器人头像字与时间/来源弱化文字在强光或低视力场景下可读性不足，主操作按钮最显眼的问题恰在默认主题
+        - Fix: 为日间 filled 按钮选经核算 ≥4.5:1 的深色 brandPrimary 或反转为深字浅底，压暗日间 text_muted，并为日/夜各加一组 token 对比度单元测试
+        - Verification: static
+- [Medium][85] src/app/src/main/java/com/aiou/agent/service/edge_capsule_overlay.kt:575 — 胶囊控制器 destroy 不取消收集协程，重绑时旧控制器与悬浮窗泄漏叠加
+    - Sources: bundle_local_service_capture_observer.md (f_service_01)
+    - f_service_01: init 在共享 scope 上 launch collectLatest 且未保存 Job（edge_capsule_overlay.kt:525-533，仅两处 launch 无 Job 句柄）; destroy() 仅 detachWindow（:575-581），从不取消该收集；AiOuAccessibilityService.onServiceConnected 每次重绑都 destroy 旧控制器后 new 新控制器共用同一 scope（AiOuAccessibilityService.kt:82-83）; 旧控制器收集仍存活时 ensureAttached 会按 sessionState 再次 addView，形成多层 TYPE_ACCESSIBILITY_OVERLAY 与重复渲染
+        - Impact: 无障碍频繁重绑/自愈场景下悬浮窗与协程单调累积，胶囊重叠、动作回调多份触发、内存泄漏；服务 onDestroy 的 scope.cancel 只能在最终销毁回收
+        - Fix: 控制器持有 Job，destroy 中 cancel 并置空；或由服务为每个控制器使用可取消的子作用域，destroy 时取消后再 detach
+        - Verification: static
+- [Medium][80] src/app/src/main/java/com/aiou/agent/service/edge_capsule_overlay.kt:567 — 截图前隐藏胶囊的 60ms 等待结果被忽略，且未等帧合成即截图
+    - Sources: bundle_local_service_capture_observer.md (f_service_02)
+    - f_service_02: hideLatch.await(60L) 返回值被丢弃，主线程繁忙超时后仍直接执行 block() 截图（:567-570），与类注释「同步等待隐身后再恢复」（:477,:550）不符; latch 在 visibility=INVISIBLE 赋值后立即 countDown（:563-566），未等待 Choreographer 下一帧绘制完成；takeScreenshot 可能取到上一帧含胶囊画面; 恢复路径无条件 post VISIBLE（:571），未保存隐藏前状态，与主线程分支保存 prev（:554-560）不一致
+        - Impact: 主线程卡顿或帧未合成时截图含欧宝胶囊文案，视觉模型误读自身 UI 造成错误决策；60ms 形同虚设使该保护在最需要时失效
+        - Fix: 检查 await 结果：超时则取消截图返回失败或等待可见性 applied 的帧回调（Choreographer.postFrameCallback）后再截图；恢复时回置进入前状态
+        - Verification: static
+- [Medium][75] src/app/src/main/java/com/aiou/agent/service/AiOuAccessibilityService.kt:198 — 按需截图无串行化，并发调用可双拍并绕过 360ms 节拍与限频约束
+    - Sources: bundle_local_service_capture_observer.md (f_service_03)
+    - f_service_03: captureOnDemandShot/captureOnDemandShotInternal 无锁/Atomic 守卫（:198-286），仅靠单线程 screenshotExecutor 排队，无障碍截图本身仍可被系统限频（错误码3）; OnDemandFrameSource 节拍状态 lastShotMs 为非原子读改写（on_demand_capture.kt:65,90,124-132），两线程并发 latest() 可同时通过间隔检查; 上游存在两条捕获路径（Host observation 与任务步 frameSource，单元外核对 standalone_agent_host.kt:646,1794），单元内无互斥约定; 迟到回调竞态：超时后 timedOut 判定与计数 incrementAndGet 非原子（AiOuAccessibilityService.kt:229-237,281-284），计数可与已返回 Failed 不一致
+        - Impact: OpenAPI 观测与 Agent 步骤并发时双重截图触发系统限频/安全窗误报、captureCount 与实际送模帧数漂移、节拍退避被绕过导致 d005 实测的魅族冷却问题复现
+        - Fix: 服务层用单飞互斥（Mutex/AtomicBoolean 占坑+排队或直接返回 RateLimited）串行 captureOnDemandShot；FrameSource 节拍用 AtomicLong CAS 预占
+        - Verification: static
+- [Medium][75] src/app/src/main/java/com/aiou/agent/service/accessibility_ui_observer.kt:240 — @编号目标优先用缓存快照且仅校验包名，同包页面变化后按旧坐标误点
+    - Sources: bundle_local_service_capture_observer.md (f_service_04)
+    - f_service_04: resolveTarget 对 @ 查询在 cached.foregroundPackage==live.foregroundPackage 时直接用 cached.elements（:240-249），无内容签名/时效校验，尽管 live 已同步构建被丢弃; latestIndexed 仅在 observeIndexed/readFullScreenText 时刷新（:178,205），定位动作与上次观察之间页面弹窗/键盘/横幅变化不改变包名; ElementTargetResolver 按缓存 @编号映射中心坐标（:250,:254-255），旧坐标直接进入点击链
+        - Impact: 对话框弹出、列表滚动后同包内 @N 指向已移动控件，HID 点击落到错误元素（支付/发送类按钮误触风险由上游风控兜底，但观察契约本身失真）
+        - Fix: 缓存增加签名（foregroundPackage+contentSignature/时间窗）校验：签名不一致或超时强制用 live；或对 @ 查询始终以 live 校准编号偏移
+        - Verification: static
+- [Medium][65] src/app/src/main/java/com/aiou/agent/service/capture_gate.kt:4 — 密码框场景文本已脱敏但截图仍可整屏捕获并送往远端模型，脱敏口径不一致
+    - Sources: bundle_local_service_capture_observer.md (f_service_05)
+    - f_service_05: CaptureGate.shouldCapture 仅判 interactive 与 keyguardLocked（capture_gate.kt:4-5），completeOnDemandBitmapShot 无密码字段/敏感页拦截（AiOuAccessibilityService.kt:288-311）; 文本面严格脱敏：密码节点 label=\*\*\* 且 actualText 置空（accessibility_ui_observer.kt:299-300），UiSnapshot.passwordField 仅作布尔; FLAG_SECURE 仅系统级保护（错误码6），普通密码输入页非 FLAG_SECURE 时截图成功并经 AgentFrame.jpegBase64 送模（on_demand_capture.kt:96-104）
+        - Impact: 用户在支付/登录页触发观察或任务步时，密码屏幕证据绕过文本脱敏进入远端 VLM 与后续截图落盘，敏感数据暴露面大于文本观察面
+        - Fix: 截图前以 UiSnapshot.passwordField/secureFrame 门控：密码页默认不送截图、只回结构化观察，或显式记录用户同意后才捕获并标记 retention
+        - Verification: static
+- [Medium][85] src/app/src/main/java/com/aiou/agent/voice/voice_dialog_coordinator.kt:458 — 空/静音结束帧在运行任务或播报提问时无条件复位状态机
+    - Sources: bundle_local_voice_asr_tts.md (f_voice_01)
+    - f_voice_01: voice_dialog_coordinator.kt:444-467 capture 为空或 isEffectivelySilent 时两个分支均调用 resetToIdleIfTokenMatches; voice_dialog_coordinator.kt:506-520 非空文本派发对 RUNNING_TASK 有 -2 守卫，静音路径无此守卫; voice_dialog_coordinator.kt:511-512 派发时不递增 token，运行任务 token 仍等于 followUpToken，静音复位可命中; VoiceDialogCoordinatorTest.kt:470-475 证明运行中收到第二句音频是受支持路径
+        - Impact: 任务运行中收到空 END 或静音 END 后 state 改 IDLE 且 token 递增，运行任务完成后被 token 检查丢弃结果，ask 上下文丢失，还可再启动手动收音与旧任务并行；播报提问时同样丢失追问上下文
+        - Fix: 静音/空音频路径先按 state 分流：RUNNING_TASK 时仅提示不复位不改 token；SPEAKING_QUESTION 时保留 pendingFollowUp 与播报回调 token；仅 AWAITING_FOLLOW_UP 或手动收音场景复位
+        - Verification: static
+- [Medium][75] src/app/src/main/java/com/aiou/agent/voice/voice_dialog_coordinator.kt:215 — 手动开麦与重开追问缺播报中守卫，与 BOOT 路径不一致
+    - Sources: bundle_local_voice_asr_tts.md (f_voice_02)
+    - f_voice_02: voice_dialog_coordinator.kt:215 与 :238 只拦截 RUNNING_TASK，无 SPEAKING_QUESTION 检查; voice_dialog_coordinator.kt:278-280 BOOT 路径明确在播报中拒绝开麦以避免录入 TTS 且不清空上下文; voice_dialog_coordinator.kt:217 手动外设路径直接清 pendingFollowUp 并开续听；手机路径 :344 与 :353-356 同样清上下文
+        - Impact: 播报提问期间点手动开麦或重开追问会开启手机麦或外设续听录入自身 TTS，追问上下文被清，播报完成回调因 token 不匹配不再打开续听
+        - Fix: 与 BOOT 路径一致：SPEAKING_QUESTION 时拒绝手动开麦与 reopenFollowUpListen 并给出状态提示，或等播报结束回调后再开麦
+        - Verification: static
+- [Medium][80] src/app/src/main/java/com/aiou/agent/voice/voice_dialog_coordinator.kt:339 — 权限等待期超时后追问上下文丢失，迟到授权以裸文本执行
+    - Sources: bundle_local_voice_asr_tts.md (f_voice_03)
+    - f_voice_03: voice_dialog_coordinator.kt:191-193 播报回调先设 8 秒续听计时再调用 openFollowUpChannel; voice_dialog_coordinator.kt:328-340 未授权分支在取消计时的代码块（:347）之前返回，retry 闭包（:332）只捕获 trigger/force 未快照 PendingFollowUp; voice_dialog_coordinator.kt:542-557 计时到期清 pendingFollowUp 并递增 token；:436-439 上下文在 ASR 时按当前 pending 读取，:501-505 无上下文时以裸文本为 goal; standalone_agent_host.kt:173-180 权限 request 返回值仅代表拉起 Activity 成功，不是已授权或已开麦
+        - Impact: 用户 8 秒后才授权时追问上下文已被清，短回答（如店名）脱离原任务单独执行；手动手机路径无计时时 pending retry 无过期，迟到授权可能在无当下手势时补开收音
+        - Fix: retry 闭包快照 pendingFollowUp 与 token 并设过期，权限 pending 期间取消或重装计时器；返回值区分已开麦与待授权，过期快照丢弃并提示重新触发
+        - Verification: static
+- [Medium][85] src/app/src/main/java/com/aiou/agent/voice/phone_mic_capture.kt:222 — 手机麦阻塞 read 无打断注册且协调器无看门狗，短时开麦可永久滞留
+    - Sources: bundle_local_voice_asr_tts.md (f_voice_04)
+    - f_voice_04: phone_mic_capture.kt:175-180 注释承诺 HardStop 可即时打断阻塞 read; phone_mic_capture.kt:221-225 仅在 read 间隙检查 stop；全文无 stop.register 调用（单元外 hard_stop.kt:12-24 存在该契约）; voice_dialog_coordinator.kt:347 启动手机采集前取消计时且 :381-403 无看门狗，对比 BLE 路径 :124-131 有 20 秒采音看门狗; phone_mic_capture.kt:238-246 finally 的 stop/release 在 read 阻塞时不可达
+        - Impact: read 停顿或路由切换时采集线程、AudioRecord 与 microphone 前台类型被无限持有，单飞逻辑拒绝后续手机采集，收音状态卡住直至手动 cancelAll
+        - Fix: 采集内以 stop.register { record.stop() } 注册打断并在结束注销；协调器为手机采集加看门狗定时触发 activePhoneCaptureStop，与 BLE 路径一致
+        - Verification: static
+- [Medium][85] src/app/src/main/java/com/aiou/agent/voice/voice_codec.kt:95 — 组装器序号严格等值且无回绕/丢包重同步，截断音频静默转写
+    - Sources: bundle_local_voice_asr_tts.md (f_voice_05)
+    - f_voice_05: voice_codec.kt:94-95 序号不等即 DROPPED_OUT_OF_ORDER 且不推进 expectedSeq 也不置整句失效; voice_codec.kt:103 expectedSeq = frame.seq + 1 未做 0xFFFF 回绕处理; voice_codec.kt:107-118 finish 仅 overflow/空时返 null，丢帧后的前缀仍返回 VoiceCapture; 单元外上下文：固件 AudioFramer.sequence\_ 为 uint16_t 全局递增（audio.h:286,300），每块 ADPCM 自带 predictor/stepIndex 头可独立解码（audio.h:96-108）
+        - Impact: 单个 BLE DATA 帧丢失或全局序号 65535->0 回绕后整句剩余帧被永久丢弃，转写截断音频且无丢失标记，截断意图可能被当作完整指令执行
+        - Fix: expected 取 (seq+1) and 0xFFFF；序号不匹配时以自包含块重同步接收或将整句标记无效，禁止静默返回截断前缀
+        - Verification: static
+- [Medium][75] src/app/src/main/java/com/aiou/agent/voice/tts_controller.kt:177 — 播报代际检查与引擎起播之间可插入取消，取消后仍可能起播
+    - Sources: bundle_local_voice_asr_tts.md (f_voice_06)
+    - f_voice_06: tts_controller.kt:161-174 代际复检后同步 dispatchSpeakingChanged(true)，随后 :177-185 无复检直接 engine.speak; tts_controller.kt:194-217 cancel 推进 generation 并 engine.stop 与排队解静音，但无法撤回已排队的后续 engine.speak 调用; offline_tts_engine.kt:65-70 回调注册与 tts.speak 之间无锁，stop（:76-81）可在此间隙清空回调使后续 onDone 无人接收
+        - Impact: 用户取消后仍可能播出且不再回调，外设麦已解静音可录入自身 TTS 并进人后续续听
+        - Fix: dispatch 与 engine.speak 前在锁内复检 generation/active；引擎端以锁使回调注册与起播对 stop/shutdown 原子并维护已取消标志
+        - Verification: static
+- [Medium][75] src/app/src/main/java/com/aiou/agent/voice/standalone_voice_runtime.kt:72 — BLE 控制 3 秒超时后排队任务仍执行，形成无解静音的孤儿静音
+    - Sources: bundle_local_voice_asr_tts.md (f_voice_07)
+    - f_voice_07: standalone_voice_runtime.kt:68-75 submit().get(3s) 超时走 getOrDefault(false)，Future 从未 cancel，排队任务仍按 FIFO 执行; tts_controller.kt:117-122 仅确认成功才 muted=true，:129-138 muteFailed 路径的 releaseMuteIfIdleLocked 因 muted=false 不排解静音（:269-276）
+        - Impact: 协调器认为未静音但固件迟到执行 mute 且无 unmute 排队，外设麦保持静音直至下一次成功播报，同时迟到控制字节在预期时点之后才执行
+        - Fix: 超时视为结果未知：入队补偿解静音（FIFO 保证排在该 mute 之后）或维护未知静音态并在下次命令前校准，并区分超时与写失败
+        - Verification: static
+- [Medium][80] src/app/src/main/java/com/aiou/agent/voice/voice_dialog_coordinator.kt:35 — 取消词子串匹配误伤含取消/停止的合法指令
+    - Sources: bundle_local_voice_asr_tts.md (f_voice_08)
+    - f_voice_08: voice_dialog_coordinator.kt:29-36 trim 后 contains 任一关键词即判定取消，关键词含取消/停止/算了/不用了; voice_dialog_coordinator.kt:495-500 命中即 cancelAll 加 onHardStop 且不调用 runGoal
+        - Impact: 帮我取消明天的闹钟、停止播放音乐、不要取消订单等合法 goal 被误判急停且任务不执行；空闲无任务时误说同样触发宿主硬急停
+        - Fix: 归一化后以精确短语或停止专用模式匹配并排除否定与动宾结构，长句交 runGoal，必要时结合当前状态判定
+        - Verification: static
+- [Medium][85] src/app/src/main/java/com/aiou/agent/bridge/ble_gatt_transport.kt:434 — GATT 回复超时后自动重发同一指令，非幂等动作可能重复执行
+    - Sources: bundle_local_bridge_executor_input.md (f_bridge_01)
+    - f_bridge_01: exchange() 以 repeat(MAX_WRITE_RETRIES+1) 在 writeFrame 成功后 poll 回复 8 秒，超时（reply==null）直接重发同一行同一序号（434-441 行），且该路径覆盖 hello 与全部编号指令、无幂等分类; tap/click/swipe/press/unpair/wake_set/ota_begin 等均经 BleHidClient.send 走此路径；固件 README 明确只有幂等指令可在回复丢失后重试; 固件支持按序号重放结果（protocol.h Kind::kResult、hid_bridge.ino recentReply 保存最近 8 条），App 从不发送 result 查询，直接重发第二遍执行; ota_begin 场景具体化：首发已在固件开启会话但回复丢失超 8 秒时，重发得到 err ota already active（ota_session.h begin 状态非 Idle），客户端按失败收尾且该分支不发 ota_abort，OTA 会话遗留阻塞后续命令
+        - Impact: 回复延迟超过 8 秒但首发已被固件执行时，tap/click 可能双击、swipe 可能在已变化界面上重放、unpair/ota_begin 出现二次错误语义；OTA 开始阶段失败后外设停留在 Receiving 态阻断普通 HID 命令直至断连。
+        - Fix: 回复超时后不再重发原指令：改用新序号发送 result \<原序号> 取回放回复（注意双层 ok 前缀解包），或仅对 ping/status/reset/release 等幂等集合重试；ota_begin 超时后先查询 ota_info/尝试 result 回放或发 ota_abort 收尾再判定失败。
+        - Verification: static
+- [Medium][90] src/app/src/main/java/com/aiou/agent/input/ime_commit_and_readback.kt:106 — API33 输入法桥丢弃 InputConnection 布尔结果，恒报提交与清空成功
+    - Sources: bundle_local_bridge_executor_input.md (f_bridge_02)
+    - f_bridge_02: Api33ImeBridge 的 finishComposingText/deleteSurroundingText/commitText 三个适配方法均执行 ic 调用后直接返回 true（95-109 行），丢弃 InputConnection 原生 Boolean 返回值; 外层 commitWholeText 依赖适配器返回值区分 COMMITTED_WITH_CLEAR 与 COMMITTED（69-81 行），桥层恒 true 时 deleteSurroundingText 被编辑器拒绝也不影响结论; 类文档承诺无活跃输入连接时返回 false 交降级（50-54 行），但桥层只要拿到非空 InputConnection 对象即恒真；现有注入式单测以假适配器模拟返回值，绕过了该桥实现
+        - Impact: 输入法拒绝 commitText 或 deleteSurroundingText 时回执谎报已上屏/已清空：路由器在无可读节点时据此停止级联并以 unobservable 计为已执行（countsAsCommitted），clearFirst 回执字段错误，可能跳过本应执行的粘贴降级。
+        - Fix: Api33ImeBridge 三方法直接返回 ic 调用结果；finishComposingText 直接调 ic.finishComposingText() 取其返回值，不再以空 commitText 模拟。
+        - Verification: static
+- [Medium][85] src/app/src/main/java/com/aiou/agent/input/android_text_sinks.kt:489 — 粘贴文本写入系统剪贴板后从不清除，敏感文本长期残留
+    - Sources: bundle_local_bridge_executor_input.md (f_bridge_03)
+    - f_bridge_03: TransientClipboardActivity.commitAndFinish 将文本 setPrimaryClip 到系统剪贴板（489 行）后仅移除暂存表，ClipManager 中的内容保留到下一次被覆盖; 全仓 src 主代码无 clearPrimaryClip 调用（grep 零命中）；MouseMenuClipboardPaster 粘贴成功/失败与回读后均不清理剪贴板，AndroidClipboardWriter 只消费结果布尔; 该通道承载 Agent 任意文本（含风险拦截关闭时写入密码框的文本），粘贴菜单点击依赖剪贴板现值，流程上必然先写入后使用
+        - Impact: 搜索词、表单内容乃至密码文本会留在系统剪贴板与输入法剪贴板历史中，后续被用户切换的前台应用或输入法剪贴板面板读取，扩大敏感信息暴露面与保存时间。
+        - Fix: 粘贴点击窗口关闭且回读完成后、确认剪贴板仍为本请求写入（标签 aiou_input/内容比对）时清空：优先在瞬态页焦点上下文 clearPrimaryClip，不支持时以空文本 ClipData 覆盖，并补成功/失败/无菜单三路清理测试。
+        - Verification: static
+- [Medium][75] src/app/src/main/java/com/aiou/agent/input/text_input_router.kt:473 — 密码框掩码非空即判已提交并允许顺手提交，旧密码残留同样成立
+    - Sources: bundle_local_bridge_executor_input.md (f_bridge_04)
+    - f_bridge_04: evaluateReadback 在密码允许时仅判断掩码文本非空即返回 MaskedNonEmpty（473-482 行），不比较请求长度、不比较写入前掩码长度，代码注释自认旧值残留时同样成立（320 行）; dispatchWithReceipt 在 maskedUnverified 时仍调用 submit()（234-237 行）；TextInputReceipt.countsAsCommitted() 将 maskedUnverified 计为成功（ime_commit_and_readback.kt:198）; clearFirst 时若清空实际失败但旧密码仍在框内，掩码非空同样被接受为本轮写入成功，无从与新文本区分
+        - Impact: 风险拦截关闭并启用 submit 时，本轮写入实际失败（直填被忽略/清空未生效）会把框内旧密码当作新密码提交，导致错误凭证登录、账号锁定或向错误表单发送旧凭证。
+        - Fix: 写入前记录掩码长度基线；仅当写入后掩码长度与请求文本长度一致（clearFirst 时另要求清空成功或长度相对基线符合预期）才判 MaskedNonEmpty，否则判 Mismatch 继续降级或中止且不提交；长度不可得时保持未核验并不放行 submit。
+        - Verification: static
+- [Medium][95] src/app/src/main/java/com/aiou/agent/api/open_api_http.kt:54 — 明文 HTTP 默认绑 0.0.0.0，局域网窃听可获取 Bearer Token（决策已记录残余风险）
+    - Sources: bundle_local_api_openapi.md (f_api_02)
+    - f_api_02: open_api_http.kt:54 start(port, bindAddress="0.0.0.0") 为默认绑定；open_api_http.kt:416 manager 以 start(port) 创建服务，未传收窄绑定; open_api_endpoints.kt:20-27 仅过滤展示 URL 的接口名，监听面不变，蜂窝/热点/VPN 接口同样可达; docs/blueprint/decisions/20261209_open_api_listen_surface.md:5,15 明示明文 HTTP + 单 Token、主要残余风险为局域网旁路窃听 Token，不做 TLS 靠受控网络假设
+        - Impact: 同网/VPN/热点/蜂窝可达对端被动嗅探明文 Authorization 后可完全驱动手机（风险拦截关闭时含密码输入）；展示过滤给人收窄错觉。
+        - Fix: 默认绑选出的 LAN 地址或回环、0.0.0.0 作显式 opt-in 并在开启页显著提示监听面；或内置 TLS/强制可信隧道。若维持决策，须在开启确认中明示残余风险而非仅展示地址。
+        - Verification: static
+- [Medium][85] src/app/src/main/java/com/aiou/agent/api/open_api_http.kt:318 — 无总时限的慢速滴灌可长期占满有界 worker 并饿死急停
+    - Sources: bundle_local_api_openapi.md (f_api_03)
+    - f_api_03: open_api_http.kt:134,211 仅设 soTimeout=clientTimeoutMs（默认 5000ms）作单次读超时，318-331 readLine 逐字节循环与 306-316 readBody 循环均无绝对 deadline 检查; open_api_http.kt:362-365 worker=4/队列=8，225 先读头、272 读完整头后才进 rateLimiter.allow，未认证慢速连接在限流前已占 worker 与排队槽; open_api_http.kt:136-139 仅队列满回 503，慢速连接不增加该计数
+        - Impact: 未认证 LAN 对端以小于 5s 间隔滴灌请求行/请求头即可长期占满 4 worker + 8 队列，health/stop/任务请求被饿死或 503，急停可用性被未认证者破坏（与决策“无 Token 只能得 401”假设不符）。
+        - Fix: serve 设绝对 deadline（accept 后限定读完请求头总时长、读完体总时长），readLine/readBody 循环内查 clockMs 超时即断开；计数未认证连接占用时长。
+        - Verification: static
+- [Medium][88] src/app/src/main/java/com/aiou/agent/api/open_api_controller.kt:401 — 语义滑动分支未校验 duration_ms，可传负数或超大时长
+    - Sources: bundle_local_api_openapi.md (f_api_04)
+    - f_api_04: open_api_controller.kt:396-402 语义分支 body.optInt("duration_ms",350) 未做范围检查直接构造 Swipe；同文件 381-382 坐标分支与 124 长按均校验 100..5000; pointer_executor.kt:81（单元外上下文）相对模式 sleeper(durationMs.toLong()) 即 Thread.sleep，68-73 绝对模式把 durationMs 原样拼入固件命令; open_api_controller.kt:444 测试语义滑动（open_api_server_test.kt）仅用合法 direction/magnitude，未测越界 duration
+        - Impact: 相对模式下超大值（如 Int.MAX 约 24 天）可长期保持按下并占住 worker/gate（急停对 sleeper 的中断链静态未闭合）；负数在 press 后抛错，靠 safeRelease 兜底。
+        - Fix: 两分支共用 duration 解析并校验 100..5000，越界回 400；下游 sleeper 前再 coerceIn 作防御。
+        - Verification: static
+- [Medium][90] src/app/src/main/java/com/aiou/agent/api/open_api_http.kt:273 — 急停仍受固定窗口限流，窗口耗尽时回 429 而非执行停机
+    - Sources: bundle_local_api_openapi.md (f_api_05)
+    - f_api_05: open_api_http.kt:272-286 authenticateHeaders 先 rateLimiter.allow(remote) 于 Token 校验之前，所有路由共用同一桶（含 stop）; open_api_controller.kt:296-309 stopAll 本身豁免 gate 直接 hardStop，但到不了控制器时不执行; SKILL.md:33,93 声明急停不受互斥阻塞、永远可用，限流豁免未在契约中出现
+        - Impact: 正常任务轮询或共享 NAT 来源 IP 耗尽 120 次/分钟后，急停在窗口剩余时间（≤60s）内被限流拒绝，紧急停止延迟。
+        - Fix: Token 校验通过后对 stop 路径豁免限流或用独立桶（未认证尝试仍须计数以防猜 Token），并在 Skill 注明豁免边界。
+        - Verification: static
+- [Medium][85] src/app/src/main/AndroidManifest.xml:98 — BootRecoveryReceiver exported=true 且无权限，其他应用可伪造 BOOT_COMPLETED 显式广播触发自愈/待命/重连
+    - Sources: bundle_local_app_build_manifest_debug.md (f_appbuild_01)
+    - f_appbuild_01: src/app/src/main/AndroidManifest.xml:97-103 android:exported="true" 且未声明 android:permission，intent-filter 含 BOOT_COMPLETED/MY_PACKAGE_REPLACED; seamless_recovery.kt:144-146 仅比对 intent.action 字符串，143-157 通过即执行 trySilentAccessibilityHeal、startStandaloneStandby、triggerAutoReconnectIfEligible; 对比同清单 StopSharingReceiver/HardStopReceiver 已设 exported=false（88-94 行），仅本接收器对系统广播保持 exported
+        - Impact: 任意已安装应用可发显式广播并伪造 action=BOOT_COMPLETED，在用户预置待命意愿且服务在跑时未经用户交互拉起待命与外设重连；虽受预置偏好与运行态门控，非任意动作执行
+        - Fix: 改为 android:exported="false"（系统保护广播对非导出接收器仍可投递），或增加仅系统可持有的签名级权限校验
+        - Verification: static
+- [Medium][85] src/app/src/main/AndroidManifest.xml:54 — MainActivity 以 BROWSABLE VIEW 导出 aiou://wake 深链，任意网页/应用可无交互触发唤醒待命（条件满足时含手机麦收音）
+    - Sources: bundle_local_app_build_manifest_debug.md (f_appbuild_02)
+    - f_appbuild_02: src/app/src/main/AndroidManifest.xml:53-58 VIEW+BROWSABLE+DEFAULT 的 aiou://wake 过滤器挂在 exported MainActivity 上; wake_intent.kt:19-22 ACTION_VIEW 与 NDEF_DISCOVERED 同等映射为 WakeTrigger.NFC，未区分调用来源; MainActivity.kt:358-363 localConfigReady 且（外设已连或强制手机麦）时 triggerDetachedVoiceCapture()，随后无条件 autoStandby()
+        - Impact: 恶意网页或应用构造 aiou://wake 链接即可在无 NFC 物理接触下唤醒待命；外设已连接场景可进一步拉起一轮手机麦收音，绕过用户当场操作
+        - Fix: BROWSABLE VIEW 仅保留给确需网页唤醒的场景并加确认门槛，或将 VIEW/NFC 唤醒与自动收音解耦：深链唤醒只展示界面，收音须用户当场确认
+        - Verification: static
+- [Medium][80] src/app/src/main/AndroidManifest.xml:38 — 全局 usesCleartextTraffic=true 且校验允许 http://+必填 apiKey，明文接口可携带密钥与任务内容出网
+    - Sources: bundle_local_app_build_manifest_debug.md (f_appbuild_03)
+    - f_appbuild_03: src/app/src/main/AndroidManifest.xml:38-39 android:usesCleartextTraffic="true" 并以 tools:ignore=UsesCleartextTraffic 压制告警，全仓无 networkSecurityConfig; vlm_profile.kt:28,59 baseUrl 仅校验以 http:// 或 https:// 开头，30 行 apiKey 必填，http 端点同样携带 Authorization
+        - Impact: 用户或调试配置把 baseUrl 填为公网/局域网 http 地址时，API Key 与发送给模型的截屏/任务文本在不可信网络可被旁路读取；全局开关同时放开所有其他明文流量
+        - Fix: 默认 usesCleartextTraffic=false，改用 networkSecurityConfig 仅对 localhost/私网地址放行明文；非私网主机的 http://+apiKey 配置直接拒绝并提示
+        - Verification: static
+- [Medium][85] src/testapp/src/main/java/com/aiou/testapp/BroadcastAuthorization.kt:12 — 调试广播无调用方鉴权，任意同机应用可注入文本并触发 UI 转储，且 DUMP_UI 已无脚本消费者
+    - Sources: bundle_local_testapp_android.md (f_testapp_01)
+    - f_testapp_01: isAuthorized(context,intent,expectedAction) 仅判断 context.applicationInfo 的 FLAG_DEBUGGABLE 与 intent.action 相等（BroadcastAuthorization.kt:12-15），不校验发送方包名/UID/签名; debug 清单两个 receiver 均 exported=true 且未声明 android:permission（src/debug/AndroidManifest.xml:5-18），同机任意应用可发显式广播；SET_TEXT 可覆盖当前聚焦 EditText（TestTextReceiver.kt:11-15），DUMP_UI 可触发向私有 filesDir/ui.json 写全量可见视图文本（TestUiDumpReceiver.kt:18-26,32-52）; 缓解面：仅 debug 源集声明、release 不携带、独立 applicationId、allowBackup=false 且 ui.json 私有，他应用不能直接读文件，生产 App 亦不消费该动作；残余面为测试完整性干扰与已输入测试文本的转储落盘; grep tests/e2e、tests/unit、scripts：SET_TEXT 有 adb_common 发送方，DUMP_UI 无任何脚本发送方（仅清单门禁测试引用动作字符串），该导出面当前无功能消费者
+        - Impact: debug 测试 APK 装在设备上时，任意同机应用即可向测试靶场聚焦框灌入任意文本、诱发/扰乱确定性回归状态，并触发含已输入文本/hint 的 ui.json 生成；若 debug APK 被误分发则超出测试边界。生产 App 本身不监听同名动作，不构成对生产链路的直接误信
+        - Fix: 优先删除无消费者的 DUMP_UI receiver 与 ui.json 写入（及对应单测分支），保留 SET_TEXT；或对保留的广播增加调用方校验（如发送方 UID 为 shell/system 或同签名包的签名级 permission）并以 tests/e2e/adb_common 的显式广播在真机回归后再定型。无论何种路径，保持 debug 源集+不分发 debug APK 的既有约束并在 testing 文档标注残余风险
+        - Verification: static
+- [Medium][90] src/firmware/build.sh:25 — 构建不校验空/占位 HID_TOKEN，Wi-Fi 调试可用空口令或仓内已知占位口令登录
+    - Sources: bundle_local_firmware_hid_bridge.md (f_firmware_01)
+    - f_firmware_01: secrets.example.h:5 将 HID_TOKEN 定义为仓内已知字面值 GENERATE_A_RANDOM_TOKEN；build.sh:25-28 对 secrets.h 只查文件存在（-f），未校验 HID_TOKEN 非空、非占位或最小长度; hid_bridge.ino:47-49 只保证 HID_TOKEN 宏存在，未定义时默认空串；serviceCandidate 在 hid_bridge.ino:601 以 "hello "+HID_TOKEN 为期望行——token 为空时 LAN 客户端发送 "hello " 即可在 :611-621 被置 authenticated=true 并接管唯一调试通道; GATT 侧 control_session.h:45 对空 token 是 fail-closed，但占位 token 会让 BLE 与 Wi-Fi 两通道共用一个公开已知口令；本地 secrets.h 经脱敏核对确为 gitignore 且非占位，缺陷在于构建防误用缺失而非仓内已泄漏真值
+        - Impact: 用户照抄 secrets.example.h 或漏填 HID_TOKEN 编译 ENABLE_WIFI_DEBUG=1 固件后，同一 LAN 内任意主机无需任何秘密即可通过 TCP 鉴权发送任意 HID 命令；BLE 通道在占位口令下同样可被已知口令登录
+        - Fix: build.sh 编译前阻止空/占位/过短 HID_TOKEN：从 secrets.h 提取该宏校验非 YOUR\_/GENERATE\_ 占位字样且长度至少 16（建议随机生成），不满足直接退出；空 token 在 ino 侧对 Wi-Fi 通道也应改为编译失败而非默认空串
+        - Verification: static
+- [Medium][80] src/firmware/hid_bridge/ble_hid.h:32 — 180 秒窗口内首个 Just-Works bonded 设备即成永久 owner，无带外确认
+    - Sources: bundle_local_firmware_hid_bridge.md (f_firmware_02)
+    - f_firmware_02: ble_hid.h:32-33 使用 NoInputNoOutput 且 authenticationMode(true,false,true)，无用户确认或 MITM 保护通道; pairing_window.h:12 窗口 180000ms；:60-70 canClaimOwner/claimOwner 仅要求 owner 为空且窗口未过期; ble_hid.h:66-71 onIdentity 在 bonded+encrypted+窗口内即把对方 IdAddress 写入 NVS phone 并置 authorized；:75-77 之后仅匹配该地址，其余连接被拒并剪 bond；README:71 明确记载该首绑锁定语义; 窗口于每次无 owner 开机重新打开（pairing_window.h:19-23 begin 以 owner.empty() 开窗），非仅首次配对
+        - Impact: 窗口内（首次开机或 unpair 后 180 秒）物理范围内攻击者抢先完成绑定即可占据单 peer 的永久 owner 槽，合法手机被拒直至用户按住物理键 8 秒 unpair；攻击者不知 HID_TOKEN 故不能发 GATT/OTA 命令，影响限于配对劫持、合法设备拒绝服务与 HID 主机占用
+        - Fix: claim owner 增加带外确认：要求 claim 时刻物理按键被按住（设备已有 PTT/BOOT 键）或随机码核对，并缩短无 owner 窗口；至少在 App 连接成功时显著提示核对设备身份防止静默抢绑
+        - Verification: static
+- [Medium][75] src/firmware/hid_bridge/ota_session.h:252 — OTA 只验客户端自带 SHA-256，无镜像签名与版本单调性，SHA 只防传输损坏
+    - Sources: bundle_local_firmware_hid_bridge.md (f_firmware_03)
+    - f_firmware_03: protocol.h:225-261 的 ota_begin 由同一客户端同时提供 size、sha256 与 window，完整性锚点来自待验数据本身; ota_session.h:252-262 verifyEnd 把流式 SHA 与客户端给出的 expectedSha\_ 做常量时间比较，通过仅证明传输无损；ota_service.h:202-214 随后 esp_ota_end+set_boot_partition 走 ESP 镜像完整性/激活路径; 单元内 partitions.csv 各分区 Flags 为空、build.sh 无签名或安全启动步骤，未见固件签名验证调用；begin 路径不比较 AIOU_FW_VERSION（ota_session.h:15 该版本只在 ota_info 上报，ota_service.h:107），无降级拒绝; 上下文旁证：现存生成 sdkconfig 中 CONFIG_SECURE_BOOT 未设置（单元外构建产物，仅作旁证）
+        - Impact: BLE 加密+HID_TOKEN 是唯一信任根：手机端或更新包供应链被替换时，攻击者可刷入任意镜像或降级旧固件，设备无独立能力识别；SHA-256 校验无法提供真实性保证
+        - Fix: 引入镜像签名验签（如 ESP32 Secure Boot V2 或固件内固化公钥的签名校验）并校验安全版本单调递增；签名私钥不入仓，ota_begin 增加版本/安全版本比较，验签失败拒绝写槽
+        - Verification: static
+- [Medium][85] scripts/firmware_flash.py:163 — 备份直写目标文件且清单非原子落盘，失败即摧毁既有好备份
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_02)
+    - f_hoste2e_02: run_backup 把 esptool read-flash 直接指向调用方 output（:163-177），已有完好备份会被原地截断覆盖; 大小/分区表校验在文件落盘之后才做（:178-182），读失败时留下残缺镜像与旧 .meta.json 组成的假组合; 清单以 write_text 直写非原子方式（:190-193），与本单元 fetch/sync 的 .part+.tmp 原子写纪律不一致
+        - Impact: 一次中断的备份会同时毁掉唯一可回滚备份；操作者若在失败后直接 rollback，verify_backup 固然会拒（大小/SHA 不符），但原备份不可恢复
+        - Fix: 先读到同目录临时文件并完成大小/分区表/SHA 校验，生成临时清单后一次性原子 replace 镜像与清单；或拒绝覆盖已存在且通过 verify_backup 的备份
+        - Verification: static
+- [Medium][88] scripts/firmware_flash.py:147 — esptool 子进程无超时且启动级错误以裸 traceback 逃逸
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_03)
+    - f_hoste2e_03: \_default_runner 用 subprocess.run(cmd, check=False) 无 timeout 参数（:146-149），read-flash/write-flash 可无限挂起; main 只捕获 FlashError（:373-374），esptool 不存在时的 FileNotFoundError、校验中途的 OSError 均成 traceback; 同单元 adb/run_regression/fetch 均有 timeout（30s/120s），唯独固件破坏性操作这条路径没有
+        - Impact: 串口设备假死时脚本无限占用终端且设备停留在半刷写中间态；环境缺 esptool 时报错不可诊断
+        - Fix: 为 runner 增加按操作时长预算的 timeout（如读全盘 16MiB 按波特率折算数倍余量）并把 TimeoutExpired 转 FlashError；main 增捕 OSError 统一非零退出加可读信息
+        - Verification: static
+- [Medium][90] scripts/fetch_asr_models.py:127 — --check 与 install 对 jniLibs 的 .so 仅查存在性不验哈希
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_04)
+    - f_hoste2e_04: 模型与 tokens 在 install（:106-107）与 check_destination（:125-126）均做 SHA-256 复核; ANDROID_SO_FILES 的 install_android_libs 只判 is_file（:118-120），check_destination 同样只判存在（:127-129），脚本 docstring 却宣称 --check 只校验目标文件（:5）; 下载 tar 本身验 SHA（:157）只能保证下载时刻，落盘后被截断/替换/错版的 .so 在打包门禁下静默通过
+        - Impact: 损坏或过期的原生库进入 APK，打包门禁放行，真机加载 sherpa-onnx 时才崩溃并误判为运行时问题
+        - Fix: 按已验 tar 内容计算并钉死四个 .so 的 SHA-256，在 install_android_libs 解出后与 check_destination 中逐个验哈希，与模型文件同等强度
+        - Verification: static
+- [Medium][90] scripts/hid_client.py:119 — HID_TOKEN 未净化即嵌入 hello 行协议，含空白即可注入额外命令
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_06)
+    - f_hoste2e_06: connect 直接 f"hello {self.token}\\n" 发送（:119），token 非空即放行（:88-90）; 命令路径对换行有专门拦截（:164-165），鉴权路径没有任何空白/换行/长度校验; token 来源含 local.properties 手工编辑行（:16-26），尾随空格或换行字符都会改变 hello 语义，换行可注入第二行协议命令
+        - Impact: 本地配置笔误可使鉴权恒失败难以诊断；含换行的恶意/误拷贝 token 可借 hello 通道在固件侧注入任意一行命令
+        - Fix: bridge_config 对 token 做无空白且长度合规的校验（如 ^\\S{16,}$），非法直接拒绝启动；发送前再次断言不含 CR/LF/空格
+        - Verification: static
+- [Medium][80] scripts/hid_client.py:407 — 令牌可经命令行参数传入，暴露于 ps 与 shell 历史
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_07)
+    - f_hoste2e_07: hid_client 暴露 --token（:407）且 bridge_config 优先取参数（:83-90）; run_regression 同样暴露 --api-token（:431），resolve_api_client 以参数优先于环境变量（:392）; 两脚本均已有不进 argv 的通道（env HID_TOKEN/local.properties、OMNI_BOT_API_TOKEN），参数通道纯属多余暴露面
+        - Impact: 同机其他用户可经进程表读取、shell 历史与 CI 命令回显泄漏长期有效的设备/API 令牌
+        - Fix: 删除两个 --token/--api-token 参数，仅保留环境变量与本地属性文件；确需临时覆盖时用环境变量一次性注入
+        - Verification: static
+- [Medium][78] tests/e2e/run_regression.py:398 — --api-url 允许任意明文 http 远程地址并携带 Bearer 令牌
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_08)
+    - f_hoste2e_08: resolve_api_client 对 --api-url 原样采用（:398-399），无 scheme/host 校验; OpenApiClient 在每个请求放 Authorization: Bearer 头（harness_api.py:119）; 默认路径经 adb forward 到 127.0.0.1（:400-407）本身安全，但一旦用户按提示填局域网 http 地址，令牌全程明文
+        - Impact: 误填设备局域网 IP 的 http 地址即可让长期 API 令牌在局域网中可嗅探重放
+        - Fix: api_url 只允许 https 或 loopback host（127.0.0.1/localhost），其余拒绝并提示经 adb forward 或 TLS 反代访问
+        - Verification: static
+- [Medium][72] scripts/sync_firmware_asset.py:148 — 共享 HID_TOKEN 明文烘焙进随 APK 分发的固件镜像，可被提取复用
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_09)
+    - f_hoste2e_09: ensure_token_baked 明确要求镜像含 token 明文子串否则拒绝同步（:80-82）; sync_asset 把该镜像写为 assets/firmware/firmware.bin 随 APK 发布（:148-152）; read_hid_token 只要求长度≥16 与非占位（:69-76），同一 secrets.h 构建的批次共享同一令牌
+        - Impact: 任何拿到 APK 者字符串提取即可得到该批次全部设备的 HID 桥鉴权令牌；APK 一旦外传，固件鉴权边界失效（分发渠道未知，等级待确认）
+        - Fix: 改为每设备唯一令牌在产测/配对时注入设备端，APK 内置镜像不含共享明文秘密；若短期不能改，至少把内置资产构建定义与分发范围按秘密文件管理并在文档声明
+        - Verification: static
+- [Medium][88] tests/e2e/run_regression.py:286 — DEV_TEST 围栏的补丁核验不全且恢复只覆盖快照键、失败静默吞掉
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_13)
+    - f_hoste2e_13: 切入后仅回读校验 scope_mode（:224-229），execution_limit_mode/max_steps 是否生效不核对; finally 只恢复 original 快照中出现的三个键（:286-290），get_settings 缺键时 DEV_TEST 与回归步数上限留在设备上; 恢复失败仅 logger.warning 后函数照常返回结果（:291-295），无回读确认、无重试、场景结果仍可判 pass
+        - Impact: 回归结束后设备停留在 DEV_TEST+20 步上限，用户日常使用被围栏锁死且无明确报错；或反之原设定恢复不完整，安全设置被悄悄改变
+        - Fix: 快照时对缺失键补服务端默认值再参与恢复；补丁后三键全部回读核对；恢复后回读比对原快照，不一致以非零状态上报并重试有限次
+        - Verification: static
+- [Medium][85] tests/e2e/run_regression.py:281 — 任务急停被二次 get_task 的成功与否门控，清理失败时任务在设备上继续跑
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_14)
+    - f_hoste2e_14: finally 先 get_task 再按状态决定 stop_all（:279-285），get_task 抛错即跳过 stop_all 只记 warning; 已正确创建任务时（task_id 非空）本可无条件 stop_all 急停，代码却把停机与查询成功耦合; 附带契约不一致：ask_user 同时出现在 TERMINAL_STATUSES（:51-69）与 RUNNING_STATUSES（:70）
+        - Impact: 轮询或采样中途 API 抖动后，端侧 Agent 可能在无人看守下继续执行动作（虽受 DEV_TEST 围栏限制），回归脚本却已返回并恢复设置
+        - Fix: 只要 task_id 已创建就在 finally 无条件尝试 stop_all（与查询结果解耦），双路错误都记录；统一 ask_user 的终态/运行态语义
+        - Verification: static
+- [Medium][85] tests/e2e/run_regression.py:357 — 单场景异常白名单过窄，非 UTF-8 响应等 ValueError 直接掀翻整轮回归
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_16)
+    - f_hoste2e_16: harness_api 对响应体严格 decode('utf-8')（harness_api.py:131），UnicodeDecodeError 不在 HarnessApiError 的捕获名单（:129-145）内; parse_runtime_log 对 step/stuck_count 做 int() 强转（harness_api.py:64,83）同样可抛 ValueError/TypeError; run_scenarios 只捕 HarnessApiError/DeviceError/OSError/TimeoutExpired（:357），其余异常使剩余场景不跑、结构化汇总丢失；单场景的 finally 恢复虽执行，整轮结果不可见
+        - Impact: 设备/API 一次畸形响应即整轮回归崩溃且无汇总文件，与本文件'把故障转成可诊断场景结果'的设计（common_fault_message）相悖
+        - Fix: \_request 解码用 errors='replace' 或把 UnicodeDecodeError 转 HarnessApiError；run_scenarios 单场景层捕获 Exception（排除 KeyboardInterrupt）记为 error 结果继续后续场景
+        - Verification: static
+- [Medium][78] scripts/hid_client.py:353 — 相对指针异常清理的 release 绕过 in_mode 路径保护且吞掉失败
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_17)
+    - f_hoste2e_17: 正常 pointer 命令全部经 \_send_pointer 走 in_mode\<guarded_mode>（:268-271，对应 press/move/release 见 :369-394）; \_cleanup_held_on_error 唯一例外用 bridge.send('release') 裸发（:350-355），且失败静默 pass; 路径保护的存在意义就是拒绝在路径切换后于错误通道执行动作，清理路径恰恰最可能遭遇切换
+        - Impact: 出错清理时 release 可能被路径守卫按裸命令在错误路径执行或被拒，指针保持按下，后续手势叠加在未释放状态上；失败又被吞掉无从诊断
+        - Fix: 清理改走 \_send_pointer('release')；清理失败至少 warning 记录并保留原始异常链，不静默吞掉
+        - Verification: static
+- [Medium][85] scripts/hid_client.py:156 — HID 接收侧 readline 无界且状态行跳过可无限循环，协议错误后不重置连接
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_18)
+    - f_hoste2e_18: \_readline 用无长度上限的 readline 并整行解码（:154-161），而发送侧对请求行同时有 512 字节上限（:31,:167-171），收发不对称; send 循环对 status/warn 行无限 continue（:179-190），socket timeout 按单次 recv 计、无总时限与跳过次数上限; 意外回复/err 时抛 BridgeError 但不关连接（:185-190），下一次 send 继续在失步流上读旧行；连接失败路径的 \_close_quietly（:123-134）在协议错误时不用
+        - Impact: 有缺陷或被冒充的桥端可用无换行长行与 status 洪流在数秒内耗尽内存或无限占用客户端；失步后后续命令匹配到陈旧回复，误判为可继续执行
+        - Fix: 读行改为有上限的 readline（超限即断开），给 status/warn 跳过设总次数/总时长上限；任何协议错误后关闭连接使下次 send 走 connect 重建
+        - Verification: static
+- [Medium][85] tests/unit/test_ble_gatt_uuid_contract.py:59 — 语音控制字节固件侧仅查单字符存在，删改固件分发仍可通过
+    - Sources: bundle_local_host_unit_tests_probes.md (f_hostunit_01)
+    - f_hostunit_01: tests/unit/test_ble_gatt_uuid_contract.py:59 对 'm'/'u'/'l'/'s'/'i'/'p'/'a' 逐一 assert fw_char in firmware（整文件子串存在性）; 同文件 60-62 行 App 侧用精确正则核对 CMD\_\* 常量，双侧强度不对称；单字符在任意 C++ 头文件中几乎恒存在，固件删除或改写某一语音命令分发条件时该断言仍绿; 同文件 36-41 行语音 UUID 以 BLEUUID findall 顺序下标映射 App 常量，语义靠定义顺序而非名称绑定
+        - Impact: 该用例自述目的是防止任一端单独改动导致真机链路静默失效；固件侧语音控制字节映射被删改后主机契约测试仍通过，手机端发出的 mute/listen/taskstart 等字节在真机无人响应。
+        - Fix: 按名称/结构抽取固件语音命令分发（如 case 字面量与处理函数对应关系）逐条比对 App 常量；语音 UUID 改为按固件常量名抽取而非 findall 下标。
+        - Verification: static
+- [Medium][90] tests/unit/test_testapp_broadcast_access.py:32 — release/main 清单缺失时广播安全门禁空过（零断言通过）
+    - Sources: bundle_local_host_unit_tests_probes.md (f_hostunit_02)
+    - f_hostunit_02: tests/unit/test_testapp_broadcast_access.py:29-34：path 不存在时 continue，main/release 两套源集均被跳过且无任何断言失败; 仅 debug 清单在 38 行被无条件解析，发布变体（release）的无广播接收器约束恰好是最可能被缺失文件绕过的部分
+        - Impact: 删除、重命名或移动 release/main AndroidManifest.xml 后该安全门禁照样变绿；日后若清单以错误内容恢复（如 exported=true 接收器）而测试未重新核对发布变体，门禁已名存实亡。
+        - Fix: 循环内先 assert path.is_file() 再解析；缺失即失败，使门禁对文件缺失敏感而非豁免。
+        - Verification: static
+- [Medium][85] tests/unit/hid_session/arduino_stubs.h:226 — Preferences 桩 phone/wake 特判绕过命名空间存储，掩盖 NVS 隔离错误
+    - Sources: bundle_local_host_unit_tests_probes.md (f_hostunit_03)
+    - f_hostunit_03: tests/unit/hid_session/arduino_stubs.h:228 wake、231 phone 的 getString 无视 ns 与 store 直接返回静态变量；236-242 putString 对 wake/phone 同样旁路 ns:key 存储; tests/unit/hid_session/arduino_stubs.h:220-223 remove(phone) 恒返回 true 并清静态量；210-215 clear() 清空全局 store 而非当前命名空间; tests/unit/firmware_stubs/Preferences.h:26,32,38-41 同样 phone 静态旁路且 clear() 清全 store
+        - Impact: 生产代码若对 owner(phone) 或 wake 使用错误命名空间/键名，主机测试仍会从静态后门读到正确值而通过，真机 NVS 读写落空导致重启丢绑定或唤醒词不持久；unpair 的命名空间清理范围错误也无法被该桩检出。
+        - Fix: 桩内所有键统一按 ns:key 入 store，删除 phone/wake 特判与静态后门，需要默认值时由场景显式播种 store；clear() 只删当前 ns 前缀键。
+        - Verification: static
+- [Medium][80] tests/unit/hid_session/BLE.h:104 — 两套固件桩常量与语义漂移（键码/substring/WiFi 可用字节/BLE notify）
+    - Sources: bundle_local_host_unit_tests_probes.md (f_hostunit_04)
+    - f_hostunit_04: 键码不一致：KEY_ESC 0xB1（firmware_stubs/Arduino.h:66）vs 2（hid_session/arduino_stubs.h:185）；KEY_TAB 0xB3 vs 3、KEY_BACKSPACE 0xB2 vs 4、HID_USAGE_CONSUMER_EJECT 0x00B8 vs 1 同理; String::substring 语义不一致：一边越界返回空串（firmware_stubs/Arduino.h:95-103），一边 value\_.substr 越界抛异常（hid_session/arduino_stubs.h:31-33）; WiFiClient::available 在对端关闭后均返回 0，与 firmware_stubs/WiFi.h:31 注释「缓冲字节在关闭后仍可读（同真实客户端）」自相矛盾（30-38 行实现）; BLE notify 解码范围不一致：firmware_stubs/BLE.h:109-137 仅处理 report 2/3 其余静默 return true；hid_session/BLE.h:152-168 解码 report 1-5；onWrite 路由 hid_session 按 uuid 前缀硬编码「b2fe」（104-112 行）vs firmware_stubs 按注册回调表（82-84,267-279 行）
+        - Impact: 同一生产 sketch 在两套不兼容假件下验证：在其一 harness 下为绿的路径可能在另一套下行为不同（键值漂移、越界异常、关闭后字节丢失、触摸报告被静默吞）；修复结论不可在两套测试间互证，桩自身的漂移又无一致性测试看守。
+        - Fix: 收敛为单一桩实现供 sketch 探针与 session_cases 共用；若保留双套，至少增加常量/语义一致性契约测试，并修正 WiFi available 与注释一致。
+        - Verification: static
+- [Medium][75] tests/unit/hid_session/BLE.h:226 — BLE HID report map 被桩捕获但从未断言
+    - Sources: bundle_local_host_unit_tests_probes.md (f_hostunit_05)
+    - f_hostunit_05: tests/unit/hid_session/BLE.h:226-228 reportMap() 把描述符字节存入 ble_sdk::report_map_bytes; grep tests/unit/\*.py 与 session_cases.cpp 全文无 report_map 断言；生产侧 src/firmware/hid_bridge/ble_hid.h:103 定义 reportMap、200 行传入 hid.reportMap（上下文核对）; 桩的 notify 解码按硬编码 id+长度（hid_session/BLE.h:152-168 的 8/5/2/7 字节）进行，与描述符声明的 report 尺寸无交叉校验
+        - Impact: 描述符声明的 report ID/尺寸与实际 notify 帧不一致时主机测试仍绿（桩按自身硬编码解码），真机手机 HID 驱动可能拒绝或误解该设备，主机侧无法发现。
+        - Fix: 在任一 session 场景中断言 report_map_bytes 可解析出 mouse/touch/consumer 的报告 ID 与位宽，并与桩解码期望逐项对齐。
+        - Verification: static
+- [Medium][90] .repo_template/scripts/repo_task/store.py:181 — task_record 六态交叉校验存在缺口：slug 格式、未知键、created_at_source 与 active/dropped 字段均可非法通过
+    - Sources: bundle_local_repo_task_lifecycle.md (f_tasklifecycle_01)
+    - f_tasklifecycle_01: store.py:123-125 仅校验目录名等于 {tid}\_{slug}，不按 context.SLUG_RE(TASK_BRANCH_RE) 校验 slug 格式; store.py:181-183 记录只取 FRONT_MATTER_KEYS，未知键被静默丢弃且不报错；内存探针：slug=9Bad-Slug、created_at_source=manual、depend_on/bogus_key 均被接受（depend_on 不在记录中）; store.py:154-180 的交叉校验只覆盖 draft/parked、done-direct、todo，active 的 branch/worktree/diff_anchor/spec_source_sha 为空、dropped 的 review_level=garbage/branch/worktree 任意值在探针中均被接受; 对比 spikes.py:95-100 对 created_at_source 严格限定 CREATED_AT_SOURCES，task 侧无对应校验；tests/test_task_archive_dir.py:67 fixture 以 manual 建 task 未被发现
+        - Impact: 手改或 agent 直接编辑 progress.md 时，拼写错误的调度边键（如 depend_on 代替 depends_on）被扫描静默吞掉，plan/list 按无依赖呈现，可能并行运行本应串行/冲突的 task；非法 slug 与终态垃圾字段进入状态权威记录后在各命令间行为不一致
+        - Fix: 在 task_record 增加：slug 全匹配 SLUG_RE；未知 front matter 键 fail-closed（或至少在记录层报错）；created_at_source 须为空或属于 CREATED_AT_SOURCES；active 与 done[standard] 要求 branch/worktree/diff_anchor/spec_source_sha 非空且 branch 合 TASK_BRANCH_RE、worktree 合派生路径；dropped 的 review_level 须为空或合法枚举
+        - Verification: static
+- [Medium][88] .repo_template/scripts/repo_task/lifecycle.py:1625 — rewind 删除分支前未校验 branch 归属（tid 前缀），与 worktree 删除守卫不一致
+    - Sources: bundle_local_repo_task_lifecycle.md (f_tasklifecycle_02)
+    - f_tasklifecycle_02: lifecycle.py:1586 branch 取自 fm（可来自登记 worktree 的 front matter），1598-1600 own_commits 仅在 branch 与 anchor 都非空时计算，1624-1625 在 own_commits 为假时直接 git branch -D {branch}; 对照 worktrees.py:330-356 \_check_worktree_ownership 明确要求登记分支满足 TASK_BRANCH_RE 且 tid 前缀一致，注释目的即防同源篡改 front matter 删除他人 worktree 与分支（lifecycle 侧无等价校验）; anchor 为空时 own_commits 恒假：任意被填入 fm.branch 的分支名（哪怕与本 tid 无关）都会进入删除路径；git 对被检出分支的拒绝是唯一兜底
+        - Impact: 损坏或被篡改的 progress.md（branch 指向他 task 的未检出分支、anchor 指向其 tip 或为空）执行 rewind 时删除他人分支引用，其未合并提交只能靠 reflog 恢复；与本仓自述的破坏性守卫模型不一致
+        - Fix: 在 git branch -D 前要求 branch 全匹配 TASK_BRANCH_RE 且 group(1)==args.tid，不符合时走已有的保留+WARNING 路径并写 retained_note；anchor 为空时不得推定无自有提交
+        - Verification: static
+- [Medium][82] .repo_template/scripts/repo_task/documents.py:159 — atomic_write_text 只拒绝目标文件软链、不拒绝父路径软链，task 目录为软链时读写可逸出仓库边界
+    - Sources: bundle_local_repo_task_lifecycle.md (f_tasklifecycle_03)
+    - f_tasklifecycle_03: documents.py:159-165 仅检查 path.is_symlink()（目标本身），随即在 path.parent 下建 tmp 并 os.replace，父目录为软链时全部跟随; store.py:231-244 \_scan_tasks_in_directory 对 tasks_dir 条目只做 is_dir()/read_text，目录软链指向仓外同样被当作 task 读取; 对比 spikes.py:41-55 \_assert_no_symlink 逐组件检查 repo 内路径的软链边界，task/store/documents 路径无等价守卫；specs.py:106-112 load_spec 同样直接跟随
+        - Impact: 克隆来的恶意/损坏仓库若在 docs/tasks 下放置指向仓外的软链目录，后续 edit/drop/finish 写 progress.md 会写到仓库外路径并以仓外文件为状态输入；跨仓软链还可造成两个仓库互相覆写同一 task 文档
+        - Fix: 在 atomic_write_text/write_front_matter_many 与 scan 入口增加基于 spikes.\_assert_no_symlink 的组件级检查（以 repo.root 为界、逐个检查其下组件是否为软链），发现即 TaskDataError fail-closed
+        - Verification: static
+- [Medium][85] .repo_template/scripts/repo_task/store.py:499 — owner/baseline 读取以 errors=replace 静默替换非法 UTF-8，与批量读路径的严格解码不一致
+    - Sources: bundle_local_repo_task_lifecycle.md (f_tasklifecycle_04)
+    - f_tasklifecycle_04: store.py:499 load_owner_task_at_ref 用 decode('utf-8', errors='replace')；store.py:1058 与 1071 resolve_baseline_spec_text 对 progress/spec 同样 replace; 对照 store.py:378-381 \_read_task_documents_at_commit 严格 decode，UnicodeDecodeError 转 TaskDataError fail-closed; 同一损坏分支在 scan_tasks_at_ref 被判损坏，而 load_owner_task_at_ref/load_task_document_at_ref 可能以 U+FFFD 替换后的文本通过 status/tid 校验
+        - Impact: 非法字节被替换成 U+FFFD 后进入标题/note/spec 基线文本并可能通过校验，损坏被掩盖为看似合法状态；不同入口对同一数据分类不一致，baseline 锁定（spec_source_sha 对应文本）可能基于被篡改文本计算
+        - Fix: 三处 decode 改为 strict 并将 UnicodeDecodeError 包装为带 source 的 TaskDataError，与 \_read_task_documents_at_commit 保持同一语义
+        - Verification: static
+- [Medium][80] .repo_template/scripts/repo_task/lifecycle.py:1431 — finish（standard 与 --direct）只持 txn 锁未持 control 锁，与 drop/rewind/edit 互斥域不一致
+    - Sources: bundle_local_repo_task_lifecycle.md (f_tasklifecycle_05)
+    - f_tasklifecycle_05: lifecycle.py:1431 cmd_finish 与 1297 \_finish_direct_locked 只取 file_lock(txn_lock_path(...))；而 edit/promote/park/revive/drop/rewind 均带 @control_locked（lifecycle.py:291/206/257/275/1481/1507）; cmd_finish_unwind（lifecycle.py:1701,1738）同时持有 control（装饰器）与 txn 锁并固定 control→txn 顺序，证明两锁共存是既定模型，finish 两路径缺 control 锁; standard 路径在提交前于 1447 行重新 parse fm/body 但不再复核 status/owner；direct 路径自 1306 行 load_task 后全程使用该 fm/body 写 txn 文件，长窗口内并发 edit 的修改会被覆盖或与新状态拼成不一致的 fm/body 对
+        - Impact: 同一 tid 被另一会话并发 rewind/drop/edit 时，状态可在 finish 预检与提交之间被改变：worktree 被强制丢弃、dropped 被覆盖成 done 或 edit 内容丢失；单会话顺序操作不受影响，多会话编排（本工具核心场景）下可复现
+        - Fix: cmd_finish 与 \_finish_direct_locked 外层加 @control_locked（保持 control→txn 锁顺序与 unwind 一致），或要求所有同 tid 写命令同时取得 txn 锁；取得锁后重新校验 status=active/draft 与 owner
+        - Verification: static
+- [Medium][85] .repo_template/scripts/repo_task/file_transaction.py:209 — 文件事务回滚由未校验 journal 驱动删除与 git reset，路径穿越与参数注入无防线
+    - Sources: bundle_local_repo_task_ops_view.md (f_taskops_02)
+    - f_taskops_02: file_transaction.py:149-150 read() 对 transaction.json 只做 json.loads，零结构与路径校验；对比同单元 commit_txn.py:100-129 有全字段类型、TASK_DIR_RE 与 \_is_unsafe_rel 三重校验; rollback() 在 :229-242 以 journal 的 data[paths] 键作为 self.root/name 执行 \_remove()（:65-69 可达 shutil.rmtree）与 \_copy()（:72-79 可覆盖写入），并在 :239 以 data[base_head] 与 paths 做 git reset -q <base> -- <paths>，base_head/路径无任何合法性检查; :234-237 absent_parents 同样直接 root/name 拼接后 rmdir；:247-253 restore_leftovers 直接以 journal 内容判存活; begin() :156-157 取 old[status] 在 journal 缺键时抛裸 KeyError 而非诊断错误；open_transactions() :22-55 本身已预期 journal 缺失/损坏为 corrupt 常态
+        - Impact: 损坏或被篡改的 journal（半写、跨版本、人工误改）含 ../ 或绝对路径时，rollback 可删除/覆盖仓库外文件；base_head 以 - 开头可注入 git reset 选项。文件事务是同步工具的最后恢复手段，其回滚必须以 journal 可信为前提，现状与 commit_txn 的严校验形成同仓双标
+        - Fix: 仿 commit_txn.\_validate_journal 增加 FileTransaction journal 校验：status 枚举、paths/state_paths 键须为相对路径且解析后在 root/state_base 内（拒绝 ..、绝对路径、软链祖先）、base_head 须为 40/64 位十六进制 SHA；校验失败统一抛 ValueError 诊断并保持事务打开；begin() 对缺 status 的旧 journal 给出明确拒绝文案
+        - Verification: static
+- [Medium][85] .repo_template/scripts/repo_task/view_server.py:337 — 看板会话令牌全程静态、明文比较、拼入 URL/页面并打印，非 loopback 时明文链路可嗅探接管
+    - Sources: bundle_local_repo_task_ops_view.md (f_taskops_03)
+    - f_taskops_03: view_server.py:38 \_SESSION_TOKEN = secrets.token_hex(16) 模块级生成、进程内永不轮换；:337 与 :357 以普通 != 比较（非 secrets.compare_digest），且守卫写成 if \_SESSION_TOKEN and token != ...，空令牌时短路放行（fail-open 形状）; :384 token 直接拼入 http:// URL，:415 print(f'task 看板已启动：{url}') 把明文令牌写入 stdout/终端日志；:53-58 \_build_model 又把同一令牌注入页面 JSON 模型，board.js:972 fetch /task-doc 时再以 query 参数回传; :343-353 /static/ 三个资源完全无鉴权（与首页及 /task-doc 的 403 口径不一致），:378-396 允许 --allow-non-loopback 后整链仍为明文 HTTP，WARNING 文案（:393-394）只提正文暴露未提令牌可被同网段嗅探; 全文件未见 Host 头校验，loopback 绑定下任意本机进程与 DNS 重绑定页面均可直达端口试探（静态资源已可达）
+        - Impact: 默认 loopback 时风险限于同机其他进程与终端日志留存；一旦 --allow-non-loopback，令牌在明文 URL 中传输并落日志，任一嗅探/日志读者即可读取全部 task 正文（/task-doc），且进程重启前无法吊销单个泄漏令牌
+        - Fix: token 比较改 secrets.compare_digest 且令牌为空直接拒绝启动（fail-closed）；令牌改经 Authorization 头或 HttpOnly+SameSite Cookie 传递不再进 URL 与页面模型；启动输出不打印明文 URL（或掩码）；/static/ 纳入同一鉴权口径；非 loopback 时强制提示明文风险或要求代理 TLS，进程提供令牌轮换入口
+        - Verification: static
+- [Medium][82] .repo_template/scripts/template_sync/apply.py:298 — sync_manifest.json 用 write_text 直写，嵌套软链目标在仓外被覆盖且回滚不可恢复
+    - Sources: bundle_local_template_sync_migrations.md (f_templatesync_01)
+    - f_templatesync_01: apply.py:298-300 (sync.consumer/'.repo_template/sync_manifest.json').write_text(...) 直接写，未做 is_symlink 检查，也未用拒软链的 atomic_write_text; context.py:25 PROTECT_NAMES 含 sync_manifest.json，assets.py:9-10 硬同步跳过该名，故已存在的本地 manifest（可为软链）不被硬同步删除或替换，一直存活到此处直写; 同文件 assets.py:28-35 的 \_reject_unsafe_target 明确拒绝对软链目标写入以防仓外覆盖，本处绕过该守卫; 事务根只校验 .repo_template 目录本身非软链，备份按 copytree(symlinks=True) 保存嵌套链接，仓库外目标内容在回滚时不会被恢复
+        - Impact: 若 .repo_template/sync_manifest.json 是指向仓外文件（例如跨 worktree 共享）的软链，apply 会把 manifest 内容写进仓外目标，随后即使整轮回滚也只恢复链接本身，仓外文件已被覆写内容丢失
+        - Fix: 写 manifest 前拒绝软链目标，或改用 atomic_write_text 同款语义（检测到软链即 SyncError 终止并回滚），先 unlink 再原子写亦可，但须保证不跟随链接
+        - Verification: static
+- [Medium][85] .repo_template/scripts/template_sync/skills_links.py:50 — 宿主 skill 占位为普通文件时修复永久跳过，与 status/healthcheck 的 convert 判定形成死结
+    - Sources: bundle_local_template_sync_migrations.md (f_templatesync_02)
+    - f_templatesync_02: skills_links.py:50-52 链接位置是普通文件时仅 reports 提示非本机制管理跳过，不写、不报错、不加入 changed; skills_links.py:327-328 symlink_status 把任何已存在的非软链目标分类为 convert，status_plan.py:198 将 convert 标注为需转软链（原内容入回滚栈）; healthcheck.py:53-59 任意非 ok 状态均报链接无效并提示运行 link-skills; apply 预检与 \_validate_result 均不校验 symlink_status，link-skills 跳过普通文件后仍以成功退出，healthcheck 永远失败且无收敛路径
+        - Impact: 用户按 healthcheck/plan 指引反复运行 link-skills 或 apply 都无法修复该状态，只能靠 repair 报告的一行提示猜到需人工删文件；同名未管理真实目录则在 \_ensure_symlink 直接抛 SyncError 使整轮同步回滚，plan 却同样标注 convert 可转
+        - Fix: symlink_status 区分普通文件为 unmanaged/blocker 状态并在 plan 与 preflight 中显式列为阻断项（指引人工移除或备份），healthcheck 不再指向必然跳过的 link-skills
+        - Verification: static
+- [Medium][90] .repo_template/scripts/repo_cleanup.py:766 — repo_cleanup apply 的 --plan-token 可选，免凭证直接删除绕过确认门禁
+    - Sources: bundle_local_template_tests_docs_skills_misc.md (f_templatemisc_01)
+    - f_templatemisc_01: .repo_template/scripts/repo_cleanup.py:765-770 仅当 expected_token is not None 时才核验凭证，为 None 时直接进入删除; .repo_template/scripts/repo_cleanup.py:786 --plan-token 默认 None，--help 文案将凭证描述为可选核对项而非必需项; .repo_template/skills/repo-cleanup/SKILL.md:12,19 契约要求 apply 删除前取得用户确认并以 scan 输出的 --plan-token 执行，脚本层未强制该契约; .repo_template/tests/test_repo_cleanup.py:380-382 注释明示保留免凭证直接 apply 快捷入口，test_cli_apply_default 与 test_default_scratch_is_default_cleaned 均以无凭证 apply 删除并断言成功
+        - Impact: agent 或人工运行 apply 时可跳过 scan 预览与用户确认直接删除全部候选，点名 artifacts/data/node 时为整树内容删除；计划凭证的防同数替换/防参数漂移保护在最常见的直接 apply 路径上完全不生效
+        - Fix: 将 --plan-token 改为 apply 必填（argparse required 或 main 内显式拒绝缺失），并同步更新 test_cli_apply_default、test_default_scratch_is_default_cleaned 等免凭证用例先 scan 取凭证；如需保留快捷入口，应在 SKILL.md 与脚本 docstring 中一致声明且仅限默认类别
+        - Verification: static
+- [Medium][95] docs/handoff.md:9 — 交接快照 head_commit 与焦点落后当前主干，仍自称当前有效上下文
+    - Sources: bundle_local_docs_current_root.md (f_docscurrent_01)
+    - f_docscurrent_01: docs/handoff.md:5-9 声明只维护当前上下文并记录 head_commit ceb1a3f 开头的固定提交; 只读 git log 显示当前 HEAD 252750f，其后含 t0128 实现提交 98be847 与 t0130/t0135/t0138-t0140 合入、t0142 修复; docs/handoff.md:7,17 仍称 t0128 尚未提交评审、完成提交前不得视为交付，而 t0128 progress 已为 done 且已有实现提交; 上下文测试 tests/unit/test_docs_consistency.py:57-67 只断言该提交存在且为分支祖先，落后数十个提交仍可通过
+        - Impact: 接手人会以过期焦点与过期 head_commit 恢复工作，可能重复已交付任务或在错误基线上决策
+        - Fix: 更新 handoff 的时间戳、branch、head_commit 与已完成/未完成清单至当前主干，并把新鲜度校验升级为 head_commit 与当前 HEAD 的距离或一致性断言
+        - Verification: static
+- [Medium][95] docs/reviews/review_20261203_development_rules/review_development_rules.md:11 — 既往 review 台账 125 条相对链接已失效且以当前树相对路径书写
+    - Sources: bundle_local_docs_current_root.md (f_docscurrent_02)
+    - f_docscurrent_02: 静态扫描 241 条相对链接中 125 条死链全部位于该文件，如第 11 行起指向已重命名包名路径与已移除的 Mac 编排脚本; 该文件第 3 行虽有审阅基线提交号，但正文以当前树相对链接（../../../src/...）引用代码，且逐项内嵌已修复处置，呈现为持续更新的台账而非冻结快照; 其余本单元 Markdown 文件死链数为 0
+        - Impact: 历史证据不可追溯，读者点开链接落空后可能误判处置结论，且同类问题在其他历史台账会继续累积
+        - Fix: 将该文件明确定为冻结历史快照并加横幅，或把代码链接改到基线提交的固定 permalink；台账后续处置改记于新文件或任务回执，不再就地叠补丁式处置
+        - Verification: static
+- [Medium][90] README.md:31 — README 与指南把开放 API 暴露面写成局域网/VPN，弱于 0.0.0.0 全接口绑定决策
+    - Sources: bundle_local_docs_current_root.md (f_docscurrent_03)
+    - f_docscurrent_03: README.md:31 与 docs/guides/open_api.md:3 称供局域网、VPN 或自备穿透网络中的 Agent 使用，未提其他接口类型; docs/blueprint/decisions/20261209_open_api_listen_surface.md:5,15-16 明确默认绑定 0.0.0.0 且蜂窝、USB/蓝牙共享、热点客户端同属可达面，主要残余风险为明文流量旁路窃取 Token; 上下文核查实现默认绑定地址为 0.0.0.0，与决策文件一致，与 README/指南的入口表述不一致
+        - Impact: 用户可能在非受控网络（蜂窝数据面、手机热点客户端、USB/蓝牙共享）开启 API 时误以为仅局域网/VPN 可达，低估明文 Bearer Token 暴露面
+        - Fix: README 第 29-33 行与 guides 第 3 行同步决策口径：写明开启后监听设备全部网络接口、仅应在受控网络/VPN/加密穿透内使用，并链接该决策文件
+        - Verification: static
+- [Medium][85] docs/specs/standalone_voice_assistant.md:18 — 长期规格唤醒词示例仍为品牌词且第一节停在带麦单板形态
+    - Sources: bundle_local_docs_current_root.md (f_docscurrent_04)
+    - f_docscurrent_04: 第 18 行举例的多个唤醒词中含与现行固件无关的品牌词（如乐鑫、小爱、Jarvis 类示例），第 16 行单板形态只写连接数字麦克风; README.md:96 与 docs/blueprint/architecture.md:39 记录现行镜像为 13 套无品牌名唤醒词、默认词为嗨小欧一类自有命名，并含无麦纯裸板用手机麦形态; 规格 tasks 清单含已 done 的双外设形态任务 t0127，但规格正文未描述无麦形态的手机麦收音路由
+        - Impact: 以 spec 为长期权威的读者会误判已烧录词表与硬件形态，进而提出与现行固件/README 冲突的验收或采购要求
+        - Fix: 更新规格第一节：删除品牌示例词，改为现行 13 套无品牌词清单口径，并补带麦/无麦双形态与无麦时手机短时开麦的规格段落
+        - Verification: static
+- [Medium][90] docs/handoff.md:16 — 现行文档与发现记录含内部网络、家目录路径与完整设备标识符
+    - Sources: bundle_local_docs_current_root.md (f_docscurrent_05)
+    - f_docscurrent_05: docs/handoff.md:16 含私有局域网 IP 型地址与占位凭据字面值型内容（原文不复制）; docs/handoff.md:20 含绝对家目录路径型字符串，指向本机签名材料所在位置（原文不复制）; docs/findings/d0008:11 含完整 BLE MAC 型设备标识符；同文件 d0002:12 已采用部分掩码写法，可见该仓已有掩码惯例; AGENTS.md:18 含家目录相对的本地调研仓库路径型字符串
+        - Impact: 仓库远端为 GitHub 且含 MIT LICENSE，上述标识随开源暴露家庭局域网拓扑、本机目录结构与外设硬件标识，可被用于设备追踪或针对性连接尝试；且已入 Git 历史，改当前文件不消除历史副本
+        - Fix: 现行文件分别改为泛化占位（如 \<LAN_IP>、相对路径表述、MAC 前段掩码），并评估对 Git 历史的处置（至少在 issue 中记录暴露范围与是否需要改写历史由用户拍板）
+        - Verification: static
+- [Medium][90] docs/tasks/t0001_agent_runtime/review_general.md:4 — review 页头任务路径使用三位数目录名（t001\_），108 个 review 文件自引用死链
+    - Sources: bundle_local_docs_tasks_early.md (f_docstasks_e_01)
+    - f_docstasks_e_01: docs/tasks/t0001_agent_runtime/review_general.md:4 与 :28 写 docs/tasks/t001_agent_runtime/task.md、progress.md，实际目录为 t0001_agent_runtime; 脚本逐文件扫描：112 个 review 文件中 108 个含 docs/tasks/t\<三位数>\_ 路径共 175 处，页头反引号路径全部不存在（如 t0003 review_general、t0005 review_code/test 同形）; 附带同类死链：全单元 134 个相对 Markdown 链接中 2 个失效，docs/tasks/t0030_current_docs_consistency/review_code.md:30 与 review_test.md:81 的 src/testapp 按相对路径解析不存在（实际在仓根 src/testapp）
+        - Impact: review 回执页头权威定位路径不可打开，批量生成错误掩盖在已 PASS 的历史回执中，后续按路径追溯证据会落空；t0030 链接误导测试靶场位置
+        - Fix: 批量订正 review 页头为实际 tNNNN\_ 目录名、t0030 链接改根相对或相对正确层级，并在 review 渲染源头修正 tid 格式化（生成物之外改模板）
+        - Verification: static
+- [Medium][85] docs/tasks/t0007_screen_share_launch_consent/task.md:25 — 多项 done 契约已被现行端侧架构取代但未标记 superseded（Mac 决策运行时、Mac 整屏共享、纯鼠标默认）
+    - Sources: bundle_local_docs_tasks_early.md (f_docstasks_e_02)
+    - f_docstasks_e_02: docs/tasks/t0001_agent_runtime/task.md:11 与 :28 以 scripts/ 下 Python 运行时与 tests/e2e/e2e_agent.py 为 Mac 侧决策编排；现行 docs/blueprint/architecture.md:3 定 Mac 不参与运行期画面接收或决策编排，README.md:90 明示不再启动 Mac 侧接收端或 Python 决策编排，scripts/agent_runtime.py 与 tests/e2e/e2e_agent.py 当前均不存在; docs/tasks/t0007_screen_share_launch_consent/task.md:25-26 已勾选 AC 约束外部启动开始整屏共享、支持配件入口共享流程；现行 architecture.md:3 规定 Mac 不参与运行期画面接收，scripts/screen_receiver.py 已不存在; docs/tasks/t0043_esp32_mouse_only_default_hid/task.md:11-13 与 :28 定默认纯鼠标且保留可选编译开关；现行 architecture.md:45 为 USB/BLE MT 直驱触控+相对鼠标统一固件且明示移除全部旧单模与实体键盘编译开关; 三任务 progress front matter 均为 done/standard，task.md 内无 superseded/被取代标记或替代链接
+        - Impact: 按 task.md 契约区当作现行规格阅读会得到已删除的 Mac 运行时/共享接收端与纯鼠标口径，与 blueprint 现行真相冲突
+        - Fix: 在 t0001/t0007/t0043 task.md 顶部加 superseded 横幅，注明取代时点与替代依据（blueprint architecture.md 及后续 task），保留原文作历史追溯不改写 AC
+        - Verification: static
+- [Medium][85] docs/tasks/t0001_agent_runtime/review_general.md:28 — 多项 AC 证据锚定 .scratch 临时文件，仓内不可复现
+    - Sources: bundle_local_docs_tasks_early.md (f_docstasks_e_03)
+    - f_docstasks_e_03: 脚本扫描 326 文件：34 个文件引用 .scratch/ 路径（如 t0001 review_general、t0007 review_test.md:28、t0009 review_code.md:180、t0029 handoff.json:6）; t0001 review_general.md:28 AC-0005 以 trust_prior 依赖 .scratch/chinese_input_e2e.json 与 .scratch/regression_summary.json，而该目录为 gitignore 的一次性草稿区、repo-cleanup 默认清理对象，文件不在本单元 326 文件内（单元仅 task/progress/handoff/review 文本）; 同类 trust_prior/待补验残留见 t0033 progress.md:69、t0038 progress.md:72 转 p033/p037 待补验的记录
+        - Impact: 历史黑盒/真机结论的关键证据不在仓内，无法复核 AC 打勾真实性，与 TDD/证据留存要求相悖
+        - Fix: 将关键证据的结论摘要与结构化结果回填对应 progress.md/handoff.json（不复制大体积日志），.scratch 仅作过程引用并标注已失效
+        - Verification: static
+- [Medium][90] docs/tasks/t0092_ble_home_notify_overflow/task.md:17 — 公开仓历史存档明文残留持久设备标识、内网地址与个人采购交易信息
+    - Sources: bundle_local_docs_tasks_late.md (f_docstasks_l_01)
+    - f_docstasks_l_01: ESP32芯片MAC地址（17字符）：docs/tasks/t0092_ble_home_notify_overflow/task.md:17、docs/tasks/t0118_ble_hogp_reconnect_and_hid_readiness_split/progress.md:96; 手机adb设备序列号（adb-前缀长标识）：t0120_risk_handoff_agent_prompt/handoff.json:11与progress.md:38/74、t0122_app_runtime_log_and_screenshot_retention/progress.md:84、t0125_open_api_and_risk_guard_toggle/progress.md:36、t0127_dual_peripheral_mic_and_micless/progress.md:37、t0128_remove_mac_screen_sharing_debug_entry/progress.md:37、t0131_multi_vlm_profiles_and_multimodal_probe/progress.md:81（仅报位置与类型，未复制原文）; 局域网IP与端口：t0130_vlm_provider_presets_opencode_go_deepseek/task.md:6本机代理地址、t0133_vlm_probe_cancel_and_profile_edit_ui_coverage/progress.md:37回放服务器地址、device_evidence/ui_editor_existing.xml:1与ui_vlm_editor_filled2.xml:1的UI转储文本属性; 个人采购交易信息：t0095_t034_device_audio_verify/task.md:17同行并列长数字订单号、店铺名、实付价格、发货地与预计送达日；t0096_app_voice_device_verification/task.md:17、t0098_t038_offline_mac_free_agent_verify/task.md:17同类店铺与价格上下文; t0129三份dumpsys中bluetoothAddress已替换为占位（如dumpsys_input_after_on.txt:25），但同文件:21等处Descriptor仍为40位十六进制硬件描述符多处保留，脱敏口径不一致；同文件token=命中经核对为Binder指针而非凭据; 对照组证明已有脱敏惯例：t0129 progress.md:36序列号已写占位符、t0135 evidence/README.md:6声明Token与设备地址已替换；正则扫描未发现真实Bearer/sk-/私钥/JWT/邮箱/口令赋值
+        - Impact: 仓库为GitHub公开MIT仓，持久MAC、设备序列号、订单号与内网地址随当前文件和Git历史公开，可被聚合用于设备指纹追踪、定向社工与内网定位；仅改工作树不清除历史暴露面
+        - Fix: 将上述位置统一替换为<redacted-device>/<redacted-ip>/<redacted-order>等占位，dumpsys Descriptor一并处理或写明非标识依据；评估Git历史清理并在安全说明中登记不可轮换标识的残余暴露面
+        - Verification: static
+- [Medium][90] docs/tasks/t0131_multi_vlm_profiles_and_multimodal_probe/task.md:31 — VLM模板与会话头契约双口径并存，现行blueprint/spec引用了与最终代码不符的t0131口径
+    - Sources: bundle_local_docs_tasks_late.md (f_docstasks_l_02)
+    - f_docstasks_l_02: t0131 task.md:31声明仅DeepSeek官方与自定义两类模板、VlmClient与探测器统一发送稳定x-opencode-session头，AC-0001（:55）重复该口径且已勾选; t0130 task.md:12/:38则登记OpenCode Go/DeepSeek官方/自定义三provider且非Go不发送Go专属会话头，两份done契约互斥; 现行docs/blueprint/architecture.md:55、docs/blueprint/domain.md:27、docs/specs/standalone_voice_assistant.md:46沿用两模板+统一会话头表述; 现行代码src/app/src/main/java/com/aiou/agent/agent/vlm_profile.kt:11-13含OPENCODE_GO第三模板，vlm_client.kt:39与vlm_probe.kt:243均为includeSession=profile.isOpenCodeGo()，即仅Go配置发送会话头
+        - Impact: 按现行文档排查MissingSessionID或删改模板时会误判DeepSeek/自定义请求头、误删Go预设，长期文档与实现持续漂移
+        - Fix: 以最终代码为准订正architecture/domain/spec的模板清单为三类、会话头改为仅OpenCode Go配置发送（User-Agent统一），并在t0131背景加superseded注记指向t0130最终形态
+        - Verification: static
+- [Medium][85] docs/blueprint/decisions/20261209_open_api_listen_surface.md:9 — 分发形态与威胁模型未统一裁决，关键 findings 的严重度与修复投入无法定级
+    - Sources: bundle_global_strategy.md (f_global_strategy_01)
+    - f_global_strategy_01: 决策文档:9,15,23 以持有人自备受控网络的个人单设备为前提，明示保持 0.0.0.0 绑定、不做 TLS、不做子网白名单，残余风险靠受控网络与 Token 轮换; README.md:31 将开放 API 描述为供局域网/VPN 内其他 Agent 驱动手机，调用方范围宽于所有者本机回环自动化，未声明 Token 持有者信任级别; src/app/build.gradle.kts:26-33 release 无签名配置且 isMinifyEnabled=false，与对外发布形态不兼容，与个人侧载形态兼容，仓内无文档裁决二者; scripts/sync_firmware_asset.py:148（bundle f_hoste2e_09）要求共享 HID_TOKEN 明文烘焙进随 APK 分发的固件镜像，其影响完全取决于 APK 是否外传; git remote 为 GitHub https 且仓含 LICENSE，但远端可见性在仓内无记录，公开仓与私有仓下 f_docscurrent_05、f_docstasks_l_01 等隐私类定级不同
+        - Impact: 同一批代码在个人侧载下是已接受残余风险（f_api_02、f_hoste2e_09、f_firmware_01、f_appbuild_05），在对外分发下是发布阻塞（明文窃听 Bearer、提取共享令牌、未签名产物、公开仓历史标识）；没有分发裁决，210 条的处置优先级无法成立，投入可能错配到 TLS、逐设备令牌或签名管线等不必要工程，或反之漏掉发布门禁。
+        - Fix: 补一条分发决策记录并使各条件性 finding 引用同一前提：明确 (a) 仅所有者单机侧载且 APK/固件镜像/Token 不外传，或 (b) 允许向他人分享 APK 与内置固件。选 (a) 则将上述条件性项降级为已接受残余并写明触发升级的条件（外传、API 在不可信网络开启、多人共用 Token）；选 (b) 则将签名发布、逐设备 HID_TOKEN 注入、监听面收窄或 TLS 列为发布前阻塞。裁决前默认取决策文档的个人单设备假设，并将对外发布设为未决阻塞。
+        - Verification: static
+- [Medium][90] docs/reviews/review_20261209_231201/\_meta/repository_summary.md:74 — backlog 领域混杂：近半 findings 非交付运行时，模板与历史文档修复通道和冻结规则未区分
+    - Sources: bundle_global_strategy.md (f_global_strategy_02)
+    - f_global_strategy_02: 按 finding_index.json 前缀归类：运行时产品 112 条，Mac 调试/测试 39 条，.repo_template 工具链 35 条（f_taskops、f_templatesync、f_templatemisc、f_tasklifecycle），文档与历史 task 24 条（f_docs\*），合计 210; review_plan.json 文件构成：docs/tasks 552 文件、.repo_template 136 文件，而交付固件 src/firmware 仅 20 文件、src/app/src 198 文件，审阅面大头在非运行时与历史档案; AGENTS.md 读写规则表：.repo_template 写权归属为仅模板演进时修改，模板同步整树覆盖本仓副本，本仓直改的修复会被下次 sync 覆盖，修复通道在模板仓; 模板同步单元事实：apply 在单 FileTransaction 内硬同步 .repo_template 整树，消费仓不是该工具链的修复落点（bundle_local_template_sync_migrations）; 5 条 High 中 2 条非运行时（f_taskops_01 开发机 GIT\_\*、f_hoste2e_01 Mac 刷写无回读）、1 条为单人误触面（f_ui_settings_01），纯 severity 排序会把它们置于急停饿死等 Medium 安全簇之前
+        - Impact: 等权处置 210 条会使近半投入流向本仓无法落地（模板）或不应回写（历史 task 已以当时代码为准、冻结不改史）的条目，并稀释运行时护栏与急停簇；个人开发者单人维护下机会成本直接表现为核心安全路径迟迟不修。
+        - Fix: 按通道拆 backlog：运行时簇在本仓按主题批次修；Mac 脚本簇只修破坏性两项（f_hoste2e_01/f_hoste2e_02）其余排后；.repo_template 35 条走模板仓 issue 或随模板演进，不在本仓直改；历史 task 与文档死链类（f_docstasks_e\_\*、f_docscurrent_02 等）冻结，只在现行文档引用处加迁移注记，不做批量回写。
+        - Verification: static
+- [Medium][85] src/app/src/main/java/com/aiou/agent/service/wake_intent.kt:19 — VIEW->NFC 等权映射与 BROWSABLE 暴露超出 t0035/spec/blueprint 物理唤醒口径，非既定合法远程唤醒形态
+    - Sources: bundle_followup_q_architecture_02.md (f_followup_arch02_01)
+    - f_followup_arch02_01: wake_intent.kt:19-23（blame 3f2851e，t0035）将 ACTION_VIEW 与 NDEF/TAG_DISCOVERED 同映射 WakeTrigger.NFC，enum 仅 NFC/USB/NONE（:7）；AndroidManifest.xml:53-58 VIEW+BROWSABLE（blame 554147a6）挂 exported MainActivity; 554147a commit 原文 'the matching deep link' 与 HANDOFF '同时保留 VIEW 深链入口。用 ADB 模拟 NFC Intent 验证'——VIEW 定位为 NFC URI 匹配深链/ADB 兜底; docs/tasks/t0035_app_wake_auto_standby/task.md:5,11,30、docs/specs/standalone_voice_assistant.md:33-36 仅定义 NFC 贴碰/USB 插入物理拉起；docs/blueprint/architecture.md:28 'WakeIntentRouter 只识别物理唤醒 Intent'；全仓无远程/网页唤醒产品表述
+        - Impact: 任意网页链接经 BROWSABLE VIEW 即可与真实碰卡同权进入 handleWakeIntent 自动待命，t0127 后条件满足时进一步开手机麦，物理证据边界在软件层被 URL 替代；真 NFC URI 在部分系统分发路径可能回落 VIEW 意图，移除 VIEW 支路前须真机核验 NTAG215 碰卡主路径是否恒走 NDEF_DISCOVERED。
+        - Fix: 将 VIEW->NFC 等权映射认定为 554147a matching-deep-link 兜底在 t0035 固化、t0127 开麦耦合时未重分级的规格外残留并收口（分级方案见 f_followup_arch02_02）；移除/降级 VIEW 支路前真机核验 NTAG215 碰卡是否恒走 NDEF_DISCOVERED，避免误伤真 NFC 主路径。
+        - Verification: static
+- [Medium][90] src/app/src/main/java/com/aiou/agent/ui/MainActivity.kt:358 — WakeTrigger 拆 PHYSICAL_NFC/PHYSICAL_USB/VIEW 三态，VIEW 仅待命不开手机麦
+    - Sources: bundle_followup_q_architecture_02.md (f_followup_arch02_02)
+    - f_followup_arch02_02: MainActivity.kt:357-362（aea05bf，t0127 新增）开麦条件仅判 trigger==WakeTrigger.NFC 且外设已连或 phoneMicForced，triggerDetachedVoiceCapture()（:366-372）无参调 host，来源到 host 前抹平; WakeIntentRouterTest.kt:19 断言 VIEW 得 WakeTrigger.NFC；WakeAutoStandbyTest.kt:287-289 wakeIntents() 以 VIEW 列首作唤醒代理、:204 用 ACTION_NDEF_DISCOVERED 断言强制手机麦开 detached 采集
+        - Impact: 现行单 trigger 判等使浏览器 VIEW 向量与真 NDEF 共用开麦权限，无法按来源收紧任何一级强度；USB 触发则永不开麦、NFC 触发必开麦，强度由枚举名而非证据决定。
+        - Fix: WakeTrigger 拆 PHYSICAL_NFC（NDEF/TAG）/PHYSICAL_USB/VIEW：VIEW 只 autoStandby 不调 triggerDetachedVoiceCapture()（或停主界面待用户确认），MainActivity.kt:358 开麦条件收紧为 PHYSICAL_NFC（产品若保留板载外设经 USB 唤醒开麦需另定 USB 支路）；同步改 WakeIntentRouterTest 与 WakeAutoStandbyTest.wakeIntents 语义并更新 docs/blueprint/architecture.md:27-28 表述。
+        - Verification: static
+- [Medium][80] src/app/src/main/AndroidManifest.xml:42 — targetSdk 35 下导出 Activity 显式伪造 NDEF/USB 意图不可密码学辨识，仅可按动作分级关闭浏览器向量
+    - Sources: bundle_followup_q_architecture_02.md (f_followup_arch02_03)
+    - f_followup_arch02_03: AndroidManifest.xml:42-43 MainActivity exported=true 且 launchMode=singleTask；wake_intent.kt:15 USB 仅凭 action、:17-23 仅校验 scheme/host 后按 action 全收，任意 App 显式 Intent(ACTION_NDEF_DISCOVERED/ACTION_USB_DEVICE_ATTACHED, aiou://wake) 可直达 handleWakeIntent; 仓内 grep callingPackage/getCallingPackage/getReferrer/EXTRA_TAG/EXTRA_NDEF_MESSAGES/EXTRA_DEVICE/UsbManager.deviceList 在 src 内均无命中；src/app/build.gradle.kts:13 targetSdk=35
+        - Impact: 按动作分级只能关闭浏览器 VIEW 向量，不能根除 App 显式/隐式伪造 NDEF/USB 的残余风险；若宣称已辨识物理起源将高估证据强度，审计与规格须显式接受残余风险或以签名级权限/不可达开关收口。
+        - Fix: 物理态加可辨识信号核对：intent.component==null 仅排除显式伪造（隐式伪造 NDEF 仍可达）；NFC 要求 EXTRA_TAG/EXTRA_NDEF_MESSAGES 与 data 一致（extras 可伪造，仅抬门槛）；USB 以 EXTRA_DEVICE 核对 UsbManager.deviceList 且 VID=0x303A（可验实体在场，最强）；getReferrer 仅作 VIEW 归因日志，callingPackage 对非 startActivityForResult 启动恒 null 不可作门禁；残余风险在规格中显式接受或以签名级权限收口，不得宣称已辨识物理起源。
+        - Verification: static
+- [Medium][92] src/app/src/main/java/com/aiou/agent/agent/local_agent_runtime.kt:90 — 逐跳计数8/9目的地跳确认不一致，无完全干净出口，源头capture为共因不另计
+    - Sources: bundle_followup_q_architecture_03.md (f_followup_arch03_02)
+    - f_followup_arch03_02: 确认不一致8跳：VLM远端guard-off模式（vlm_protocol.kt:246-253）、appendStep（runtime_log_store.kt:188）、appendBlocked（runtime_log_store.kt:263-268）、API observation（standalone_agent_host.kt:645-669）、API日志下载（open_api_controller.kt:541-545）、剪贴板粘贴（android_text_sinks.kt:489）、Token复制（AgentSettingsActivity.kt:975）、任务摘要复制（MainActivity.kt:781-789）; src/app/src/main/java/com/aiou/agent/agent/local_agent_runtime.kt:90-102,120 VLM guard-on子模式在decide前消费三信号而一致，但同一出口guard-off即不一致，按出口计不一致、完全干净出口为0; 备份提取1跳未决单独计insufficient（见f_followup_arch03_03）；源头captureOnDemandShot passwordField不入参（AiOuAccessibilityService.kt:288-311）为共因，不重复计为目的地
+        - Impact: 按出口计数下不存在可辩护为目的地分级已足够的跳：图/盘/API/剪贴板每类目的地均至少一模式绕过passwordField信号，收口验收须以九跳清单逐跳复核而非只修单点。
+        - Fix: 以九跳清单为统一出口验收表，逐跳断言passwordField/secureFrame/locked的消费结果（送远端、落盘、API返回、剪贴板写入四类各一例），源头capture补passwordField入参或在出口统一拦截。
+        - Verification: static
+- [Medium][90] src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:595 — 锁屏硬底线在原子API路径不成立：风险拦截关闭时锁屏放行HID动作（与主任务路径口径分叉）
+    - Sources: bundle_global_system_properties.md (f_global_system_01)
+    - f_global_system_01: 主任务路径：src/app/src/main/java/com/aiou/agent/agent/agent_observation_runtime.kt:124-125 riskNotice以snapshot.locked优先、风险关闭仍走RiskGuard锁屏底线；src/app/src/main/java/com/aiou/agent/agent/risk_guard.kt:75-80 locked分支在!riskGuardEnabled之前; 原子路径：src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:564-594 riskGuardEnabled=true且service!=null才查RiskGuard；:595-612 else-if DEV_TEST分支条件为!snapshot.locked且不在允许清单，即locked=true时整段不拦截；riskGuardEnabled=false且DAILY时两分支均不进、直接:613-624构造Actuator并execute; 执行器无锁屏复检：src/app/src/main/java/com/aiou/agent/agent/peripheral_actuator.kt:304-311 execute仅查stop.isStopped()后dispatchAction，Tap/LongPress/Swipe直达指针; 开放API入口直传风险开关：src/app/src/main/java/com/aiou/agent/api/standalone_open_api_runtime.kt:69-70 execute→executeAtomicAction(action, store.loadConfig().riskGuardEnabled)，无locked前置校验; 快照locked可达：src/app/src/main/java/com/aiou/agent/service/accessibility_ui_observer.kt:156-160 snapshotOnce恒以service.isDeviceLocked()填locked，非空树fallback不影响; 与已报不重复：f_agent_host_vlm_02覆盖service==null时整段跳过（风险开时亦然）；本条覆盖service!=null、风险关（本机两步确认可关）时锁屏放行，主任务/原子两路径底线语义分叉
+        - Impact: 触发条件：风险拦截本机关闭（默认开、关闭须两步确认）且持API Token的调用方在设备锁屏期间发原子Tap/Launch/Type等动作。锁屏底线在主任务路径成立、在原子路径失效，DEV_TEST围栏在locked时亦被豁免（:599 !snapshot.locked条件），锁屏界面上的通知/相机/紧急拨号等控件可被HID误触；系统级'锁屏不可操作'承诺不成立。
+        - Fix: executeAtomicAction入口提取与主循环riskNotice同源的底线判定：snapshot.locked→RISK_BLOCKED（不论riskGuardEnabled/scopeMode，service==null且无法确认锁屏状态按fail-closed）；或将底线下沉PeripheralActuator并补风险关+锁屏+DEV_TEST三组合用例。
+        - Verification: static
+- [Medium][85] src/app/src/main/java/com/aiou/agent/agent/hard_stop.kt:37 — 急停无端到端时限合同：1秒预算仅HardStop内部计时，入站/在途/阻塞读三段叠加无界
+    - Sources: bundle_global_system_properties.md (f_global_system_02)
+    - f_global_system_02: src/app/src/main/java/com/aiou/agent/agent/hard_stop.kt:3声称within one second释放HID，:37-48 trigger串行forEach全部回调仅返回elapsed、无超时无断言强制，:89-92 hardStop先triggerStopOnly(含listener)后releaseHidOnly，松HID必等全部回调结束; API入站段(局部已报、组合引用不重复计数)：f_api_05急停过固定窗口限流回429(≤60s窗口)、f_api_03慢速滴灌无总时限占满4worker+8队列无认证饿死stop，急停请求可达不到控制器; 在途段：f_service_11取帧deadline不约束在途截图、Success后不复检stop，服务层单次截图可达约4s；f_voice_04手机麦阻塞read无stop.register、协调器无看门狗，急停后AudioRecord与麦克风前台类型可无限持有; 宿主段：f_hoste2e_14回归finally急停被二次get_task成功门控，API抖动时端侧任务继续跑、脚本已返回; 全仓无端到端deadline拥有者：各层elapsed/超时口径互不一致（latest默认3000ms\<截图服务4000ms，见f_service_11），HardStopTest全局污染(f_agent_decision_loop_09)亦无组合计时断言; 精查补强(q01/q03回判)：任务时长预算非硬顶（步首TIME检查+单步调用组合超预算静态上界+95~123s，q01 confirmed，但该段VLM Call已注册HardStop取消、与停机时限正交）；断连重发+固件看门狗+孤儿静音三链窗口可达（q03 confirmed），削弱'急停触发即无在途动作'组合假设
+        - Impact: 任一入口（胶囊/通知/BOOT键/API/宿主回归）触发急停，最坏停机延迟=入站排队(可达无限/60s窗口)+回调串行(无单项上限)+在途截图/阻塞读(无打断)之和，与'1秒内释放HID'声明无关；攻击或故障组合下设备在无人看守时继续执行动作。单层问题各局部单元已报，本条性质是无组合上界且声明未被任何端到端测试锁定。
+        - Fix: 建立端到端stop deadline合同：API stop走Token校验后独立桶豁免限流并优先队列、HardStop并行/分片执行回调并对elapsed超预算告警与测试断言、松HID前置于慢回调、截图/手机麦注册可打断回调；补未认证慢滴+限流耗尽+手机麦阻塞三注入组合计时用例。
+        - Verification: static
+- [Medium][85] src/app/src/main/java/com/aiou/agent/agent/local_agent_store.kt:18 — 设置面无跨入口一致性：整表替换无版本/CAS，UI/API/探测三方后写者胜且均回成功
+    - Sources: bundle_global_system_properties.md (f_global_system_03)
+    - f_global_system_03: src/app/src/main/java/com/aiou/agent/agent/local_agent_store.kt:18 saveConfig(config)=update{copy(config=config)}整体替换，:58-60 synchronized(lock)仅保证load+persist原子，config由调用方事先捕获的整表快照决定；AgentConfig(agent/agent_config.kt:22-41)无version/revision/updatedAt字段，无CAS/合并接口; UI写入源快照陈旧：AgentSettingsActivity内存currentConfig在面板期可与盘面分叉(persistQuickPreferenceIfValid:836、恢复后旧快照:1843-1853见f_ui_settings_06)，探测通过按启动时快照saveOnPass保存(f_ui_settings_10); API写入源快照陈旧：open_api_controller.kt:436-456 PATCH、:474 POST vlm、:486-488 activate、:510-512 delete均先runtime.currentConfig()读整表、内存copy/saveConfig，4-worker并发下两请求读同表后写互相覆盖；settings/vlm写接口不入执行闸门(f_api_06)亦无busy拒绝; 局部已报仅同入口内竞态(f_ui_settings_10探测vs删除、f_ui_settings_06恢复后UI保存)；UI与API、API与API跨入口丢更新无局部覆盖，store锁域不保护捕获点到保存点之间窗口; 精查补强(q02回判)：整表快照随无界VLM档案(f_api_12)/持久记忆膨胀，每步全量解密×整表重写成本supralinear且中度触顶可达，saveConfig写放大与丢更新窗口随快照增大而延长
+        - Impact: 触发条件：VLM探测耗时窗口内用户改任意设置、或API与UI同时写、或两API配置写并发。后写者整表覆盖先写者字段（含scopeMode/riskGuardEnabled相关配置/VLM档案/Token/端口）且双方均见成功响应，属静默丢失更新；与f_api_06忙时干扰组合时运行中任务亦可被远程设置切换作用域。设置收敛性不是系统性质，仅单写者顺序调用时成立。
+        - Fix: saveConfig改字段级合并或带revision的CAS（load时记录版本、保存时版本不符回409/重载合并），探测回调保存前重读盘面合并profiles字段；API与UI配置写共用同一写路径并补跨入口并发保存用例。
+        - Verification: static
+- [Medium][85] src/app/src/main/java/com/aiou/agent/agent/agent_backup.kt:15 — 备份与快照格式参数未自描述，参数硬化或大版本升级即断旧备份/旧快照
+    - Sources: bundle_global_evolution.md (f_global_evolution_01)
+    - f_global_evolution_01: agent_backup.kt:15-17 FORMAT="aiou-agent-backup-v1"，但ITERATIONS=600_000、SALT_BYTES=16为代码常量；seal()写入的JSON仅含format/salt/payload（:24-28），open()在:35-42只校验format相等后以当前常量deriveKey（:45-46），文件中不存迭代数/盐长/密钥长，未来上调PBKDF2迭代数将使全部旧备份解密失败并误报口令错误或文件损坏（:42）; agent_state.kt:68-73 VERSION=3且decode以require(version in 2..VERSION)拒绝旧/新版本外数据；后加字段靠has()默认值兼容（:86-130），但必填字段经get()/getJSONArray与as Int/Boolean/String强转（:72,77,83-85,212-214），新增必填字段或类型变更时旧版快照将抛异常而非走显式迁移链; local_agent_store.kt:62-89,99-110 旧明文布局在首次加密快照成功后即retireLegacy清除，无双读回退期；downgrade回旧App版本时v3快照无法被旧decode读取（version上限=V3常量），跨设备恢复只能依赖用户事先导出的口令备份，而该备份的长期可读性受上一条参数硬编码制约
+        - Impact: 当前参数下备份恢复闭环成立；一旦出于安全硬化上调PBKDF2参数或AgentState升至v4并改必填字段，历史备份/快照可能批量不可恢复，且失败信息误导为口令错误。演进条件：仅当参数或schema变更时触发，个人单机用户在升级前导出备份可缓解，但无金标准旧格式夹具时每次变更都靠人工推理兼容性。
+        - Fix: 备份头写入算法参数（iterations/saltLen/keyLen）并按format版本分支解码，保留v1常量只读路径；AgentState新增字段一律走has()默认值并以v2/v3真实旧样本做decode金标准测试，schema大版本升级前以旧版备份做restoreBackup往返演练后再发布。
+        - Verification: static
+- [Medium][85] src/firmware/hid_bridge/hid_bridge.ino:47 — HID_TOKEN编译期烘焙与APK内置资产耦合，无运行时轮换/协商，口令演进成本随分发形态陡增
+    - Sources: bundle_global_evolution.md (f_global_evolution_02)
+    - f_global_evolution_02: hid_bridge.ino:47-48 HID_TOKEN为编译期宏（缺省空串），:601 Wi-Fi通道与:784 GATT控制通道均以该编译期值做hello鉴权，无运行时注入、双口令共存或epoch协商命令; scripts/sync_firmware_asset.py:54-82,146 从本地secrets.h读取HID_TOKEN并以ensure_token_baked要求镜像字节内含明文口令方能同步为APK内置OTA资产，即口令同时存在于固件镜像、APK资产与手机端加密快照配置（agent_state.kt:26 hid_token）三处; unpair路径仅清除NVS owner/bond（ble_hid.h:265-302 clearStoredOwner/unpair），不轮换HID_TOKEN；口令泄露或设备转手时无远程或本地命令使旧口令失效，必须走重编固件→重同步资产→重打包APK→更新手机配置的完整链条，任一环节脱节即hello鉴权失败
+        - Impact: 精查回判needs_user后保持Medium、不以假设侧载降级：轮换一台须改4个必改点（secrets.h源头+设备镜像+APK资产+手机配置），启用host Wi-Fi调试客户端时local.properties/env为条件第5点，无双口令窗口任一脱节即hello失败。分发接收方、token共享范围、单设备撤销粒度三缺口未由用户明示前，按秘密件管理内置镜像；若任一缺口指向对外分发/批次或全局共享/单体撤销，则须升级为双口令窗口或epoch改造，评级待裁定后上调。
+        - Fix: 在不改协议的前提下先补运维演练：文档化三处协同轮换步骤并以脚本原子校验镜像内口令与手机配置一致性；若进入分发形态，协议层增加口令epoch/双口令窗口（如hello接受current|next、OTA后切换）并禁止把共享明文口令烘焙进对外APK资产。
+        - Verification: static
+- [Low][62] src/app/src/main/java/com/aiou/agent/agent/agent_observation_runtime.kt:193 — AvoidGuard 仅按链尾回读记录，链内重复与连续等待当轮不计数
+    - Sources: bundle_local_agent_decision_loop.md (f_agent_decision_loop_04)
+    - f_agent_decision_loop_04: src/app/src/main/java/com/aiou/agent/agent/agent_action_chain.kt:220 每步先 evaluateBeforeExecute，但 :227 的 recordExecuted 只更新 guardrails/session，不调 avoidGuard.recordStepOutcome; src/app/src/main/java/com/aiou/agent/agent/agent_observation_runtime.kt:193 链后仅以 tail 调用一次 recordStepOutcome；tail 为 Wait 时 anti_repeat_guard.kt:130 只加1; src/app/src/main/java/com/aiou/agent/agent/anti_repeat_guard.kt:96 拦截与计数均依赖 recordStepOutcome 的历史
+        - Impact: 同一 Decision 连发（上限4步）内原样 tap/swipe/wait 在当轮不会被计数或拦截，直到下一轮回读按链尾记一笔才可能入黑名单；页面在连发中途跳转时同坐标盲连可能误点新页（发送类重复由 ActionGuardrailState 逐歩记录故不受影响）。
+        - Fix: 每步执行后同步 provisional outcome（下一步快照与 stepSnap 做轻量差量）或至少维护链内同签名重复计数，evaluate 前更新 consecutiveWaits/recentAttempts，并与链后 recordReadback 去重。修复位置：agent_action_chain runChainStep/recordExecuted 与 agent_observation_runtime recordReadback。
+        - Verification: static
+- [Low][85] src/app/src/main/java/com/aiou/agent/agent/step_memory_ledger.kt:167 — 步骤账本早期胶囊每步全量重渲染且无上限，成本随步数线性膨胀
+    - Sources: bundle_local_agent_decision_loop.md (f_agent_decision_loop_05)
+    - f_agent_decision_loop_05: src/app/src/main/java/com/aiou/agent/agent/step_memory_ledger.kt:134 entries 只追加从不裁剪; src/app/src/main/java/com/aiou/agent/agent/step_memory_ledger.kt:167 earlyCapsule 每次渲染 subList(0,cutoff) 全部早期条目并调用全量 validate; src/app/src/main/java/com/aiou/agent/agent/step_memory_ledger.kt:72 validate 对每个步号新建 Regex 在整个胶囊文本上搜索; src/app/src/main/java/com/aiou/agent/agent/agent_observation_runtime.kt:99 每轮 buildObservation 都注入 earlyCapsule
+        - Impact: 步数上限可达数百步时，每步提示词胶囊为 O(n)、累计处理为 O(n²)，端侧字符串/正则开销与发往模型的 token 随任务时长单调增长，recent-5 窗口的上下文控制目标被全历史胶囊抵消。
+        - Fix: 增量滚动胶囊：已胶囊化条目只合并新增段并设总长上限，正则提为预编译常量且校验结果缓存；渲染后早期条目可压缩存储。修复位置：StepMemoryLedger.earlyCapsule/renderNeutralCapsule 与 StepCapsuleValidator。
+        - Verification: static
+- [Low][90] src/app/src/main/java/com/aiou/agent/agent/task_notebook.kt:11 — NotebookSnapshot.entries 不参与相等性且与 notes 平行列表易错位
+    - Sources: bundle_local_agent_decision_loop.md (f_agent_decision_loop_06)
+    - f_agent_decision_loop_06: src/app/src/main/java/com/aiou/agent/agent/task_notebook.kt:11 data class 主构造仅 notes/progress/truncated，entries 是体内 var，生成 equals/hashCode 不含步号/来源元数据; src/app/src/main/java/com/aiou/agent/agent/task_notebook.kt:67 snapshot 靠 withEntries 事后赋值维持 notes 与 entries 对齐，无长度不变量校验; src/app/src/test/java/com/aiou/agent/agent/TaskNotebookTest.kt:266 测试用未设 entries 的 NotebookSnapshot 做相等断言，元数据差异不可见
+        - Impact: 依赖 Snapshot 相等/哈希的去重或断言会忽略 step/source 差异；手工构造或 withEntries 传入异长列表时 notes 与 entries 错位，下游按索引取步号/来源会张冠李戴。
+        - Fix: entries 移入主构造并由其派生 notes（或构造时校验两者长度相等），或为 NotebookSnapshot 自定义 equals/hashCode 纳入 entries。修复位置：task_notebook.kt NotebookSnapshot 与 TaskNotebook.snapshot。
+        - Verification: static
+- [Low][70] src/app/src/main/java/com/aiou/agent/agent/prompt_assembler.kt:83 — 禁用工具仅靠提示词裁剪，执行端无校验且文案仍泄露 finish/wait
+    - Sources: bundle_local_agent_decision_loop.md (f_agent_decision_loop_07)
+    - f_agent_decision_loop_07: src/app/src/main/java/com/aiou/agent/agent/prompt_assembler.kt:27 声称禁用工具绝不出现在提示词中; src/app/src/main/java/com/aiou/agent/agent/prompt_assembler.kt:83 该行无条件包含 finish(partial/blocked) 与连续等待约束，未按 activeSet 门控 FINISH/WAIT; src/app/src/main/java/com/aiou/agent/agent/agent_contracts.kt:100 AgentRunConfig 无 enabledTools 字段；agent_action_chain.kt:224 actuator.execute 前未按 toolbox.enabledTools 校验动作类型
+        - Impact: 若上层配置工具子集，模型幻觉或被屏幕注入诱导输出禁用动作时仍会被解析并执行（当前生产默认全量工具时无实际影响）；提示词中的无条件 finish/wait 文案还会诱导已禁用动作，与文档声明不一致。
+        - Fix: 在 parse/chain 边界建立动作到 HarnessTool 的映射并拒绝禁用工具（返回可恢复 typed error），运行配置注入 enabledTools；prompt_assembler 第83行文案按 FINISH/WAIT 启用状态门控。修复位置：agent_contracts AgentRunConfig、agent_action_chain runChainStep、prompt_assembler assembleSystemPrompt。
+        - Verification: static
+- [Low][65] src/app/src/main/java/com/aiou/agent/agent/hard_stop.kt:89 — 硬停串行等待全部取消回调后才释放 HID，总耗时与异常未隔离
+    - Sources: bundle_local_agent_decision_loop.md (f_agent_decision_loop_08)
+    - f_agent_decision_loop_08: src/app/src/main/java/com/aiou/agent/agent/hard_stop.kt:37 trigger 顺序执行全部 cancel 回调，无超时无并行，慢回调延迟后续取消与返回; src/app/src/main/java/com/aiou/agent/agent/hard_stop.kt:89 hardStop 先 triggerStopOnly 再 releaseHidOnly，返回的 elapsed 仅含 trigger 阶段，类头 :3 声称1秒内释放 HID; src/app/src/main/java/com/aiou/agent/agent/hard_stop.kt:85 listener 已 runCatching 包裹，releaseHidOnly 无保护，releaseAll 抛异常直接穿透
+        - Impact: 急停时任一取消回调阻塞会推迟 HID 松键，实际总耗时可超过以 trigger elapsed 断言的1秒预算；HID release 异常会让上层 hardStop 调用以异常退出（停止状态已置位，但后续收尾可能中断）。
+        - Fix: HID release 置于取消回调之前或与之并行，对每个 cancel 设小超时/并发执行，release 纳入 runCatching 并计入总耗时。修复位置：hard_stop.kt AgentStopHub.hardStop 与 HardStopController.trigger。
+        - Verification: static
+- [Low][80] src/app/src/test/java/com/aiou/agent/agent/HardStopTest.kt:65 — HardStopTest 安装全局单例 HID 后未还原而污染同进程其他测试
+    - Sources: bundle_local_agent_decision_loop.md (f_agent_decision_loop_09)
+    - f_agent_decision_loop_09: src/app/src/test/java/com/aiou/agent/agent/HardStopTest.kt:65 installHid 自定义实现并 hardStop 后无 finally/@After 恢复 NoOpHidControl 与 controller.reset; src/app/src/main/java/com/aiou/agent/agent/hard_stop.kt:60 AgentStopHub 为进程级单例，hid/listener/stopped 均为可变全局状态
+        - Impact: 同 JVM 后续依赖 hub controller 未停止或默认 HID 的测试可能假通过/假失败，失败与执行顺序相关且难复现；仓库其他测试类已有 installHid(NoOp)+reset 的清理范式，本类独缺。
+        - Fix: 在 HardStopTest 增加 @After 或 finally：installHid(NoOpHidControl)、installStopListener(null)、controller().reset()；或为 AgentStopHub 增加仅测试可见的重置入口。修复位置：HardStopTest hub 用例。
+        - Verification: static
+- [Low][72] src/app/src/main/java/com/aiou/agent/agent/vlm_profile.kt:57 — 允许明文HTTP端点发送Bearer密钥与屏幕截图
+    - Sources: bundle_local_agent_host_vlm_storage.md (f_agent_host_vlm_06)
+    - f_agent_host_vlm_06: src/app/src/main/java/com/aiou/agent/agent/vlm_profile.kt:25-33 校验认定http://为合法端点; src/app/src/main/java/com/aiou/agent/agent/vlm_client.kt:37 Authorization Bearer明文头随请求发出; src/app/src/main/java/com/aiou/agent/agent/vlm_protocol.kt:246-253 屏幕JPEG以data URI随同一请求发出; src/app/src/main/java/com/aiou/agent/agent/vlm_probe.kt:241 探测同理发送密钥
+        - Impact: 用户填写http自定义端点时，API Key与每步屏幕截图在局域网明文传输，可被同网嗅探；模板默认均为https而校验与保存路径无明文风险提示
+        - Fix: vlm_profile.kt:25-33对非loopback的http端点在保存/探测前给出明文风险确认，默认仍推荐https预设；若需支持局域网自托管至少显式提示
+        - Verification: static
+- [Low][85] src/app/src/main/java/com/aiou/agent/agent/agent_config.kt:86 — 历史保留数值无上界且备份恢复不做完整配置校验
+    - Sources: bundle_local_agent_host_vlm_storage.md (f_agent_host_vlm_07)
+    - f_agent_host_vlm_07: src/app/src/main/java/com/aiou/agent/agent/agent_config.kt:86-87 maxHistory与historyMaxAgeDays仅校验>=1，无上界; src/app/src/main/java/com/aiou/agent/agent/local_agent_store.kt:24-32 append以maxHistory与historyMaxAgeDays直接剪枝，无上界即无界增长; src/app/src/main/java/com/aiou/agent/agent/local_agent_store.kt:47-56 restoreBackup解码后直接persist，未调用validationError; src/app/src/main/java/com/aiou/agent/agent/agent_state.kt:98-119 上游decode仅对部分字段做范围require，maxSteps/时长/停滞阈值/token长度未校验
+        - Impact: 经开放API或备份恢复写入极大maxHistory后历史记录长期无界累积并放大每次全快照编解码；恢复出越界maxSteps等字段的备份会落盘成功却在下次任务被validationError拦下，呈现能恢复不能运行的砖化状态
+        - Fix: agent_config.kt增加MAX_HISTORY与MAX_HISTORY_AGE_DAYS上界并在validationError与decode两侧统一强制；restoreBackup在persist前调用validationError拒绝整体
+        - Verification: static
+- [Low][85] src/app/src/main/java/com/aiou/agent/agent/agent_config.kt:140 — TaskRecord.noteEntries不在equals内，快照自检无法发现条目丢失
+    - Sources: bundle_local_agent_host_vlm_storage.md (f_agent_host_vlm_08)
+    - f_agent_host_vlm_08: src/app/src/main/java/com/aiou/agent/agent/agent_config.kt:140-145 noteEntries是主构造之外的var，data class equals/hashCode不含该字段; src/app/src/main/java/com/aiou/agent/agent/local_agent_store.kt:92-96 persist以decode(encoded)==state自检，等值比较忽略noteEntries; src/app/src/main/java/com/aiou/agent/agent/agent_state.kt:52-56,170-179 上游encode写入条目而decode以mapNotNull丢弃空文本条目
+        - Impact: 空文本NotebookEntry在往返时被静默丢弃而自检仍通过，任务小账本条目在历史与口令备份中可无声缺损，后续按条目step/source渲染的历史上下文与落盘内容不一致
+        - Fix: 将noteEntries纳入主构造val并生成一致equals，或在local_agent_store.kt:94自检中显式逐条比较noteEntries；decode丢弃空条目改为保留或记录
+        - Verification: static
+- [Low][85] src/app/src/main/java/com/aiou/agent/agent/vlm_probe.kt:261 — 探测把任意HTTP400与空内容一律判为非多模态
+    - Sources: bundle_local_agent_host_vlm_storage.md (f_agent_host_vlm_09)
+    - f_agent_host_vlm_09: src/app/src/main/java/com/aiou/agent/agent/vlm_probe.kt:261-263 400/415/422仅凭状态码判NON_MULTIMODAL，不看响应体; src/app/src/main/java/com/aiou/agent/agent/vlm_client.kt:94-98 运行期同类判定要求状态码且响应体含图片拒绝提示词; src/app/src/main/java/com/aiou/agent/agent/vlm_probe.kt:326-328 空内容直接判非多模态，推理耗尽与真实吞图不可区分
+        - Impact: 模型名错误、参数错误等通用400被误报为不支持图片输入，用户被误导更换多模态模型；空回复（含推理模型额度耗尽token预算）同样误报，排障方向错误
+        - Fix: vlm_probe.kt:261复用VlmClient.isMultimodalRejection的提示词判定，其余400归HTTP_FAILED并展示脱敏响应；空内容区分INVALID_RESPONSE或提示token预算不足
+        - Verification: static
+- [Low][90] src/app/src/main/java/com/aiou/agent/agent/local_agent_controller.kt:72 — 每步多次解密解码全量加密快照
+    - Sources: bundle_local_agent_host_vlm_storage.md (f_agent_host_vlm_10)
+    - f_agent_host_vlm_10: src/app/src/main/java/com/aiou/agent/agent/local_agent_controller.kt:72 memory回调每步调用store.loadMemory; src/app/src/main/java/com/aiou/agent/agent/local_agent_runtime.kt:120 memory()在每个decide调用点求值; src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:1855,1765 extraContext每步经buildExtraContext调用loadRecords; src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:1826 announceSteps回调每次反馈通知调用loadConfig; src/app/src/main/java/com/aiou/agent/agent/local_agent_store.kt:34,62-68 loadMemory/load均走synchronized+secrets.read解密+AgentState.decode全量解析
+        - Impact: 默认256步任务每步至少两次全快照解密与JSON解析，反馈回调再叠加配置读；历史与记忆越大（见无界问题）单步本地开销越高，纯属重复IO与CPU可由快照缓存消除
+        - Fix: LocalAgentStore在同步锁内缓存解码快照并于persist/外部替换时失效，或由controller在运行开始时捕获config/memory/records视图、仅remember写入后刷新该实例缓存
+        - Verification: static
+- [Low][82] src/app/src/main/java/com/aiou/agent/agent/local_agent_runtime.kt:65 — TIME上限只在步首检查，单步调用可远超时间预算
+    - Sources: bundle_local_agent_host_vlm_storage.md (f_agent_host_vlm_11)
+    - f_agent_host_vlm_11: src/app/src/main/java/com/aiou/agent/agent/local_agent_runtime.kt:60-68 时间上限仅在while循环顶部检查; src/app/src/main/java/com/aiou/agent/agent/local_agent_runtime.kt:120 decide同步阻塞调用，无剩余预算传递; src/app/src/main/java/com/aiou/agent/agent/vlm_client.kt:100-105 整调用超时95秒，与agent_config.kt:101允许的最小30秒时长上限叠加即单步可超预算约3倍; src/app/src/test/java/com/aiou/agent/agent/LocalAgentRuntimeTest.kt:639-641 TIME用例预期5秒预算下执行3步（每步推进2秒），超限行为被写成预期
+        - Impact: 用户设30秒TIME上限时，首步VLM请求最慢可阻塞95秒，超限在下一轮顶部才生效；网络慢时任务时长显著超出用户设定上限
+        - Fix: local_agent_runtime.kt:124停等后增加剩余预算检查，并为decider提供截止时间使VlmClient按min(callTimeout,剩余预算)设置单调用超时
+        - Verification: static
+- [Low][88] src/app/src/main/java/com/aiou/agent/agent/runtime_log_store.kt:350 — clearAll与awaitIdle忽略Latch超时结果
+    - Sources: bundle_local_agent_host_vlm_storage.md (f_agent_host_vlm_12)
+    - f_agent_host_vlm_12: src/app/src/main/java/com/aiou/agent/agent/runtime_log_store.kt:338-351 clearAll以latch.await(10s)后无条件返回，未检查布尔结果; src/app/src/main/java/com/aiou/agent/agent/runtime_log_store.kt:423-427 awaitIdle同样丢弃await返回值; src/app/src/main/java/com/aiou/agent/agent/runtime_log_store.kt:358-360 exportZip依赖awaitIdle保证一致性，超时后仍在锁内流式打包; src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:470-472 clearRuntimeLogs把clearAll当同步完成对外
+        - Impact: 慢盘或大日志时10秒等待超时被静默吞没：界面报告已清空而删除仍在队列后执行，或导出与未完成写盘交错产生不完整ZIP且无错误回显
+        - Fix: runtime_log_store.kt:350,426检查await返回值，超时循环等待或抛出/返回失败状态；clearRuntimeLogs与exportZip调用方据此提示重试
+        - Verification: static
+- [Low][60] src/app/src/main/java/com/aiou/agent/agent/runtime_log_store.kt:505 — taskId未做路径包含校验即拼任务目录
+    - Sources: bundle_local_agent_host_vlm_storage.md (f_agent_host_vlm_13)
+    - f_agent_host_vlm_13: src/app/src/main/java/com/aiou/agent/agent/runtime_log_store.kt:505 taskDir=File(root,taskId)，无格式与canonical包含检查; src/app/src/main/java/com/aiou/agent/agent/runtime_log_store.kt:131-143,386-416 beginTask接受任意taskId，读取面readTask/readTaskMeta/readScreenshot直接使用; src/app/src/main/java/com/aiou/agent/agent/runtime_log_store.kt:136 生产生成为UUID，但读取面可接受外部传入ID
+        - Impact: 已授权调用方传入..等路径段可使固定文件名（task.json/steps.jsonl/step_NNNN.jpg）探查到日志根之外的伪任务目录；当前上游路由按斜杠分段且未做URL解码，实际可达性受限，故评Low
+        - Fix: runtime_log_store.kt:505对taskId强制UUID/允许字符集校验并断言canonical路径位于root内，读取与写入共用同一校验
+        - Verification: static
+- [Low][92] src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:93 — 2223行宿主对象聚合五类职责并维护大量全局测试接缝
+    - Sources: bundle_local_agent_host_vlm_storage.md (f_agent_host_vlm_14)
+    - f_agent_host_vlm_14: src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:93-2196 单object跨度逾2100行; src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:286-404 BLE连接、778-1206 OTA升级、1466-1517语音运行时、1665-1915会话终态与任务执行同处一类; src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:116-155 二十余个@Volatile internal测试覆盖点; src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:1422-1464 resetForTest需逐项手动复位数十字段，新字段易漏复位
+        - Impact: 连接、升级、语音、会话与执行门禁在同一全局对象内交叉改动，任一全局字段或接缝遗漏复位即造成跨测试污染；后续功能继续往该文件堆叠时回归面持续扩大
+        - Fix: 按OTA控制器、后台重连调度、会话状态存储拆内部类并由宿主组合注入，测试接缝收敛为构造参数；保留现有StandaloneRuntimeWiringTest行为断言作回归网
+        - Verification: static
+- [Low][80] src/app/src/main/java/com/aiou/agent/agent/agent_backup.kt:19 — 备份边界分支与探测默认超时缺少测试覆盖
+    - Sources: bundle_local_agent_host_vlm_storage.md (f_agent_host_vlm_15)
+    - f_agent_host_vlm_15: src/app/src/main/java/com/aiou/agent/agent/agent_backup.kt:19-29,32-38 短口令、seal后超限、open格式/盐长度分支无对应用例; src/app/src/test/java/com/aiou/agent/agent/encrypted_agent_state_test.kt:137-165 既有备份用例仅覆盖错误口令与payload篡改; src/app/src/main/java/com/aiou/agent/agent/vlm_probe.kt:355-360 defaultProbeClient超时无断言；全测试树grep defaultProbeClient为0命中; src/app/src/test/java/com/aiou/agent/agent/VlmProbeTest.kt:63-67 网络用例全部注入自定义超时客户端
+        - Impact: MIN_PASSPHRASE_LENGTH、MAX_BYTES与探测超时这类安全/可用性边界后续重构时无测试拦截，错误可能静默合入（如超时被改回10秒或口令长度下调）
+        - Fix: 在AesGcmCodec/备份测试类补短口令与超限/坏格式/坏盐用例，在VlmProbeTest补defaultProbeClient四项超时精确断言
+        - Verification: static
+- [Low][90] src/app/src/main/java/com/aiou/agent/agent/vlm_profile.kt:11 — 规格仍称内置模板仅DeepSeek与自定义两类，与新增OpenCodeGo预设不符
+    - Sources: bundle_local_agent_host_vlm_storage.md (f_agent_host_vlm_16)
+    - f_agent_host_vlm_16: src/app/src/main/java/com/aiou/agent/agent/vlm_profile.kt:11-14 VlmTemplate已有DEEPSEEK_OFFICIAL、CUSTOM_OPENAI_COMPATIBLE、OPENCODE_GO三项; docs/specs/standalone_voice_assistant.md:46 仍写内置模板仅DeepSeek官方接口地址与自定义OpenAI兼容接口; src/app/src/test/java/com/aiou/agent/agent/MultiVlmProfileTest.kt:26-27 注明t0130规格变更新增OpenCodeGo公开预设
+        - Impact: 以规格为权威的后续开发与评审会误判模板范围，Go会话头与reasoning_effort等契约在规格中无依据，文档与实现漂移
+        - Fix: 更新docs/specs/standalone_voice_assistant.md:46模板清单为三类并注明OpenCodeGo预设的识别与请求头契约，替换仅两模板表述
+        - Verification: static
+- [Low][85] src/app/src/main/java/com/aiou/agent/ui/AgentSettingsActivity.kt:1004 — 分组摘要每次状态发射全量重建且主线程重复采集就绪状态
+    - Sources: bundle_local_ui_settings_readiness.md (f_ui_settings_09)
+    - f_ui_settings_09: 外设状态收集 757-763 行同一次发射依次调用 renderPeripheralAndWake（451 行尾再调 renderGroupedSummary）与 renderOta（489 行尾再调），单轮至少两次全量重建; renderGroupedSummary 1014-1287 行 removeAllViews 后逐行新建控件，且每次调用 ReadinessCollector.collect（1020-1028 行）：Settings.Secure 读取、权限检查、bondedDevices 遍历（readiness_actions.kt:98-128）、ApkAsrAssetProvider.status 的 assets.list（offline_asr_engine.kt:48）；onResume 790-791 行另在主线程 loadRecords 全量解密
+        - Impact: 状态流高频发射时反复主线程 IO/行视图重建，列表焦点与按压态被冲掉，ASR/bondedDevices 采集结果未缓存放大成本
+        - Fix: 合并为单次渲染入口并对同一快照复用 report；collector 的 assets/bonded 查询做版本化缓存或移 IO 线程，行diff 只更新变化行
+        - Verification: static
+- [Low][85] src/app/src/main/java/com/aiou/agent/ui/readiness_checkup.kt:40 — ReadinessInput 能力字段默认 true：部分构造即误报就绪的 fail-open 契约
+    - Sources: bundle_local_ui_settings_readiness.md (f_ui_settings_12)
+    - f_ui_settings_12: 40-63 行 notificationPermissionGranted/bluetoothConnectGranted/recordAudioGranted/ttsEngineReady/chineseOfflineTtsAvailable/localStoreHealthy 默认均为 true; evaluate 以 true 直接判就绪（如 172/315/341 行）并参与 firstBlockerForLaunch（105-116 行）放行；生产采集器在 readiness_actions.kt:130-165 逐项显式填充，但单元测试多处部分构造（wake_word_localization_test.kt:108-130）即依赖这些默认值
+        - Impact: 任何未来调用方漏填字段都会静默报就绪、绕过启动拦截，安全检查点退化为 opt-out
+        - Fix: 能力类字段去掉 true 默认改为必填（或默认 false），仅展示类字段保留默认；补漏填字段的编译/单元约束测试
+        - Verification: static
+- [Low][90] src/app/src/main/java/com/aiou/agent/ui/AgentSettingsActivity.kt:184 — 1955 行单 Activity 巨类与隐藏控件状态托管损害可维护性与无障碍语义
+    - Sources: bundle_local_ui_settings_readiness.md (f_ui_settings_13)
+    - f_ui_settings_13: onCreate 184-786 行单函数内装配全部面板/监听/保存/探测/OTA/备份逻辑，全文件 1955 行且 findViewById 散布全类；1952-1953 行 secretStoreFactory/vlmTesterFactory 为可变静态工厂（生产与测试共用全局）; 隐藏控件当状态：cbAnnounceSteps visibility=gone（include_settings_sheets.xml:797-803）由分组开关行反向 toggle（1209-1219 行）；spinnerWakeWord/btnApplyWakeWord 以 1dp gone 兼容测试（132-143 行注释「兼容底层测试与脚本」）; SettingsUiBuilder.addSwitchRow（settings_ui_builder.kt:228-291）为普通可点击行自绘开关，无 Switch 语义与 checked 状态节点，TalkBack 无法播报开关状态
+        - Impact: 任何设置页改动都在巨类内扇出，隐藏控件使布局与真实交互脱节、测试钩子进入生产视图层级，开关行为对辅助技术不可达
+        - Fix: 按面板拆 sheet controller 并抽 repository 保存层；步骤播报改真实 SwitchCompat、唤醒词切换只走子页面控件，测试钩子迁至内部接口而非 gone 视图
+        - Verification: static
+- [Low][90] src/app/src/main/java/com/aiou/agent/ui/AgentSettingsActivity.kt:583 — 步数上限输入不合法时静默重置为 256 并提示保存成功
+    - Sources: bundle_local_ui_settings_readiness.md (f_ui_settings_14)
+    - f_ui_settings_14: 583 行 toIntOrNull() ?: AgentConfig.DEFAULT_MAX_STEPS：空、非数字、Int 溢出都归一为 256，随后通过 validationError 并在 614 行提示已保存; 对照截图短边 584-604 行溢出产生 -1 走范围错误、执行上限 634-650 行逐项范围报错，VoiceScopeSettingsUiTest 也只覆盖截图短边溢出（126-144 行）
+        - Impact: 用户输错步数上限（如多打一位数字溢出）被静默改成 256 且无提示，任务上限与预期不符却显示成功
+        - Fix: 与短边一致：解析失败显示范围错误并阻止保存，仅空输入给默认值的显式回显提示；补步数溢出用例
+        - Verification: static
+- [Low][75] src/app/src/main/java/com/aiou/agent/ui/MainActivity.kt:782 — 任务摘要以普通明文写入系统剪贴板且未标记敏感
+    - Sources: bundle_local_ui_main_chat.md (f_ui_main_07)
+    - f_ui_main_07: MainActivity.kt:777-783 copyTaskRecordToClipboard 以 ClipData.newPlainText 直接写入 TaskSummaryFormatter.formatForCopy(record)，内容含 goal/reply/notes 小账本; 单元内 grep 无 EXTRA_IS_SENSITIVE/ClipDescription 敏感标记命中，Android 13+ 剪贴板预览与后台读取保护未被主动启用
+        - Impact: 点击复制后摘要在系统剪贴板明文留存，可被当前前台 app/输入法读取并出现在剪贴板预览中，含金额与屏幕摘要的记录离开应用边界
+        - Fix: API33+ 在 ClipDescription extras 中加 EXTRA_IS_SENSITIVE=true（或按记录内容升级），并在复制前提示内容将进入系统剪贴板
+        - Verification: static
+- [Low][85] src/app/src/main/java/com/aiou/agent/ui/chat_stream_renderer.kt:793 — 小账本高亮靠子串包含命中，否定语义（并非最低/不免运）同样被绿色加粗
+    - Sources: bundle_local_ui_main_chat.md (f_ui_main_08)
+    - f_ui_main_08: chat_stream_renderer.kt:792-793 highlight = entry.contains(最低)||contains(免运)||contains(最优)，无否定词与数值比较; chat_stream_renderer.kt:806-829 命中即整行 brand_emerald 配色加粗，key/value 与纯文本两种行形同一规则
+        - Impact: 如「并非最低价」「此店不免运费」会被渲染成最优价样式，正是比价场景下最容易误读的关键行，绿色加粗与价格结论相互矛盾
+        - Fix: 结构化记录最低价/免运元数据后按数值判定高亮；纯文本时至少排除并非/不/无/未等否定前缀，或解析金额取最小值
+        - Verification: static
+- [Low][88] src/app/src/test/java/com/aiou/agent/ui/OmniVisualAndEndToEndTest.kt:185 — 截图测试仅在外部 property 存在时写盘、无像素断言，主题/布局回归在常规 CI 不可见
+    - Sources: bundle_local_ui_main_chat.md (f_ui_main_10)
+    - f_ui_main_10: OmniVisualAndEndToEndTest.kt:184-186 测试名宣称截图验证，但 outDir 仅当 omni.screenshot.dir 非空才生成；:199/:253/:268 等渲染点全用 outDir?.let 守卫; OmniVisualAndEndToEndTest.kt:606-618 renderViewPng 不校验 compress 返回值、不读回文件、不与黄金图比对，Bitmap.createBitmap 尺寸固定 1080x2340 与真实布局无关的裁剪风险亦无人断言
+        - Impact: 深色主题、告警栈、三按钮条溢出等视觉缺陷在默认测试运行中全部静默通过，「renders full app screenshots」只验证了页面逻辑未验证任何像素
+        - Fix: 改为黄金截图比对（Robolectric 截图或 instrumentation）或至少断言 PNG 落盘且尺寸/非空像素达标，property 缺失时未执行截图断言应显式 fail/skip 标记
+        - Verification: static
+- [Low][75] src/app/src/main/res/layout/activity_main.xml:35 — 顶栏徽章仅 24dp 高且全流按钮以 TextView 实现，无按钮语义与无障碍描述
+    - Sources: bundle_local_ui_main_chat.md (f_ui_main_12)
+    - f_ui_main_12: activity_main.xml:35/:64 btnEspBadge/btnStandbyBadge 高度 24dp，远低于 48dp 推荐触控目标，且 LinearLayout 可点击却无 contentDescription（子 TextView 文本靠阅读顺序猜测）; chat_stream_renderer.kt:301-316/:662-689/:903-966 停止播报/复制/继续/收起均为 TextView+isClickable+isFocusable，无 accessibilityDelegate Button 类名、stateDescription 或 contentDescription; activity_main.xml:95-103 仅设置齿轮 ImageButton 有 contentDescription，徽章与聊天流动作与其不一致
+        - Impact: 触控误点率高，TalkBack 用户听到底层文本而非「按钮+动作」，且无法通过语义获知徽章当前状态（如连通/待命）与操作后果
+        - Fix: 徽章视觉保持但外层触控区扩至 ≥48dp 高并补 contentDescription 状态文本；TextView 动作统一封装为 MaterialButton 或 setAccessibilityDelegate(ClassName=Button)+stateDescription
+        - Verification: static
+- [Low][90] src/app/src/main/res/values/colors.xml:5 — values 中四个 token 全仓无引用（brand_surface/app_surface_active/avatar_user_bg/hard_stop_action）
+    - Sources: bundle_local_ui_main_chat.md (f_ui_main_13)
+    - f_ui_main_13: values/colors.xml:5 brand_surface、:10 app_surface_active、:24 avatar_user_bg 与 values-night 同名三色，以及 values/strings.xml:9 hard_stop_action，在 src/app/src 全域 grep 仅命中定义处; 其余同批 drawable/color 如 bg_seg_thumb、switch_off 均有设置页或构建器引用（settings_ui_builder.kt:141/:266），排除整批预留的可能
+        - Impact: 死 token 持续参与主题维护与评审噪声，后续改色时易误以为生效，实际界面无变化
+        - Fix: 删除四个无引用 token（含 night 同名色）；若为跨模块预留契约则加注释说明消费方并在别名测试中锁定
+        - Verification: static
+- [Low][75] src/app/src/main/java/com/aiou/agent/service/call_screen_detector.kt:48 — 来电检测多处宽松匹配可误判：任意 .incallui 后缀、非活动窗口、含 phone 子串包名
+    - Sources: bundle_local_service_capture_observer.md (f_service_06)
+    - f_service_06: pkg.endsWith(".incallui") 无条件判全屏来电（:48），通话中界面同属此类也返回 incomingCall=true; 横幅候选含一切 !isActive 窗口（:97-99），后台窗口顶部的接听/挂断或历史「邀请你进行通话」文本可生成横幅禁点区; isDialerPackage 以 contains("phone") 匹配（:143-144），含 phone 子串的普通应用单出现「接听」信号即判来电（:51-56）; 上游消费确证：incomingCall 触发 risk handoff、callBannerRegions 触发禁点拦截（单元外 risk_guard/action_guardrails）
+        - Impact: 误判方向偏安全（停手交还用户），但会无故中断正常任务、封禁顶部可点区域，需用户人工恢复；通话中/电话类应用内任务被持续误杀
+        - Fix: 收紧匹配：incallui 需叠加接听/挂断信号；横幅候选限 TYPE_SYSTEM 或前台叠加层；dialer 包名用精确集合/前缀而非 phone 子串
+        - Verification: static
+- [Low][80] src/app/src/main/java/com/aiou/agent/service/seamless_recovery.kt:116 — 自愈重试上限被连接成功即重置，崩服循环可绕过退避上限
+    - Sources: bundle_local_service_capture_observer.md (f_service_07)
+    - f_service_07: resetSelfHealCounter 只清 attempts 不清 lastMs（:116-122），SelfHealRetryPolicy.allow(attempts\<3 || elapsed>=60s)（accessibility_self_heal.kt:82-83）在重置后恒放行; 重置点在每次 onServiceConnected 与 startStandaloneStandby（AiOuAccessibilityService.kt:80,182）：服务能绑上但随即崩溃/被杀的循环每次重置计数; attempts 超上限后每 60s 仍放行一次且继续递增（seamless_recovery.kt:102-112），实际无 lifetime 上限，与「退避上限」注释（:72-73）不符
+        - Impact: 异常循环下每分钟一次静默重绑写 Secure 设置，耗电与系统设置抖动；上限形同虚设
+        - Fix: 重置改为仅在稳定存活一段时间（如绑定后 60s 无解绑）才清零，或计数窗口改为滑动窗口保留 lastMs 并在窗口过期才重置；文档与策略命名对齐
+        - Verification: static
+- [Low][85] src/app/src/main/java/com/aiou/agent/service/accessibility_self_heal.kt:62 — 重绑写入忽略 putString 返回值，失败写被上层计作成功并消耗冷却
+    - Sources: bundle_local_service_capture_observer.md (f_service_08)
+    - f_service_08: applyRebind 两次 putString 均未检返回值（:62,66），Settings.Secure.putString 失败返回 false 而非抛异常; trySilentAccessibilityHeal 以 runCatching.isSuccess 判定成功（seamless_recovery.kt:105-108），无异常即递增 attempts 并刷新 lastMs（:109-113）; decide 已确认持有 WRITE_SECURE_SETTINGS（accessibility_self_heal.kt:38-41）但运行时写仍可因系统拒绝静默失败
+        - Impact: 写失败被误报自愈成功进入 60s 冷却，用户侧无任何诊断，真值（列表未变）与回执（已自愈）不一致
+        - Fix: applyRebind 返回 Boolean 并校验两次写入结果，失败不递增计数且记录 reason 供 UI 引导
+        - Verification: static
+- [Low][75] src/app/src/main/java/com/aiou/agent/service/AiOuAccessibilityService.kt:249 — 截图主路径异常未捕获：takeScreenshot 抛错/编码异常直穿 FrameSource 直达调用线程
+    - Sources: bundle_local_service_capture_observer.md (f_service_09)
+    - f_service_09: takeScreenshot 与 latch.await/captureFromScreenshot/completeOnDemandBitmapShot 全程无 try-catch 转 Failed（:249-278），回调对象中 encodeBitmapForOnDemand 的 createScaledBitmap/compress 异常同样无兜底（capture_scale.kt:79-91 仅 finally）; onDestroy 直接 shutdown screenshotExecutor（AiOuAccessibilityService.kt:117），在途新提交可抛 RejectedExecutionException/服务 detach 抛 IllegalState; OnDemandFrameSource.captureWithPacing 对 captureOneShot() 无保护（on_demand_capture.kt:91），异常穿透 latest()/waitNewerThan，非既有 Failed 返回语义覆盖
+        - Impact: 重绑/销毁竞态时截图异常杀死 Agent 运行时线程或 OpenAPI 观测线程，而不是回 Failed(服务未就绪)，与 captureOneShot 的 ?: Failed 兜底口径不一致
+        - Fix: 捕获层统一 runCatching 转 CaptureShotResult.Failed 并记诊断；FrameSource 侧再兜底转为 null
+        - Verification: static
+- [Low][80] src/app/src/main/java/com/aiou/agent/service/AiOuAccessibilityService.kt:161 — 安全窗残留标志在包名未知时永久为真，陈旧状态冒充当前页面
+    - Sources: bundle_local_service_capture_observer.md (f_service_10)
+    - f_service_10: isLastCaptureSecure 在 capturedPackage 或 currentPackage 为 null 时返回 true（:157-162），注释声称靠包名一致防陈旧（:153-156）在 null 分支失效; SecureBlocked 记录时包名亦可能为 null（:208-211 currentActivePackageName 可空），此后除非成功截图永不清除; 标志经 secureFrameProvider 成为 UiSnapshot/HostObservation 的独立布尔（上下文 standalone_agent_host secureFrameProvider）
+        - Impact: 包名识别失败后 secure_frame 恒真，上游按受保护窗口停手/提示，导航离开后仍误报直至下次成功截图
+        - Fix: null 时按过期时间（如捕获后数秒）失效，或包名未知直接返回 false 并在成功捕获/明确包名变化时更新
+        - Verification: static
+- [Low][85] src/app/src/main/java/com/aiou/agent/service/on_demand_capture.kt:91 — 取帧截止时间不约束在途截图、成功后不复检急停，与「急停立即返回」注释不符
+    - Sources: bundle_local_service_capture_observer.md (f_service_11)
+    - f_service_11: deadline 仅用于节拍与限频退避剩余量（:83-84,112-115），首次 captureOneShot() 前不校验、调用本身阻塞可达服务层 4s（AiOuAccessibilityService.kt:381）; Success 分支直接递增计数并返回 AgentFrame，未复检 stop.isStopped()（:92-104）；类注释称「急停或锁屏时立即返回 null」（:50），睡眠分片 50ms 只覆盖等待段（:135-142）; latest() 默认超时 3000ms（:149）小于服务默认 CAPTURE_TIMEOUT_MS 4000ms，超时口径跨层不一致
+        - Impact: 急停触发后最长滞后数秒仍产帧并计数，上层若漏查 stop 可能在急停后据旧帧继续决策；等待新帧调用可能超约超时
+        - Fix: captureOneShot 返回后复检 stop/canCapture 再交付帧；实际截图超时与调用方 timeoutMs 对齐传入并在捕获前校验剩余预算
+        - Verification: static
+- [Low][85] src/app/src/main/java/com/aiou/agent/service/observation_indexer.kt:147 — 索引构建无节点上限且方位判定 O(n²)，大窗口树下每歩全量重复计算
+    - Sources: bundle_local_service_capture_observer.md (f_service_12)
+    - f_service_12: candidates 对窗口全部节点无 cap 收集（:78-108），indexedElements=全量 rawElements（:167），maxNodes 仅限制渲染（:151-155）; 每元素调用 horizontalPositionOf 对全表 count 同行 peers（:147-149,:234-238）为 O(n²)；renderBudgetedView.tryShow 内 elements.any 复查 zone（:194）再叠一层 O(n²)，formatCompactLine 与 toByteArray 反复执行（:193-195,210）; AccessibilityUiObserver.snapshot() 过渡重试可重复整树构建最多 6 次（accessibility_ui_observer.kt:148-152），resolveTarget 另建 live 后又可能丢弃（见 f_service_04）
+        - Impact: WebView/长列表数千节点页面每步毫秒级膨胀与 GC 压力，且 IndexedObservation 长期持有全量元素超出 48 预算的预期内存面
+        - Fix: 收集期设硬上限（如 512）并按行分组一次计算方位；渲染选用已格式化行避免二次 format；全量元素仅在 readFullScreenText 路径保留
+        - Verification: static
+- [Low][85] src/app/src/main/java/com/aiou/agent/service/edge_capsule_overlay.kt:479 — 悬浮胶囊控制器（窗口托管/拖拽/截图隐身/销毁）无单元测试覆盖
+    - Sources: bundle_local_service_capture_observer.md (f_service_13)
+    - f_service_13: 单元清单内无 EdgeCapsuleOverlayController 测试；全仓核对测试仅覆盖 EdgeCapsuleViewBuilder.createAndBind/build（ui 测试，单元外），grep 无 withTemporarilyHiddenForCapture/控制器 attach/detach/drag 用例; 该控制器含主线程投递、latch 同步、窗口参数与触摸拦截等高状态逻辑（:483-701），且存在 f_service_01/02 的生命周期与时序问题恰在未测区
+        - Impact: 急停入口的悬浮层回归（重绑叠窗、隐身失效、拖拽越界）只能靠真机发现，Robolectric 窗口影子亦可覆盖 attach/detach 与 destroy 语义
+        - Fix: 补控制器测试：HIDDEN 不 attach、主界面可见退隐、destroy 后不再 attach、hide latch 超时行为、拖拽方向吸附
+        - Verification: static
+- [Low][70] src/app/src/main/java/com/aiou/agent/service/wake_intent.kt:19 — 任意网页链接可触发唤醒：VIEW 深链与 NFC 同等对待且无来源校验
+    - Sources: bundle_local_service_capture_observer.md (f_service_14)
+    - f_service_14: WakeIntentRouter 将 ACTION_VIEW 与 NDEF/TAG_DISCOVERED 一视同仁映射为 WakeTrigger.NFC（:19-23）; 上下文清单 MainActivity exported=true，aiou://wake 同时注册 NDEF_DISCOVERED 与 VIEW+BROWSABLE intent-filter（AndroidManifest.xml），任何网页/应用均可构造该链接; 路由器仅校验 scheme/host（:17-18），无调用方身份/签名/一次性令牌校验，USB 附件同理仅凭 action（:15）
+        - Impact: 恶意页面诱导点击即可唤醒助手（上游若据此直接开听/起任务则可耗电费额度或误启动会话），NFC 与公开深链的信任等级被混同
+        - Fix: VIEW 深链单独枚举为不可信触发并要求二次确认或上游鉴权；NFC/USB 可保留直达，文档标注三者信任差异
+        - Verification: static
+- [Low][85] src/app/src/main/java/com/aiou/agent/voice/phone_mic_capture.kt:201 — microphone 前台类型降级失败被忽略
+    - Sources: bundle_local_voice_asr_tts.md (f_voice_09)
+    - f_voice_09: phone_mic_capture.kt:200-202 downgrade 忽略 onCaptureActive 的布尔结果; phone_mic_capture.kt:241-245 finally 同样只捕获异常不检查返回值; 单元外上下文：生产实现 AiOuAccessibilityService.setMicrophoneForeground 失败返回 false 并恢复 microphoneForeground=true（AiOuAccessibilityService.kt:352-359）
+        - Impact: AudioRecord 已释放但 microphone 前台类型降级失败时采集层无感知，服务长期保持 mic 类型直至下一次切换成功
+        - Fix: 检查布尔返回值，失败记日志并重试一次或向状态层反馈，降级失败计入采集结果诊断
+        - Verification: static
+- [Low][85] src/app/src/main/java/com/aiou/agent/input/text_input_router.kt:214 — 空文本清空路径在无可读节点时谎报 verified
+    - Sources: bundle_local_bridge_executor_input.md (f_bridge_05)
+    - f_bridge_05: 空文本+clearFirst 分支：emptyVerified = postClear==null || 非密码且文本为空（214 行），postClear 为 null（无 inspector、无聚焦节点或清空后节点消失）时直接判已核验; 同分支 clearedFirst 取 clearFocusedField() 结果（212 行），可在 cleared=false 时仍返回 verified=true 且 unobservable 默认 false，与其他通道三态回读（469 行 Unobservable）口径不一致; 无节点场景下清空是否生效完全不可知，回执却呈现与真实回读一致相同的 verified 语义
+        - Impact: 上层可能把未清空的输入框当作已清空继续追加或宣称任务完成，留下旧文本污染后续输入，且诊断中看不到未核验标记。
+        - Fix: postClear==null 时返回 verified=false 且 unobservable=true（或要求 cleared 与可读空框同时成立才 verified）；无 inspector 配置空清空应明确失败而非成功。
+        - Verification: static
+- [Low][85] src/app/src/main/java/com/aiou/agent/bridge/ble_bridge_session.kt:65 — 会话直连鉴权失败抛异常且不关闭已建立的 GATT 连接
+    - Sources: bundle_local_bridge_executor_input.md (f_bridge_06)
+    - f_bridge_06: connect(device) 在 transport.connect 成功后调用 client.connect() 无 try/catch（58-68 行）：hello/reset 失败直接向上抛 HidLinkException，GATT 连接与断连回调保持活跃; 同一类 autoReconnect 路径对 connectTransport/client.connect 异常统一 catch 并 transport.close()（93-116 行），两条建连路径清理语义不一致；函数签名返回 Boolean 暗示失败以 false 表达而非抛异常; 当前生产调用方捕获异常后关闭会话可缓解，但单元 API 本身泄漏连接占用固件单所有者链路直至调用方自行关闭
+        - Impact: 鉴权口令错误或 reset 失败时后台自动重连回调仍可能在已连接未鉴权链路上触发，重复鉴权失败与状态机错位；泄漏连接占用外设唯一所有者连接槽，阻止后续正常连接。
+        - Fix: connect(device) 对 client.connect() 包裹 try/catch：失败时 transport.close()、onStateChanged(connect_failed) 并统一以 false 或清理后重抛，与 autoReconnect 路径对齐。
+        - Verification: static
+- [Low][85] src/app/src/main/java/com/aiou/agent/bridge/ble_gatt_transport.kt:136 — 生产 GATT 传输与 API33 IME 桥的关键路径被假实现绕过、无直接单测
+    - Sources: bundle_local_bridge_executor_input.md (f_bridge_07)
+    - f_bridge_07: BleHidClientTest 以 FakeTransport/自定义 HidTransport 注入（19-52、133-163 行），BleGattTransport 的 offerReply 路由、exchange 重试与急停并发下发从未被直接调用; text_input_cascade_test 以假 ImeTextCommitter 注入（21-28 行），Api33ImeBridge 的 finish/delete/commit 布尔传播无任何单元用例（单元测试全部 @Config sdk=32）; OTA 与 HOGP 测试同样以 FakeOtaTransport/反射回调覆盖上层状态机，真实 BleGattTransport 的 otaNotifyQueue/pollOtaNotify/writeAck 等待路径未被触达
+        - Impact: f_bridge_01、f_bridge_02 类错误恰位于被假实现绕过的接缝后，回归测试全绿也无法发现；今后修改路由/重试/桥返回值时无安全网。
+        - Fix: 抽出 offerReply 纯路由逻辑补表驱动单测（编号回复、裸 err auth、并发急停场景）；以 sdk=33 + 假 InputConnection 返回值测 Api33 桥三方法布尔传播；exchange 超时不重发非幂等命令补回归用例。
+        - Verification: static
+- [Low][75] src/app/src/main/java/com/aiou/agent/api/open_api_controller.kt:551 — 管理类写接口未入执行闸门，运行中可断外设/改配置/清历史
+    - Sources: bundle_local_api_openapi.md (f_api_06)
+    - f_api_06: open_api_controller.kt:551-555 writeAction 仅查方法；142-162 外设 connect/disconnect/unpair、唤醒词选择、speech、voice listen 均经此且无 busy 检查; open_api_controller.kt:422-426 history DELETE、429-461 settings、463-514 vlm CRUD/probe 均无 gate.isBusy 检查，仅任务（188-194）、原子（327-347）、固件升级（559-561）有 busy 检查; SKILL.md:31-33 同一时刻仅一任务/原子，豁免仅只读查询与急停
+        - Impact: 任务/原子运行中远程断开或解绑外设（下游 closeSessionLocked）、切换模型与设置、清空历史、发语音可干扰在途任务，互斥契约在管理面不完整。
+        - Fix: 上述写端在 busy 时回 409（stop 与只读不变），或逐端点在 ROUTE_SPECS/Skill 明确豁免并补运行中调用测试。
+        - Verification: static
+- [Low][85] src/app/src/main/java/com/aiou/agent/api/open_api_controller.kt:532 — runtime-logs 的 task_id 未校验 "."/".." 即传入文件读取层
+    - Sources: bundle_local_api_openapi.md (f_api_07)
+    - f_api_07: open_api_controller.kt:516-545 rest[0] 原样传 readTaskMeta/readScreenshot，93 按 '/' 切分后单段仍可为 ".." 或 "."; runtime_log_store.kt:505（单元外上下文）taskDir=File(root,taskId) 无 canonical 前缀校验，397-415 以固定 task.json/steps.jsonl/step\_\*.jpg 读文件; 路径 %2f 不解码且按 '/' 切分使多级 ../ 落 404，当前可达面限一级父目录/root 的固定文件名
+        - Impact: 已认证调用方以 task_id=".." 可探测父目录 filesDir 下同名文件（通常不存在）及 root 自身合成 meta；属纵深防御缺口，reader 一旦泛化即成路径遍历。
+        - Fix: task_id 按预期 ID 格式白名单校验（拒绝 .、.. 与路径分隔符），或在 reader 以 canonicalPath 校验仍位于 root 下。
+        - Verification: static
+- [Low][90] src/app/src/main/java/com/aiou/agent/api/open_api_controller.kt:89 — 500 错误回显底层异常 message，泄漏内部细节
+    - Sources: bundle_local_api_openapi.md (f_api_08)
+    - f_api_08: open_api_controller.kt:88-90 handle 兜底回 500「开放 API 内部错误：${error.message}」; open_api_controller.kt:342-343 原子执行异常同样回显 error.message
+        - Impact: 已认证调用方从异常文本获知下游执行器/存储/提供方内部状态、路径或设备细节，扩大探测面（不直接越权读数据）。
+        - Fix: 对外统一通用 500 文案与错误码，detail 仅记本机日志/审计（不含 Token 与请求体）并附关联 ID。
+        - Verification: static
+- [Low][90] src/app/src/main/java/com/aiou/agent/api/open_api_http.kt:257 — serve 异常后未写响应即关连接，客户端收空回复而审计记 400
+    - Sources: bundle_local_api_openapi.md (f_api_09)
+    - f_api_09: open_api_http.kt:244 parseQuery 在 try 内构造请求，339 URLDecoder.decode 对 %ZZ 等畸形转义抛 IllegalArgumentException; open_api_http.kt:256 writeResponse 仅在 try 末尾，257-258 catch 仅改 response 变量为 400，259-268 finally 关 socket 并按该变量审计，未补写响应
+        - Impact: 带畸形查询的已认证请求收到无 HTTP 响应的连接关闭（客户端表现为 reset/empty），审计却记 status=400，排障与客户端重试语义不一致。
+        - Fix: catch 中 best-effort 补写 writeResponse（输出已失败时除外），或 parseQuery 对畸形转义容错并返回正常 400 响应路径。
+        - Verification: static
+- [Low][85] src/app/src/main/java/com/aiou/agent/api/open_api_controller.kt:330 — 原子操作共用常量 gate owner "atomic"，急停释放后旧原子可误释新原子占有
+    - Sources: bundle_local_api_openapi.md (f_api_10)
+    - f_api_10: open_api_controller.kt:330-346 每原子 owner="atomic" 且 finally release(owner)；27-29 gate.release 仅 owner 相等时清除; open_api_controller.kt:296-298 stopAll forceRelease 清空在途 owner，时序 A 原子持有→forceRelease→B 原子同名再持有→A finally release("atomic") 清掉 B 的持有; 任务 owner 为 task:<uuid> 唯一（206,247），无此问题，证明该根因在常量 owner
+        - Impact: 控制器层互斥不变量被破坏，health busy 与新建任务的 gate 判断在窗口内失真；实际并发仍由下游 atomicRunning 与 isExecutionBusy 二次阻挡，属纵深缺口。
+        - Fix: 每原子调用生成唯一 owner（如 atomic:<uuid> 或 AtomicLong 序号），与 task owner 对称。
+        - Verification: static
+- [Low][95] src/app/src/main/java/com/aiou/agent/api/open_api_controller.kt:110 — 任意方法请求 /v1 空路径绕过 ROUTE_SPECS 方法门禁回 health 200
+    - Sources: bundle_local_api_openapi.md (f_api_11)
+    - f_api_11: open_api_controller.kt:96-108 仅 v1 非空时查 spec 方法，110 emptyList 与 health 同分支且不查 method; open_api_controller.kt:682 ROUTE_SPECS 仅登记 GET /v1/health，无 /v1 条目；POST /v1/health 回 405 而 POST /v1 回 200
+        - Impact: 契约不一致（仅状态探针误判）：health 仍须 Token 且只读 busy，无数据面越权。
+        - Fix: 增加 /v1 的 GET spec 或在 empty 分支显式仅 GET 走 health、其余回 405/404。
+        - Verification: static
+- [Low][80] src/app/src/main/java/com/aiou/agent/api/open_api_controller.kt:620 — VLM 档案数量与字段长度无上限，可膨胀加密配置快照
+    - Sources: bundle_local_api_openapi.md (f_api_12)
+    - f_api_12: open_api_controller.kt:620-632 profileFromJson 未限 id/display_name/base_url/api_key/model 长度，471-476 POST 直接 upsert 并 saveConfig; agent_config.kt:48-58（单元外上下文）upsert 无数量上限，vlm_profile.kt:25-33 validationError 仅非空/格式校验; 体上限 64KiB 与限流 120/min 仍允许每分钟新增 120 个档案（id 可省略自动生成 UUID）
+        - Impact: 已认证调用方持续新增档案使加密状态膨胀，每次 loadConfig 全量解密解析变慢、每次保存重写变大，形成自助可用性退化。
+        - Fix: 档案数量上限（如 ≤20）与各字段长度上限在 profileFromJson/validationError 校验，超限回 400。
+        - Verification: static
+- [Low][90] src/app/src/test/java/com/aiou/agent/api/open_api_server_test.kt:331 — 边界路径缺回归测试：空路径方法、语义滑动时长、畸形查询、.. task_id、stop 限流
+    - Sources: bundle_local_api_openapi.md (f_api_13)
+    - f_api_13: open_api_server_test.kt:331-339 方法探针仅遍历 ROUTE_SPECS 模板，覆盖不到 /v1 空路径; open_api_server_test.kt:444 语义滑动仅测合法 direction/magnitude，无 duration 越界用例；api 测试目录静态检索 %ZZ、runtime-logs/.. 、stop+429 无命中; open_api_server_test.kt:483 settings 仅测切 DEV_TEST，未测远程切 DAILY 与任务中改设置语义
+        - Impact: 上述围栏、时长、限流、遍历与畸形查询边界回归无法被现有套件发现；Skill 契约测试只能证明文档与路由表自洽。
+        - Fix: 补对应 HttpURLConnection/原始 Socket 用例，断言状态码与无执行副作用（FakeRuntime 调用计数不变）。
+        - Verification: static
+- [Low][70] src/app/src/main/res/xml/data_extraction_rules.xml:6 — device-transfer 仅排除 sharedpref 域，filesDir 下运行日志与截图仍可能随换机迁移
+    - Sources: bundle_local_app_build_manifest_debug.md (f_appbuild_04)
+    - f_appbuild_04: src/app/src/main/res/xml/data_extraction_rules.xml:6-8 device-transfer 只有 sharedpref 的 exclude，未排除 file/root/database 域; standalone_agent_host.kt:460 runtime_logs 位于 filesDir（file 域默认包含），含逐步截图（runtime_log_store.kt:34,391-394）; AndroidManifest.xml:33 allowBackup=false 只关云备份语义，device-transfer 域规则独立生效
+        - Impact: 换机直连迁移时运行日志与截图（可能含他应用界面与任务内容）被复制到新机，与无备份的密钥策略不一致；密钥快照本身在 noBackupFilesDir 且加密，不受此条影响
+        - Fix: 在 device-transfer（及 cloud-backup）增加 file/root/database 域全排除，或把 runtime_logs 改存 noBackupFilesDir/cacheDir 并在规则中对称声明
+        - Verification: static
+- [Low][85] src/app/build.gradle.kts:28 — release 未启用 minify 且无签名配置，proguardFiles 形同虚设、release 产物不可直接安装分发
+    - Sources: bundle_local_app_build_manifest_debug.md (f_appbuild_05)
+    - f_appbuild_05: src/app/build.gradle.kts:27-33 release 仅 isMinifyEnabled=false + proguardFiles，未见 signingConfigs 或 signingConfig 引用（全文件 grep 无命中）; src/app/proguard-rules.pro:1 注释自述 Keep classes if release shrinking is enabled later，仅一条 -dontwarn
+        - Impact: release APK 未混淆体积偏大且内部类名/字符串可读；无签名配置时 assembleRelease 产出未签名包，分发时易误用 debug 签名包，削弱 debug/release 隔离的意义
+        - Fix: 补 signingConfigs（凭据走环境变量/本地 properties 且不入库）并在验证 JNI（sherpa-onnx）/OkHttp/无障碍反射面后启用 isMinifyEnabled=true；如坚持不混淆，删除 proguardFiles 误导性声明并在文档写明
+        - Verification: static
+- [Low][85] src/app/src/debug/java/com/aiou/agent/bridge/BleHidDebugReceiver.kt:209 — debug 接收器命令面过宽：任意 GATT 透传、exec:apply_config 可改 DEV_TEST 作用域与密钥、exec:text 原文进 logcat
+    - Sources: bundle_local_app_build_manifest_debug.md (f_appbuild_06)
+    - f_appbuild_06: BleHidDebugReceiver.kt:209 未知命令直接 session.client.send(command) 透传任意 GATT 文本; BleHidDebugReceiver.kt:212-213 Log.i/w 原文记录每条命令，exec:text 命令含待输入文本（195-203）; BleHidDebugReceiver.kt:389-415 exec:apply_config 从 debug_agent_config.json 写入 vlmProfiles.apiKey、hidToken 与 scopeMode（含 DEV_TEST 枚举直写）; 缓解证据：该类仅 src/debug 变体（54-55 行自述，main 无副本），manifest 以 DUMP 权限收口（debug/AndroidManifest.xml:7-8）
+        - Impact: debug APK 若被留存/外传或设备处于未授权 ADB 可用状态，持 DUMP 的调用方（adb shell）可驱动 HID 输入、改作用域与密钥配置，并从 logcat 读到经调试通道输入的文本；正常 release 构建不受影响
+        - Fix: 收窄透传命令白名单；apply_config 拒绝直接置 DEV_TEST 或要求额外确认标记；日志只记命令类别与长度，不记 exec:text/paste 原文
+        - Verification: static
+- [Low][80] src/app/src/main/res/xml/usb_device_filter.xml:3 — USB 过滤仅限定厂商 VID 12346(0x303A) 无 PID，任意 Espressif 设备插拔均自动拉起 App
+    - Sources: bundle_local_app_build_manifest_debug.md (f_appbuild_07)
+    - f_appbuild_07: src/app/src/main/res/xml/usb_device_filter.xml:3 只有 vendor-id="12346"，无 product-id/class 约束; README.md:60 记当前过滤 Espressif 厂商 ID 0x303A；docs/findings/d0007 记配套固件实测 PID=0x1001; AndroidManifest.xml:59-64 USB_DEVICE_ATTACHED 过滤器引用该资源，命中即拉起 MainActivity 并走唤醒逻辑
+        - Impact: 插入任何 VID=0x303A 的 Espressif 开发板/设备都会触发 App 唤醒待命，产生非预期拉起与权限确认弹窗；不构成数据风险
+        - Fix: 在 usb_device_filter.xml 增加 product-id="4097"（0x1001）收窄匹配；固件改 PID 时同步更新并在 README 注明
+        - Verification: static
+- [Low][70] src/settings.gradle.kts:3 — 供应链收口缺失：第三方镜像排官方仓库之前、wrapper 无 checksum 锁定、无 verification-metadata/锁文件
+    - Sources: bundle_local_app_build_manifest_debug.md (f_appbuild_08)
+    - f_appbuild_08: src/settings.gradle.kts:3-5,15-16 maven.aliyun.com 镜像列在 google()/mavenCentral() 之前（plugin 与 dependency 两处）; src/gradle/wrapper/gradle-wrapper.properties:3-7 distributionUrl 为 https 但无 distributionSha256Sum 字段; glob src/\*\*/verification-metadata.xml 与 \*\*/\*.lockfile 均无命中；根 build 直接硬编码插件版本
+        - Impact: 依赖与 Gradle 发行包完整性仅依赖各仓库自带校验和与 TLS 证书，镜像被篡改或仓库投毒时无独立钉扎可发现；构建可复现性弱
+        - Fix: 为 wrapper 加 distributionSha256Sum，引入 verification-metadata.xml 或至少依赖锁文件；评估将官方仓库置于镜像之前，保留镜像仅作不可达时回退并记录理由
+        - Verification: static
+- [Low][65] src/build.gradle.kts:2 — 工具链停留在 2024 年版本带且以 suppressUnsupportedCompileSdk 压制兼容告警
+    - Sources: bundle_local_app_build_manifest_debug.md (f_appbuild_09)
+    - f_appbuild_09: src/build.gradle.kts:2-3 AGP 8.5.2 / Kotlin 1.9.24，gradle-wrapper.properties:3 Gradle 8.7，均为 2024 年中版本; src/gradle.properties:8 android.suppressUnsupportedCompileSdk=35，src/app/build.gradle.kts:8 compileSdk=35 超出该 AGP 的受测上限
+        - Impact: 后续 Android SDK/Gradle 升级路径被旧 AGP 挡住，兼容告警被压制后行为变化（边到边强制、权限语义）可能静默踩坑；新漏洞修复无法随升级获得
+        - Fix: 制定一次工具链升级（AGP/Kotlin/Gradle/compileSdk 对齐受测组合），升级后删除 suppressUnsupportedCompileSdk
+        - Verification: static
+- [Low][88] src/testapp/src/main/java/com/aiou/testapp/TestHomeActivity.kt:57 — 深链路由只按 host 分发、未校验 scheme/action，且 host 契约不完整并与按钮命名冲突
+    - Sources: bundle_local_testapp_android.md (f_testapp_02)
+    - f_testapp_02: route() 的 when 仅匹配 intent?.data?.host（TestHomeActivity.kt:58-66），不校验 intent.action 与 scheme；清单虽声明 VIEW+BROWSABLE+aiou-test scheme（AndroidManifest.xml:53-58），显式 Intent 绕过 intent-filter 时该约束失效，任意 data scheme 如 x://tabs 同样命中; host 仅覆盖 tabs/controls/list/web/media/canvas/input 七项；首页按钮的 form/upload/camera 与简单列表页（btnList→TestListActivity，TestHomeActivity.kt:15-17）无 host 入口，未知 host 静默无操作（无 else 分支）; "list" 映射到 TestAdvancedListActivity（:61）而非按钮同名的简单列表页，按字面猜 host 的脚本作者会落到高级列表页; 当前脚本 tests/e2e/test_testapp.py:420-425 仅用 aiou-test://tabs 与 aiou-test://canvas，故现行回归不失败；单元内无 host 契约文档（route 无 KDoc/表）
+        - Impact: 任意网页 aiou-test:// 链接或他应用显式 Intent 可在未打开测试 App 时突然拉起内部页面（干扰当前前台与正在跑的回归）；契约含糊使新增脚本易猜错 host 或因未知 host 静默停在首页而误判
+        - Fix: route() 增加 ACTION_VIEW 与 scheme==aiou-test 双校验；在 route 上方或 testing 文档给出完整 host 表：明确 list=高级列表（或新增 advanced-list 别名）、form/upload/camera 是否刻意不支持；未知 host 给出可观测的状态/日志而非静默，并补 Robolectric 路由测试锁定主机表
+        - Verification: static
+- [Low][82] src/testapp/src/main/java/com/aiou/testapp/TestWebActivity.kt:27 — WebView 启用 JS/DOM 存储但未做文件与导航加固，文件选择器异常与销毁清理缺失
+    - Sources: bundle_local_testapp_android.md (f_testapp_03)
+    - f_testapp_03: 仅设置 javaScriptEnabled=true 与 domStorageEnabled=true（:27-28）；内置 HTML 的脚本（:100-113）未使用 localStorage/sessionStorage，DOM 存储非必需; WebViewClient 仅重写 onPageFinished（:29-33），无 shouldOverrideUrlLoading 导航白名单；代码未显式关闭 allowFileAccess/allowContentAccess（grep 仅命中 domStorage 一行）; 正向面：无 addJavascriptInterface，页面为固定的 loadDataWithBaseURL 静态 HTML（:61），Activity exported=false（AndroidManifest.xml:20-21），当前外部不可控 URL 不可达; onShowFileChooser 将 callback 存入 fileCallback 后直接 fileChooser.launch(params.createIntent())（:40-48），无 try/catch；全文无 onDestroy，WebView 未 destroy、待决 fileCallback 未以 null 兑现，Activity 销毁时回调悬挂
+        - Impact: 当前为低风险：若后续 HTML 增删链接/重定向/脚本来源，JS 已启用且导航与文件访问未显式收紧，靶场页可能被引向 file/content/外部页；无选择器应用或页面销毁时 launch 异常可使回调永不返回、WebView 资源滞留。靶场本身即以 JS 弹窗/文件 input 为被测对象，核心 JS 能力需保留
+        - Fix: 保持 javaScriptEnabled，关闭非必需的 domStorageEnabled 并显式 setAllowFileAccess(false)、setAllowContentAccess(false)；在 shouldOverrideUrlLoading 中仅放行初始 data 页与锚点导航；launch 包 try/catch（失败时 fileCallback?.onReceiveValue(null) 并置空）；新增 onDestroy 中 webView.stopLoading()/destroy() 并兑现悬挂回调
+        - Verification: static
+- [Low][88] src/testapp/src/main/java/com/aiou/testapp/TestInputProbeActivity.kt:62 — 多处主线程同步文件写入且无容错/上限，输入探针日志无限增长
+    - Sources: bundle_local_testapp_android.md (f_testapp_04)
+    - f_testapp_04: inputPad 触摸监听对每个 MotionEvent（含高频 ACTION_MOVE）调用 record()（:22-25），record() 内 probeFile.appendText(...) 同步开写关（:62）；内存 ArrayDeque 限 20 行（:76-78）但文件仅靠手动"清空记录"写空（:30），无大小/行数上限与轮转; TestUiDumpReceiver.onReceive 在主线程对 file.writeText(nodes.toString())（:21,26）与 TestUploadActivity.useBuiltInFile() writeText（:49-51）同样同步且无 try/catch，IO 失败直接崩溃接收器/页面; input_probe.jsonl 是 e2e 契约文件（tests/e2e/test_testapp.py:262-264 以 run-as cat 读取并查 TOUCHSCREEN），其字段 schema 需保持，但写入频率与总量脚本不约束
+        - Impact: 长时间触摸/拖动画板检测时主线程反复文件 IO 造成掉帧甚至触摸事件丢失（探针记录失真）；input_probe.jsonl 在私有目录无界增长消耗存储；磁盘满等 IO 异常使靶场页或广播接收直接崩溃，干扰回归归因
+        - Fix: 探针改为单线程后台写入并保持 JSONL 字段顺序，或对 MOVE 事件采样/合并后批量落盘；为 probe 文件设行数/字节上限（超限丢弃最旧或截断并保留头行）；UiDump 与内置示例文件写入加 runCatching 失败降级（状态文本或空 [] 语义并明确）。保持 ui.json/input_probe.jsonl 的字段与文件名不变以兼容现有脚本
+        - Verification: static
+- [Low][85] src/testapp/src/main/java/com/aiou/testapp/TestAdvancedListActivity.kt:60 — 高级列表下拉刷新绕过 80 项上限，可无限追加条目
+    - Sources: bundle_local_testapp_android.md (f_testapp_05)
+    - f_testapp_05: 滚动加载路径以 adapter.itemCount < 80 为追加门槛（:41），满足时 addItems("新条目",10)（:44）; 下拉刷新路径的 setOnRefreshListener 无任何数量检查，直接 addItems("刷新条目",5)（:60-65）; AdvancedListAdapter.addItems 对 all/visible 无条件 append 并 notifyDataSetChanged（AdvancedListAdapter.kt:70-79），无内部上限
+        - Impact: 反复下拉刷新即可使列表条目无界增长，与滚动路径隐含的 80 项场景上限不一致；每次追加都触发全量 notifyDataSetChanged，条目越多刷新/过滤成本越高，长时间手测时内存与 UI 性能劣化。现有单测（advanced_list_test.kt）只断言过滤/多选/拖动语义，未覆盖刷新追加上限
+        - Fix: 在刷新回调复用同一上限判断（如 itemCount\<80 才追加，达到上限给出状态提示），或把上限收敛进 Adapter.addItems 的单一入口并由两条路径共同遵守；补一条 Activity 级用例断言连续刷新后条目数不越界
+        - Verification: static
+- [Low][90] src/testapp/src/test/java/com/aiou/testapp/TestBroadcastAccessTest.kt:53 — 广播单测以改标志位+直调 onReceive 模拟 release，未验证清单声明与真实广播投递
+    - Sources: bundle_local_testapp_android.md (f_testapp_06)
+    - f_testapp_06: setText/dump 直接 new TestTextReceiver()/TestUiDumpReceiver() 并调用 onReceive（:53-62），release/debug 差异仅靠手工改写 ApplicationInfo.FLAG_DEBUGGABLE（:44-51）；Robolectric 运行的仍是 debug 变体应用进程; 用例名宣称 "release build ignores..."（:65,104）但实际只证明"不可调试标志下接收器逻辑拒绝"，不证明 release 清单未声明 receiver、系统不投递、exported 行为; 变体门禁实际由单元外 tests/unit/test_testapp_broadcast_access.py:29-47 以 XML 断言（main/release 无 receiver、debug 两项）与 test_cmd 的 processReleaseMainManifest 承担，单元内测试与该门禁无交叉引用说明，容易误读其覆盖范围
+        - Impact: 单看本测试类会高估release安全性证据；若清单门禁（外部 Python 测试）被跳过或改版，receiver 逻辑测试全绿仍可能放行 release 携带广播入口。逻辑分支本身（标志位+action）已有正反断言，问题在命名与证据边界
+        - Fix: 将用例命名/注释收敛为 debuggable on/off 语义并注明 release 不携带入口由清单门禁测试与合并清单核对承担；或新增经 ShadowApplication 注册 receiver 后以 sendBroadcast 投递的 Robolectric 用例覆盖声明-投递链
+        - Verification: static
+- [Low][80] src/testapp/src/test/java/com/aiou/testapp/TestBroadcastAccessTest.kt:22 — 单元测试仅覆盖广播/高级列表/画板，深链与多数页面分支缺 Robolectric 覆盖，靠设备端 e2e 兜底
+    - Sources: bundle_local_testapp_android.md (f_testapp_07)
+    - f_testapp_07: src/testapp/src/test 仅三个文件：TestBroadcastAccessTest、advanced_list_test.kt、canvas_gesture_test.kt；grep 引用计数：TestHomeActivity/TestWebActivity/TestUploadActivity/TestMediaActivity/TestCameraActivity/TestControlsActivity/TestInputProbeActivity/TestTabsActivity/TestListActivity 及 route/aiou-test 均为 0; 未覆盖的确定性分支包括：route 七个 host（TestHomeActivity.kt:58-66）、WebView 文件选择/JS 弹窗状态（TestWebActivity.kt:34-60）、Upload 光标名/大小映射与进度状态机（TestUploadActivity.kt:35-83）、Camera 权限拒绝文案（TestCameraActivity.kt:24,35-41）、Media 播放完成/错误状态（TestMediaActivity.kt:33-38,58-91）、InputProbe 文件记录（TestInputProbeActivity.kt:44-79）、Form 提交校验（TestFormActivity.kt:16-25）; 设备端 tests/e2e/test_testapp.py 覆盖多数页面点击流（深链仅 tabs/canvas:420-425，Upload 仅内置示例文件:241-248，相机/简单列表仅入口可见，见 docs/blueprint/testing.md:52），离线门禁无设备时这些分支无快速回归
+        - Impact: 重构深链映射、WebView 设置、媒体回调、权限分支时，离线单元门禁（test_cmd）可能全绿而真机回归才发现页面契约漂移；真机不可用环境下靶场自身缺陷与被测 App 缺陷难以区分
+        - Fix: 优先补低成本 Robolectric 用例：深链 host 表（断言 next started activity）、WebView 初始设置与文件回调空结果、相机权限拒绝状态、表单提交校验；Upload SAF 光标与 Media 播放回调可抽纯映射/状态 helper 后单测，设备专属部分保留在 e2e。按被测面逐项补，勿以 e2e 代替全部离线门禁
+        - Verification: static
+- [Low][85] src/firmware/hid_bridge/hid_bridge.ino:606 — Wi-Fi 未鉴权失败 hello 触发全局 releaseAll，可跨通道中断正在按住的输入
+    - Sources: bundle_local_firmware_hid_bridge.md (f_firmware_04)
+    - f_firmware_04: serviceCandidate():599-607 鉴权失败（行不符或溢出）发 err auth、discardCandidate 后，只要 Wi-Fi 侧 authenticated 为假即在 :606 调用 releaseAll(); releaseAll():207-222 清除 BLE 本地按压状态并发送 neutral 报告、清 holdUntil、复位 voice gesture 标记；该标志仅代表 Wi-Fi client 是否存在，与 BLE GATT 会话无关; 失败路径无退避/限速：candidate 撞限 3s（AUTH_TIMEOUT_MS:82），失败立即 discard 可重连反复尝试，同时占用唯一 candidate 槽阻塞合法调试连接
+        - Impact: 仅 ENABLE_WIFI_DEBUG=1 时，LAN 内未持 token 的主机可在命令间隙反复发送错误 hello，取消合法的 bare press/press_for 长按与相对 press-release 链路（及 voice 手势标记），并阻断调试通道接入
+        - Fix: 未鉴权失败时只丢弃 candidate、不调 releaseAll（保持其注释意图并去掉对全局输入的副作用）；增加失败退避（短时拒绝新 candidate）；仅 authenticated 会话断开（含被新鉴权者替换）才 releaseAll
+        - Verification: static
+- [Low][85] src/firmware/hid_bridge/voice_service.h:237 — 模型分区计数必须恰等于 13 才注册任何唤醒模型，子集或跨版本模型包使唤醒全量静默失效
+    - Sources: bundle_local_firmware_hid_bridge.md (f_firmware_05)
+    - f_firmware_05: voice_service.h:233-246 读 model 分区首 word count，仅当 count==kWakeModelCount（wake_selection.h:29 为 13）才 esp_srmodel_init 并按名 add 注册；:255 无论 count 是否匹配都置 initialized\_=true; 现状正常路径成立：上下文核对 build/wake_models 的 13 个目录各含 _MODEL_INFO_/wn9_data/wn9_index，srmodels.bin 3,783,697B 小于 partitions.csv:7 的 6MiB model 分区; 但计数不符时 selection 保持空集，wake_list 回空表且 status 无字段区分空分区与计数不符，日志也未记录实际 count，排障只能靠猜
+        - Impact: 仅刷 app、保留旧模型包或将来模型数变化的合法组合上，分区里明明有可用模型却全部不可见、唤醒功能静默失效（PTT 与手机麦兜底仍在），且无响亮错误信号
+        - Fix: 改为 count>=1 即初始化并注册与 kWakeModels 的名称交集；计数不符时 log_e 输出实际/期望值并可在 wake_list 附近上报诊断，避免把子集包误判为空分区
+        - Verification: static
+- [Low][75] src/firmware/hid_bridge/hid_bridge.ino:802 — 看门狗仅在 loop 顶部复位，排队命令累计执行可超过 8 秒触发 panic 重启
+    - Sources: bundle_local_firmware_hid_bridge.md (f_firmware_06)
+    - f_firmware_06: hid_bridge.ino:802-804 配置 WATCHDOG_MS=8000、trigger_panic=true，主循环例行复位只有 :892 loop 顶一处（setup 的 Wi-Fi 连接等待 :822 是另一处手动复位）; waitWhileControlling():291-300 与 movePacedInternal():183-200 用 delay 轮询等待但不复位看门狗；单命令上限本身低于 8s（hold≤5000ms protocol.h:25-26、swipe≤2000ms、相对预算 1500ms ino:76）; 但 processGattControlFrames():849 的 while(takeFrame) 与 Wi-Fi :1007 的 while(client.available()) 连续处理多条命令，中途不返回 loop 顶，两条 5s hold 串行即可超过 8s
+        - Impact: 经 BLE 缓冲排队的帧或 Wi-Fi 一次性灌入的多行命令会让任务看门狗 panic 整机重启、动作中断需重连；App 正常串行请求-回复不易触发，属对抗/异常客户端下的健壮性缺口
+        - Fix: 在 waitWhileControlling/movePaced 轮询与每处理一条帧/一行之前调用 esp_task_wdt_reset()（或限制每轮 loop 至多执行一条命令后交还顶部复位），使复位频率与队列深度解耦
+        - Verification: static
+- [Low][85] src/firmware/build.sh:30 — build.sh 不固定 ESP32 core 版本，与声明的 4.0.0 及 NimBLE 行为假设存在漂移
+    - Sources: bundle_local_firmware_hid_bridge.md (f_firmware_07)
+    - f_firmware_07: build.sh:5-8 仅 command -v arduino-cli，错误提示提到 esp32:esp32@4.0.0 但不校验实际版本；:30 FQBN=esp32:esp32:esp32s3:... 无 @version 后缀，:34 compile 用环境已装默认 core; hid_bridge.ino:5 声明 Build with esp32:esp32@4.0.0；ble_hid.h:34-35 明确依赖 4.0.0 上 NimBLE securityRequestCb 不触发、需 onIdentity+剪 bond 兜底的版本行为
+        - Impact: 开发机升级 core 后构建在无警告下切换 BLE 栈行为，配对/HID 回调结论不可复现、跨机器构建不可移植，旧版本真机回归结论失效
+        - Fix: FQBN 固定 esp32:esp32@4.0.0:esp32s3:... 或编译前用 arduino-cli core list 校验版本不一致即退出；构建日志输出实际 core 与 arduino-cli 版本
+        - Verification: static
+- [Low][82] scripts/pack_wake_models.py:104 — 下载在哈希校验前无大小上限地整量读入内存/磁盘
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_05)
+    - f_hoste2e_05: pack_wake model_file 用 response.read() 全量入内存后才验 SHA（:104-112），无长度上限; fetch_asr_models download 以 copyfileobj 把响应无界写入 .part，验 SHA 在整文件下载之后（:73-76）; 两处 timeout 只约束单次 socket 操作，不约束总量与总时长，慢速滴灌可无限延长
+        - Impact: 被劫持的 CDN/镜像返回超大响应时，先耗尽内存（pack_wake）或磁盘（fetch）才在哈希处拒绝，拒绝理由与真实故障脱节
+        - Fix: 为每个钉死文件声明权威大小上限（或按哈希已知长度上界），流式读取计数超限立即中止；大文件分块更新哈希避免整量入内存
+        - Verification: static
+- [Low][85] tests/e2e/harness_api.py:171 — task_id 与 log_id 未做 URL 编码即拼入请求路径
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_10)
+    - f_hoste2e_10: get_task 以 f"/v1/tasks/{task_id}" 直拼（:170-171），get_runtime_log 同样直拼 log_id（:176-177）; task_id 来自服务端响应由 run_regression 直接采信（run_regression.py:248-249），无格式校验; 含 /、..、? 的标识可改变请求路径与查询串，携带同一 Bearer 访问非预期端点
+        - Impact: 被污染的服务端响应或伪造标识可让回归脚本以有效令牌请求错误端点，错误归因困难；本地回环场景风险受限但契约不严
+        - Fix: 拼接前用 urllib.parse.quote(..., safe='') 编码，并对服务端返回标识做非空与字符集校验
+        - Verification: static
+- [Low][80] tests/e2e/adb_common.py:86 — 设备 shell 字符串构建靠局部引用，keyevent 与文本参数存在未净化拼接
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_11)
+    - f_hoste2e_11: keyevent(code) 直接 f"input keyevent {code}" 不做校验（:85-86），当前仅两个常量调用点（device_adb.py:147,150）; build_testapp_set_text_command 以 shlex.quote 包裹文本（:27-32），但 shlex 对前导连字符的 -n 类文本不加引号，am 参数解析仍可能误判; tap/swipe 有 int 强转（:79-83）为正例，说明本文件防护策略不一致
+        - Impact: 后续调用方传入含空格/连字符的值即形成设备 shell 注入或参数误parse；现风险为潜伏面而非现行可达利用
+        - Fix: keyevent 用 ^KEYCODE\_[A-Z0-9\_]+$ 或纯数字白名单校验；文本参数强制引用（不依赖 shlex 安全字符集的省略引号行为）
+        - Verification: static
+- [Low][82] tests/e2e/adb_common.py:45 — ADB 目标未钉死且二进制兜底为硬编码 Homebrew 路径，缺失时裸抛错
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_12)
+    - f_hoste2e_12: binary 以 shutil.which 或 /opt/homebrew/bin/adb 兜底（:45），serial 取参数或 ANDROID_SERIAL 环境变量且无格式校验（:46），随后拼 -s（:50-53）; run 只捕 TimeoutExpired（:54-57），adb 不存在时 FileNotFoundError 原样上抛; test_testapp 的 main 直接 Adb() 无 serial 参数（test_testapp.py:436），dev_meizu.sh 全程无 -s（scripts/dev_meizu.sh:7,17,26），多设备时靠 adb 报错而非显式选定，单他机设备时默认作用于错误设备
+        - Impact: 在非预期设备上安装 APK、重绑无障碍或注入输入；无 adb 环境以 traceback 结束而非可诊断的设备错误
+        - Fix: 统一要求显式 serial（或先 adb devices 枚举并在多设备时拒绝执行），校验 serial 字符集；binary 解析失败与子进程启动失败转具名错误类给出安装提示
+        - Verification: static
+- [Low][90] tests/e2e/run_regression.py:402 — adb forward 建立后从不回收，设备 API 端口长期暴露在本机回环
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_15)
+    - f_hoste2e_15: resolve_api_client 执行 adb forward tcp:port→tcp:port（:401-407）; 单元内 grep 无任何 forward --remove 或等价回收调用，main 与 run_scenarios 均无清理点
+        - Impact: 回归进程结束后转发仍在，后续本机任意进程（持 token 时）可直达设备开放 API；端口被占使下轮回归 forward 失败而误判设备故障
+        - Fix: 在 resolve 后登记 forward 所有权，main/run 结束路径（含异常）以 adb forward --remove 回收，并对既有同端口转发先探测复用或清理
+        - Verification: static
+- [Low][82] scripts/hid_client.py:274 — NaN 坐标在相对路径被静默钳为满量程、绝对路径抛错，校验不一致
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_19)
+    - f_hoste2e_19: \_clamp_norm 对 NaN 的 max(0.0,min(1000.0,nan)) 实际返回 1000.0（Python 浮点比较语义），NaN 目标被送到右下角而非被拒; 同一文件 axis() 对 NaN 调 round 直接 ValueError（:93-94），tap 入口 type=float 亦允许 CLI 输入 nan/inf 字面量; parse_screen_size 对尺寸做了正数校验（:221-229），坐标路径独缺有限性校验
+        - Impact: 上游计算出 NaN（如除零污染）时相对手势会真实点向屏幕边角，绝对手势则崩溃，两条路径故障表现与可诊断性不一致
+        - Fix: axis 与 \_clamp_norm 统一先验 math.isfinite，NaN/inf 直接抛 BridgeError
+        - Verification: static
+- [Low][85] tests/e2e/flow_benchmark.py:179 — 验证图解析层无模式校验，畸形图或静默误判或裸抛错
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_20)
+    - f_hoste2e_20: ConditionMatch.from_dict 直接对 controls_all 等做 (str(a),str(b)) 解包（:184-185），元素为字符串时会按字符拆分静默生成错误条件; FlowNode.from_dict 强依赖 data['id']（:235），load 失败为 KeyError/TypeError 而非结构化诊断；run_regression 在 main 中加载图文件无捕获（run_regression.py:450-452）; evaluate_flow_graph 用 node_map 字典收节点（:290），重复 id 后者静默覆盖前者；未知 deps 无前置校验
+        - Impact: 自定义图文件笔误时可能以错误判据 PASS（假绿）或整轮 traceback；开发者难以区分图错误与模型回归失败
+        - Fix: 在 load_verification_graph 一次校验类型、必填字段、重复/未知节点、pairs 元素形状，错误以带路径的 ValueError 抛出，main 捕获后非零退出且不触碰设备
+        - Verification: static
+- [Low][88] scripts/firmware_flash.py:263 — flash_size 参数与命令中硬编码 16MB 不一致
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_21)
+    - f_hoste2e_21: run_flash/run_rollback 接受 flash_size 并用它校验备份（:205,:277,215,282）; 两处 write-flash 命令均硬编码 --flash-size 16MB（:263-264,:298-299），无视参数; CLI 未暴露 --flash-size，库调用传非默认尺寸时校验口径与刷写口径分离
+        - Impact: 以库方式对其他容量板型调用时得到错误刷写参数或在校验阶段误拒；现 CLI 路径因默认 16MiB 恰好掩盖
+        - Fix: 按 flash_size 折算生成 --flash-size 传参（如 16MB），或收紧函数只认 DEFAULT_FLASH_SIZE 并在不一致时拒绝
+        - Verification: static
+- [Low][80] scripts/pack_wake_models.py:148 — srmodels.bin 与 merged 镜像两次落盘无事务一致性，半途中断即双产物分叉
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_22)
+    - f_hoste2e_22: install 先 atomic_write srmodels.bin 再回填 merged（:147-149），两步之间崩溃即留新分段产物+旧合并镜像; 下游 firmware_flash 的 fresh 用 merged、preserve-nvs 用 srmodels.bin 分段（firmware_flash.py:224-235），分叉后两种模式烧入不同唤醒模型且无一致性自检; sync_firmware_asset 的固件+清单双写有 --check 门禁兜底，本路径无同类复核
+        - Impact: 中断后构建目录看似成功推进，实际两条刷写路径行为不一致，唤醒模型版本漂移难以追溯
+        - Fix: 两文件都先写临时副本再以合并镜像最后原子替换（或提供 verify 模式比对 srmodels 区段与 merged 对应区间），中断后重跑 install 修复为幂等单一真相源
+        - Verification: static
+- [Low][85] scripts/hid_client.py:404 — 模块级文档缺失且 CLI 描述沿用过期项目名
+    - Sources: bundle_local_host_scripts_e2e.md (f_hoste2e_23)
+    - f_hoste2e_23: 文件首行后直接导入，无模块 docstring（:1-13），token 来源、明文 hello、路径保护的本地约定只能从函数注释拼凑; CLI 描述仍为 'AI Fei ESP32 HID bridge client'（:404），与仓库现名无关的遗留称呼; 同单元 fetch/sync 均有完整模块 docstring 说明校验纪律与退出码（fetch_asr_models.py:2-6、sync_firmware_asset.py:2-8），本文件明显落后
+        - Impact: 新接手者无法从脚本入口得知鉴权与网络暴露假设，容易把 --token/明文通道按字面使用而放大 f_hoste2e_06/07 的风险
+        - Fix: 补模块 docstring：配置来源、线协议与长度约束、明文通道适用范围；更新 CLI 描述为当前项目名
+        - Verification: static
+- [Low][70] tests/unit/pairing_window_probe.cpp:17 — pairing/wake 探针纯 assert + Python 仅查返回码，NDEBUG 下恒真
+    - Sources: bundle_local_host_unit_tests_probes.md (f_hostunit_06)
+    - f_hostunit_06: tests/unit/pairing_window_probe.cpp:17-167 全部校验为 assert()；test_firmware_pairing_window.py:45-49 仅断言子进程 returncode==0; tests/unit/firmware_wake_probe.cpp 同样全程 assert()，test_firmware_wake.py:10-18 仅编译后运行并 check=True; 对照组 session_cases.cpp:4-9 使用自定义 CHECK 宏 exit(1)，不受 NDEBUG 影响；当前 fixture 编译参数未加 -DNDEBUG，故现状断言有效，风险在未来给 fixture 加 NDEBUG 或换构建方式时静默失效
+        - Impact: 一旦编译参数变化（-DNDEBUG），两个探针的全部场景退化为无操作并返回 0，配对窗与唤醒选择回归保护整体失效且无任何红灯提示。
+        - Fix: 两探针改用与 session_cases 相同的 CHECK 宏（失败 exit(1) 并打印条件），或在 fixture 显式拒绝 NDEBUG 并加编译参数断言。
+        - Verification: static
+- [Low][85] tests/unit/firmware_sketch_probe.cpp:157 — 探针场景 unauthenticated_overflow 无 Python 引用（死场景）
+    - Sources: bundle_local_host_unit_tests_probes.md (f_hostunit_07)
+    - f_hostunit_07: tests/unit/firmware_sketch_probe.cpp:157-158 定义 scenario unauthenticated_overflow，对 tests/unit/\*.py 全量 grep 无引用; 等价行为已在另一探针覆盖：firmware_usb_touch_probe.cpp:167 unauth_overflow_release（test_firmware_usb_touch.py:315-325 同一 sketch 的未鉴权超长行路径）
+        - Impact: 死场景增加维护面并造成「已覆盖」错觉；其与 usb_touch 探针场景的差异（仅回 err auth 无释放报告断言）无人看守，日后 sketch 路径变化时该分支腐烂不报警。
+        - Fix: 将该场景接入 test_firmware_sketch.py 断言，或删除分支并保留 usb_touch 侧覆盖为唯一入口。
+        - Verification: static
+- [Low][70] tests/unit/firmware_stubs/esp_ota_ops.h:105 — esp_ota 桩放行超分区、乱序写与未验证镜像结束
+    - Sources: bundle_local_host_unit_tests_probes.md (f_hostunit_08)
+    - f_hostunit_08: tests/unit/firmware_stubs/esp_ota_ops.h:42-45 定义 app0/app1 分区尺寸（0x300000），但 105-113 行 esp_ota_begin 从不校验目标分区与 image 大小，115-120 行 esp_ota_write 仅判 ota_open 即无条件追加（无 handle/偏移校验），122-126 行 esp_ota_end 除 force_end_fail 标志外不做任何镜像校验
+        - Impact: 若服务层将来绕过 OtaSession 的偏移/SHA 检查直调 ESP API，桩不会像真 ESP-IDF 那样拒绝超界或无效镜像，主机绿灯掩盖真机升级失败；当前 OtaSession 上层检查在测，故列为低 severity 的桩保真缺口。
+        - Fix: 桩内维护当前 handle 与累计字节，begin 校验目标为 next-update 分区且声明大小不超分区，write 校验 handle 与顺序，end 可选校验魔数/校验位。
+        - Verification: static
+- [Low][75] tests/unit/test_docs_consistency.py:64 — handoff 契约测试依赖本地 git ref 且硬编码瞬时措辞
+    - Sources: bundle_local_host_unit_tests_probes.md (f_hostunit_09)
+    - f_hostunit_09: tests/unit/test_docs_consistency.py:36-40 \_resolve_branch 依次查本地与 origin ref，64-67 行 assert ref 存在且 head_commit 为其祖先：全新浅克隆/无远端 ref 的工作区会因此与文档内容无关地失败; 82-95 行断言 handoff 待办区含「未烧录」且已完成/待办区不含「3.3」等瞬时措辞；设备验证完成后合法更新 handoff 即触发红灯，迫使改测迁就措辞而非结构
+        - Impact: 该用例把「当前交接快照的措辞与本地 ref 状态」当契约，环境与文案双重脆弱：CI/新克隆假红、真机进度推进假红，长期倾向于弱化断言而非保留结构约束。
+        - Fix: ref 缺失时跳过祖先性断言（或仅在 ref 存在时校验）；措辞类断言改为结构断言（如两节存在、branch/commit 字段格式），去掉瞬时状态词的包含/排除硬编码。
+        - Verification: static
+- [Low][90] .repo_template/scripts/repo_task/store.py:902 — load_task 全量扫描全部 task 且目标文件二次读取，调度与账本热路径重复全量校验
+    - Sources: bundle_local_repo_task_lifecycle.md (f_tasklifecycle_06)
+    - f_tasklifecycle_06: store.py:898-910 load_task 先 scan_tasks（231-252 对每个目录 read_text+parse+task_record）再 parse_front_matter 重读目标文件，单条查询 O(N); scheduling.py:107 compute_schedule 在 discover_effective_tasks 已全量发现后又 scan_tasks(repo) 复查 main 副本，plan/view 每次至少两遍全量解析; ledger.py:79 \_append_many_unlocked 每次追加前 \_read_unlocked 全量校验，ledger_allocate_attempt（157-172）先按 tid 读一遍、追加时再全量读一遍，批量事件呈 O(N^2) 解析量
+        - Impact: task 数量增长时每次命令延迟线性膨胀、plan/list 重复扫描翻倍、长生命周期 ledger 上每次 append 都要全量解析+校验；当前仓规模下仅为体验问题，长期看会拖慢多会话编排的每次调度
+        - Fix: load_task 复用 \_main_copy_location（store.py:658-682）的按 tid 定向 glob 定位并单条校验（重复 tid 仍 fail-closed）；compute_schedule 接收 discover 返回的 main 任务集避免二次 scan；ledger 锁内已读事件直接传入 append 校验，免重复全量读
+        - Verification: static
+- [Low][88] .repo_template/scripts/repo_task/documents.py:171 — atomic_write_text 与 write_front_matter_many 吞掉 chmod 失败，已有文件权限被静默改变
+    - Sources: bundle_local_repo_task_lifecycle.md (f_tasklifecycle_07)
+    - f_tasklifecycle_07: documents.py:171-175 与 217-222 对 os.chmod(temporary, existing_mode) 的 OSError 一律 pass 后继续 os.replace; documents.py:140 临时文件以 0o666&~umask 创建；已有文件为 0600 时若 chmod 失败，新文件以宽松权限替换且无任何告警
+        - Impact: 在 chmod 不被支持或失败的文件系统上，原 0600 的 progress.md/状态文件静默变成 0644（或反之执行位丢失），权限收紧意图被无声破坏且无诊断线索；默认 0644 仓库中仅影响被特意收紧权限的文件
+        - Fix: chmod 失败时 fail-closed（清理 tmp 并抛 DocumentWriteError 要求人工处理），或至少向 stderr 告警并记录目标路径与失败原因，不允许静默继续替换
+        - Verification: static
+- [Low][95] .repo_template/scripts/repo_task/lifecycle.py:1704 — cmd_finish_unwind 文档字符串误置于赋值语句之后，__doc__ 为 None
+    - Sources: bundle_local_repo_task_lifecycle.md (f_tasklifecycle_08)
+    - f_tasklifecycle_08: lifecycle.py:1702-1709 def 后第一行是 repo = args.repo，约束说明字符串在第二行，只是普通表达式语句而非 docstring; 内存探针实测 cmd_finish_unwind.__doc__ is None；recovery.py 委托入口（recovery cmd_recovery_unwind）同样无函数级文档可暴露
+        - Impact: 该高风险撤销入口的适用条件（review_mismatch、running、单个实现 commit、无后继分支）只存在于不可见的字符串字面量中，help/内省与后续维护者无法从函数元数据得知；误导以为已有文档约束
+        - Fix: 把 docstring 上移为函数第一条语句（repo 赋值之前）
+        - Verification: static
+- [Low][75] .repo_template/scripts/repo_task/view_server.py:297 — 看板 CSP 放行 unsafe-inline，XSS 防线完全押注服务端 JSON 转义与前端当前无 innerHTML 拼数据
+    - Sources: bundle_local_repo_task_ops_view.md (f_taskops_04)
+    - f_taskops_04: view_server.py:295-298 响应头 Content-Security-Policy 含 script-src 'self' 'unsafe-inline' 与 style-src 'unsafe-inline'; board.html:8 以裸 <script>window.__BOARD__ = __BOARD_JSON__</script> 注入模型，\_render_html（view_server.py:61-71）仅转义 \</、\<!-- 与 U+2028/U+2029 后整段嵌入，内联脚本本身需要 unsafe-inline 才能运行; 当前 board.js 确以 textContent/createTextNode 渲染标题等任务数据（唯一 innerHTML 在 :360 清空赋值），故现状无可利用 XSS；但 CSP 对未来任何任务标题进 innerHTML 的改动不做拦截
+        - Impact: 纵深防御缺口而非现行可利用漏洞：task 标题、正文均来自仓库内可写文件（task-todo-create/草稿流程可写入任意标题文本），一旦后续改动引入 innerHTML 拼接，恶意标题即可在看板源内执行脚本并读走已注入的会话令牌（模型 token 字段）
+        - Fix: 模型改以 <script type=application/json> 承载并由 JS textContent 解析、或给内联引导脚本加随机 nonce 并在 CSP 仅放 nonce；目标为 script-src 去掉 unsafe-inline，XSS 面从运行期押注收敛为结构性免疫
+        - Verification: static
+- [Low][90] .repo_template/scripts/repo_task/view_static/board.js:835 — 看板多处 CAT[category].label 无兜底直解，未知类别使归档/详情渲染抛错白屏
+    - Sources: bundle_local_repo_task_ops_view.md (f_taskops_05)
+    - f_taskops_05: board.js:835、:900、:945 三处直接 CAT[n.category].label / CAT[target.category].label，category 不在 :13-23 的 CAT 九键内即抛 TypeError 中断 init（:1183-1191 渲染链无 try 兜底）; 同文件 catStyle()（:126-129）已对未知类别回退 CAT.todo 样式、:610 徽标用三元回退原始类别串，证明类别集契约本可开集复用，只是这三处遗漏; 前端 CAT 与后端 plan.CATEGORIES（单元外）是两份手维护的类别集合，模型无版本/类别协商字段，后端新增类别即静默触发白屏
+        - Impact: 后端扩展或重命名类别后看板整页不可用（归档打开或点开详情时报错），错误只进浏览器控制台，用户无可见诊断；唯一缓解是刷新仍会复现
+        - Fix: 抽统一 catLabel(cat) 辅助：CAT[cat] 缺失时回退显示原始 category 串（样式走 catStyle 兜底），三处直解统一改走该辅助；或在 init 对 model.nodes 类别做集合校验并渲染可见错误横幅
+        - Verification: static
+- [Low][95] .repo_template/scripts/repo_task/integration.py:548 — \_cleanup_worktree 不检查 git worktree prune 结果即报已清理，与同单元 remove_worktree 口径不一致
+    - Sources: bundle_local_repo_task_ops_view.md (f_taskops_06)
+    - f_taskops_06: integration.py:545-549 \_git(worktree remove) 检 returncode 后，:548 \_git([worktree, prune]) 返回值被直接丢弃，随即 return 已移除成功文案; 同单元 worktrees.py:515-520 remove_worktree 与 :469-474 discard_worktree 均显式检查 prune 的 returncode，失败明确返回未完成并给出手动 prune 指引
+        - Impact: remove 成功但 prune 失败时残留已失效的登记项，\_registered_for_branch 仍判定分支被 worktree 占用，后续 integrate 以仍登记 worktree 为由拒绝（integration.py:1271-1275），现场呈已清理假象而实际被挡，需人工 git worktree prune 收尾
+        - Fix: \_cleanup_worktree 检查 prune 结果（失败时 sys.exit 输出含 rel 路径的人工处理指引，或直接复用 worktrees.remove_worktree 单一实现），与删除路径的成功口径统一
+        - Verification: static
+- [Low][90] .repo_template/scripts/repo_task/integration.py:1461 — 确定链成员与祖先序时 pairwise 反复 spawn git merge-base，分支多时进程数二次增长
+    - Sources: bundle_local_repo_task_ops_view.md (f_taskops_07)
+    - f_taskops_07: integration.py:1461-1470 \_collect_chain 先双重循环逐对调用 \_is_ancestor（每对一个 git merge-base 子进程，git_ops.py:449-459），随后 sorted 的 key 又在 :1468-1470 按同样 pairwise 关系重算一遍; 同文件 \_order_by_ancestry（:74-104）同样三重 pairwise \_is_ancestor 构造祖先集合；\_find_merge_commit（:596-622）在 ancestry-path 无候选时回退全历史 rev-list --merges HEAD 并对每个候选再 spawn 两个 git 子进程; 单次 \_git 超时 60s（git_ops.py:75），进程数随本地 task 分支数与历史 merge 数线性放大
+        - Impact: 本地 task 分支积累到数十个时，一次链收集即数百个 git 子进程，integrate 预检与 candidates 列举（\_list_integrate_candidates 对每分支调用 \_preflight_chain，:1223-1235）叠加放大，窗口内易出现分钟级卡顿与超时误判
+        - Fix: 用一次 rev-list 计算可达集（git rev-list \<tips...> 输出全量可达 SHA 集合后内存判定祖先）或 git merge-base --is-ancestor 的批量结果缓存：先取拓扑序再做 O(n) 链校验，pairwise 比较只留内存集合运算
+        - Verification: static
+- [Low][85] .repo_template/scripts/repo_task/commit_txn.py:617 — run_git_commit 吞没 TaskDataError 详情并伪造超时 stderr，真实失败原因被掩盖
+    - Sources: bundle_local_repo_task_ops_view.md (f_taskops_08)
+    - f_taskops_08: commit_txn.py:613-619 run_git_commit 捕获 \_git 抛出的全部 TaskDataError 后无条件返回 returncode=1、stderr='git commit 超时' 的伪造 CompletedProcess，原始错误串被丢弃; \_git 抛 TaskDataError 并不限于超时：git_ops.py:77-78 缺 repo/root 的配置错误、以及 :89 的超时包装同走此路，真实原因不可见; judge()（commit_txn.py:400-478）虽会依据 HEAD/锁/现场重新判定，但调用层若打印该 stderr（finish 流程）将误导排障方向
+        - Impact: 非超时类失败被报成超时，排障者在错误维度（等 600s 超时预算、查子进程滞留）空耗；与同模块处处保留结构化诊断的风格相悖
+        - Fix: 捕获后以 str(error) 作为 stderr 回填 CompletedProcess（保持返回失败结果交 judge 的语义），或区分超时与其它 TaskDataError 只对前者写超时文案；judge 的返回文案引用真实错误
+        - Verification: static
+- [Low][90] .repo_template/scripts/repo_task/integration.py:1 — 集成与看板两大文件多职责堆叠（1532/1193 行），改动霰弹与审查成本持续放大
+    - Sources: bundle_local_repo_task_ops_view.md (f_taskops_09)
+    - f_taskops_09: wc -l 实测：integration.py 1532 行、view_static/board.js 1193 行、monitoring.py 932 行，单元合计 9946 行; integration.py 单文件含 start 校验与物化（:198-440）、merge 血缘与内容验证族（:596-1181 含 \_validate_claimed_merge_commit/\_is_pure_todo_to_done/\_validate_core_assets）、integrate 编排与链预检（:1223-1532）三组职责; board.js 单文件含分层布局算法（:190-274）、DAG 渲染（:359-534）、链面板（:546-738）、归档（:744-846）、详情侧栏（:852-989）与事件绑定（:1058-1191），渲染函数共享全局 model/plan/state 可变状态
+        - Impact: 任一行为变更须跨越千行文件定位全部同形分支，review 与回归范围被迫放大；如 f_taskops_05 的类别兜底不一致、f_taskops_06 的 prune 口径不一致，正是同类逻辑散落后局部修正遗漏的实际代价
+        - Fix: 按既有边界拆分：integration 拆 start.py / merge_validation.py / integrate.py（\_preflight_chain 与删除收尾单行入口保持兼容导出）；board.js 拆 layout/render/panel/sheet 四模块并以单一 catLabel 等契约辅助收敛散落分支；monitoring 的 tree_entries 家族可独立为 tree_snapshot.py
+        - Verification: static
+- [Low][85] .repo_template/scripts/template_sync/shared_files.py:361 — MCP 配置解析失败仅警告跳过且合并结果被丢弃，apply 仍报成功
+    - Sources: bundle_local_template_sync_migrations.md (f_templatesync_03)
+    - f_templatesync_03: shared_files.py:361-391 模板侧或消费侧 .mcp.json 解析/结构不符时 print WARNING 后 continue，merge_mcp 返回值在 apply.py:150 被直接丢弃（不打印 merged 列表）; shared_files.py:375 占位化凭据的需审阅提示只拼进 merged 返回值，合并路径（393-401）亦只返回相对路径，均被调用方丢弃; apply.py:103-115 \_validate_result 只验迁移收敛、实体、策略、格式豁免与提交稳定性，不校验 MCP 文件可解析; status/plan 的共享单元只含 AGENTS.md 与 .gitignore（context.py:28），MCP 解析状态无任何展示面
+        - Impact: 固定模板源的 MCP 文件损坏或消费仓 MCP 文件损坏时，本轮同步静默不合并 MCP 仍整体成功；模板新增 server 的凭据占位符提示也丢失，用户只能从最终改动清单猜测 MCP 文件已变更
+        - Fix: 模板侧解析失败改为 SyncError fail-closed 触发事务回滚，消费侧解析失败至少列为预检阻断；打印 merge_mcp 返回的 merged 列表与占位化提示
+        - Verification: static
+- [Low][65] .repo_template/scripts/template_sync/entity_storage_migration.py:2713 — 外部引用更新会在 specs-layout 删除 docs/specs_index.md 后将其写回
+    - Sources: bundle_local_template_sync_migrations.md (f_templatesync_04)
+    - f_templatesync_04: specs_migration.py:227-229 specs-layout 执行后 unlink docs/specs_index.md，migrations.py:123 与 126 固定 specs-layout 先于 entity-storage 执行; duplicate_ids_migration.py:377 collect_tracked_project_files 显式追加 docs/specs_index.md 进入引用扫描; entity_storage_migration.py:2303 跳过条件只匹配 docs/specs/ 前缀，docs/specs_index.md 不以该前缀开头，故未被排除也不在 handled_rels 中; entity_storage_migration.py:2713-2715 第 9 步对 reference_updates 无条件 atomic_write_text，不复核目标是否已被前序迁移删除
+        - Impact: 若 specs_index.md 正文含命中精确路径映射的旧路径，引用更新会在索引已删除后用原子写把它重建，随后收敛校验再次报告 specs-layout 待办使整轮 apply 回滚，该类仓库永远无法一次同步成功
+        - Fix: 引用扫描排除 docs/specs_index.md（与其它已删旧布局文件同处理），或第 9 步写前复核文件仍存在且未被前序迁移声明删除
+        - Verification: static
+- [Low][90] .repo_template/scripts/template_sync/shared_files.py:435 — AGENTS.md 处理完成提示沿用旧标题协议说法，与两区合并实现不一致
+    - Sources: bundle_local_template_sync_migrations.md (f_templatesync_05)
+    - f_templatesync_05: shared_files.py:433-435 注释与 print 声称按标题协议处理：开发原则强制更新，目录规则交 agent 合并，项目介绍保留; agents_merge.py:35-43,76-94 实际实现是两区协议：项目区（begin 前）原样保留，模板区整块替换，不存在按标题强制更新开发原则或交 agent 合并目录规则的逻辑; sync.md:7 权威描述亦为两区规则：begin 前原样保留、begin/end 间整块替换、end 后不得有内容
+        - Impact: apply 输出误导操作者对 AGENTS.md 变更归属的判断（以为开发原则来自模板强制更新、目录规则待 agent 处理），审阅同步 commit 时可能错误处置项目区内容
+        - Fix: 将提示改述为两区协议结果（项目区保留、模板区已替换），删除标题协议旧注释
+        - Verification: static
+- [Low][70] .repo_template/scripts/template_sync/apply.py:278 — apply 门禁只跑 contract 标记测试，本仓随附套件无模板同步迁移的直接覆盖
+    - Sources: bundle_local_template_sync_migrations.md (f_templatesync_06)
+    - f_templatesync_06: context.py:31 CONSUMER_TEST_COMMAND 固定 pytest -q -m contract，apply.py:277-281 skip-tests 时只打印跳过提示; 本仓 .repo_template/tests 中仅 test_contract_suite.py 导入 gates/context 常量、test_format_exempt.py 导入 shared_files 的 format 助手；全仓 tests 搜索无 entity_storage_migration/apply/skills_links/state_root_migration 的导入或调用; entity_storage_migration.py 单文件 2756 行且含事务内十一步写盘，apply 事务回滚与迁移收敛路径均无对应集成测试模块
+        - Impact: 消费仓 apply 的契约门禁无法拦截迁移器、回滚与软链修复的回归，只能依赖同步后收敛校验兜底；工厂侧若另有测试本仓也无法核实覆盖
+        - Fix: 随附可分发的 contract 集成测试（临时消费仓跑 status/plan/apply、二次 apply 幂等、注入失败回滚、软链转换守卫），或确认工厂测试清单并记录发布门禁证据
+        - Verification: static
+- [Low][78] .repo_template/scripts/template_sync/entity_created_at_migration.py:53 — created_at 迁移反复丢弃已注入实体计划并重建全量计划，预检对每项迁移重复只读计算
+    - Sources: bundle_local_template_sync_migrations.md (f_templatesync_07)
+    - f_templatesync_07: entity_created_at_migration.py:50-56 \_entity_storage_converged 显式 replace(entity_plan=None) 后调用 entity_storage_migration_status，后者在无计划时走 build_migration_plan 全量构建（entity_storage_migration.py:2481）; preflight.py:40-42 已构建 entity_plan 供 entity-storage 使用，created_at 的 findings/blockers/execute 每次 \_build_plan 都再触发一轮全量实体扫描; migrations.py:74-75 blockers 对多数迁移以 write=False 再跑一遍 \_run，与 findings 阶段刚算出的结果重复（adr 的 git log 逐条取日期、workflow 全量扫描、specs 全量规划、goal 的 scan_tasks）; duplicate_ids_migration.py:193-198 同号候选逐条调用 first_added_timestamp 发起 git log 子进程
+        - Impact: status/plan/apply 在实体多或 git 历史长时重复数轮全量扫描与子进程调用，耗时随历史线性放大且每次 git 调用上限 30s，慢机上可能触发超时误报为数据阻断
+        - Fix: 按工作区指纹缓存单轮预检内的收敛结论与各迁移 findings，created_at 收敛判断复用预检计划并仅在 entity-storage 执行后的终态重建一次
+        - Verification: static
+- [Low][80] .repo_template/scripts/template_sync/reviews_migration.py:90 — review 目录为软链时计划仍列为删除候选，执行 rmtree 抛错使整轮同步靠回滚收场
+    - Sources: bundle_local_template_sync_migrations.md (f_templatesync_08)
+    - f_templatesync_08: reviews_migration.py:31-33 _dirs 以 path.is_dir() 收集 review_\*，未排除 is_symlink 的条目，与 workflow/entity 收集器拒绝软链目录的守卫不一致; reviews_migration.py:86-90 执行先 move 保留项再对删除候选 shutil.rmtree(path)，对指向目录的软链 rmtree 抛 OSError 而非解除链接; reviews_migration.py:73-78 status 直接以计划的 deletions 作为待删除清单输出，不校验候选可删除性
+        - Impact: 只要有一个超量 review\_\* 是软链目录，plan 宣称将删除、apply 却在已搬移保留目录后失败并整体回滚，每次同步重复同一失败点且错误信息不指向软链候选
+        - Fix: \_plan_reviews 排除或显式阻断软链 review 目录（软链删除候选改用 unlink 解除链接），status 将其列为人工处理项而非可自动删除
+        - Verification: static
+- [Low][85] .repo_template/scripts/repo_cleanup.py:587 — apply_delete 对越出仓库的路径（resolved_rel 为 None）放行删除，纵深防线失效
+    - Sources: bundle_local_template_tests_docs_skills_misc.md (f_templatemisc_02)
+    - f_templatemisc_02: .repo_template/scripts/repo_cleanup.py:583-588 target.resolve() 相对仓库根失败（ValueError）时 resolved_rel 置 None，随后仅当 resolved_rel is not None 且受保护才跳过，越界路径直接穿过; .repo_template/scripts/repo_cleanup.py:593-601 随后对该 target 执行 shutil.rmtree 或 unlink，无仓库边界复核; .repo_template/scripts/repo_cleanup.py:589-591 注释声称该检查是防止调用方传入未经 collect 过滤 hits 的二次防线，但含 ../ 或绝对路径的伪造 hits 不受保护（现有伪造用例只覆盖 local/ 路径）; .repo_template/tests/test_repo_cleanup.py:264-269 伪造 hits 防线用例仅覆盖 local/backup 与 local，未覆盖穿越/绝对路径
+        - Impact: CLI 路径因重扫生成仓内路径暂不可达，但 apply_delete 作为公开函数被测试与未来调用方直接使用时，伪造或损坏的 hits 可删除仓库外文件/目录，与函数自身声明的二次防线矛盾
+        - Fix: 解析失败（越界）应与受保护命中同等对待直接跳过；在 \_is_protected 之外增加显式 inside-repo 校验，或将 resolved_rel 为 None 视为拒绝并记录；补充 ../ 与绝对路径伪造 hits 的回归用例
+        - Verification: static
+- [Low][85] .repo_template/scripts/render_review_prompts.py:177 — linked_spec_summary 的关联 spec 路径未经仓库边界校验即读取
+    - Sources: bundle_local_template_tests_docs_skills_misc.md (f_templatemisc_03)
+    - f_templatemisc_03: .repo_template/scripts/render_review_prompts.py:177-179 从 task.md 正文取关联 spec 行后直接拼 repo.root/linked 并调用 load_spec，无 resolve/相对性/目录校验; 对照同文件 :274-281 fm 的 spec_path 有反斜杠拒绝、绝对路径拒绝与 resolve_repo_path 越界拒绝，两条 spec 路径入口强度不一致; .repo_template/scripts/repo_task/specs.py:106-112 load_spec 直接 path.read_text，不做仓库边界检查，绝对路径或 ../ 路径均可读到仓外 spec 形态文件并将标题/tasks 注入 prompt
+        - Impact: task.md 指向仓外路径时渲染器读取仓外文件（或因解析失败整次渲染中止）；路径安全保证在该入口缺位，与 render 其余入口的严格校验不一致
+        - Fix: linked 先经 resolve_repo_path 校验为仓库内相对路径，并限制在 docs/specs/ 下；绝对路径、含 .. 逃逸或仓外软链目标时明确报错或按无关联 spec 处理
+        - Verification: static
+- [Low][75] .repo_template/scripts/render_review_prompts.py:108 — --out-dir 的 docs/tasks 落点判定大小写敏感，macOS 上可绕过
+    - Sources: bundle_local_template_tests_docs_skills_misc.md (f_templatemisc_04)
+    - f_templatemisc_04: .repo_template/scripts/render_review_prompts.py:108 以 rel.parts[:2] == (docs, tasks) 精确比较判定禁止落点，未做大小写折叠; .repo_template/scripts/md_format.py:71-74 同类黑名单判定明确做 segment.casefold，注释说明大小写不敏感文件系统上变体不得绕过，render 未采用同等口径; .repo_template/docs/usage.md:143 声明支持 macOS（默认大小写不敏感 APFS），Docs/Tasks 变体 resolve 后仍指向同一目录却不被拦截; .repo_template/tests/test_tooling_guards.py:93-119 仅覆盖 docs/tasks、docs/tasks 本身与仓外绝对路径，无大小写变体用例
+        - Impact: 以 Docs/Tasks 等变体传 --out-dir 时 prompt（含 task_dir/repo_root 本机绝对路径）被写入任务目录并可能随任务提交，恰是该检查 docstring（:94-95）要防止的泄漏
+        - Fix: 判定改为大小写折叠后比较首两段（与 md_format.\_is_blacklisted 同口径），并补充 Docs/TASKS 变体回归用例
+        - Verification: static
+- [Low][85] .repo_template/scripts/md_format.py:137 — md_format 回滚对被删除/替换为非普通文件的情况静默跳过，与不静默跳过契约矛盾
+    - Sources: bundle_local_template_tests_docs_skills_misc.md (f_templatemisc_05)
+    - f_templatemisc_05: .repo_template/scripts/md_format.py:127-142 \_restore_snapshots 仅在 path.is_file() 且内容不同时恢复，文件被删或被替换为目录时既不恢复也不记入 failures; .repo_template/scripts/md_format.py:128-131 docstring 明示不允许静默跳过单个恢复失败、调用方必须把全部失败列入 MdFormatError; .repo_template/scripts/md_format.py:202-212 调用方按 failures 拼已回滚文案，静默跳过时文案声称的回滚计数与实际未恢复文件不符
+        - Impact: 格式化中途失败且某文件已被 md_kx 删除或替换时，错误信息谎报已回滚，丢失文件不被报告，违反本模块自己的回滚保证
+        - Fix: is_file 为假或路径类型变化应记入 failures 并在异常信息中列明；恢复计数以实际成功写回为准
+        - Verification: static
+- [Low][90] .repo_template/scripts/skill_registry.py:317 — skill_registry --write 以截断写直写 usage.md，违反统一原子写声明
+    - Sources: bundle_local_template_tests_docs_skills_misc.md (f_templatemisc_06)
+    - f_templatemisc_06: .repo_template/scripts/skill_registry.py:316-317 --write 分支用 Path.write_text 就地截断重写，无临时文件、无 fsync、无失败恢复; .repo_template/docs/architecture.md:114 声明全部权威文件写入统一使用 repo_task.documents.atomic_write_text（tmp+fsync+os.replace）; .repo_template/scripts/findings.py、spikes.py 等同类入口经 \_id_scan 发布原语原子落盘，唯独 registry 生成表回写是裸 write_text
+        - Impact: 写入中途崩溃/断电会把消费仓 usage.md 留在截断状态，且生成表与正文不一致难以察觉，与模板声称的原子写不变量不符
+        - Fix: 改经 repo_task.documents.atomic_write_text 写回，或复用同一发布原语；保持 --write 与无参校验的字节级一致性不变
+        - Verification: static
+- [Low][95] .repo_template/docs/usage.md:110 — 触发分层散文遗漏 omni-bot-api，公开技能计数与 registry 不符
+    - Sources: bundle_local_template_tests_docs_skills_misc.md (f_templatemisc_07)
+    - f_templatemisc_07: .repo_template/skills/registry.json:4-55 共 11 个 public 技能，其中 model_invocable=false 的公开技能为 omni-bot-api、task-auto-run、task-draft-run、task-todo-run 共 4 个; .repo_template/docs/usage.md:110 称仅 3 个公开执行入口设置 disable-model-invocation 与 openai.yaml 门禁、其余 7 个公开技能可自然语言触发，合计只覆盖 10 个公开技能; .repo_template/skills/omni-bot-api/SKILL.md:4 设置 disable-model-invocation: true 且存在 agents/openai.yaml，usage.md:86 生成表亦正确标注仅显式入口，唯独散文计数遗漏
+        - Impact: 读者按散文误判 omni-bot-api 可被模型自动触发，与其显式入口契约及生成表冲突；同一规则双处定义已发生漂移
+        - Fix: 散文改为 4 个公开显式入口（含 omni-bot-api）/ 7 个可自动触发，或直接引用生成表不再手写计数
+        - Verification: static
+- [Low][95] .repo_template/skills/repo-cleanup/SKILL.md:16 — repo-cleanup 技能引用不存在的 sync.md 章节「同步准备与 apply 事务」
+    - Sources: bundle_local_template_tests_docs_skills_misc.md (f_templatemisc_08)
+    - f_templatemisc_08: .repo_template/skills/repo-cleanup/SKILL.md:16,19 两次引用 .repo_template/docs/sync.md「同步准备与 apply 事务」作为事务与清理边界依据; .repo_template/docs/sync.md 实际章节为 AGENTS.md 同步分区协议、apply 内置迁移、v3 统一并轨、其它内置迁移、testing.md 单块门禁迁移、同步版本基线与回滚，无该章节（全文 grep 仅技能内两处出现该词）
+        - Impact: 执行清理的 agent 按指示查找不存在的章节，事务/清理边界依据落空，只能凭技能内简述操作
+        - Fix: 改为引用 sync.md 现行章节（如 apply 内置迁移/同步版本基线与回滚）或将清理边界直接写在技能/usage 内并删除死引用
+        - Verification: static
+- [Low][80] .repo_template/scripts/export_template.py:105 — export_template 的 git 子进程缺超时与受控环境，可被宿主 GIT\_\* 重定向
+    - Sources: bundle_local_template_tests_docs_skills_misc.md (f_templatemisc_09)
+    - f_templatemisc_09: .repo_template/scripts/export_template.py:104-113 git() 与 archive 调用均未传 timeout 与 env，宿主 GIT_DIR/GIT_CONFIG\_\* 会改变实际仓库（如 GIT_DIR 覆盖 -C 的发现结果）; .repo_template/scripts/export_template.py:134-151 bootstrap 的 git init/install-hooks/init 子进程同样无超时; 同仓 \_id_scan/md_format/repo_cleanup/repo_state 已统一使用 git_ops.controlled_git_env 且带 30s 超时（test_tooling_guards.py:132-142 锁定单源），export_template 是该收敛之外的例外
+        - Impact: 在污染环境变量的宿主中导出可能从错误仓库打包或因 git 交互挂起无限等待，与工具链其余入口的受控执行口径不一致
+        - Fix: git 调用统一走 controlled_git_env（含 GIT_TERMINAL_PROMPT=0）并加显式超时；bootstrap 同理
+        - Verification: static
+- [Low][80] .repo_template/hooks/pre-commit:66 — pre-commit 对非 IdScan/MdFormat 异常无单行 fail-closed 收口，与 commit-msg 口径不一
+    - Sources: bundle_local_template_tests_docs_skills_misc.md (f_templatemisc_10)
+    - f_templatemisc_10: .repo_template/hooks/pre-commit:25 模块级直接 RepoContext.for_root(Path.cwd())，解析失败在 main 之外以 traceback 终止; .repo_template/hooks/pre-commit:66-69 受管 Markdown 校验对 raw 条目做 strict zip 与五元 unpack，形状异常抛 ValueError 无捕获; .repo_template/hooks/pre-commit:144-176 main 仅捕获 IdScanError 与 MdFormatError，其余异常直接 traceback; 对照 .repo_template/hooks/commit-msg:46-51 明确注释 hook 必须单行报错不打印 traceback 并统一兜底，pre-commit 未对等
+        - Impact: 异常路径下提交者看到完整 traceback 而非可定位的单行拒绝原因，阻断结论与恢复指引缺失；虽仍非零退出（fail-closed 未破），但与同目录 hook 的可观测性契约不一致
+        - Fix: 将上下文解析与 main 入口统一收进与 commit-msg 相同的异常收口（TaskDataError/OSError/兜底 Exception 单行报错返回 1），或抽共享启动层
+        - Verification: static
+- [Low][92] docs/blueprint/testing.md:46 — test_cmd 硬编码本机工具链绝对路径，与 doctor_cmd 的环境变量检查不一致
+    - Sources: bundle_local_docs_current_root.md (f_docscurrent_06)
+    - f_docscurrent_06: 第 28-29 行 doctor_cmd 要求 JAVA_HOME/ANDROID_HOME 环境变量已设置且可用; 第 46 行 test_cmd 却把 JAVA_HOME/ANDROID_HOME 覆写为本机 Homebrew 绝对路径常量（路径类型为本机安装前缀，不复制原文）; README.md:39-45 只写明 JDK 17 与 SDK 35，未规定该安装前缀
+        - Impact: 在其他机器或 CI 上 doctor 通过而 test_cmd 因路径不存在或版本不对失败，门禁可移植性与自检结论互相矛盾
+        - Fix: test_cmd 改为直接使用 doctor_cmd 已校验的 JAVA_HOME/ANDROID_HOME，仅在注释中给出 Homebrew 安装示例
+        - Verification: static
+- [Low][75] README.md:29 — 开放 API 与风险拦截契约在多处全文重复定义，违反单一权威规则并已出现口径漂移
+    - Sources: bundle_local_docs_current_root.md (f_docscurrent_07)
+    - f_docscurrent_07: 同一契约在 README.md:29-35、docs/guides/open_api.md:15-19、docs/specs:58-63、docs/blueprint/architecture.md:54,67 与 decisions 文件中各自完整复述鉴权、409 互斥、两类停手与关闭后放行清单; guides 第 23 行已声明 SKILL.md 含全部端点与处理规则，但其余文件仍全文复述而非摘要加链接; 暴露面表述已在决策与入口文档间漂移（见 f_docscurrent_03），显示多源复述的同步成本
+        - Impact: 任一处改契约时其余复述点容易漏改，长期规格、架构与用户指南会各自给出过期行为，读者无法确定哪一份为权威
+        - Fix: 指定 SKILL.md 为端点契约权威、决策文件为监听面权威、spec 为产品行为权威，其余位置只保留摘要与相对链接
+        - Verification: static
+- [Low][80] docs/blueprint/architecture.md:50 — 架构章节一处路径不存在且两条 findings 证据停留在改名前标识符
+    - Sources: bundle_local_docs_current_root.md (f_docscurrent_08)
+    - f_docscurrent_08: 第 50 行所写 src/app/agent 路径在工作区不存在，实现位于 src/app/src/main/java/com/aiou/agent 路径下; docs/findings/d0004:12 与 d0005:12 的证据仍使用改名前的旧服务/旧包标识符（类型为历史标识符，不复制原文），但两条目均标注现状有效且未注明改名映射; 其余本单元相对文件链接死链为 0，属正文手写路径而非 Markdown 链接漏检
+        - Impact: 按图索骥的检索与代码定位失败，findings 的历史证据无法与现行源码直接对应，削弱其作为跨 task 复用依据的可核查性
+        - Fix: 修正第 50 行路径为现行源码根路径，并在 d0004/d0005 证据后注明历史标识符与现行对应的改名映射
+        - Verification: static
+- [Low][75] .gitignore:17 — .gitignore 只忽略单一路径的 secrets.h，未覆盖约定文字所指的其他位置副本
+    - Sources: bundle_local_docs_current_root.md (f_docscurrent_09)
+    - f_docscurrent_09: .gitignore:17 仅忽略 src/firmware/hid_bridge/secrets.h 一条精确路径; docs/blueprint/conventions.md:32 以无路径限定方式要求不提交 secrets.h; 只读 git check-ignore 核查：仓库根或 src 下的同名文件均未被忽略；项目已知位置 .env 系列、keystore、local.properties 与 /local/ 目录均已被覆盖
+        - Impact: 开发者若把含真实令牌的固件凭据头误放到其他目录，该文件可被直接提交而无忽略门禁提示
+        - Fix: 将忽略规则扩展为覆盖任意位置的该文件名（保留 secrets.example.h 例外即可），并确认已跟踪的测试替身文件不受影响
+        - Verification: static
+- [Low][95] docs/tasks/t0011_receiver_tls_accept/review_code.md:119 — 绝对本地路径残留 8 处/5 文件，泄露本机目录布局（仅报位置与类型，未复制路径原文）
+    - Sources: bundle_local_docs_tasks_early.md (f_docstasks_e_04)
+    - f_docstasks_e_04: 脚本扫描 /Users/ 绝对路径共 8 处：docs/tasks/t0011_receiver_tls_accept/review_code.md:119、docs/tasks/t0029_template_cleanup_pyd/task.md:60、docs/tasks/t0036_app_ble_hid_input_bridge/review_code.md:102,143,183,217、docs/tasks/t0061_firmware_tap_hold_duration_stabilization/progress.md:39,41; 类型为本机用户名+工具链/仓外模板目录绝对路径（pytest/python shim/Arduino 库目录等），非仓内相对路径; 同扫描负结论：真实邮箱 0、token=赋值长值 0、sk- 0、私钥头 0；t0056 两处 MAC 为 aa:bb:cc:dd:ee:01 占位地址；6 处 Bearer 正则命中经掩码复核为中文普通词误报，无秘密原文
+        - Impact: 仓内含 LICENSE，绝对路径随仓分发暴露个人用户名与本地工具链布局，属低风险隐私残留
+        - Fix: 将绝对路径改为仓内相对路径或脱敏占位（如 <local-python>/pytest），逐处订正
+        - Verification: static
+- [Low][90] docs/tasks/t0034_esp32_mic_wake_ble_audio/progress.md:65 — 模板占位残留：17 个 dropped 收尾报告未填、t0034 done 结果行未填、4 个 done 残留 Round N 模板表
+    - Sources: bundle_local_docs_tasks_early.md (f_docstasks_e_05)
+    - f_docstasks_e_05: 17 个 dropped 任务（t0063-t0079）progress.md 收尾报告均含待执行时填写与结果：全部满足 / 未满足 如 docs/tasks/t0063_hid_session_release/progress.md:45-53，关闭原因为 front matter note 的 transferred to t0006-t0022 combined; docs/tasks/t0034_esp32_mic_wake_ble_audio/progress.md:65 已 done 的结果行仍为模板占位全部满足 / 未满足（同段测试/黑盒/review 已填写）; Round N (YYYY-MM-DD...) 模板表连同 t000_code_f001 示例行残留于 4 个 done 任务：t0007、t0034（:52-58）、t0039、t0043 的 progress.md
+        - Impact: 已关闭任务的收尾报告自相矛盾（占位未决 vs front matter done/dropped），单读正文无法判定最终结果
+        - Fix: dropped 收尾改为 transferred 目标与闭环说明；t0034 结果行按实际填写；删除 4 个 done 中未使用的 Round N 模板段
+        - Verification: static
+- [Low][90] docs/tasks/t0005_app_capture_resilience/progress.md:33 — 代码路径引用 211 个现已不存在（1879 处，主因 com.aifei→com.aiou 包更名与 Mac 脚本删除），无迁移备注
+    - Sources: bundle_local_docs_tasks_early.md (f_docstasks_e_06)
+    - f_docstasks_e_06: 脚本对反引号 src/tests/scripts/docs/.repo_template 路径逐一存在性核对：存在 1962 处、不存在 1879 处共 211 个不同路径，其中 com/aifei 包路径 101 个不同路径（如 t0005 progress.md:33-34 的 com.aifei.agent frame_throttle/reconnect_backoff，现状包名为 com.aiou、com/aifei 目录不存在）; 高频失效路径：tests/e2e/e2e_agent.py 242 处、tests/unit/test_e2e_agent.py 202 处、scripts/agent_runtime.py 157 处、scripts/screen_receiver.py 30 处，均为已删除的 Mac 侧脚本; 注：done 任务正文中的路径在历史时点真实存在，此项问题在引用不可达且无 aifei→aiou/脚本迁移说明，而非历史造假
+        - Impact: 按路径追溯历史证据大面积落空，读者无法区分已更名、已删除与笔误三类失效
+        - Fix: 在受影响任务或单元索引加一页路径迁移注记（com.aifei.agent→com.aiou.agent、已删 Mac 脚本清单与替代入口），不改写历史证据原文
+        - Verification: static
+- [Low][85] docs/tasks/t0062_app_unit_test_boundaries/task.md:1 — t0062 done(direct) 的 task.md 无契约区与 AC，豁免依据仅见 progress.md
+    - Sources: bundle_local_docs_tasks_early.md (f_docstasks_e_07)
+    - f_docstasks_e_07: docs/tasks/t0062_app_unit_test_boundaries/task.md 全文 9 行仅背景（来源 t005 遗留、p001 迁移），无契约区/验收标准，脚本核对 60 个 done 中仅此 1 个无 AC 编号; 豁免说明在 progress.md:47-49（历史直修迁移、AC 判定草稿直修不适用、delivery_mode=direct），其余 59 个 done 任务均有 AC 且全部勾选、无未勾选 AC
+        - Impact: 单读 task.md 无法得知该 done 的验收口径与验证方式，与契约区非空约定不一致
+        - Fix: 在 task.md 顶部补迁移横幅，写明 direct 豁免依据、替代验证（定向单测）与 p001 闭环结论，与 progress.md:46-49 一致
+        - Verification: static
+- [Low][90] docs/tasks/t0136_risk_handoff_classification_edges/handoff.json:12 — 四个done任务的handoff与progress收尾review字段停留在中间轮次，与最终PASS回执矛盾
+    - Sources: bundle_local_docs_tasks_late.md (f_docstasks_l_03)
+    - f_docstasks_l_03: t0136 handoff.json:12与progress.md:75称实施侧未派review、未finish、未提交，但progress status=done且review_code.md终轮verdict（:152）与review_test.md终轮verdict（:127）均为PASS; 同形：t0120 handoff.json:12记Round 2复核中、t0122 handoff.json:12记test待Round 3复核、t0128 handoff.json:12记Round 3复核中，三者review文件终轮verdict均为PASS且status均为done
+        - Impact: 单读handoff或progress收尾者会误判任务未交付、评审挂起，与状态权威及最终review回执矛盾，削弱回执可审计性
+        - Fix: 收尾report的review字段在finish后追加轮次时同步刷新，或由handoff生成逻辑以review文件终轮verdict为准重写；存量四处加订正注记指向终轮PASS
+        - Verification: static
+- [Low][85] docs/tasks/t0127_dual_peripheral_mic_and_micless/progress.md:123 — 两项done收尾遗留只写建议后续处理、未登记follow-up tid
+    - Sources: bundle_local_docs_tasks_late.md (f_docstasks_l_04)
+    - f_docstasks_l_04: t0127 progress.md:123收尾遗留记AC-0004双实物形态与烧录新固件后真机复验，其handoff follow_up_tasks仅t0138（路由文案与协议清理），无设备验收承接任务; t0128 progress.md:83收尾遗留记--seed 20261209触发端侧密码框风险停手、建议独立task复核，其handoff follow_up_tasks仅t0137（死代码与测试缺口）; t0129-t0142存档与现行testing.md中未见该seed复核或双形态实物复验的登记；两处收尾模板本身要求遗留只写tid引用
+        - Impact: 已豁免的deploy实测与种子回归停手两项残余风险无承接任务，后续排期无法按follow-up链发现，易长期悬空
+        - Fix: 为两项遗留各立draft任务并回填t0127/t0128的follow_up_tasks与progress遗留引用，或明确标注不再追踪的理由与风险接受记录
+        - Verification: static
+- [Low][85] docs/tasks/t0133_vlm_probe_cancel_and_profile_edit_ui_coverage/progress.md:37 — t0133真机留证自述切换默认输入法绕过英文注入边界，且同行证据文件名错误
+    - Sources: bundle_local_docs_tasks_late.md (f_docstasks_l_05)
+    - f_docstasks_l_05: AGENTS.md真机边界要求英文任务按词输入并回读、中文任务不得通过切换系统输入法绕行，用户输入法设置未经同意不得擅改; t0133 progress.md:37自述临时切换搜狗英文模式逐字段输入、完成后还原微信输入法；review_test.md:35指出输入法还原仅见实施侧自述、无证据文件，终轮后仍未见settings回读证据入仓; 同行引用回放日志为probe_server.log，实际入仓文件为device_evidence/probe_server.txt（device_evidence/README.md:9亦作.txt），按.log查找落空
+        - Impact: 后续真机操作可能照此例切换默认输入法；还原无仓内证据不可审计，错误文件名使回放日志证据链断一环（已自述还原、对象为临时探针配置，故low）
+        - Fix: 存档勘误日志文件名为.txt；后续英文输入按AGENTS按词注入或请用户输入，确需切换输入法须事前取得同意并将切换/还原的settings回读入仓
+        - Verification: static
+- [Low][85] docs/tasks/t0118_ble_hogp_reconnect_and_hid_readiness_split/progress.md:96 — t0118 deploy验收证据仅存.scratch临时区，仓内不可复现
+    - Sources: bundle_local_docs_tasks_late.md (f_docstasks_l_06)
+    - f_docstasks_l_06: t0118 progress.md:96/:102将HOGP与input的dumpsys摘要、任务截图保存在.scratch/t0118_device_verify/，review_code.md:82据此判AC-0005 TICK-VALID（trust_prior，无法离线独立复验）; .scratch为gitignore临时草稿区且默认可清理，当前工作树该目录不存在、git ls-files无入仓副本; 对照t0129/t0133/t0135已将脱敏dumpsys、UI转储与observation等证据入仓device_evidence/evidence目录，t0118未采用同一入仓模式
+        - Impact: 该任务真机验收证据随临时区清理即不可恢复，后续追溯HOGP终态与分裂态结论只能依赖prose自述
+        - Fix: 将t0118终态dumpsys摘录与任务截图脱敏后补入该任务device_evidence并在progress链接，或在收尾报告明确登记证据已不可复现与trust_prior边界
+        - Verification: static
+- [Low][90] docs/tasks/t0141_handoff_stale_branch_gate_failure/task.md:5 — t0141 dropped存档的task.md保留未填模板占位符，收口依据只在progress note
+    - Sources: bundle_local_docs_tasks_late.md (f_docstasks_l_07)
+    - f_docstasks_l_07: t0141 task.md:5-9的现象/影响/根因/测试缺口/线索五项均为{中文模板占位符}原文，无实际内容; 真实登记内容仅见progress.md:19的note与:32的dropped记录（handoff分支失效与Phase2刷新收口），status=dropped/obsolete; 脚本扫描63个task.md：除代码语法花括号外，仅此一例保留中文模板占位符
+        - Impact: 单读task.md无法得知该条目为何创建与为何作废，与同批dropped任务以正文+note双处留痕的惯例不一致
+        - Fix: 将note中的现象、影响、根因与测试缺口回填task.md背景五项，或显式标注未填写原因，使作废依据在spec本体自洽
+        - Verification: static
+- [Low][80] README.md:105 — README仍称INMP441待到货后补验并引用已dropped的t0095，与后续到货调通记录矛盾
+    - Sources: bundle_local_docs_tasks_late.md (f_docstasks_l_08)
+    - f_docstasks_l_08: README.md:105称接麦后声学唤醒、收音清晰度与录音并发待INMP441到货后补验，并以docs/tasks/t0095_t034_device_audio_verify/task.md为出处; t0095 progress.md:20的note记dropped(combined)合并入t0127：重购INMP441已随t0119真机调通离线识别；t0119 handoff黑盒记最终APK经外设麦克风离线转写并完成任务; 边界：唤醒触发率与双形态并发的剩余实测在t0127 AC-0004豁免后仍属遗留（见f_docstasks_l_04），问题在待到货的事实表述与引用已作废任务，而非剩余子项本身
+        - Impact: 接手者会重复采购/等待已到货硬件，或误判接麦链路从未调通；引用dropped任务作现行出处亦不符合状态权威
+        - Fix: 将README.md:105改述为麦克风已到货并随t0119调通、剩余触发率与双形态并发实测未验，并改引t0127 AC-0004豁免记录与遗留登记
+        - Verification: static
+- [Low][90] src/app/src/debug/java/com/aiou/agent/bridge/BleHidDebugReceiver.kt:161 — debug 变体直调 PointerExecutor/TextInputRouter 与 Type 级联 TOCTOU 绕过 PeripheralActuator.execute 单点护栏
+    - Sources: bundle_followup_q_architecture_01.md (f_followup_arch01_01)
+    - f_followup_arch01_01: src/app/src/debug/java/com/aiou/agent/bridge/BleHidDebugReceiver.kt:114 自建 PointerExecutor，161 tap、166/181 longPress、186 swipe、197/202 textRouter.dispatch、206 submit、209 client.send(任意command)、320 activePointer().longPress 全部不经 PeripheralActuator.execute（266 demo 路径除外）; src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:1390 activePointer()、1391 activeTextRouter() 为 Host 暴露接缝，main 内零调用方，debug 268-269,318 为唯一消费者; src/app/src/main/java/com/aiou/agent/input/text_input_router.kt:58-59 PointerExecutorTapper 转发，116,123,141,271,275,291,525,542 pointer.tap/longPress 在 Type/Key 的 execute（peripheral_actuator.kt:424,441）入口检查之后数秒逐次发生；202-209 密码预检仅 dispatch 入口，271,275 submit 无锁屏/密码/自身界面复核
+        - Impact: debug 构建中经 ADB 广播（token 文件门）可直发任意指针/文本/客户端命令，完全绕过拟收敛到 PeripheralActuator.execute 的快照/锁屏/自身界面/DEV_TEST 护栏；main/release 三链本身无此绕行。Type 级联在入口检查后数秒内逐次 tap（粘贴菜单轮询、软键盘逐键、submit），窗口内画面若切至锁屏/密码框/自身界面，后续点击无法复核，存在误触残余；因密码预检与级联回读在入口、窗口以用户在级联数秒内改变画面为触发条件，实际可达性低。
+        - Fix: 删除或收窄 Host 的 activePointer()/activeTextRouter() 暴露；debug 直调改走 actuator.execute，或对 PointerExecutor/TextInputRouter 构造注入同一 Host 自有 guard provider；Type 级联在每 tap/submit 前复核新鲜快照（锁屏/密码/自身界面/作用域），复核失败走 BlockRecoverable/BlockRiskImmediate 语义终止。
+        - Verification: static
+- [Low][35] src/app/src/main/AndroidManifest.xml:33 — allowBackup=false与dataExtractionRules在targetSdk35的确切生效范围证据不足
+    - Sources: bundle_followup_q_architecture_03.md (f_followup_arch03_03)
+    - f_followup_arch03_03: src/app/src/main/AndroidManifest.xml:33-34 allowBackup=false与dataExtractionRules共存，src/app/build.gradle.kts:12-13 targetSdk=35; src/app/src/main/res/xml/data_extraction_rules.xml:3-8 cloud-backup与device-transfer两节均仅exclude sharedpref，无file域排除; src/app/src/main/java/com/aiou/agent/agent/standalone_agent_host.kt:460 runtime_logs位于filesDir，与secret_store.kt:97密钥快照noBackupFilesDir不一致; docs/reviews/review_20261209_231201/bundle_local_app_build_manifest_debug.md:67明记未真机验证device-transfer是否受allowBackup=false影响，:94断言其独立生效；bundle_local_agent_host_vlm_storage.md:70记确切范围未实测；全仓无官方文档引用与真机备份转移记录
+        - Impact: 子问insufficient：若allowBackup=false同时压制两域则runtime_logs不外移，若仅压制云备份则device-transfer按规则文本含file域runtime_logs、可随换机迁移明文截图与goal/raw_response，两种读法仓内并存不可由静态证据判定；此未决项不改变必须收口的主结论。
+        - Fix: 随统一收口消除歧义：日志移noBackupFilesDir或两节同步加file域runtime_logs exclude；以真机adb backup与换机转移核对allowBackup=false对两域的确切范围后再定案。
+        - Verification: static
+- [Low][90] src/app/src/main/java/com/aiou/agent/agent/local_agent_runtime.kt:65 — TIME 上限仅步首检查且 decide 不接收剩余预算，单步可使总时长超预算约 95 至 123 秒
+    - Sources: bundle_followup_q_system_properties_01.md (f_followup_sys01_01)
+    - f_followup_sys01_01: src/app/src/main/java/com/aiou/agent/agent/local_agent_runtime.kt:61-68 TIME/BOTH 仅在 while 步首查 maxDurationMs，:120 decide 同步阻塞调用且无截止时刻传递（维持 f_agent_host_vlm_11）; src/app/src/main/java/com/aiou/agent/agent/vlm_client.kt:100-105 生产默认 connectTimeout=15s、writeTimeout=30s、readTimeout=90s、callTimeout=95s，单次 decide 静态上界 95s; 成功路径叠加常量：on_demand_capture.kt:74,149 取帧超时 3000ms；vlm_protocol.kt:652 Wait 解析上界 5000ms、:568-572 长按≤3000ms、:713 滑动≤2000ms，连发至多 4 步另计≤20s；agent_contracts.kt:103 frameTimeoutMs=5000ms 回读等新帧
+        - Impact: 静态上界（无真机证据）：跨越截止时刻的单步独占 decide 95s，墙钟上界约预算+95s（transport 至预算+123s 成功连发路径），即 10^2s 量级；最小预算 30s（agent_config.kt:101）时总墙钟达 125~153s、约 4~5 倍用户设定上限，默认 300s 预算超约 32%~41%。断网停摆本身 fail-closed（无迟到/重放执行），问题限于用户时间上限被单步调用与步首检查间隔突破。
+        - Fix: 为 decider 注入任务截止时刻，VlmClient 按 min(callTimeout 95s, 剩余预算) 设置单调用 callTimeout，并在 decide 返回后、执行连发前增一次剩余预算复查，超支即以 max_time 终态停机。
+        - Verification: static
+- [Low][80] src/build.gradle.kts:2 — 工具链三轨版本治理不一致（Android冻结压警告/ESP未钉死/Python高地板）且无升级预演门
+    - Sources: bundle_global_evolution.md (f_global_evolution_03)
+    - f_global_evolution_03: src/build.gradle.kts:2-3 AGP 8.5.2+Kotlin 1.9.24、gradle-wrapper.properties Gradle 8.7且无distributionSha256Sum，gradle.properties:8以android.suppressUnsupportedCompileSdk=35压制兼容告警，settings无verification-metadata/锁文件（f_appbuild_08/09）; src/firmware/build.sh:30 FQBN=esp32:esp32:esp32s3:...未带@4.0.0，而hid_bridge.ino:5与README均声明esp32:esp32@4.0.0、ble_hid.h:34的NimBLE行为假设绑定该core版本；build.sh仅在缺arduino-cli时提示安装4.0.0（:6），实际编译不校验已装core版本（f_firmware_07）; .repo_template/scripts/\_runtime.py:7-8 PYTHON_VERSION=3.15.2/MIN_PYTHON=(3,15,2)，全部模板入口经require_python()在低版本直接SystemExit(2)（:15-24），与testing.md doctor_cmd的环境变量检查、test_cmd硬编码本机绝对路径（f_docscurrent_06）并存，换机可用性无统一契约
+        - Impact: 任一工具链先行升级都会以大爆炸方式暴露兼容问题：Android轨需AGP/Kotlin/Gradle/compileSdk捆绑升级，ESP轨core跳版可能静默改变BLE/SR语义，Python轨地板使既有开发机整链不可用。演进条件：版本本身新旧不是缺陷，在无矩阵预演、无锁文件与版本门禁时，升级时机被上游EOL被迫触发而非主动排期。
+        - Fix: 将ESP core版本钉进FQBN或编译前校验并失败退出；Gradle wrapper加checksum锁定与依赖验证元数据；三轨各维护一张版本矩阵与一次预演构建记录，版本升级单独立task并以现有主机探针/Android测试为回归门，Python地板与doctor_cmd检查口径统一。
+        - Verification: static
+- [Info][92] src/app/src/main/java/com/aiou/agent/agent/semantic_actions.kt:99 — 存在无消费者的死成员：DEFAULT_CONTENT_RECT 与 diff 的 added/removedElements
+    - Sources: bundle_local_agent_decision_loop.md (f_agent_decision_loop_10)
+    - f_agent_decision_loop_10: src/app/src/main/java/com/aiou/agent/agent/semantic_actions.kt:99 private val DEFAULT_CONTENT_RECT 全仓搜索仅声明处一处，无引用; src/app/src/main/java/com/aiou/agent/agent/honest_receipt_diff.kt:52 addedElements/removedElements 在 :161/:191/:232 填充，但全仓无读取方
+        - Impact: 无功能影响；死载荷使维护者误以为下游消费结构增量，而实际信息已在 summaryText 中，徒增构造与字段理解成本。
+        - Fix: 删除 DEFAULT_CONTENT_RECT；added/removedElements 或接入真实消费者/测试断言，或删除字段并同步所有构造点。修复位置：semantic_actions.kt 与 honest_receipt_diff.kt ObservationDiff。
+        - Verification: static
+
+## Gaps
+
+None.
+
+## Limitations
+
+- 全程静态审阅：未运行构建、测试或真机复现，226 条 finding 均为源码证据（verification=static/suspected），运行行为未验证
+- 基线变化：初盘 252750f/1067 文件，审阅期间外部提交 dc722c4 新增 t0143 两文件，已重新盘点至 dc722c4/1069 文件并由原审阅者补审，受影响单元已更新
+- 盘点排除本轮 OUTDIR 自身与 .agents/skills、.claude/skills 目录符号链接（目标内容经 .repo_template/skills 审阅，链接解析行为未单列）；二进制对象(png/jpg/wav/mp4/gradle-wrapper.jar/JNI so/模型资产)按 bundle 规则排除，仅核对存在性与引用
+- docs_tasks 两单元为脚本逐文件核对加语义抽样，非逐字通读；敏感扫描为正则模式，未做 git 历史全量扫描，不能排除编码/拆分形态秘密
+- 主会话机械修正16个单元共167条 finding 的 severity 大小写为契约形式，语义未改；app_build 的 tests 视角 reason 由原审阅者补写
+- 分发形态(个人侧载/对外发布)与 GitHub 远端可见性未确认，影响 release 签名、HID_TOKEN 烘焙、明文暴露面与文档隐私类 finding 的评级，见 repository_summary 未知前提
+- 各单元 uncertainties 共120条，经 synthesis 处置2条后其余118条自动传播为最终限制
+- agent_decision_loop:0: 本轮全静态审阅未运行构建/测试，所有结论为源码事实或静态推断，运行事实未验证
+- agent_decision_loop:1: AvoidGuard globalRepeat 规则永不失效是否任务内永久黑名单的设计意图，单元内无规格确认（src/app/src/main/java/com/aiou/agent/agent/anti_repeat_guard.kt:136）
+- agent_decision_loop:2: 链内 Finish 将 priorChain 非空视为已推进可能是有意优化，现有测试仅覆盖表单错误拒绝后回读场景，未覆盖 Type(submit=false) 同链 Finish 与滑动未触底同链 Finish（src/app/src/main/java/com/aiou/agent/agent/agent_action_chain.kt:41）
+- agent_decision_loop:3: AgentState.decode 的强转假设在损坏/旧版快照下的实际触发概率与上层兜底行为未实测；静态可见下游 load 无 catch，但正常写入路径有往返自检（src/app/src/main/java/com/aiou/agent/agent/agent_state.kt:212）
+- agent_decision_loop:4: acquireStepFrame 在 cachedSignature 为 null 时接受任意签名复用缓存帧，无签名观察者下跨内容变化的 stale 风险是否可接受未在单元内说明（src/app/src/main/java/com/aiou/agent/agent/agent_observation_runtime.kt:20）
+- agent_decision_loop:5: HardStopController.reset 清空未执行回调的契约：单元外注册方（VLM/语音等）是否都保证注销、reset 时机是否可能在途未逐一追踪（src/app/src/main/java/com/aiou/agent/agent/hard_stop.kt:51）
+- agent_host_vlm_storage:0: 未运行构建、测试与真机，全部结论为static；AndroidKeystore与OkHttp平台语义仅按源码推断
+- agent_host_vlm_storage:1: allowBackup=false与dataExtractionRules在targetSdk35并存时的云备份及设备转移确切生效范围未实测，f_agent_host_vlm_01按提取规则文本仅排除sharedpref的条件影响报告
+- agent_host_vlm_storage:2: http端点是否需支持局域网自托管推理服务未在规格中明示，f_agent_host_vlm_06仅按密钥与截图机密性评级
+- agent_host_vlm_storage:3: 单元外AgentState.decode对noteEntries与部分数值字段的校验已查（agent_state.kt:70-135），不计入files_reviewed
+- agent_host_vlm_storage:4: LongPress语义目标默认坐标在运行链由上游SemanticActionResolver以fallbackX/Y解析（semantic_actions.kt:244-256），未发现直达执行器路径，不单列finding
+- agent_host_vlm_storage:5: RuntimeLogSinkAdapter以实例字段保存任务模型与baseUrl（runtime_log_store.kt:836-849），宿主每运行新建适配器（standalone_agent_host.kt:1856），同适配器并发复用不在本次证据范围
+- ui_settings_readiness:0: 静态审阅未构建/未运行测试、未真机复现：VLM 探测与删除并发、恢复断开失败等竞态结论基于代码时序推断，触发窗口需设备验证
+- ui_settings_readiness:1: 剪贴板敏感标记与 Token 字段在无障碍树/系统预览中的实际暴露程度依赖 Android 版本与 OEM 实现，未在 API 33+ 真机核对
+- ui_settings_readiness:3: Token 展示字段是刻意易用性设计还是遗漏，无单元内规格明文（spec 未纳入本单元 files），按凭据最小暴露原则报出
+- ui_settings_readiness:4: Collector 每渲染 assets.list/bondedDevices 的实际开销与 fsync 卡顿量级依赖设备存储状态，静态仅确认调用频次与主线程位置
+- ui_settings_readiness:5: 未做 git blame/历史归因，各 finding 为现行代码状态问题，不区分引入提交
+- ui_main_chat:0: ACTION_VIEW 唤醒链已确认（路由器+Manifest 上下文），但 triggerManualVoiceListen 内部在手机麦模式下是否必弹权限确认、是否会真实开录，未在本单元内静态追踪到底层
+- ui_main_chat:1: 单条记录 reply/notes 的长度上限、HistoryPruner 对用户可配 maxHistory 的设置页上限不在本单元，50 条默认上限之外的最坏构建规模无法静态确定
+- ui_main_chat:2: ReadinessCollector.collect 是否做文件/Binder 查询及其在主线程的耗时不在本单元，无运行测量数据
+- ui_main_chat:3: API30-34 真机边到边与导航栏图标明暗（themes 未设 windowLightNavigationBar）静态不可验；五份测试 sdk32 下该路径为空操作
+- ui_main_chat:4: 项目无成文 WCAG 等级目标，TalkBack 对 TextView 按钮与 24dp 徽章的实际播报/可达性需真机无障碍复核
+- ui_main_chat:5: RUNNING 态聊天流无条件追加用户气泡（chat_stream_renderer.kt:212-221）：运行起始记录是否已先落盘、是否会出现重复气泡，取决于上游 startGoal 的记录时序，不在本单元
+- service_capture_observer:0: 截图落盘保留周期/清理策略在 RuntimeLogStore（单元外），单元内无法确认过期截图是否按 t0122 策略清理
+- service_capture_observer:2: captureOnDemandShot 的上游调用线程与串行化未在单元内闭合：Host observation 与任务步 OnDemandFrameSource 可能并发，单元内无互斥证据
+- service_capture_observer:3: microphoneForeground 为普通 var（AiOuAccessibilityService.kt:53），上游 setMicrophoneForeground 调用线程未在单元内确认，跨线程可见性待上游核对
+- service_capture_observer:4: observeIndexed() 本身不判 locked（仅 snapshot 带 locked），锁屏时窗口节点是否外泄取决于上游 HostObservation.locked 的消费方式
+- service_capture_observer:5: 胶囊隐藏后是否等到下一帧合成、takeScreenshot 超时后迟到回调与胶囊恢复时序，Robolectric 影子无法验证，需真机确认
+- voice_asr_tts:0: 真机 AudioRecord READ_BLOCKING 在路由切换或设备停顿时的实际返回行为未静态可证：代码层不注册打断已确证，影响的是滞留时长而非缺陷存在，finding f_voice_04 的严重度需设备证据校准
+- voice_asr_tts:1: 固件对 CMD_LISTEN 在 muted 状态的语义（立即开麦、排队至解静音或忽略）不在本单元内：决定 f_voice_02 外设路径的自录程度，协调器内追问上下文被清已由源码确证
+- voice_asr_tts:2: 宿主侧 UI 在 SPEAKING_QUESTION 时是否禁用手动开麦与重开追问按钮不在本单元内：若宿主有门禁，f_voice_02 的触发面缩小，但协调器公开入口自身的守卫缺失仍存在
+- voice_asr_tts:3: 转写文本经 runGoal 与状态通知后的持久化策略在宿主与 runtime log store，不在本单元：单元内仅确证 PCM 不落盘、ASR 失败 detail 会进状态与日志
+- voice_asr_tts:4: vendor OfflineRecognizer/OfflineStream 的 ptr 非 volatile 且 finalize 与显式 release 无同步，本地引擎以 nativeLock 串行 recognize/release；GC finalize 线程与显式释放的并发双删需原生层证据，按审阅范围不以 vendor 上游质量计入 finding
+- voice_asr_tts:5: BOOT 请求事件由固件按 mic ready/absent 与强制手机麦模式决策后发出（t0127 约定），协调器 force=true 信任该事件；模式切换后延迟到达事件的竞态需固件时序证据
+- bridge_executor_input:0: WRITE_TYPE_NO_RESPONSE 时 Android 是否回调 onCharacteristicWrite 因 OEM 栈而异：BleGattTransport.writeOtaChunk 对无响应写仍等待 writeAck（最长 8 秒/块），静态审阅无法确认目标机型栈行为，需真机日志
+- bridge_executor_input:1: AndroidBleAbsProbe 仅凭 InputDevice 枚举与 descriptor 唯一性判定，不验证触控报告被系统实际接受；固件描述符变更或 Android HID 缓存陈旧时 SUPPORTED 缓存无运行时反馈失效路径，真机行为待验
+- bridge_executor_input:2: HOGP 就绪定义不一致：协调器以鼠标或触屏任一挂载即视为已挂载（含 SMP 落定跳过），探针只认直驱触屏；相对鼠标已挂载而触屏子节点未挂载的时序窗口在真机上的出现概率无法静态判定
+- bridge_executor_input:3: 无 id 裸回复（固件 err auth 等）在普通指令与急停并发时的路由优先级（普通槽优先于急停槽）仅在会话过期与混合在途极窄时序可达，静态无法确认频率与影响
+- bridge_executor_input:4: OtaTransport 生产适配（flushAck/waitRebootAndReconnect）与 BleBridgeSession 调用方补偿在单元外，OTA 重启回连的 12 秒自检截止与底层回复超时叠加总时长未在单元内闭环验证
+- bridge_executor_input:5: WebView/自绘密码框是否置 isPassword 或经 EditText 类名被识别依应用实现而定，inspectTargetField 忽略 targetPoint 只读当前聚焦节点，静态无法确认各类编辑器上的密码前检命中率
+- api_openapi:0: 固件对绝对模式 swipe 的 duration_ms 是否钳制不在本仓可见范围（PointerExecutor 仅原样下发字符串），f_api_04 的绝对模式影响需固件证据，相对模式 Thread.sleep 路径已静态确证
+- api_openapi:1: 急停对相对滑动 sleeper 的实际中断链：HardStopController 仅执行已注册取消回调，PeripheralActuator 注册回调是否中断 sleep 未在本单元静态闭合，f_api_04 的滞留时长需设备时序证据
+- api_openapi:2: replyTask 在 submitFollowUp 返回后才回写 running（open_api_controller.kt:260-272）：下游 scope.launch 异步与 VLM 延迟使并发回调竞态窗口极小，现有测试为手动回调，静态无法证明可达频率
+- api_openapi:3: firmware-upgrade 不持 gate（open_api_controller.kt:557-571）：下游 tryReserveOtaUpgrade 同步预留已挡实际并发，busy 检查后竞态回 400 而非 409 的可观察性取决于调度，未计入 finding
+- api_openapi:4: runtime-logs ".." 的实际可读面取决于设备 filesDir 下同名 task.json/steps.jsonl 是否存在及 reader 其他调用方，静态仅确证一级逃逸与固定文件名（f_api_07）
+- api_openapi:5: OpenApiEndpoints 接口名假设（wlan/ap/eth/tun 命名随设备/系统版本变化、IPv6-only Wi-Fi 回退回环而实际监听 IPv4），真机接口枚举证据不在静态范围；该问题仅影响展示面（f_api_02 证据已注明）
+- api_openapi:6: VLM base_url 指向私网/保留地址时经 probe/任务发往该地址是否应拦截属产品决策（自定义端点为既定功能，Skill 未声明私网禁令），且调用方须已持 Token，未以 SSRF 计入 finding
+- api_openapi:7: 鉴权失败/413 时未读请求体即关连接在不同客户端下响应丢失概率（未读数据触发 RST 与已发响应竞争）静态不可证；现有 HttpURLConnection 小体测试不能外推大体/慢客户端
+- app_build_manifest_debug:0: 任务禁止构建：未实测 assembleRelease 产物签名状态，无 signingConfig 结论基于静态缺失推断
+- app_build_manifest_debug:1: 未真机验证 device-transfer 是否受 allowBackup=false 影响，按 dataExtractionRules domains 默认包含语义推断
+- app_build_manifest_debug:2: adb shell 持有 DUMP 权限的实际授予范围未真机验证，仅依清单声明与既有 task 真机记录推断 debug 通道可用
+- app_build_manifest_debug:3: local.properties.example 的 hid.\* 键在单元构建文件中无消费者，是否被固件脚本或外部工具读取不在本单元范围确认
+- app_build_manifest_debug:4: 发布渠道实际签名方式（debug 签名或外部签名）在本单元文件中无记录
+- testapp_android:0: 静态审阅未跑构建/测试：getSendingUid 等调用方校验在 Meizu/Android 35 上与 adb shell 显式广播（adb_common.py:29-31）的兼容性未经设备验证，f_testapp_01 的修复路径需真机确认后再定型
+- testapp_android:1: WebView allowFileAccess/allowContentAccess 默认值随设备 WebView 提供方版本变化，静态只能确认代码未显式设置（TestWebActivity.kt:27-28 仅两项设置），实际风险触发面未实测
+- testapp_android:2: 单元外脚本可能还有未检索到的 DUMP_UI 手工/ad-hoc 用法；"无消费者"结论基于 tests/e2e、tests/unit、scripts 的 DUMP_UI grep（仅清单门禁测试命中）
+- testapp_android:3: res/raw/test_video.mp4、test_audio.wav 为二进制且不在 files_reviewed 清单内，内容/体积/时长未审；TestMediaActivity 的完成回调契约依赖其实际可播性
+- testapp_android:4: 生产 App 不误信结论基于其源码 grep（src/app 无 testapp 动作消费）与 t0010 记录，设备上已安装版本与源码一致性未核
+- firmware_hid_bridge:0: 未烧录/未构建/未跑 host probe：HID 描述符在 Android/Linux 上的实际枚举分类、NimBLE 回调相对 USB 挂起恢复的时序、ESP-SR 模型 create/destroy 的真实堆占用仅静态核对字节与调用点，真机行为待验
+- firmware_hid_bridge:1: 生成 sdkconfig（单元外构建产物）仅 grep 旁证 CONFIG_SECURE_BOOT 未设置；scripts/pack_wake_models.py 与 firmware_flash.py 不在单元 files 内未深审，模型包计数头格式只按 voice_service.h 的读取方式与现存目录结构推断
+- firmware_hid_bridge:2: voice 启动时若全部模型 load 失败，selection 无自动重试入口、wake_set 为唯一恢复路径一节系静态推断，未以真机注入 heap 故障验证
+- firmware_hid_bridge:3: BLE 回调线程与主循环/Core0 语音任务的 Preferences 内部线程安全、TinyUSB 跨核同步依赖 esp32:esp32@4.0.0 框架实现，未在该版本框架源码内复核（单元内仅核 atomics/portMUX/mutex 使用点）
+- firmware_hid_bridge:4: OTA 槽位验证的 esp_ota_end 内部对签名/校验段的完整性检查范围随 sdkconfig 而变，单元文件内未见显式签名验证调用，真机以篡改镜像验证拒绝路径待验
+- host_scripts_e2e:0: hid_client 的 TCP 7203 通道究竟经本机回环转发还是局域网直连 ESP32、固件侧 debug TCP 是否有 TLS，单元内无法判定，明文 hello 的实际暴露面待上游确认
+- host_scripts_e2e:1: 内置固件资产随 APK 的分发渠道（仅自用侧载还是对外发布）未知，令牌可提取的影响等级随之变化
+- host_scripts_e2e:2: Python shlex.quote 与 Android mksh 的引号语义、am broadcast 对前导连字符文本的解析，未经真机验证
+- host_scripts_e2e:3: device_adb.rebind_accessibility 对 settings get 返回字面量 null 的处理依赖具体 Android 版本行为
+- host_scripts_e2e:4: flow_benchmark.evaluate_flow_graph 的 valid_path 记忆化在含环图的注释语义、简易 YAML 解析器对引号内逗号/冒号的边界，未经执行验证
+- host_scripts_e2e:5: dev_meizu.sh 只查 APK 存在不查新鲜度，是否为预期开发流（靠开发者先构建）无法从脚本判定
+- host_scripts_e2e:6: run_regression 未配置 logging，恢复失败告警依赖标准库 lastResort 输出，实际可见性随embed方式变化
+- host_scripts_e2e:7: fetch/pack_wake 的上游文件权威大小未在代码中声明，下载大小上限需由上游发布信息确定
+- host_unit_tests_probes:0: 未执行任何测试（任务要求静态审阅）：各探针实际编译是否通过、场景是否全绿未经运行证实，含 firmware_wake_probe.cpp 的 assert 链与缺失的常规 main 收尾形式（尾部核查见大括号配平 9/9）
+- host_unit_tests_probes:1: 生产固件头文件与 sketch 全文不在本单元内，仅为核对探针 include 与 reportMap 调用点而抽查 ble_hid.h:103,200；生产逻辑本身正确性不在本单元结论范围
+- host_unit_tests_probes:2: BLE report map 内容是否在单元外真机证据（docs/tasks 设备证据）中另有断言，本单元文件内无从确认
+- host_unit_tests_probes:3: tests/unit/__pycache__ 下存在 .pyc 产物（不在 review_plan 文件内），已忽略不计入审阅文件
+- host_unit_tests_probes:4: 假 esptool runner/假时钟下的断言无法覆盖真机烧录时序、USB 枚举与 BLE 射频行为，属主机测试固有边界
+- repo_task_lifecycle:0: 未运行 .repo_template/tests（仅静态阅读），测试通过状态未验证；Windows file_lock 分支（msvcrt/哨兵字节）未实测
+- repo_task_lifecycle:1: \_id_scan.py、git_ops.py、worktrees.py、commit_txn.py、monitoring.py、attempts/control 不在本单元 files 内，仅作上下文核对，其内部正确性未独立审阅；cmd_add 的 slug 重复检查只查当前工作区扫描，跨分支同 slug 不同 tid 是否允许需结合模板仓契约确认
+- repo_task_lifecycle:2: finish 与 drop/rewind/edit 的并发交错未做运行复现（静态锁域分析）；多会话共用同一 tid 时各入口是否强制 ledger claim 需结合 control/attempts 单元确认
+- repo_task_lifecycle:3: drop 后 worktree 未移除时，discover 有效状态可能被未合并分支/worktree 的 active 投影覆盖而复现（store.py:838-845 只保护 main 为 draft/parked/todo 的情形）——静态推断，未运行复现，需确认设计意图
+- repo_task_lifecycle:4: atomic_write_text 无父目录 fsync 系 docstring 明示取舍，掉电持久性未实测评估
+- repo_task_lifecycle:5: load_task 的全量 scan 与目标二次 parse 之间存在并发改写窗口，control 锁覆盖的写命令风险低，但 list/show/preflight 等无锁只读路径的一致性未验证
+- repo_task_ops_view:0: 上游 build_board_model/compute_batch_plan（plan.py，未在单元内完整通读）对 category 集合与 title 类型的保证强度未闭合：链颜色经 grep 见 CHAIN_COLORS 固定表（plan.py:22,421,594），但类别是否恒在前端 CAT 键集内只能由后端契约推得，前端无兜底（见 f_taskops_05）
+- repo_task_ops_view:1: documents.atomic_write_text、ledger 锁定追加、locks.control_locked/file_lock 的实现均在单元外，其原子性/持久化语义按调用方用法推定，未通读验证
+- repo_task_ops_view:2: cmd_start 在 worktree 创建后才以 \_ledger_append_safely 写 start 事件（integration.py:437-440），该函数失败语义在 ledger.py（单元外），append 失败时是否留无 start 事件现场只能由调用点推断
+- repo_task_ops_view:3: file_transaction 的 paths/base_head 由模板同步侧（单元外）传入，调用方是否已做路径净化未核；f_taskops_02 按 journal 自身无校验作结构性结论
+- repo_task_ops_view:4: 单元外测试文件存在（test_view_server.py、test_tooling_guards.py 经 grep 见 token/静态/loopback/环境剥离用例），本次为静态审阅未执行，测试是否仍约束当前实现未实测
+- repo_task_ops_view:5: view_server 的 Host 头校验缺失与 token 时序比较在 loopback 默认绑定下可利用性取决于本机浏览器与同网段环境，静态无法判定实际暴露面
+- repo_task_ops_view:6: Git 版本差异（merge-tree --write-tree 需 ≥2.38，integration.py:665-666）仅在调用时报错，启动期无版本预检，本机实际 Git 版本未核
+- template_sync_migrations:0: 静态审阅未运行 apply 与测试：FileTransaction 的 begin/no_op/rollback 语义、atomic_write_text 拒软链行为取自同仓 repo_task 上游文件静态阅读，未实测回滚、并发与掉电场景
+- template_sync_migrations:1: --source 在 apply 终态 write_state 时会落盘覆盖 template_source，与 prompt 路径显式恢复原来源不一致；sync.md 仅给出 canonical 调用未声明持久化意图，无法静态判定为缺陷
+- template_sync_migrations:2: no_op 分支回滚 sync_state：manifest 已跟踪的常规情形会产生交付差异故走 applied，仅手动同步后树一致的旁路情形可能不推进本地 state commit，证据不足以报 finding
+- template_sync_migrations:3: export_template 与 md_format 属相邻单元未完整审阅：clean 快照相对源树的过滤/变换、格式化是否跟随嵌套软链可能使 plan 直比源树与实际写盘存在偏差
+- template_sync_migrations:4: 工厂仓可能另有 template_sync 集成测试：测试覆盖结论仅限本仓随附 contract 套件，无法确认工厂侧覆盖情况
+- template_sync_migrations:5: 未逐文件 git blame 归因：finding 基于现行代码静态证据，不区分引入版本与既存问题
+- template_tests_docs_skills_misc:0: hooks、md_format 行为、export_template、render 全流程在 shipped contract 套件中无直接用例（grep 仅见 resolve_out_dir 与一次 format_paths 调用）；工厂测试（产物树外）可能覆盖，本单元静态审阅无法核验，按指令未跑测试
+- template_tests_docs_skills_misc:1: pre-commit 在 MERGE_HEAD 存在时跳过 review 保留检查（pre-commit:99-100）：合并提交场景下新增 review 目录超限不被阻断，可能是有意豁免，未作 finding
+- template_tests_docs_skills_misc:2: repo_cleanup 点名 artifacts/data 时仅处理仓库根同名目录，嵌套同名目录被 general walk 按 basename 剪枝（test 只锁定了 node 嵌套点名命中），是否为有意根目录语义需维护者确认
+- template_tests_docs_skills_misc:3: skill_registry 自研 YAML 子集解析器（skill_registry.py:18-184）对块标量多行与空行的处理有损；现行各 SKILL.md/openai.yaml 均为简单标量，未发现现行失效输入
+- template_tests_docs_skills_misc:4: omni-bot-api 契约仅按路由表与状态枚举抽查一致，请求/响应字段级全量parity（如 settings 可改字段清单、observation 字段）未逐字段核验（属 app/api 单元深度）
+- template_tests_docs_skills_misc:5: 被 patch 的 current_scope_fingerprint（test_review_status 多处）与 view_server 的 discover/compute/render 替身测试的是门禁/缓存接线本身，指纹与模型构建的真实计算由其他单元测试覆盖，本单元只确认其为边界替身而非假绿
+- docs_current_root:0: README 中接麦后声学唤醒待补验，与 handoff 中外设麦克风离线识别已完成、testing 中接麦真机流程的表述边界无法仅凭本单元文档判定：前者可能指声学唤醒触发率，后者可能指按键/控制触发后的录音转写，t0095 任务在其他单元
+- docs_current_root:1: research 中外部项目的量化数字（如压缩比、成功率下降）文件第八节已标为自报/未在本项目复现，本单元未联网复核原文
+- docs_current_root:2: GitHub 远端当前可见性未联网确认；因仓库含 MIT LICENSE 且远端为 GitHub https 地址，敏感标识按开源暴露口径评估
+- docs_current_root:3: firmware_flash.py 的 backup/verify/rollback 实现本身属其他单元，本单元仅核查文档是否写明前置、停止、恢复与验证条件
+- docs_current_root:4: tests 视角为静态阅读 test_docs_consistency.py（其他单元）而非执行：其 4 个测试是否在当前环境通过，未在本只读单元运行验证
+- docs_current_root:5: 既往 review 的处置结论（如已修复提交号）未逐一回溯重验，本单元仅核查其链接与时态呈现
+- docs_tasks_early:0: 深度限制如实披露：326 文件以脚本逐文件读取并核对类型/front matter 状态/AC/引用/链接/敏感模式，约 2.4 万行正文未逐字人工通读；done 与后续任务的语义矛盾以契约抽样（t0001/t0007/t0043 等）+ 现行 blueprint/README 对照判定，非全量语义审计
+- docs_tasks_early:1: 历史路径存在性以当前 HEAD 工作树核对，未逐路径用 git log --follow 考证每个路径在任务时点的存续区间；已删除脚本的删除时点未逐条定位
+- docs_tasks_early:2: 密钥扫描为正则模式覆盖（邮箱、token/key 赋值、Bearer、sk-、私钥头、MAC、绝对路径、私有网段），Bearer 6 处经掩码复核为中文误报；不能排除编码/拆分形态秘密，亦未做 git 历史全量扫描
+- docs_tasks_early:3: 未执行任何构建或测试：历史 review 的 PASS 与 handoff 测试结论仅作静态文本核对（含终轮 verdict 与 review_scope 一致性），不代表当前可复现通过
+- docs_tasks_early:4: 与后续任务（t0080+）的矛盾仅经本单元 handoff follow_up/depends_on 与现行 blueprint 抽样确认，未审阅 late 单元全文，取代关系的完整链条以各后续任务 task.md 为准待交叉复核
+- docs_tasks_late:0: 方法披露：224文件以脚本逐文件读取并核对类型、front matter、状态一致性、AC、引用与敏感模式，同形问题合并为一条并列代表位置；约1.7万行正文未逐字人工通读，语义冲突以近期任务（t0125-t0140）与现行README/blueprint/spec/代码抽样对照判定，非全量语义审计
+- docs_tasks_late:1: 8个png/jpg证据二进制不在review_plan files内（计划排除二进制），仅核对存在性、引用、元数据并抽查3张内容，未逐像素全审其余5张
+- docs_tasks_late:2: 未运行Gradle/pytest等测试（只读静态审阅）：done回执的测试结论以review终判、handoff文本与代码存在性抽样核对，未独立重跑验证；GitHub远端可见性未联网确认，按公开MIT仓口径评估隐私暴露，历史清理可行性未验证
+- docs_tasks_late:3: depends_on在t0115等个案与正文前置描述方向不完全一致，调度语义未以task.py逐条复核，证据不足不计为finding
+- docs_tasks_late:4: t0116/t0117的handoff黑盒记为待联合真机核验，后续t0118/t0119真机安装是否闭环该两项，存档内无显式关闭记录，未单列finding
+- docs_tasks_late:5: parked的t0112（不可逆把关）、t0113（自身界面隔离）、t0121（App更新提示）与后续done任务存在部分范围重叠，重叠边界依各任务范围声明判定，未逐项裁定其应转dropped或可直接promote
+- q_strategy_01: 采用精查全部证据：现行可操作路径确实偏个人侧载（无 release 签名/渠道、debug.keystore 后 adb install -r、test_cmd 只 assembleDebug、t0121 量产售卖设想 parked 且自述处于售卖前阶段），但 MIT 许可、packageRelease 门禁预留与自构建配对方并存，仓内仍无当前预构建 APK/firmware.bin 接收者与签名密钥、逐设备令牌供给的裁决，故维持 needs_user 而非确认个人侧载。战略判断维持：f_global_strategy_01 维持 Medium 不降级、不关闭，仅概率向个人侧载倾斜；对外发布仍按未决阻塞，个人条件成立时条件性 findings 作已接受残余的口径不变。
+- q_strategy_02: 采用精查证据：MIT LICENSE 与无凭据 GitHub HTTPS remote 对公开/私有仓均成立，仓内无可见性自述、clone 指引或外部贡献者设施，本地无 private/visibility 字段，且审查自身按公开仓评估属假设不可循环引用。维持 needs_user，f_docscurrent_05、f_docstasks_l_01 不降级、继续按公开仓标准脱敏的谨慎口径；宏观判断不变，仅待用户提供带时间戳的 GitHub API/settings 可见性证据后才可下调隐私类定级。
+- q_strategy_04: 部分采用并细化精查结论：设计信任级别可确认——否定仅回环，README/指南/skill/规格/架构均定位 LAN/VPN/自备穿透内其他 Agent，Token 是所有者显式开启后交给受控网络的完整持有者凭据而非半可信身份，决策文档据此拒绝 TLS 与绑定收窄；但实际持有者、持有时长与无人值守开启拓扑仓内无记录且服务端无有效期/时长门禁，仍须用户明示，故 result 维持 needs_user。战略影响：f_api_02/f_api_03 的可接受残余条件收紧为实际拓扑符合受控网络假设时成立，已写入 summary；f_api_01 维持必修，因为 DEV_TEST 围栏的被围栏对象正是持 Token 的自动化调用方，完整持有者身份不消除围栏自解除问题，与 q_strategy_01 的分发定级相互独立。
+- q_evolution_01: 精查确认机制层无争议：HID_TOKEN无NVS存储、无运行时轮换/双口令/epoch，核心耦合3处（设备镜像、APK内置资产、手机加密配置）加构建源头secrets.h为必改第4点，host Wi-Fi调试客户端的local.properties/env为条件第5点，unpair仅清owner/bonds不换口令。分发接收方（缺口A）、token共享范围（缺口B，单对唯一值与同secrets.h/firmware.bin批次/全局共享仓内不可区分）、单设备撤销粒度与Wi-Fi debug出机面（缺口C）仓内无per-device provisioning、无release渠道或接收方记录，不可裁定须用户明示。对f_global_evolution_02定级影响：保持Medium不降级，明示前按秘密件管理APK内置镜像，不以假设个人侧载降级f_hoste2e_09/f_firmware_01/03/f_appbuild_05；对外分发、共享或要求单体撤销任一成立则触发epoch/双口令改造并上调评级。
+- f_ui_settings_01: partial: partial：无确认弹窗且重开 180 秒配对窗属实，但触发限于已连接状态的误触、后果可经重新配对恢复且抢绑需近场攻击者抢先，High 高估，宜 Medium。
+- f_api_01: partial: partial：持 Token 调用方远程 DEV_TEST→DAILY 且无本机确认机制属实，但该能力在技能文档中明示且回归流程依赖、运行中任务不即时生效，围栏自解除的未授权前提与 High 定级均不成立。
+- f_hoste2e_01: partial: partial：刷写后无回读校验与 rollback 不对称属实，但退出码已查、备份前置校验与回滚恢复路径完整且为有人值守的开发脚本，静默损坏才漏报，High 高估宜 Medium。
+- f_followup_arch03_01: partial: partial：各目的地的实际代码行为逐行属实且确无统一信号×目的地收口，但多跳为文档明示的受信/自备网络设计、guard-on 时 VLM 跳一致且部分跳非密码信号驱动，High 聚合定级高估，核心缺口成立。
+
+## Sources
+
+- [bundle_local_agent_decision_loop.md](bundle_local_agent_decision_loop.md)
+- [bundle_local_agent_host_vlm_storage.md](bundle_local_agent_host_vlm_storage.md)
+- [bundle_local_ui_settings_readiness.md](bundle_local_ui_settings_readiness.md)
+- [bundle_local_ui_main_chat.md](bundle_local_ui_main_chat.md)
+- [bundle_local_service_capture_observer.md](bundle_local_service_capture_observer.md)
+- [bundle_local_voice_asr_tts.md](bundle_local_voice_asr_tts.md)
+- [bundle_local_bridge_executor_input.md](bundle_local_bridge_executor_input.md)
+- [bundle_local_api_openapi.md](bundle_local_api_openapi.md)
+- [bundle_local_app_build_manifest_debug.md](bundle_local_app_build_manifest_debug.md)
+- [bundle_local_testapp_android.md](bundle_local_testapp_android.md)
+- [bundle_local_firmware_hid_bridge.md](bundle_local_firmware_hid_bridge.md)
+- [bundle_local_host_scripts_e2e.md](bundle_local_host_scripts_e2e.md)
+- [bundle_local_host_unit_tests_probes.md](bundle_local_host_unit_tests_probes.md)
+- [bundle_local_repo_task_lifecycle.md](bundle_local_repo_task_lifecycle.md)
+- [bundle_local_repo_task_ops_view.md](bundle_local_repo_task_ops_view.md)
+- [bundle_local_template_sync_migrations.md](bundle_local_template_sync_migrations.md)
+- [bundle_local_template_tests_docs_skills_misc.md](bundle_local_template_tests_docs_skills_misc.md)
+- [bundle_local_docs_current_root.md](bundle_local_docs_current_root.md)
+- [bundle_local_docs_tasks_early.md](bundle_local_docs_tasks_early.md)
+- [bundle_local_docs_tasks_late.md](bundle_local_docs_tasks_late.md)
+- [bundle_repository_summary.md](bundle_repository_summary.md)
+- [bundle_followup_q_strategy_01.md](bundle_followup_q_strategy_01.md)
+- [bundle_followup_q_strategy_02.md](bundle_followup_q_strategy_02.md)
+- [bundle_followup_q_strategy_03.md](bundle_followup_q_strategy_03.md)
+- [bundle_followup_q_strategy_04.md](bundle_followup_q_strategy_04.md)
+- [bundle_global_strategy.md](bundle_global_strategy.md)
+- [bundle_followup_q_architecture_01.md](bundle_followup_q_architecture_01.md)
+- [bundle_followup_q_architecture_02.md](bundle_followup_q_architecture_02.md)
+- [bundle_followup_q_architecture_03.md](bundle_followup_q_architecture_03.md)
+- [bundle_followup_q_architecture_04.md](bundle_followup_q_architecture_04.md)
+- [bundle_global_architecture.md](bundle_global_architecture.md)
+- [bundle_followup_q_system_properties_01.md](bundle_followup_q_system_properties_01.md)
+- [bundle_followup_q_system_properties_02.md](bundle_followup_q_system_properties_02.md)
+- [bundle_followup_q_system_properties_03.md](bundle_followup_q_system_properties_03.md)
+- [bundle_followup_q_system_properties_04.md](bundle_followup_q_system_properties_04.md)
+- [bundle_global_system_properties.md](bundle_global_system_properties.md)
+- [bundle_followup_q_evolution_01.md](bundle_followup_q_evolution_01.md)
+- [bundle_followup_q_evolution_02.md](bundle_followup_q_evolution_02.md)
+- [bundle_followup_q_evolution_03.md](bundle_followup_q_evolution_03.md)
+- [bundle_followup_q_evolution_04.md](bundle_followup_q_evolution_04.md)
+- [bundle_global_evolution.md](bundle_global_evolution.md)
+- [bundle_cross_validation.md](bundle_cross_validation.md)
