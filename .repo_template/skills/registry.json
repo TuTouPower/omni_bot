@@ -13,6 +13,10 @@
       "role": "internal",
       "model_invocable": false
     },
+    "omni-bot-api": {
+      "role": "public",
+      "model_invocable": false
+    },
     "task-auto-run": {
       "role": "public",
       "model_invocable": false

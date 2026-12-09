@@ -2,8 +2,6 @@
 name: omni-bot-api
 description: 通过欧宝端侧开放 API 驱动一台 Android 手机：Bearer Token 鉴权、任务级异步下发与追问/急停、原子级屏幕观测与 ESP32 硬件点击输入、App 外设/模型/设置/运行日志与步骤截图管理。适用于电脑或局域网内的其他 Agent 挂载手机执行任务。
 disable-model-invocation: true
-metadata:
-  opencode/autoinvoke: "false"
 ---
 
 # 欧宝开放 API（omni-bot-api）
