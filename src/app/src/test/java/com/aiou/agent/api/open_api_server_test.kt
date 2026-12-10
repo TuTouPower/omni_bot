@@ -961,6 +961,30 @@ class OpenApiServerTest {
     }
 
     @Test
+    fun `media upload declared length over 50MiB is rejected before body read`() {
+        val runtime = FakeRuntime()
+        val (port, _) = startServer(runtime)
+        Socket().use { socket ->
+            socket.connect(java.net.InetSocketAddress("127.0.0.1", port), 2_000)
+            socket.soTimeout = 3_000
+            val head = buildString {
+                append("POST /v1/media HTTP/1.1\r\n")
+                append("Host: 127.0.0.1\r\n")
+                append("Content-Type: image/jpeg\r\n")
+                append("Content-Length: ").append(50L * 1024 * 1024 + 1).append("\r\n")
+                append("Connection: close\r\n\r\n")
+            }
+            socket.getOutputStream().apply {
+                write(head.toByteArray(Charsets.UTF_8))
+                flush()
+            }
+            val raw = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
+            val status = raw.substringBefore("\r\n").split(' ').getOrNull(1)?.toIntOrNull() ?: 0
+            assertEquals(413, status)
+        }
+    }
+
+    @Test
     fun `rate limiter rejects excess requests within the window`() {
         var now = 0L
         val limiter = ApiRateLimiter(maxRequests = 2, windowMs = 1_000, clock = { now })

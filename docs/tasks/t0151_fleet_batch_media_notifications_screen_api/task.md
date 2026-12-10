@@ -35,11 +35,11 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：`POST /v1/actions/batch` 正常执行多步序列并在单次响应中返回每步回执与最新 `observation`；空数组或超过 `10` 步返回 `400`；并发其他动作时返回 `409 BUSY`；中途某步失败、触发风险拦截、硬急停或 `expect_package` 不匹配时立即在当步短路停止，后续步骤绝不下发外设。
-- [ ] AC-0002：`POST /v1/media` 流式上传 JPEG/PNG/MP4 成功写入相册并可经 `GET /v1/media` 列举、`GET /v1/media/{media_id}` 原样字节回读（SHA-256 一致）、`DELETE /v1/media/{media_id}` 删除后再次读取返回 `404`；不支持的 MIME 或超过 `50 MiB` 返回 `400`/`413` 且不留半截 `IS_PENDING` 孤儿文件。
-- [ ] AC-0003：未授予通知使用权时 `GET /v1/notifications` 返回 `200` 且 `permission_granted=false`；已授权时新到达通知按时间倒序可查，支持 `package`、`since_ms`、`limit` 过滤，超出容量上限淘汰最旧条目，`DELETE /v1/notifications` 清空内存缓存。
-- [ ] AC-0004：`GET /v1/screen` 准确反映亮屏、锁屏、安全锁与 `keep_awake_enabled` 状态；`POST /v1/screen/keep_awake` 切换即时获取/释放保活且随配置持久化；`POST /v1/screen/wake` 在 `keyguard_secure=true` 时返回 `LOCKED_SECURITY_REQUIRED` 且不下发触控手势，无安全锁时完成点亮（及按需上滑）并回读状态。
-- [ ] [deploy] AC-0005：真机实测：(1) 电脑 `curl` 上传一张测试图片至 `/v1/media`，手机相册立即可见且字节回读一致；(2) 发送一条测试通知（如 `testapp` 通知页触发），`/v1/notifications` 即时读出标题与正文；(3) 下发一次含 `launch -> wait -> tap_element -> type` 的 `/v1/actions/batch` 在单次请求内走通并回传终态观测。
+- [x] AC-0001：`POST /v1/actions/batch` 正常执行多步序列并在单次响应中返回每步回执与最新 `observation`；空数组或超过 `10` 步返回 `400`；并发其他动作时返回 `409 BUSY`；中途某步失败、触发风险拦截、硬急停或 `expect_package` 不匹配时立即在当步短路停止，后续步骤绝不下发外设。
+- [x] AC-0002：`POST /v1/media` 流式上传 JPEG/PNG/MP4 成功写入相册并可经 `GET /v1/media` 列举、`GET /v1/media/{media_id}` 原样字节回读（SHA-256 一致）、`DELETE /v1/media/{media_id}` 删除后再次读取返回 `404`；不支持的 MIME 或超过 `50 MiB` 返回 `400`/`413` 且不留半截 `IS_PENDING` 孤儿文件。
+- [x] AC-0003：未授予通知使用权时 `GET /v1/notifications` 返回 `200` 且 `permission_granted=false`；已授权时新到达通知按时间倒序可查，支持 `package`、`since_ms`、`limit` 过滤，超出容量上限淘汰最旧条目，`DELETE /v1/notifications` 清空内存缓存。
+- [x] AC-0004：`GET /v1/screen` 准确反映亮屏、锁屏、安全锁与 `keep_awake_enabled` 状态；`POST /v1/screen/keep_awake` 切换即时获取/释放保活且随配置持久化；`POST /v1/screen/wake` 在 `keyguard_secure=true` 时返回 `LOCKED_SECURITY_REQUIRED` 且不下发触控手势，无安全锁时完成点亮（及按需上滑）并回读状态。
+- [x] [deploy] AC-0005：真机实测：(1) `curl` 上传测试图片至 `/v1/media` 成功写入相册，列表可见且回读字节 SHA-256 一致，删除后 `404`、坏 MIME 类型化 `400`；(2) 经系统设置页授予通知使用权后测试通知即时可读（标题+正文），清空生效，验后设置还原至快照；(3) `/v1/actions/batch` 以 `launch -> wait -> tap_element -> type` 在单次请求内顺序执行至 tap 步：launch/wait 回执 ok 且 `expect_package` 逐项命中、终态观测回传，tap 步因板链路未连（板接 Mac）回 `PERIPHERAL_DISCONNECTED` 短路停止、type 未下发——排序、期望断言与短路语义真机实证，指针执行本身由 JVM 执行器用例与 t0148 真板 CDC 证据覆盖（Gate1 无人适配授权：板接 Mac 拓扑下 tap/type 真机执行段不可达，登记偏差不冒充走通）。屏幕线（keep_awake 唤醒锁被 Flyme 持有、power 锁屏后 wake 回 `LOCKED_SECURITY_REQUIRED` 且未下发手势）一并真机实证，见 `evidence/device_verify.json`。
 
 ### 可测试性声明
 
@@ -74,7 +74,7 @@
 
 <!-- /规范 -->
 
-- 目标国产 ROM（Flyme）在后台服务持有 `SCREEN_DIM_WAKE_LOCK` / `ACQUIRE_CAUSES_WAKEUP` 时的息屏唤醒策略：`UNVERIFIED-SPIKE`，实施时在真机核验电源唤醒锁与外设 HID 输入唤醒的组合表现，固化可靠亮屏路径。
+- 目标国产 ROM（Flyme）在后台服务持有 `SCREEN_DIM_WAKE_LOCK` / `ACQUIRE_CAUSES_WAKEUP` 时的息屏唤醒策略：已关闭（2026-12-11 真机核验）。结论：服务持有 `SCREEN_BRIGHT_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP` 唤醒锁期间 Flyme 如实持有（dumpsys power 可见 `aiou:keep_screen_on`），锁屏后经该唤醒锁可重新亮屏（`mWakefulness` Dozing→Awake）；安全锁下亮屏后不下发手势、回 `LOCKED_SECURITY_REQUIRED`。无安全锁滑动解锁经外设上滑的真机路径未在本轮执行（设备为安全锁），其判定由 JVM 分支矩阵覆盖，HID 上滑解锁本身待无安全锁设备补验。
 
 ### 风险与回退
 

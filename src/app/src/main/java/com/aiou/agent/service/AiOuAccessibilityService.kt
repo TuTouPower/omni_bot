@@ -104,6 +104,8 @@ class AiOuAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        // 控机保活唤醒锁随服务销毁一并释放，避免停用后长亮泄漏（t0151 f0004）。
+        runCatching { com.aiou.agent.agent.StandaloneAgentHost.releaseKeepAwakeLock() }
         observedWindowsHook = null
         unregisterScreenWakeReceiver()
         capsuleController?.destroy()

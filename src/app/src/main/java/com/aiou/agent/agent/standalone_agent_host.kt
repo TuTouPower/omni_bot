@@ -1,10 +1,15 @@
 package com.aiou.agent.agent
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.bluetooth.BluetoothDevice
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
+import android.provider.MediaStore
 import android.hardware.input.InputManager
 import android.os.Handler
 import android.os.Looper
@@ -68,8 +73,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -316,6 +323,7 @@ internal object StandaloneAgentHost {
     fun ensureUsbWatcher(context: Context) {
         val appContext = context.applicationContext
         lastAppContext = appContext
+        applyKeepAwakeFromConfig(appContext)
         synchronized(lock) {
             if (usbWatcher == null) {
                 val watcher = UsbPeripheralWatcher(
@@ -849,6 +857,7 @@ internal object StandaloneAgentHost {
         riskGuardEnabled: Boolean,
         observedSignature: String? = null,
         launch: ((String) -> Boolean)? = null,
+        resetStop: Boolean = true,
     ): ExecutionResult {
         ensureInitialized()
         synchronized(executionLock) {
@@ -861,7 +870,8 @@ internal object StandaloneAgentHost {
             }
             atomicRunning.set(true)
         }
-        val stop = AgentStopHub.controller().apply { reset() }
+        // batch 步间不得逐项 reset 急停态：仅整批首步 reset，后续步透传既有停态（t0151 f0001）。
+        val stop = AgentStopHub.controller().apply { if (resetStop) reset() }
         val appContext = lastAppContext
         val scopeMode = scopeModeProvider?.invoke() ?: appContext?.let {
             runCatching { LocalAgentStore(it, AndroidKeystoreSecretStore(it)).loadConfig().scopeMode }.getOrDefault(AgentScopeMode.DAILY)
@@ -1733,6 +1743,422 @@ internal object StandaloneAgentHost {
             ?: session?.let { ControlTransport.BLE_GATT } ?: ControlTransport.NONE
     internal fun activePointer(): PointerExecutor? = pointerExecutor
     internal fun activeTextRouter(): TextInputRouter? = textRouter
+
+    // ---- t0151 相册媒体推拉（MediaStore 受控面） ----
+
+    private const val MEDIA_MAX_BYTES = 50L * 1024 * 1024
+    private val mediaUploadSlot = AtomicBoolean(false)
+    private val keepAwakeLockState = Any()
+
+    @Volatile
+    private var keepAwakeWakeLock: PowerManager.WakeLock? = null
+
+    private data class MediaKind(
+        val mime: String,
+        val collection: android.net.Uri,
+        val relativePath: String,
+        val extension: String,
+        val isVideo: Boolean,
+    )
+
+    private fun mediaKindFor(mime: String): MediaKind? = when (mime) {
+        "image/jpeg" -> MediaKind(mime, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "Pictures/AiOu", "jpg", false)
+        "image/png" -> MediaKind(mime, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "Pictures/AiOu", "png", false)
+        "image/webp" -> MediaKind(mime, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "Pictures/AiOu", "webp", false)
+        "video/mp4" -> MediaKind(mime, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "Movies/AiOu", "mp4", true)
+        else -> null
+    }
+
+    private fun sanitizeMediaDisplayName(raw: String?, extension: String): String {
+        val base = raw?.substringAfterLast('/')?.substringAfterLast('\\')?.trim().orEmpty()
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .trim('.', '_')
+        return if (base.isNotEmpty()) base else "aiou_${System.currentTimeMillis()}.$extension"
+    }
+
+    /** 流式拷贝并计数；超出上限抛 IllegalStateException("TOO_LARGE")，供上传完整性校验与单测复用。 */
+    internal fun copyMediaBounded(input: InputStream, out: java.io.OutputStream, maxBytes: Long): Long {
+        val buffer = ByteArray(8 * 1024)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) throw IllegalStateException("TOO_LARGE")
+            out.write(buffer, 0, read)
+        }
+        return total
+    }
+
+    internal fun uploadMedia(
+        context: Context,
+        input: InputStream,
+        declaredBytes: Long,
+        contentType: String?,
+        fileName: String?,
+    ): com.aiou.agent.api.ApiMediaUploadResult {
+        val mime = contentType?.trim()?.lowercase().orEmpty()
+        val kind = mediaKindFor(mime) ?: return com.aiou.agent.api.ApiMediaUploadResult(
+            ok = false, errorCode = "UNSUPPORTED_MEDIA_TYPE", error = "不支持的媒体类型：${mime.ifBlank { "（缺失）" }}",
+        )
+        if (declaredBytes > MEDIA_MAX_BYTES) {
+            return com.aiou.agent.api.ApiMediaUploadResult(
+                ok = false, errorCode = "TOO_LARGE", error = "媒体超过 50 MiB 上限",
+            )
+        }
+        if (!mediaUploadSlot.compareAndSet(false, true)) {
+            return com.aiou.agent.api.ApiMediaUploadResult(
+                ok = false, errorCode = "BUSY", error = "已有媒体上传在执行",
+            )
+        }
+        val resolver = context.contentResolver
+        var uri: android.net.Uri? = null
+        try {
+            val displayName = sanitizeMediaDisplayName(fileName, kind.extension)
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                put(MediaStore.MediaColumns.MIME_TYPE, kind.mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, kind.relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            uri = resolver.insert(kind.collection, values) ?: return com.aiou.agent.api.ApiMediaUploadResult(
+                ok = false, errorCode = "MEDIA_WRITE_FAILED", error = "相册写入创建失败",
+            )
+            val targetUri = uri
+            val output = resolver.openOutputStream(targetUri, "w") ?: throw IllegalStateException("openOutputStream null")
+            val written = output.use { out -> copyMediaBounded(input, out, MEDIA_MAX_BYTES) }
+            if (written == 0L) {
+                runCatching { resolver.delete(targetUri, null, null) }
+                return com.aiou.agent.api.ApiMediaUploadResult(
+                    ok = false, errorCode = "EMPTY_MEDIA", error = "上传内容为空",
+                )
+            }
+            if (declaredBytes > 0 && written != declaredBytes) {
+                runCatching { resolver.delete(targetUri, null, null) }
+                return com.aiou.agent.api.ApiMediaUploadResult(
+                    ok = false, errorCode = "MEDIA_WRITE_FAILED",
+                    error = "上传不完整：声明 $declaredBytes 字节，实际 $written 字节",
+                )
+            }
+            val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+            if (resolver.update(targetUri, done, null, null) != 1) {
+                runCatching { resolver.delete(targetUri, null, null) }
+                return com.aiou.agent.api.ApiMediaUploadResult(
+                    ok = false, errorCode = "MEDIA_WRITE_FAILED", error = "相册写入确认失败",
+                )
+            }
+            return com.aiou.agent.api.ApiMediaUploadResult(
+                ok = true,
+                mediaId = ContentUris.parseId(targetUri),
+                mimeType = kind.mime,
+                sizeBytes = written,
+                displayName = displayName,
+                contentUri = targetUri.toString(),
+            )
+        } catch (error: IllegalStateException) {
+            uri?.let { runCatching { resolver.delete(it, null, null) } }
+            val code = if (error.message == "TOO_LARGE") "TOO_LARGE" else "MEDIA_WRITE_FAILED"
+            val msg = if (code == "TOO_LARGE") "媒体超过 50 MiB 上限" else "媒体写入失败：${error.message}"
+            return com.aiou.agent.api.ApiMediaUploadResult(ok = false, errorCode = code, error = msg)
+        } catch (error: Exception) {
+            uri?.let { runCatching { resolver.delete(it, null, null) } }
+            return com.aiou.agent.api.ApiMediaUploadResult(
+                ok = false, errorCode = "MEDIA_WRITE_FAILED", error = "媒体写入失败：${error.message ?: error.javaClass.simpleName}",
+            )
+        } finally {
+            mediaUploadSlot.set(false)
+        }
+    }
+
+    private fun hasMediaReadPermission(context: Context, video: Boolean): Boolean {
+        val permission = when {
+            Build.VERSION.SDK_INT >= 33 -> if (video) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_MEDIA_IMAGES
+            else -> Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private data class MediaRow(val id: Long, val name: String, val mime: String, val size: Long, val addedSec: Long, val video: Boolean)
+
+    private fun queryMediaRows(
+        resolver: android.content.ContentResolver,
+        collection: android.net.Uri,
+        isVideo: Boolean,
+        selection: String?,
+        selectionArgs: Array<String>?,
+        limit: Int,
+    ): List<MediaRow> {
+        val projection = arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_ADDED,
+        )
+        val rows = mutableListOf<MediaRow>()
+        val sortOrder = "${MediaStore.MediaColumns.DATE_ADDED} DESC LIMIT $limit"
+        resolver.query(collection, projection, selection, selectionArgs, sortOrder)?.use { cursor ->
+            while (cursor.moveToNext()) {
+                rows += MediaRow(
+                    id = cursor.getLong(0),
+                    name = cursor.getString(1).orEmpty(),
+                    mime = cursor.getString(2).orEmpty(),
+                    size = cursor.getLong(3),
+                    addedSec = cursor.getLong(4),
+                    video = isVideo,
+                )
+            }
+        }
+        return rows
+    }
+
+    internal fun listMedia(context: Context, limit: Int): JSONObject {
+        val capped = limit.coerceIn(1, 100)
+        val resolver = context.contentResolver
+        val allVisible = hasMediaReadPermission(context, video = false) && hasMediaReadPermission(context, video = true)
+        val rows = mutableListOf<MediaRow>()
+        var scope = if (allVisible) "all_visible" else "app_written_only"
+        try {
+            rows += queryMediaRows(resolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false, null, null, capped)
+            rows += queryMediaRows(resolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, null, null, capped)
+        } catch (_: SecurityException) {
+            scope = "app_written_only"
+            rows.clear()
+            runCatching {
+                rows += queryMediaRows(
+                    resolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false,
+                    "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?", arrayOf(context.packageName), capped,
+                )
+                rows += queryMediaRows(
+                    resolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true,
+                    "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?", arrayOf(context.packageName), capped,
+                )
+            }
+        }
+        val items = org.json.JSONArray()
+        rows.sortedByDescending { it.addedSec }.take(capped).forEach { row ->
+            items.put(
+                JSONObject()
+                    .put("media_id", row.id)
+                    .put("display_name", row.name)
+                    .put("mime_type", row.mime)
+                    .put("size_bytes", row.size)
+                    .put("date_added_ms", row.addedSec * 1000L)
+                    .put("kind", if (row.video) "video" else "image"),
+            )
+        }
+        return JSONObject().put("ok", true).put("scope", scope).put("items", items)
+    }
+
+    private fun mediaRow(
+        context: Context,
+        mediaId: Long,
+    ): Triple<android.net.Uri, String, String>? {
+        val resolver = context.contentResolver
+        val projection = arrayOf(
+            MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+            MediaStore.MediaColumns.SIZE,
+        )
+        for (collection in listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)) {
+            val uri = ContentUris.withAppendedId(collection, mediaId)
+            try {
+                resolver.query(uri, projection, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val size = cursor.getLong(3)
+                        return Triple(
+                            uri,
+                            cursor.getString(0).orEmpty(),
+                            (cursor.getString(2).orEmpty()) + "|" + cursor.getString(1).orEmpty() + "|" + size,
+                        )
+                    }
+                }
+            } catch (_: SecurityException) {
+                return null
+            }
+        }
+        return null
+    }
+
+    private fun canReadMedia(context: Context, ownerPackage: String, mime: String): Boolean {
+        if (ownerPackage == context.packageName) return true
+        return when {
+            mime.startsWith("video/") -> hasMediaReadPermission(context, video = true)
+            mime.startsWith("image/") -> hasMediaReadPermission(context, video = false)
+            else -> hasMediaReadPermission(context, video = false) || hasMediaReadPermission(context, video = true)
+        }
+    }
+
+    internal fun downloadMedia(context: Context, mediaId: Long): com.aiou.agent.api.ApiMediaDownload? {
+        val (uri, mime, ownerAndRest) = mediaRow(context, mediaId) ?: return null
+        val owner = ownerAndRest.substringBefore('|')
+        if (!canReadMedia(context, owner, mime)) return null
+        return try {
+            val stream = context.contentResolver.openInputStream(uri) ?: return null
+            com.aiou.agent.api.ApiMediaDownload(
+                stream = stream,
+                contentType = mime.ifBlank { "application/octet-stream" },
+                displayName = ownerAndRest.substringAfter('|').substringBeforeLast('|'),
+                sizeBytes = ownerAndRest.substringAfterLast('|').toLongOrNull() ?: -1L,
+            )
+        } catch (_: SecurityException) {
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal fun deleteMedia(context: Context, mediaId: Long): Boolean {
+        val (uri, _, ownerAndRest) = mediaRow(context, mediaId) ?: return false
+        if (ownerAndRest.substringBefore('|') != context.packageName) return false
+        return runCatching { context.contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)
+    }
+
+    // ---- t0151 屏幕常亮与亮屏 ----
+
+    internal fun screenJson(context: Context, keepAwakeEnabled: Boolean): JSONObject {
+        val power = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        return JSONObject()
+            .put("ok", true)
+            .put("interactive", power?.isInteractive ?: false)
+            .put("keyguard_locked", keyguard?.isKeyguardLocked ?: false)
+            .put("keyguard_secure", keyguard?.isKeyguardSecure ?: false)
+            .put("keep_awake_enabled", keepAwakeEnabled)
+    }
+
+    internal fun setKeepAwake(context: Context, enabled: Boolean): Boolean {
+        val store = LocalAgentStore(context, AndroidKeystoreSecretStore(context))
+        val saved = store.updateConfig { it.copy(keepAwakeEnabled = enabled) }
+        if (saved == null) return false
+        applyKeepAwake(context, enabled)
+        return true
+    }
+
+    private fun applyKeepAwake(context: Context, enabled: Boolean) {
+        synchronized(keepAwakeLockState) {
+            val power = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            if (enabled) {
+                if (keepAwakeWakeLock == null) {
+                    @Suppress("DEPRECATION")
+                    keepAwakeWakeLock = power.newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                        "aiou:keep_screen_on",
+                    ).apply { setReferenceCounted(false) }
+                }
+                runCatching { if (keepAwakeWakeLock?.isHeld != true) keepAwakeWakeLock?.acquire() }
+            } else {
+                runCatching { if (keepAwakeWakeLock?.isHeld == true) keepAwakeWakeLock?.release() }
+                keepAwakeWakeLock = null
+            }
+        }
+    }
+
+    /** 服务销毁/停用时释放保活唤醒锁（t0151 f0004）。 */
+    internal fun releaseKeepAwakeLock() {
+        synchronized(keepAwakeLockState) {
+            runCatching { if (keepAwakeWakeLock?.isHeld == true) keepAwakeWakeLock?.release() }
+            keepAwakeWakeLock = null
+        }
+    }
+
+    internal fun applyKeepAwakeFromConfig(context: Context) {
+        val enabled = runCatching {
+            LocalAgentStore(context, AndroidKeystoreSecretStore(context)).loadConfig().keepAwakeEnabled
+        }.getOrDefault(false)
+        if (enabled) applyKeepAwake(context, true)
+    }
+
+    /**
+     * 亮屏决策纯函数（宿主可测）：安全锁恒优先拒绝；无安全锁且滑动锁+要求 dismiss 时才上滑；
+     * 已亮屏且未锁为 AWAKE；其余（已亮屏但锁定未要求划除）在唤醒后为 WOKE_LOCKED。
+     */
+    internal fun wakeDecision(
+        interactive: Boolean,
+        locked: Boolean,
+        secure: Boolean,
+        dismissSwipe: Boolean,
+    ): String = when {
+        secure -> "LOCKED_SECURITY_REQUIRED"
+        locked && dismissSwipe -> "ATTEMPT_SWIPE"
+        interactive && !locked -> "AWAKE"
+        else -> "WOKE_LOCKED"
+    }
+
+    internal fun wakeScreen(
+        context: Context,
+        dismissSwipe: Boolean,
+    ): com.aiou.agent.api.ApiScreenWakeResult {
+        val power = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            ?: return com.aiou.agent.api.ApiScreenWakeResult("WAKE_FAILED", false, false, false)
+        val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        @Suppress("DEPRECATION")
+        val tempLock = power.newWakeLock(
+            PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+            "aiou:wake_once",
+        ).apply { setReferenceCounted(false) }
+        var acquired = false
+        try {
+            if (!power.isInteractive) {
+                tempLock.acquire(15_000L)
+                acquired = true
+            }
+            val locked = keyguard?.isKeyguardLocked ?: false
+            val secure = keyguard?.isKeyguardSecure ?: false
+            if (wakeDecision(power.isInteractive, locked, secure, dismissSwipe) == "LOCKED_SECURITY_REQUIRED") {
+                return com.aiou.agent.api.ApiScreenWakeResult(
+                    "LOCKED_SECURITY_REQUIRED", power.isInteractive, locked, secure,
+                )
+            }
+            if (locked && dismissSwipe) {
+                val pointer = activePointer() ?: return com.aiou.agent.api.ApiScreenWakeResult(
+                    "WAKE_FAILED", power.isInteractive, locked, secure,
+                )
+                // 上滑解锁与原子动作共用执行槽与急停态，杜绝并发交错/急停后仍下发（t0151 f0003）。
+                val claimed = synchronized(executionLock) {
+                    if (otaRunning.get() || taskRunning.get() || atomicRunning.get()) {
+                        false
+                    } else {
+                        atomicRunning.set(true)
+                        true
+                    }
+                }
+                if (!claimed || AgentStopHub.controller().isStopped()) {
+                    if (claimed) releaseExecutionClaim(task = false)
+                    return com.aiou.agent.api.ApiScreenWakeResult(
+                        "WAKE_FAILED", power.isInteractive, keyguard?.isKeyguardLocked ?: locked, secure,
+                    )
+                }
+                try {
+                    pointer.swipe(500, 950, 500, 150, 300)
+                } catch (_: Exception) {
+                    return com.aiou.agent.api.ApiScreenWakeResult(
+                        "WAKE_FAILED", power.isInteractive, keyguard?.isKeyguardLocked ?: locked, secure,
+                    )
+                } finally {
+                    releaseExecutionClaim(task = false)
+                }
+                val stillLocked = keyguard?.isKeyguardLocked ?: false
+                return com.aiou.agent.api.ApiScreenWakeResult(
+                    if (stillLocked) "WOKE_LOCKED" else "UNLOCKED",
+                    power.isInteractive, stillLocked, secure,
+                )
+            }
+            val nowLocked = keyguard?.isKeyguardLocked ?: locked
+            return com.aiou.agent.api.ApiScreenWakeResult(
+                if (!power.isInteractive) "WAKE_FAILED" else if (nowLocked) "WOKE_LOCKED" else "AWAKE",
+                power.isInteractive, nowLocked, secure,
+            )
+        } catch (_: Exception) {
+            return com.aiou.agent.api.ApiScreenWakeResult(
+                "WAKE_FAILED", power.isInteractive,
+                keyguard?.isKeyguardLocked ?: false, keyguard?.isKeyguardSecure ?: false,
+            )
+        } finally {
+            if (acquired) runCatching { if (tempLock.isHeld) tempLock.release() }
+        }
+    }
 
     internal fun installTestPeripheral(
         client: BleHidClient,

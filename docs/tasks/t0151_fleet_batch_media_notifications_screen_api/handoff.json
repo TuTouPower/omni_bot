@@ -1,0 +1,18 @@
+{
+  "tid": "t0151",
+  "attempt": 1,
+  "execution_id": "b29d6762c5374b87aae0efa11a2c6f6d",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0151_fleet_batch_media_notifications_screen_api",
+  "base_sha": "27d07d7acab9a6e404e0ca58f2ec87f1f7c638ce",
+  "spec_source_sha": "c1162b674302a96b631e29d1e91d0ceaf6f8c19d",
+  "tests": "全量门禁最终代码复跑 exit 0：Python 476 passed；双变体 JVM 单测零失败（含新增 batch/media/notifications/screen 用例与 HTTP 声明门禁 socket 用例）；lint、双变体 assemble 与 packageBridgeRelease、模板 contract 416 passed/1 skipped 通过。",
+  "blackbox": "媒体推拉闭环、通知授权读取与还原、batch 序列短路回执、屏幕保活/安全锁唤醒分支均真机实证（证据 `evidence/device_verify.json`）；batch 的 tap/type 执行段因板链路未连短路，登记偏差。",
+  "review": "三轮双审 PASS（Round 1 code 测试双 FAIL 的 critical/important/minor 与 test 五条全部修复闭环；Round 2 code 残留 open_url 急停 critical 已修，test f0010 遗留 t0166；Round 3 双 PASS 零新 finding）。",
+  "review_scope": "2e9f077782340a0c",
+  "follow_up_tasks": [
+    "t0166"
+  ],
+  "findings": []
+}

@@ -38,6 +38,7 @@ internal data class AgentState(
             .put("api_port", config.apiPort)
             .put("api_token", config.apiToken)
             .put("risk_guard_enabled", config.riskGuardEnabled)
+            .put("keep_awake_enabled", config.keepAwakeEnabled)
             .put("voice_source_mode", config.voiceSourceMode.name)
             .put("device_id", config.deviceId)
             .put("device_name", config.deviceName)
@@ -125,6 +126,11 @@ internal data class AgentState(
                         config.getBoolean("risk_guard_enabled")
                     } else {
                         true
+                    },
+                    keepAwakeEnabled = if (config.has("keep_awake_enabled")) {
+                        config.getBoolean("keep_awake_enabled")
+                    } else {
+                        false
                     },
                     voiceSourceMode = if (config.has("voice_source_mode")) {
                         VoiceSourceMode.valueOf(config.string("voice_source_mode"))

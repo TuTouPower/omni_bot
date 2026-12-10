@@ -213,6 +213,25 @@ curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=7
 ### 按键、启动、返回、回桌面
 
 - `POST /v1/actions/key` `{"combo": "enter"}`（`back`、`home`、`enter`、`search`、`send`、`done`、`go`、`recents` 最近任务、`notifications` 通知栏、`power` 锁屏、`volume_up`、`volume_down`；后五项经无障碍全局动作/系统音量步进，音量回执含回读变化）
+
+### 微批序列、媒体、通知与屏幕
+
+`POST /v1/actions/batch` `{"steps": [{"action": "launch", "package": "com.aiou.testapp"}, {"action": "wait", "ms": 800}], "expect_package": "com.aiou.testapp", "include_observation": true, "include_screenshot": false}`
+
+- `steps` 为 `1..10` 步确定性序列，整批共享一次执行槽位；任一步失败、风险拦截、急停或 `expect_package` 包名不符即在当步短路，响应含 `completed_steps`、每步回执、`stopped_at_index` 与末尾最新 `observation`。
+
+`POST /v1/media`（二进制流，`Content-Type` 标明类型、`X-File-Name` 可选文件名）/`GET /v1/media?limit=20`
+
+- 上传支持 JPEG/PNG/WebP/MP4，上限 `50 MiB` 流式写入相册 `Pictures/AiOu` 或 `Movies/AiOu` 并刷新索引，响应含 `media_id`、`mime_type`、`size_bytes`、`display_name`、`content_uri`；列表按时间倒序，`scope` 字段标明可见范围（无读取权限时仅本应用写入项）。
+- `GET /v1/media/{media_id}` 流式回读原始字节；`DELETE /v1/media/{media_id}` 只删除本应用写入项，不存在返回 `404`。
+
+`GET /v1/notifications?package=&since_ms=&limit=` / `DELETE /v1/notifications`
+
+- 无通知使用权时返回 `200` 且 `permission_granted=false`（主流程不受影响）；已授权时按时间倒序返回进程内存环形缓存（最近 100 条，退出即销毁、从不落盘），支持按 `package`、`since_ms`、`limit` 过滤，`DELETE` 清空缓存。
+
+`GET /v1/screen` / `POST /v1/screen/keep_awake` `{"enabled": true}` / `POST /v1/screen/wake` `{"dismiss_swipe": true}`
+
+- 状态含 `interactive`、`keyguard_locked`、`keyguard_secure`、`keep_awake_enabled`；`keep_awake` 持久化启停控机常亮保活；`wake` 在安全锁下返回 `409 LOCKED_SECURITY_REQUIRED` 且不下发触控，无安全锁时点亮并在 `dismiss_swipe=true` 时上滑解锁回读。
 - `POST /v1/actions/launch` `{"package": "com.aiou.testapp"}` 或应用中文名
 - `POST /v1/actions/back`
 - `POST /v1/actions/home`

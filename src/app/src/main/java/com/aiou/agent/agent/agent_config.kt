@@ -38,6 +38,8 @@ internal data class AgentConfig(
     // 旧快照兼容字段：零鉴权后不再用于请求校验，仅随加密快照与备份原样往返。
     val apiToken: String = "",
     val riskGuardEnabled: Boolean = true,
+    /** 控机期屏幕常亮保活开关（t0151）：持久化，服务在线期间持有唤醒锁。 */
+    val keepAwakeEnabled: Boolean = false,
     val voiceSourceMode: VoiceSourceMode = VoiceSourceMode.AUTO,
     val deviceId: String = "",
     val deviceName: String = "",

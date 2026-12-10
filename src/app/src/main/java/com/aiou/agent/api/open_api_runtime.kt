@@ -42,6 +42,9 @@ internal interface OpenApiRuntime {
 
     fun execute(action: AgentAction): ExecutionResult
 
+    /** batch 步进执行：仅整批首步重置急停态，后续步透传停态以保证步间急停短路（t0151 f0001）。 */
+    fun executeBatchStep(action: AgentAction, resetStop: Boolean): ExecutionResult = execute(action)
+
     fun peripheralJson(): JSONObject
     fun connectPeripheral(token: String?): Boolean
     fun disconnectPeripheral(): Boolean
@@ -91,6 +94,9 @@ internal interface OpenApiRuntime {
 
     /** 打开深链并按当屏回读前台包名；作用域围栏由实现执行。 */
     fun openUrl(uri: String): ApiOpenUrlResult
+
+    /** batch 步间打开深链：透传 resetStop=false 以保留步间急停态（t0151 f0011）。 */
+    fun openUrlForBatch(uri: String, resetStop: Boolean): ApiOpenUrlResult = openUrl(uri)
 
     fun clipboardRead(): String?
 
@@ -144,4 +150,72 @@ internal interface OpenApiRuntime {
     fun probeVlm(profile: VlmProfile): VlmProbeOutcome
 
     fun runtimeLogReader(): RuntimeLogReader
+
+    // ---- t0151 高阶面（默认实现保证既有替身零改动可编译，生产由 StandaloneAgentHost 落地） ----
+
+    /** 流式上传媒体到系统相册；实现负责体积上限、类型校验与失败残留清理。 */
+    fun uploadMedia(
+        input: java.io.InputStream,
+        declaredBytes: Long,
+        contentType: String?,
+        fileName: String?,
+    ): ApiMediaUploadResult = ApiMediaUploadResult(ok = false, errorCode = "UNSUPPORTED", error = "媒体上传未实现")
+
+    /** 相册媒体摘要列表；`scope` 诚实标明可见范围（all_visible / app_written_only）。 */
+    fun listMedia(limit: Int): JSONObject = JSONObject()
+        .put("ok", true)
+        .put("scope", "unavailable")
+        .put("items", JSONArray())
+
+    /** 按 media_id 回读原始字节；仅限本应用写入或有权读取项，无权/不存在返回 null。 */
+    fun downloadMedia(mediaId: Long): ApiMediaDownload? = null
+
+    /** 删除本应用写入的媒体项；无权或不存在返回 false。 */
+    fun deleteMedia(mediaId: Long): Boolean = false
+
+    fun notificationsJson(packageName: String?, sinceMs: Long?, limit: Int): JSONObject = JSONObject()
+        .put("ok", true)
+        .put("permission_granted", false)
+        .put("notifications", JSONArray())
+
+    fun clearNotificationsCache() = Unit
+
+    fun screenJson(): JSONObject = JSONObject()
+        .put("ok", true)
+        .put("interactive", false)
+        .put("keyguard_locked", false)
+        .put("keyguard_secure", false)
+        .put("keep_awake_enabled", false)
+
+    fun setKeepAwake(enabled: Boolean): Boolean = false
+
+    fun wakeScreen(dismissSwipe: Boolean): ApiScreenWakeResult =
+        ApiScreenWakeResult(state = "WAKE_FAILED", interactive = false, keyguardLocked = false, keyguardSecure = false)
 }
+
+/** 媒体上传结果；errorCode 供控制层映射 HTTP 状态（400 类型 / 413 体积 / 409 并发）。 */
+internal data class ApiMediaUploadResult(
+    val ok: Boolean,
+    val mediaId: Long = -1L,
+    val mimeType: String = "",
+    val sizeBytes: Long = 0L,
+    val displayName: String = "",
+    val contentUri: String = "",
+    val errorCode: String = "",
+    val error: String = "",
+)
+
+internal data class ApiMediaDownload(
+    val stream: java.io.InputStream,
+    val contentType: String,
+    val displayName: String,
+    val sizeBytes: Long = -1L,
+)
+
+/** 亮屏结果状态：AWAKE / WOKE_LOCKED / UNLOCKED / LOCKED_SECURITY_REQUIRED / WAKE_FAILED。 */
+internal data class ApiScreenWakeResult(
+    val state: String,
+    val interactive: Boolean,
+    val keyguardLocked: Boolean,
+    val keyguardSecure: Boolean,
+)

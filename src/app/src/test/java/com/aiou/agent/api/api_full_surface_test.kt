@@ -38,6 +38,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [32])
 class ApiFullSurfaceTest {
     private class SurfaceRuntime : OpenApiRuntime {
+        private val SUPPORTED_UPLOAD_MIMES = setOf("image/jpeg", "image/png", "image/webp", "video/mp4")
         var busy = false
         var config = testAgentConfig().copy(apiEnabled = true, apiPort = 8765)
         var screenshot: ApiScreenshot = ApiScreenshot.Jpeg(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 1), 1080, 2400)
@@ -64,17 +65,123 @@ class ApiFullSurfaceTest {
         val executed = mutableListOf<AgentAction>()
         var throwOnExecute = false
         var executeResult: ExecutionResult? = null
+        var executeHook: ((AgentAction) -> ExecutionResult?)? = null
+        var observationOverride: JSONObject? = null
+        var uploadedBytes: ByteArray? = null
+        var uploadedContentType: String? = null
+        var deletedMediaIds = mutableListOf<Long>()
+        var notificationsCleared = 0
+        var keepAwakeApplied: Boolean? = null
+        var wakeResult = ApiScreenWakeResult("AWAKE", interactive = true, keyguardLocked = false, keyguardSecure = false)
+        var wakeDismissArg: Boolean? = null
+        var uploadStub: ApiMediaUploadResult? = null
+        var lastNotifPackage: String? = null
+        var lastNotifSince: Long? = null
+        var lastNotifLimit: Int? = null
+        val batchResetFlags = mutableListOf<Boolean>()
+        val batchOpenUrlResetFlags = mutableListOf<Boolean>()
+        var stopAfterFirstStep = false
 
         override fun isExecutionBusy(): Boolean = busy
         override fun startTask(goal: String, onFinished: (ApiTaskResult) -> Unit): Boolean = true
         override fun submitFollowUp(answer: String, onFinished: (ApiTaskResult) -> Unit): Boolean = true
         override fun stopAll(): Long = 0L
-        override fun observation(includeScreenshot: Boolean): JSONObject = JSONObject().put("ok", true)
+        override fun observation(includeScreenshot: Boolean): JSONObject =
+            observationOverride ?: JSONObject().put("ok", true)
 
         override fun execute(action: AgentAction): ExecutionResult {
             if (throwOnExecute) throw IllegalStateException("boom")
             executed += action
-            return executeResult ?: ExecutionResult(true, "")
+            return executeHook?.invoke(action) ?: executeResult ?: ExecutionResult(true, "")
+        }
+
+        override fun executeBatchStep(action: AgentAction, resetStop: Boolean): ExecutionResult {
+            batchResetFlags += resetStop
+            if (!resetStop && stopAfterFirstStep) {
+                return ExecutionResult(
+                    ok = false,
+                    reason = "已急停",
+                    error = com.aiou.agent.agent.ActionError(
+                        code = com.aiou.agent.agent.ActionErrorCode.EXECUTION_ABORTED,
+                        message = "已急停",
+                        retryable = false,
+                    ),
+                )
+            }
+            return execute(action)
+        }
+
+        override fun uploadMedia(
+            input: java.io.InputStream,
+            declaredBytes: Long,
+            contentType: String?,
+            fileName: String?,
+        ): ApiMediaUploadResult {
+            uploadedContentType = contentType
+            val bytes = input.readBytes()
+            uploadedBytes = bytes
+            uploadStub?.let { return it }
+            return if (contentType in SUPPORTED_UPLOAD_MIMES && bytes.isNotEmpty()) {
+                ApiMediaUploadResult(
+                    ok = true, mediaId = 42L, mimeType = contentType!!, sizeBytes = bytes.size.toLong(),
+                    displayName = fileName ?: "x.jpg", contentUri = "content://media/external/images/media/42",
+                )
+            } else {
+                ApiMediaUploadResult(ok = false, errorCode = "UNSUPPORTED_MEDIA_TYPE", error = "不支持")
+            }
+        }
+
+        override fun listMedia(limit: Int): JSONObject = JSONObject()
+            .put("ok", true)
+            .put("scope", "app_written_only")
+            .put("items", JSONArray().put(JSONObject().put("media_id", 42L).put("display_name", "x.jpg")))
+
+        override fun downloadMedia(mediaId: Long): ApiMediaDownload? =
+            if (mediaId == 42L && uploadedBytes != null) {
+                ApiMediaDownload(
+                    stream = java.io.ByteArrayInputStream(uploadedBytes!!),
+                    contentType = "image/jpeg",
+                    displayName = "x.jpg",
+                    sizeBytes = uploadedBytes!!.size.toLong(),
+                )
+            } else {
+                null
+            }
+
+        override fun deleteMedia(mediaId: Long): Boolean {
+            deletedMediaIds += mediaId
+            return mediaId == 42L
+        }
+
+        override fun notificationsJson(packageName: String?, sinceMs: Long?, limit: Int): JSONObject {
+            lastNotifPackage = packageName
+            lastNotifSince = sinceMs
+            lastNotifLimit = limit
+            return JSONObject()
+                .put("ok", true)
+                .put("permission_granted", false)
+                .put("notifications", JSONArray())
+        }
+
+        override fun clearNotificationsCache() {
+            notificationsCleared++
+        }
+
+        override fun screenJson(): JSONObject = JSONObject()
+            .put("ok", true)
+            .put("interactive", true)
+            .put("keyguard_locked", false)
+            .put("keyguard_secure", false)
+            .put("keep_awake_enabled", keepAwakeApplied ?: false)
+
+        override fun setKeepAwake(enabled: Boolean): Boolean {
+            keepAwakeApplied = enabled
+            return true
+        }
+
+        override fun wakeScreen(dismissSwipe: Boolean): ApiScreenWakeResult {
+            wakeDismissArg = dismissSwipe
+            return wakeResult
         }
 
         override fun peripheralJson(): JSONObject = JSONObject().put("connected", false)
@@ -148,6 +255,11 @@ class ApiFullSurfaceTest {
         }
 
         override fun openUrl(uri: String): ApiOpenUrlResult = openUrl
+
+        override fun openUrlForBatch(uri: String, resetStop: Boolean): ApiOpenUrlResult {
+            batchOpenUrlResetFlags += resetStop
+            return openUrl(uri)
+        }
         override fun clipboardRead(): String? = clipboard
         override fun clipboardWrite(text: String): Boolean {
             clipboardWrites += text
@@ -464,6 +576,353 @@ class ApiFullSurfaceTest {
             assertEquals(combo, (runtime.executed.last() as AgentAction.Key).combo)
         }
         assertEquals(400, api.handle(request("POST", "/v1/actions/key", "{}")).status)
+    }
+
+    @Test
+    fun `batch executes steps in order and returns receipts with final observation`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+        runtime.observationOverride = JSONObject().put("ok", true).put("foreground_package", "com.aiou.testapp")
+
+        val response = api.handle(
+            request(
+                "POST", "/v1/actions/batch",
+                """{"steps":[{"action":"launch","package":"com.aiou.testapp"},{"action":"wait","ms":300},{"action":"tap","x":100,"y":200}],"expect_package":"com.aiou.testapp"}""",
+            ),
+        )
+        assertEquals(200, response.status)
+        val body = json(response)
+        assertTrue(body.getBoolean("ok"))
+        assertEquals(3, body.getInt("completed_steps"))
+        assertTrue(body.isNull("stopped_at_index"))
+        assertEquals(3, body.getJSONArray("steps").length())
+        assertEquals("com.aiou.testapp", body.getJSONObject("observation").getString("foreground_package"))
+        assertEquals(
+            listOf("Launch", "Wait", "Tap"),
+            runtime.executed.map { it.javaClass.simpleName },
+        )
+        assertEquals(listOf(true, false, false), runtime.batchResetFlags)
+    }
+
+    @Test
+    fun `batch rejects empty and oversized step arrays and unknown actions stop the batch`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+
+        assertEquals(400, api.handle(request("POST", "/v1/actions/batch", """{"steps":[]}""")).status)
+        val eleven = (1..11).joinToString(",") { """{"action":"wait","ms":100}""" }
+        assertEquals(400, api.handle(request("POST", "/v1/actions/batch", """{"steps":[$eleven]}""")).status)
+        assertEquals(400, api.handle(request("POST", "/v1/actions/batch", "{}")).status)
+        assertEquals(405, api.handle(request("GET", "/v1/actions/batch")).status)
+
+        val unknown = api.handle(
+            request("POST", "/v1/actions/batch", """{"steps":[{"action":"wait","ms":100},{"action":"frobnicate"}]}"""),
+        )
+        assertEquals(200, unknown.status)
+        val body = json(unknown)
+        assertFalse(body.getBoolean("ok"))
+        assertEquals(1, body.getInt("completed_steps"))
+        assertEquals(1, body.getInt("stopped_at_index"))
+        assertEquals("BAD_REQUEST", body.getString("error_code"))
+    }
+
+    @Test
+    fun `batch short circuits on step failure expect mismatch and busy`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+        runtime.executeHook = { action ->
+            if (action is AgentAction.Tap) {
+                ExecutionResult(
+                    ok = false,
+                    reason = "外设未连接",
+                    error = com.aiou.agent.agent.ActionError(
+                        code = com.aiou.agent.agent.ActionErrorCode.PERIPHERAL_DISCONNECTED,
+                        message = "外设未连接",
+                        retryable = false,
+                    ),
+                )
+            } else {
+                null
+            }
+        }
+        val failed = api.handle(
+            request(
+                "POST", "/v1/actions/batch",
+                """{"steps":[{"action":"wait","ms":100},{"action":"tap","x":1,"y":2},{"action":"home"}]}""",
+            ),
+        )
+        assertEquals(200, failed.status)
+        val failedBody = json(failed)
+        assertEquals(1, failedBody.getInt("completed_steps"))
+        assertEquals(1, failedBody.getInt("stopped_at_index"))
+        assertEquals("PERIPHERAL_DISCONNECTED", failedBody.getString("error_code"))
+        assertEquals(2, runtime.executed.size)
+
+        runtime.executeHook = null
+        val executedBeforeMismatch = runtime.executed.size
+        runtime.observationOverride = JSONObject().put("ok", true).put("foreground_package", "com.other.app")
+        val mismatch = api.handle(
+            request(
+                "POST", "/v1/actions/batch",
+                """{"steps":[{"action":"wait","ms":100},{"action":"home"}],"expect_package":"com.aiou.testapp"}""",
+            ),
+        )
+        val mismatchBody = json(mismatch)
+        assertEquals(0, mismatchBody.getInt("stopped_at_index"))
+        assertEquals("EXPECT_PACKAGE_MISMATCH", mismatchBody.getString("error_code"))
+        assertEquals(executedBeforeMismatch + 1, runtime.executed.size)
+        assertTrue(runtime.executed.last() is AgentAction.Wait)
+
+        val executedBeforeBusy = runtime.executed.size
+        runtime.busy = true
+        val busy = api.handle(
+            request("POST", "/v1/actions/batch", """{"steps":[{"action":"wait","ms":100}]}"""),
+        )
+        assertEquals(409, busy.status)
+        assertEquals("BUSY", json(busy).getString("error_code"))
+        assertEquals(executedBeforeBusy, runtime.executed.size)
+    }
+
+    @Test
+    fun `batch stops when hard stop lands between steps`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+        runtime.executeHook = { action ->
+            if (action is AgentAction.Wait) {
+                runtime.stopAfterFirstStep = true
+            }
+            null
+        }
+        val response = api.handle(
+            request(
+                "POST", "/v1/actions/batch",
+                """{"steps":[{"action":"wait","ms":100},{"action":"home"},{"action":"wait","ms":100}]}""",
+            ),
+        )
+        assertEquals(200, response.status)
+        val body = json(response)
+        assertEquals(1, body.getInt("stopped_at_index"))
+        assertEquals("EXECUTION_ABORTED", body.getString("error_code"))
+        // 仅首步真正执行；第二步在透传停态下未下发执行体，第三步未触达。
+        assertEquals(1, runtime.executed.size)
+        assertEquals(listOf(true, false), runtime.batchResetFlags)
+    }
+
+    @Test
+    fun `batch open url step forwards resetStop only on first step`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+        val response = api.handle(
+            request(
+                "POST", "/v1/actions/batch",
+                """{"steps":[{"action":"wait","ms":100},{"action":"open_url","uri":"aiou://pair?mac=aa"},{"action":"home"}]}""",
+            ),
+        )
+        assertEquals(200, response.status)
+        assertTrue(json(response).getBoolean("ok"))
+        // open_url 是第 2 步：不得 reset 急停态。
+        assertEquals(listOf(false), runtime.batchOpenUrlResetFlags)
+        assertEquals(listOf(true, false), runtime.batchResetFlags.filter { true }.take(0) + runtime.batchResetFlags)
+    }
+
+    @Test
+    fun `batch tap element resolution failure stops with typed code`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+        runtime.element = ApiElementResolution.NotFound("不存在", "未找到")
+        val response = api.handle(
+            request(
+                "POST", "/v1/actions/batch",
+                """{"steps":[{"action":"tap_element","target":"不存在"},{"action":"home"}]}""",
+            ),
+        )
+        assertEquals(200, response.status)
+        val body = json(response)
+        assertEquals(0, body.getInt("stopped_at_index"))
+        assertEquals("TARGET_NOT_FOUND", body.getString("error_code"))
+        assertEquals(0, body.getInt("completed_steps"))
+        assertEquals(0, runtime.executed.size)
+    }
+
+    @Test
+    fun `batch short circuits on risk block and on hard stop mid batch`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+        runtime.executeHook = { action ->
+            if (action is AgentAction.Tap) {
+                ExecutionResult(
+                    ok = false,
+                    reason = "风险拦截：支付确认",
+                    error = com.aiou.agent.agent.ActionError(
+                        code = com.aiou.agent.agent.ActionErrorCode.RISK_BLOCKED,
+                        message = "风险拦截",
+                        retryable = false,
+                    ),
+                )
+            } else {
+                null
+            }
+        }
+        val risk = api.handle(
+            request(
+                "POST", "/v1/actions/batch",
+                """{"steps":[{"action":"wait","ms":100},{"action":"tap","x":1,"y":2},{"action":"home"}]}""",
+            ),
+        )
+        assertEquals(200, risk.status)
+        assertEquals(1, json(risk).getInt("stopped_at_index"))
+        assertEquals("RISK_BLOCKED", json(risk).getString("error_code"))
+        assertEquals(2, runtime.executed.size)
+        assertEquals(listOf(true, false), runtime.batchResetFlags)
+
+        val stopRuntime = SurfaceRuntime()
+        val stopApi = controller(stopRuntime)
+        stopRuntime.executeHook = { action ->
+            if (action is AgentAction.Wait) {
+                ExecutionResult(
+                    ok = false,
+                    reason = "已急停",
+                    error = com.aiou.agent.agent.ActionError(
+                        code = com.aiou.agent.agent.ActionErrorCode.EXECUTION_ABORTED,
+                        message = "已急停",
+                        retryable = false,
+                    ),
+                )
+            } else {
+                null
+            }
+        }
+        val stopped = stopApi.handle(
+            request(
+                "POST", "/v1/actions/batch",
+                """{"steps":[{"action":"wait","ms":100},{"action":"home"}]}""",
+            ),
+        )
+        assertEquals(200, stopped.status)
+        assertEquals(0, json(stopped).getInt("stopped_at_index"))
+        assertEquals("EXECUTION_ABORTED", json(stopped).getString("error_code"))
+        assertEquals(1, stopRuntime.executed.size)
+    }
+
+    @Test
+    fun `media error mappings and supported mime passthrough`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+        fun upload(mime: String, bytes: ByteArray) = api.handle(
+            ApiHttpRequest(
+                method = "POST",
+                path = "/v1/media",
+                query = emptyMap(),
+                headers = mapOf("content-type" to mime),
+                body = ByteArray(0),
+                remoteAddress = "127.0.0.1",
+                bodyStream = java.io.ByteArrayInputStream(bytes),
+                declaredBodyBytes = bytes.size.toLong(),
+            ),
+        )
+
+        val png = upload("image/png", byteArrayOf(1, 2, 3, 4))
+        assertEquals(200, png.status)
+        assertEquals("image/png", json(png).getString("mime_type"))
+        val mp4 = upload("video/mp4", byteArrayOf(5, 6, 7, 8))
+        assertEquals(200, mp4.status)
+        assertEquals("video/mp4", json(mp4).getString("mime_type"))
+
+        val unsupported = upload("text/plain", byteArrayOf(9))
+        assertEquals(400, unsupported.status)
+        assertEquals("UNSUPPORTED_MEDIA_TYPE", json(unsupported).getString("error_code"))
+
+        runtime.uploadStub = ApiMediaUploadResult(ok = false, errorCode = "TOO_LARGE", error = "超过上限")
+        val tooLarge = upload("image/jpeg", byteArrayOf(1))
+        assertEquals(413, tooLarge.status)
+        assertEquals("TOO_LARGE", json(tooLarge).getString("error_code"))
+    }
+
+    @Test
+    fun `media upload list download and delete flow through controller`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3)
+
+        val upload = api.handle(
+            ApiHttpRequest(
+                method = "POST",
+                path = "/v1/media",
+                query = emptyMap(),
+                headers = mapOf("content-type" to "image/jpeg", "x-file-name" to "photo.jpg"),
+                body = ByteArray(0),
+                remoteAddress = "127.0.0.1",
+                bodyStream = java.io.ByteArrayInputStream(jpeg),
+                declaredBodyBytes = jpeg.size.toLong(),
+            ),
+        )
+        assertEquals(200, upload.status)
+        assertEquals(42L, json(upload).getLong("media_id"))
+        assertEquals("image/jpeg", runtime.uploadedContentType)
+        assertTrue(runtime.uploadedBytes!!.contentEquals(jpeg))
+
+        val list = api.handle(request("GET", "/v1/media", query = mapOf("limit" to "5")))
+        assertEquals(200, list.status)
+        assertEquals("app_written_only", json(list).getString("scope"))
+
+        val download = api.handle(request("GET", "/v1/media/42"))
+        assertEquals(200, download.status)
+        assertTrue(download.stream!!.readBytes().contentEquals(jpeg))
+        assertEquals(jpeg.size.toLong(), download.streamSize)
+
+        assertEquals(404, api.handle(request("GET", "/v1/media/999")).status)
+        assertEquals(200, api.handle(request("DELETE", "/v1/media/42")).status)
+        assertEquals(listOf(42L), runtime.deletedMediaIds)
+        assertEquals(404, api.handle(request("DELETE", "/v1/media/7")).status)
+    }
+
+    @Test
+    fun `notifications and screen routes map runtime states`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+
+        val notifications = api.handle(
+            request("GET", "/v1/notifications", query = mapOf("package" to "com.tencent.mm", "limit" to "10")),
+        )
+        assertEquals(200, notifications.status)
+        assertFalse(json(notifications).getBoolean("permission_granted"))
+        assertEquals("com.tencent.mm", runtime.lastNotifPackage)
+        assertEquals(10, runtime.lastNotifLimit)
+        val since = api.handle(
+            request(
+                "GET", "/v1/notifications",
+                query = mapOf("since_ms" to "1796910000000", "limit" to "5"),
+            ),
+        )
+        assertEquals(200, since.status)
+        assertEquals(1796910000000L, runtime.lastNotifSince)
+        assertEquals(5, runtime.lastNotifLimit)
+        assertEquals(200, api.handle(request("DELETE", "/v1/notifications")).status)
+        assertEquals(1, runtime.notificationsCleared)
+
+        val screen = api.handle(request("GET", "/v1/screen"))
+        assertEquals(200, screen.status)
+        assertTrue(json(screen).getBoolean("interactive"))
+
+        val keepAwake = api.handle(request("POST", "/v1/screen/keep_awake", """{"enabled":true}"""))
+        assertEquals(200, keepAwake.status)
+        assertEquals(true, runtime.keepAwakeApplied)
+        assertEquals(400, api.handle(request("POST", "/v1/screen/keep_awake", "{}")).status)
+
+        runtime.wakeResult = ApiScreenWakeResult(
+            "LOCKED_SECURITY_REQUIRED", interactive = true, keyguardLocked = true, keyguardSecure = true,
+        )
+        val locked = api.handle(request("POST", "/v1/screen/wake", """{"dismiss_swipe":true}"""))
+        assertEquals(409, locked.status)
+        assertEquals("LOCKED_SECURITY_REQUIRED", json(locked).getString("error_code"))
+
+        runtime.wakeResult = ApiScreenWakeResult(
+            "UNLOCKED", interactive = true, keyguardLocked = false, keyguardSecure = false,
+        )
+        val unlocked = api.handle(request("POST", "/v1/screen/wake", """{"dismiss_swipe":true}"""))
+        assertEquals(200, unlocked.status)
+        assertEquals("UNLOCKED", json(unlocked).getString("state"))
+        assertEquals(true, runtime.wakeDismissArg)
     }
 
     @Test

@@ -234,11 +234,31 @@ internal class OpenApiHttpServer(
                     } else {
                         val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
                         requestBytes = contentLength
-                        val bodyLimit = if (path == BACKUP_IMPORT_PATH) importMaxBodyBytes else maxBodyBytes
+                        // t0151：媒体上传走流式直写（声明长度先行按 50 MiB 门槛拒绝，不整包读入堆）。
+                        val isMediaUpload = method == "POST" && path == MEDIA_PATH
+                        val bodyLimit = when {
+                            path == BACKUP_IMPORT_PATH -> importMaxBodyBytes
+                            isMediaUpload -> MEDIA_MAX_BODY_BYTES
+                            else -> maxBodyBytes
+                        }
                         when {
                             headers["transfer-encoding"] != null -> response = ApiHttpResponse.error(400, "不支持分块请求体")
                             contentLength < 0 || contentLength > bodyLimit ->
                                 response = ApiHttpResponse.error(413, "请求体超出上限")
+                            isMediaUpload -> {
+                                val request = ApiHttpRequest(
+                                    method = method,
+                                    path = path,
+                                    query = parseQuery(rawTarget.substringAfter('?', "")),
+                                    headers = headers,
+                                    body = ByteArray(0),
+                                    remoteAddress = client.inetAddress?.hostAddress.orEmpty(),
+                                    bodyStream = BoundedLengthInputStream(input, contentLength.toLong()),
+                                    declaredBodyBytes = contentLength.toLong(),
+                                )
+                                response = controller.handle(request)
+                                afterSend = response.afterSend
+                            }
                             else -> {
                                 val body = readBody(input, contentLength)
                                 if (body == null) {
@@ -346,6 +366,29 @@ internal class OpenApiHttpServer(
     }
 
     private fun writeResponse(output: BufferedOutputStream, response: ApiHttpResponse) {
+        val stream = response.stream
+        if (stream != null) {
+            val header = buildString {
+                append("HTTP/1.1 ").append(response.status).append(' ').append(response.reason()).append("\r\n")
+                append("Content-Type: ").append(response.contentType).append("\r\n")
+                if (response.streamSize >= 0) append("Content-Length: ").append(response.streamSize).append("\r\n")
+                append("Connection: close\r\n")
+                append("Cache-Control: no-store\r\n")
+                append("X-Content-Type-Options: nosniff\r\n")
+                append("\r\n")
+            }
+            output.write(header.toByteArray(Charsets.UTF_8))
+            stream.use { input ->
+                val buffer = ByteArray(8 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    output.write(buffer, 0, read)
+                }
+            }
+            output.flush()
+            return
+        }
         val body = response.bytes ?: response.json?.toString()?.toByteArray(Charsets.UTF_8) ?: ByteArray(0)
         val header = buildString {
             append("HTTP/1.1 ").append(response.status).append(' ').append(response.reason()).append("\r\n")
@@ -375,7 +418,9 @@ internal class OpenApiHttpServer(
         }
         const val DEFAULT_MAX_BODY_BYTES = 64 * 1024
         const val DEFAULT_MAX_IMPORT_BODY_BYTES = 16 * 1024 * 1024 + 64 * 1024
+        const val MEDIA_MAX_BODY_BYTES = 50 * 1024 * 1024
         const val BACKUP_IMPORT_PATH = "/v1/backup/import"
+        const val MEDIA_PATH = "/v1/media"
         const val DEFAULT_MAX_WORKERS = 4
         const val DEFAULT_MAX_QUEUED_CONNECTIONS = 8
         const val DEFAULT_CLIENT_TIMEOUT_MS = 5_000
@@ -388,6 +433,27 @@ internal class OpenApiHttpServer(
         private const val MAX_ACCEPT_FAILURES_BEFORE_STOP = 3
         private const val OVERLOADED_BODY = "{\"ok\":false,\"error\":\"开放 API 连接数已达上限，请稍后重试\"}"
         private const val TAG = "AiOuOpenApi"
+    }
+}
+
+/** 至多透传声明长度的字节流；媒体上传消费方据此流式拷贝，超声明字节不由本服务继续透传。 */
+private class BoundedLengthInputStream(
+    private val delegate: java.io.InputStream,
+    private var remaining: Long,
+) : java.io.InputStream() {
+    override fun read(): Int {
+        if (remaining <= 0) return -1
+        val value = delegate.read()
+        if (value >= 0) remaining--
+        return value
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (remaining <= 0) return -1
+        val allowed = minOf(length.toLong(), remaining).toInt()
+        val read = delegate.read(buffer, offset, allowed)
+        if (read > 0) remaining -= read
+        return read
     }
 }
 
