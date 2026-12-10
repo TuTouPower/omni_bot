@@ -402,7 +402,7 @@ class VlmProtocolTest {
             },
             feedback = object : AgentFeedback { override fun notify(message: String) = Unit },
             stop = HardStopController(),
-        ).run("JSON直连连发")
+        ).run("JSON直连连发并提交")
 
         assertEquals(LocalAgentRuntime.STATUS_FINISHED, result.status)
         assertEquals("JSON连发完成", result.reply)

@@ -63,6 +63,9 @@ internal class StandaloneOpenApiRuntime(
             onFinished = { onFinished(it.toApiResult()) },
         )
 
+    override fun wasIrreversibleConfirmationExpired(): Boolean =
+        StandaloneAgentHost.wasIrreversibleConfirmationExpired()
+
     override fun stopAll(): Long = StandaloneAgentHost.hardStop()
 
     override fun observation(includeScreenshot: Boolean): JSONObject {

@@ -374,7 +374,7 @@ class ActionChainingTest {
             actuator = truncateActuator,
             feedback = object : AgentFeedback { override fun notify(message: String) = Unit },
             stop = HardStopController(),
-        ).run("运行时截断与末尾Finish")
+        ).run("运行时截断与末尾Finish并提交")
         assertEquals(LocalAgentRuntime.STATUS_FINISHED, truncateRes.status)
         assertEquals("连发结束", truncateRes.reply)
         assertEquals(
@@ -445,7 +445,7 @@ class ActionChainingTest {
             actuator = guardActuator,
             feedback = object : AgentFeedback { override fun notify(message: String) = Unit },
             stop = HardStopController(),
-        ).run("连发中段未上屏防误发")
+        ).run("连发中段未上屏防误发并提交")
         assertEquals(LocalAgentRuntime.STATUS_FINISHED, guardRes.status)
         assertEquals(
             listOf<AgentAction>(

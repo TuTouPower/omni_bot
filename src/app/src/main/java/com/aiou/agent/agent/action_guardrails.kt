@@ -80,6 +80,19 @@ internal sealed class GuardOutcome {
         val feedbackMessage: String,
         val handoffKind: RiskHandoffKind? = null,
     ) : GuardOutcome()
+
+    /** 不可逆动作未获授权：停手向用户确认（t0112），确认后同类动作在续跑目标中放行。 */
+    data class RequestConfirmation(
+        val category: IrreversibleCategory,
+        val question: String,
+        val reason: String,
+    ) : GuardOutcome()
+
+    /** 用户已在确认回答中拒绝该不可逆操作：终止任务，不再下发。 */
+    data class DeclinedIrreversible(
+        val category: IrreversibleCategory,
+        val reason: String,
+    ) : GuardOutcome()
 }
 
 internal data class TypeAttemptState(
@@ -110,7 +123,11 @@ internal class ActionGuardrailState(
     private var lastSubmittedTarget: SubmittedTarget? = null
     private var lastExecutedAction: AgentAction? = null
 
-    fun evaluateBeforeExecute(action: AgentAction, snapshot: UiSnapshot): GuardOutcome {
+    fun evaluateBeforeExecute(
+        action: AgentAction,
+        snapshot: UiSnapshot,
+        originalGoal: String = "",
+    ): GuardOutcome {
         if (enforceRiskZones && snapshot.callBannerRegions.isNotEmpty() && targetsAnyRegion(action, snapshot.callBannerRegions)) {
             return GuardOutcome.BlockRiskImmediate(
                 reason = "禁止点击顶栏来电悬浮横幅区域",
@@ -132,6 +149,32 @@ internal class ActionGuardrailState(
         val tapCoords = tapCoordinatesOf(action)
         val matchedTarget = tapCoords?.let { (x, y) ->
             findMatchedClickableTarget(x, y, snapshot.clickableTargets)
+        }
+
+        // 不可逆动作二次把关（t0112）：风险拦截开启时，未获原始指令授权的不可逆动作
+        // 先停手确认（或识别续跑目标中的拒绝直接终止），不进入后续门禁链。
+        if (enforceRiskZones) {
+            // 无标签发送图标（Type 后点击）与显式发送钮同源认定为发送（t0112 f0005）。
+            val unlabeledPostType = tapCoords != null && isPostTypeUnlabeledTap(
+                matchedTarget,
+                hitsAnyEditable(tapCoords.first, tapCoords.second, snapshot.editableFields),
+            )
+            val sendLike = unlabeledPostType || isSendLikeAttempt(action, tapCoords, matchedTarget, snapshot)
+            val category = IrreversibleActionGate.classify(action, snapshot, matchedTarget?.label, sendLike)
+            if (category != null) {
+                when (IrreversibleActionGate.authorizationState(originalGoal, category)) {
+                    IrreversibleAuth.AUTHORIZED -> Unit
+                    IrreversibleAuth.UNAUTHORIZED -> return GuardOutcome.RequestConfirmation(
+                        category = category,
+                        question = IrreversibleActionGate.confirmationQuestion(category),
+                        reason = "动作涉及${category.label}操作，尚未得到明确授权",
+                    )
+                    IrreversibleAuth.DECLINED -> return GuardOutcome.DeclinedIrreversible(
+                        category = category,
+                        reason = "用户已拒绝${category.label}操作",
+                    )
+                }
+            }
         }
 
         if (isDuplicateSendAttempt(action, tapCoords, matchedTarget)) {

@@ -349,6 +349,21 @@ internal class OpenApiController(
         }
         if (!accepted) {
             gate.release(owner)
+            // 仅不可逆确认过期时任务终态化（t0112 f0012）：忙碌等拒绝保留 ask_user 可重试。
+            if (runtime.wasIrreversibleConfirmationExpired()) {
+                updateTask(id) {
+                    if (it.status == "ask_user") {
+                        it.copy(
+                            status = "blocked_decision",
+                            pendingQuestion = "",
+                            blockedReason = "不可逆操作确认已过期",
+                            finishedAtMs = clockMs(),
+                        )
+                    } else {
+                        it
+                    }
+                }
+            }
             return ApiHttpResponse.error(409, "端侧拒绝续跑：追问已失效或执行资源占用")
         }
         updateTask(id) {

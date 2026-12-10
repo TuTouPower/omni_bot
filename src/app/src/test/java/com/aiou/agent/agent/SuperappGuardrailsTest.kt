@@ -157,16 +157,14 @@ class SuperappGuardrailsTest {
             assertTrue("播报文案应与接管文案一致: $feedback", feedback.contains(result.reply))
         }
 
-        val destructiveFeedback = mutableListOf<String>()
+        // 删除类语义目标由不可逆门禁裁决（t0112）：目标已授权（删除订单）时直放至解析环节，
+        // 本夹具快照无可解析目标，最终以解析失败的执行受阻收尾，不再是硬停手接管。
         val destructive = runTestRuntime(
             goal = "删除订单",
             snapshotProvider = { UiSnapshot(foregroundPackage = "com.sankuai.meituan", allowedPackage = true) },
-            feedbackMessages = destructiveFeedback,
+            feedbackMessages = mutableListOf(),
         ) { frame, _ -> Decision(action = AgentAction.TapElement("删除订单"), frameSeq = frame.seq) }
-        assertEquals(LocalAgentRuntime.STATUS_BLOCKED_RISK, destructive.status)
-        assertEquals(RiskHandoffKind.SAFETY, destructive.handoffKind)
-        assertTrue(destructive.reply.contains("删除"))
-        assertTrue(destructiveFeedback.any { it.contains("删除") && it.contains("本人") })
+        assertEquals(LocalAgentRuntime.STATUS_BLOCKED_EXECUTION, destructive.status)
 
         val paymentFeedback = mutableListOf<String>()
         val payment = runTestRuntime(
@@ -212,7 +210,7 @@ class SuperappGuardrailsTest {
             ),
         )
         val typedResult = runTestRuntime(
-            goal = "填写备注",
+            goal = "填写备注并提交",
             snapshotProvider = { UiSnapshot(foregroundPackage = "com.sankuai.meituan", allowedPackage = true) },
             actuator = typedActuator,
         ) { frame, _ ->
@@ -292,7 +290,7 @@ class SuperappGuardrailsTest {
             ),
         )
         val typedResult = runTestRuntime(
-            goal = "填写备注",
+            goal = "填写备注并提交",
             snapshotProvider = { UiSnapshot(foregroundPackage = "com.sankuai.meituan", allowedPackage = true) },
             actuator = typedActuator,
         ) { frame, _ ->
@@ -685,7 +683,7 @@ class SuperappGuardrailsTest {
             actuator = iconActuator,
             feedback = object : AgentFeedback { override fun notify(message: String) = Unit },
             stop = HardStopController(),
-        ).run("连发两条")
+        ).run("连发两条并发送")
         assertEquals(LocalAgentRuntime.STATUS_FINISHED, iconRes.status)
         assertEquals(
             listOf<AgentAction>(

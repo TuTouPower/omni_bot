@@ -692,6 +692,11 @@ internal object StandaloneAgentHost {
         val runtime = ensureVoiceRuntime(context.applicationContext, store, uiObserver = onStatus)
         val snap = sessionFlow.value
         val question = snap.pendingQuestion
+        // 语音重开同样受不可逆确认 TTL 约束（t0112 f0011）：过期不重开收音。
+        if (irreversibleConfirmationExpired(snap)) {
+            expireIrreversibleConfirmation()
+            return false
+        }
         return if (snap.phase == CapsulePhase.ASKING && !question.isNullOrBlank()) {
             val baseGoal = snap.activeGoal.ifBlank { snap.displayGoal }
             runCatching { runtime.reopenFollowUpListen(baseGoal, question, onCaptureStarted) }.getOrDefault(false)
@@ -787,6 +792,26 @@ internal object StandaloneAgentHost {
     }
 
     /** 开放 API 追问续跑：与聊天框、语音续答共享同一上下文合并语义。 */
+    /** 不可逆确认过期（t0112 f0006/f0011）：ASKING 且问题为不可逆确认、已逾 TTL。 */
+    private fun irreversibleConfirmationExpired(snap: LiveSessionState): Boolean =
+        snap.phase == CapsulePhase.ASKING &&
+            IrreversibleActionGate.isIrreversibleConfirmationQuestion(snap.pendingQuestion) &&
+            IrreversibleActionGate.isConfirmationExpired(snap.pendingQuestionAtMs, System.currentTimeMillis())
+
+    /** 供控制器区分过期终态化与忙碌拒绝（t0112 f0012）：墓碑已置或当前 ASKING 已过期即真。 */
+    internal fun wasIrreversibleConfirmationExpired(): Boolean {
+        val snap = sessionFlow.value
+        return snap.irreversibleExpired || irreversibleConfirmationExpired(snap)
+    }
+
+    private fun expireIrreversibleConfirmation() {
+        sessionFlow.value = LiveSessionState(
+            phase = CapsulePhase.HANDOFF,
+            stepText = "不可逆操作确认已过期，任务已终止",
+            irreversibleExpired = true,
+        )
+    }
+
     internal fun submitFollowUpForApi(
         context: Context,
         answer: String,
@@ -796,6 +821,12 @@ internal object StandaloneAgentHost {
         val snap = sessionFlow.value
         val cleanAnswer = answer.trim()
         if (cleanAnswer.isEmpty()) return false
+        if (snap.irreversibleExpired) return false
+        // 不可逆确认过期（t0112 f0006/f0011）：迟到回答不再授权，置过期墓碑并拒绝续跑。
+        if (irreversibleConfirmationExpired(snap)) {
+            expireIrreversibleConfirmation()
+            return false
+        }
         voiceRuntime?.cancelAll()
         val combinedGoal = if (snap.phase == CapsulePhase.ASKING && !snap.pendingQuestion.isNullOrBlank()) {
             val base = snap.activeGoal.ifBlank { snap.displayGoal }
@@ -1003,6 +1034,16 @@ internal object StandaloneAgentHost {
         val snap = sessionFlow.value
         val cleanAnswer = answer.trim()
         if (cleanAnswer.isEmpty()) return
+        if (snap.irreversibleExpired) {
+            onStatus("不可逆操作确认已过期，任务已终止")
+            return
+        }
+        // 不可逆确认过期（t0112 f0006/f0011）：迟到回答不再授权，置墓碑终止。
+        if (irreversibleConfirmationExpired(snap)) {
+            expireIrreversibleConfirmation()
+            onStatus("不可逆操作确认已过期，任务已终止")
+            return
+        }
         voiceRuntime?.cancelAll()
         val combinedGoal = if (snap.phase == CapsulePhase.ASKING && !snap.pendingQuestion.isNullOrBlank()) {
             val base = snap.activeGoal.ifBlank { snap.displayGoal }
@@ -1797,7 +1838,16 @@ internal object StandaloneAgentHost {
             },
             onFollowUpListeningChanged = { listening ->
                 sessionFlow.update { cur ->
-                    if (cur.phase == CapsulePhase.ASKING) cur.copy(voiceListening = listening) else cur
+                    when {
+                        // 追问窗口关闭且不可逆确认已过期：置过期墓碑，不让迟到回答续跑（t0112 f0011）。
+                        !listening && irreversibleConfirmationExpired(cur) -> LiveSessionState(
+                            phase = CapsulePhase.HANDOFF,
+                            stepText = "不可逆操作确认已过期，任务已终止",
+                            irreversibleExpired = true,
+                        )
+                        cur.phase == CapsulePhase.ASKING -> cur.copy(voiceListening = listening)
+                        else -> cur
+                    }
                 }
             },
             onSpeakingChanged = ::onVoiceSpeakingChanged,
@@ -2014,6 +2064,7 @@ internal object StandaloneAgentHost {
                     liveNotes = result.notes,
                     liveProgress = result.noteProgress,
                     pendingQuestion = question,
+                    pendingQuestionAtMs = System.currentTimeMillis(),
                     voiceListening = listening,
                     speaking = willSpeak,
                     speakingText = if (willSpeak) cleanSpeech else "",

@@ -121,8 +121,14 @@ internal class AgentObservationRuntime(
         )
     }
 
-    fun checkRiskPause(snapshot: UiSnapshot, session: AgentLoopSession?): RunResult? {
+    fun checkRiskPause(
+        snapshot: UiSnapshot,
+        session: AgentLoopSession?,
+        deferDeleteLabel: Boolean = false,
+    ): RunResult? {
         val notice = riskNotice(snapshot) ?: return null
+        // 链步删除类目标文本延迟到执行前门禁统一裁决（t0112 f0003）：授权直放、未授权停手确认、拒绝终止。
+        if (deferDeleteLabel && notice.reason == "动作涉及删除操作") return null
         feedback.notify(notice.message, FeedbackCategory.RISK_PAUSE)
         return session?.finishWith(
             STATUS_BLOCKED_RISK,

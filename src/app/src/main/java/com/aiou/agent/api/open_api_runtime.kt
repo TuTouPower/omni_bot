@@ -33,6 +33,9 @@ internal interface OpenApiRuntime {
     /** 在 ask_user 追问态续跑；返回 false 表示端侧拒绝或不处于追问态。 */
     fun submitFollowUp(answer: String, onFinished: (ApiTaskResult) -> Unit): Boolean
 
+    /** 不可逆确认是否已过期（过期时续跑拒绝须终态化任务记录，t0112 f0012）；默认无过期语义。 */
+    fun wasIrreversibleConfirmationExpired(): Boolean = false
+
     fun stopAll(): Long
 
     fun observation(includeScreenshot: Boolean): JSONObject

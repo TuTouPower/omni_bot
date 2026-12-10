@@ -26,7 +26,7 @@ internal class LocalAgentRuntime(
     fun run(goal: String): RunResult {
         val startedAtMs = clockMs()
         logTaskId = runtimeLog?.start(goal, startedAtMs)
-        val session = AgentLoopSession(config.riskGuardEnabled)
+        val session = AgentLoopSession(config.riskGuardEnabled).also { it.originalGoal = goal }
         return try {
             val result = runLoop(goal, session)
             val withLog = logTaskId?.let { result.copy(runtimeLogId = it) } ?: result

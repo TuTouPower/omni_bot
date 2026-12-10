@@ -20,15 +20,15 @@ class ActionGuardrailStateTest {
         val missed = ExecutionResult(ok = true, reason = "回读未确认", textCommitted = false)
         val delayedGuard = ActionGuardrailState()
         delayedGuard.recordExecuted(AgentAction.Type("北京"), missed, stale)
-        assertTrue(delayedGuard.evaluateBeforeExecute(submit, stale) is GuardOutcome.BlockRecoverable)
+        assertTrue(delayedGuard.evaluateBeforeExecute(submit, stale, originalGoal = "发送消息给对方") is GuardOutcome.BlockRecoverable)
         val landed = stale.copy(editableFields = listOf(EditableFieldState("北京", focused = true)))
-        assertTrue(delayedGuard.evaluateBeforeExecute(submit, landed) is GuardOutcome.Allow)
+        assertTrue(delayedGuard.evaluateBeforeExecute(submit, landed, originalGoal = "发送消息给对方") is GuardOutcome.Allow)
 
         val selectionGuard = ActionGuardrailState()
         selectionGuard.recordExecuted(AgentAction.Type("北京"), missed, stale)
         assertTrue(selectionGuard.evaluateBeforeExecute(chooseStation, stale) is GuardOutcome.Allow)
         selectionGuard.recordExecuted(chooseStation, ExecutionResult(ok = true), stale)
-        assertTrue(selectionGuard.evaluateBeforeExecute(submit, stale.copy(editableFields = emptyList())) is GuardOutcome.Allow)
+        assertTrue(selectionGuard.evaluateBeforeExecute(submit, stale.copy(editableFields = emptyList()), originalGoal = "发送消息给对方") is GuardOutcome.Allow)
 
         val focusShiftGuard = ActionGuardrailState()
         focusShiftGuard.recordExecuted(AgentAction.Type("北京"), missed, stale)
@@ -41,7 +41,7 @@ class ActionGuardrailStateTest {
         focusShiftGuard.recordExecuted(AgentAction.Tap(500, 150), ExecutionResult(ok = true), focusShifted)
         assertTrue(
             "目标文本已落在前序输入框、改点焦点后提交不得误拦",
-            focusShiftGuard.evaluateBeforeExecute(submit, focusShifted) is GuardOutcome.Allow,
+            focusShiftGuard.evaluateBeforeExecute(submit, focusShifted, originalGoal = "发送消息给对方") is GuardOutcome.Allow,
         )
     }
 
@@ -73,7 +73,7 @@ class ActionGuardrailStateTest {
         landedGuard.recordExecuted(chooseStation, ExecutionResult(ok = true), landedSnap)
         assertTrue(
             "失败 Type 已落地且改点带标签非提交控件后提交不得触发 STATUS_BLOCKED_DECISION",
-            landedGuard.evaluateBeforeExecute(submit, landedSnap) is GuardOutcome.Allow,
+            landedGuard.evaluateBeforeExecute(submit, landedSnap, originalGoal = "发送消息给对方") is GuardOutcome.Allow,
         )
 
         // 未落地：框内只有与目标无关的「旧站点」，改点带标签列表项放弃打字路径后，
@@ -90,7 +90,7 @@ class ActionGuardrailStateTest {
         unlandedGuard.recordExecuted(chooseStation, ExecutionResult(ok = true), unlandedSnap)
         assertTrue(
             "失败 Type 未落地且改点带标签非提交控件后提交不得被陈旧 attempt 死锁",
-            unlandedGuard.evaluateBeforeExecute(submit, unlandedSnap) is GuardOutcome.Allow,
+            unlandedGuard.evaluateBeforeExecute(submit, unlandedSnap, originalGoal = "发送消息给对方") is GuardOutcome.Allow,
         )
     }
 
@@ -119,11 +119,11 @@ class ActionGuardrailStateTest {
             clickableTargets = listOf(ClickableTarget("提交", NormalizedRect(700, 800, 950, 900))),
         )
         guard.recordExecuted(AgentAction.Type("备注少辣"), ExecutionResult(true), multiFieldSnap)
-        val multiBlocked = guard.evaluateBeforeExecute(AgentAction.Tap(800, 850), multiFieldSnap)
+        val multiBlocked = guard.evaluateBeforeExecute(AgentAction.Tap(800, 850), multiFieldSnap, originalGoal = "发送消息给对方")
         assertTrue(multiBlocked is GuardOutcome.BlockRecoverable)
         assertTrue((multiBlocked as GuardOutcome.BlockRecoverable).reason.contains("未上屏"))
 
-        val keyBlocked = guard.evaluateBeforeExecute(AgentAction.Key("enter"), multiFieldSnap)
+        val keyBlocked = guard.evaluateBeforeExecute(AgentAction.Key("enter"), multiFieldSnap, originalGoal = "发送消息给对方")
         assertTrue(keyBlocked is GuardOutcome.BlockRecoverable)
         assertTrue((keyBlocked as GuardOutcome.BlockRecoverable).reason.contains("未上屏"))
 
@@ -156,7 +156,7 @@ class ActionGuardrailStateTest {
             clickableTargets = listOf(sendAfterImeClose),
         )
         shiftedGuard.recordExecuted(AgentAction.Tap(890, 535), ExecutionResult(true), snapBefore)
-        val shiftedOutcome = shiftedGuard.evaluateBeforeExecute(AgentAction.Tap(890, 915), snapAfter)
+        val shiftedOutcome = shiftedGuard.evaluateBeforeExecute(AgentAction.Tap(890, 915), snapAfter, originalGoal = "发送消息给对方")
         assertTrue(
             "发送按钮因键盘收起纵坐标位移后仍须凭同一发送标签拦截重复点击",
             shiftedOutcome is GuardOutcome.BlockRecoverable,
@@ -167,12 +167,12 @@ class ActionGuardrailStateTest {
         val snapAfterNonEmptyField = snapAfter.copy(
             editableFields = listOf(EditableFieldState("残留草稿", focused = true)),
         )
-        val shiftedNonEmpty = shiftedGuard.evaluateBeforeExecute(AgentAction.Tap(890, 915), snapAfterNonEmptyField)
+        val shiftedNonEmpty = shiftedGuard.evaluateBeforeExecute(AgentAction.Tap(890, 915), snapAfterNonEmptyField, originalGoal = "发送消息给对方")
         assertTrue(shiftedNonEmpty is GuardOutcome.BlockRecoverable)
         assertTrue((shiftedNonEmpty as GuardOutcome.BlockRecoverable).reason.contains("重复"))
 
         val snapAfterNoEditable = snapAfter.copy(editableFields = emptyList())
-        val shiftedNoEditable = shiftedGuard.evaluateBeforeExecute(AgentAction.Tap(890, 915), snapAfterNoEditable)
+        val shiftedNoEditable = shiftedGuard.evaluateBeforeExecute(AgentAction.Tap(890, 915), snapAfterNoEditable, originalGoal = "发送消息给对方")
         assertTrue(shiftedNoEditable is GuardOutcome.BlockRecoverable)
         assertTrue((shiftedNoEditable as GuardOutcome.BlockRecoverable).reason.contains("重复"))
 
@@ -188,7 +188,7 @@ class ActionGuardrailStateTest {
             ExecutionResult(ok = true, reason = "写入未确认", textCommitted = false),
             iconSnap,
         )
-        val uncommittedOutcome = iconViewIdGuard.evaluateBeforeExecute(AgentAction.Tap(900, 915), iconSnap)
+        val uncommittedOutcome = iconViewIdGuard.evaluateBeforeExecute(AgentAction.Tap(900, 915), iconSnap, originalGoal = "发送消息给对方")
         assertTrue(uncommittedOutcome is GuardOutcome.BlockRecoverable)
         assertTrue((uncommittedOutcome as GuardOutcome.BlockRecoverable).reason.contains("未上屏"))
 
@@ -212,9 +212,9 @@ class ActionGuardrailStateTest {
             editableFields = listOf(EditableFieldState("你好", focused = true)),
         )
         enterDupGuard.recordExecuted(AgentAction.Type("你好"), ExecutionResult(true), readySnap)
-        assertTrue(enterDupGuard.evaluateBeforeExecute(AgentAction.Key("enter"), readySnap) is GuardOutcome.Allow)
+        assertTrue(enterDupGuard.evaluateBeforeExecute(AgentAction.Key("enter"), readySnap, originalGoal = "发送消息给对方") is GuardOutcome.Allow)
         enterDupGuard.recordExecuted(AgentAction.Key("enter"), ExecutionResult(true), readySnap)
-        val duplicateEnter = enterDupGuard.evaluateBeforeExecute(AgentAction.Key("enter"), readySnap)
+        val duplicateEnter = enterDupGuard.evaluateBeforeExecute(AgentAction.Key("enter"), readySnap, originalGoal = "发送消息给对方")
         assertTrue(duplicateEnter is GuardOutcome.BlockRecoverable)
         assertTrue((duplicateEnter as GuardOutcome.BlockRecoverable).reason.contains("重复"))
     }

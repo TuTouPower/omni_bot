@@ -3,6 +3,9 @@ package com.aiou.agent.agent
 internal class AgentLoopSession(enforceRiskZones: Boolean = true) {
     val executed = mutableListOf<AgentAction>()
     val guardrails = ActionGuardrailState(enforceRiskZones)
+
+    /** 本轮用户原始目标（续跑时为组合目标）：不可逆授权判定只认此文本（t0112）。 */
+    var originalGoal: String = ""
     val notebook = TaskNotebook()
     val ledger = StepMemoryLedger()
     val avoidGuard = AvoidGuard()
