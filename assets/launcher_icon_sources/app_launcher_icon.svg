@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="512" height="512">
+  <defs>
+    <linearGradient id="owl-gradient" x1="12%" y1="22%" x2="88%" y2="78%">
+      <stop offset="0%" stop-color="#0F60E8" />
+      <stop offset="50%" stop-color="#0FA5EE" />
+      <stop offset="100%" stop-color="#16D7E5" />
+    </linearGradient>
+  </defs>
+
+  <!-- 白色面部底衬（若需全透明镂空负空间可移除此圆） -->
+  <circle cx="500" cy="500" r="451.5" fill="#FFFFFF" />
+
+  <!-- 蓝青渐变主体（外圆 + 双眼弧线 + 底部圆角相切竖缝，全路径 C1 平滑连续） -->
+  <path
+    fill="url(#owl-gradient)"
+    d="M 482 951.64
+       A 452 452 0 1 1 518 951.64
+       L 518 762.31
+       A 118 118 0 0 1 659.85 646.75
+       A 206 206 0 1 0 500 402.18
+       A 206 206 0 1 0 340.15 646.75
+       A 118 118 0 0 1 482 762.31
+       Z"
+  />
+
+  <!-- 深海蓝瞳孔 -->
+  <circle cx="298.5" cy="445" r="87" fill="#08284E" />
+  <circle cx="701.5" cy="445" r="87" fill="#08284E" />
+
+  <!-- 右上方眼神高光 -->
+  <circle cx="326.5" cy="417" r="21.5" fill="#FFFFFF" />
+  <circle cx="729.5" cy="417" r="21.5" fill="#FFFFFF" />
+</svg>

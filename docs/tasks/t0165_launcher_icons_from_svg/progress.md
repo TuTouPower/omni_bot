@@ -4,16 +4,16 @@ slug: "launcher_icons_from_svg"
 title: "两 SVG 设为欧宝与欧宝测试启动图标并打包"
 kind: "entry"
 created_at: "2026-12-11T00:06:23+08:00"
-status: "todo"
-delivery_mode: ""
+status: "done"
+delivery_mode: "standard"
 resolution: ""
-branch: ""
+branch: "t0165_launcher_icons_from_svg"
 worktree: ""
 review_level: "single"
 review_limit: "5"
 verify_limit: "5"
-diff_anchor: ""
-spec_source_sha: ""
+diff_anchor: "81878eb40c7351485834e3b0e9a02f01c9fd758d"
+spec_source_sha: "6d4b63c65384af76eeb21a83504cd48c2f606253"
 depends_on: "t0163"
 conflicts_with: ""
 note: ""
@@ -41,23 +41,28 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 |---|---|---|---|---|
 |t0000_code_f0000|critical/important/minor|已修/遗留/撤回|一句话|文件:行 / tNNNN|
 
-无 finding 时写“Round N 零 finding”。
+### Round 1 (2026-12-11T04:17:35+08:00)
+
+|finding_id|severity|status|rationale|fix_ref|
+|---|---|---|---|---|
+|t0165_gen_f0001|minor|已修|前景像素包围盒半径与颜色抽检强化（app 蓝渐变/testapp 纯白）|tests/unit/test_launcher_icons.py|
+|t0165_gen_f0002|minor|已修|桌面视觉段另立 t0172 草稿承接（t0171 不承载图标项）|t0172|
 
 ## 收尾报告
 
 ### 验收与验证
 
 - task：[`task.md`](task.md)
-- 结果：全部满足 / 未满足
-- 测试：待执行时填写
-- 黑盒：待执行时填写
-- review：待执行时填写
+- 结果：全部满足（含 AC-0003 登记偏差，承接 t0172）
+- 测试：`tests/unit/test_launcher_icons.py` 3 passed（含 12 子测）；aapt2 badging 双应用图标引用核验；全量 `test_cmd` 收尾复跑
+- 黑盒：桌面视觉核验因安全锁未达登记（aapt2/资源抽检替代），承接 t0172
+- review：single 级 Round 1 PASS（2 minor 已修），Round 2 刷新后 finish
 - AC 判定：见 `task.md` 行内打勾
 
 ### 结果摘要
 
-- 待执行时填写；遗留只写引用，不复制正文
+- 双应用 adaptive 图标（蓝渐变欧宝/黑底白欧宝测试）打包接入并锁定契约测试；桌面视觉段承接 t0172（Round 1 f0002 后另立）。
 
 ### 长期文档闭环
 
-在 active spec 的 front matter `tasks` 清单中登记当前 tid（`task.py specs --json`）；无长期 spec 变更时写 `- specs_index: not_applicable: 具体原因`。正式 spike 须有 report、现存 finding、采纳结论、后续 tid 或无需后续理由；finish 会检查这些引用。
+- specs_index：`docs/specs/lan_bridge_fleet_control.md` front matter `tasks` 已含 t0165。无 spike。

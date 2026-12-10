@@ -1,0 +1,18 @@
+{
+  "tid": "t0165",
+  "attempt": 1,
+  "execution_id": "8c43b63e50db4b40895d4ffed64b8c20",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0165_launcher_icons_from_svg",
+  "base_sha": "81878eb40c7351485834e3b0e9a02f01c9fd758d",
+  "spec_source_sha": "6d4b63c65384af76eeb21a83504cd48c2f606253",
+  "tests": "`tests/unit/test_launcher_icons.py` 3 passed（含 12 子测）；aapt2 badging 双应用图标引用核验；全量 `test_cmd` 收尾复跑",
+  "blackbox": "桌面视觉核验因安全锁未达登记（aapt2/资源抽检替代），承接 t0172",
+  "review": "single 级 Round 1 PASS（2 minor 已修），Round 2 刷新后 finish",
+  "review_scope": "f939d76ac183c4ac",
+  "follow_up_tasks": [
+    "t0172"
+  ],
+  "findings": []
+}
