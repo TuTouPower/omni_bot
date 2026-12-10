@@ -4,17 +4,17 @@ slug: "launcher_icons_from_svg"
 title: "两 SVG 设为欧宝与欧宝测试启动图标并打包"
 kind: "entry"
 created_at: "2026-12-11T00:06:23+08:00"
-status: "draft"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "single"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
-depends_on: ""
+depends_on: "t0163"
 conflicts_with: ""
 note: ""
 ---
@@ -29,7 +29,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-11T02:27:19+08:00 | promoted: draft -> todo (review_level=single)
 
 ## Review 处置
 

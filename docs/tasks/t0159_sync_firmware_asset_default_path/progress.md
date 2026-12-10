@@ -4,12 +4,12 @@ slug: "sync_firmware_asset_default_path"
 title: "同步脚本默认输出路径与双变体布局不一致"
 kind: "bug"
 created_at: "2026-12-10T18:11:10+08:00"
-status: "draft"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "single"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
@@ -29,7 +29,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-11T02:27:15+08:00 | promoted: draft -> todo (review_level=single)
 
 ## Review 处置
 
