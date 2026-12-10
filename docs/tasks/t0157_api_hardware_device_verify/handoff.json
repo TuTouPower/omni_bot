@@ -1,0 +1,18 @@
+{
+  "tid": "t0157",
+  "attempt": 1,
+  "execution_id": "18cbee4a37164b89b4b4f0611020773f",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0157_api_hardware_device_verify",
+  "base_sha": "970b9dff766209bf23e18a46e96ed65785d8581f",
+  "spec_source_sha": "aec93e2e1d8f6996eacfeafac56cc6e9f8573f75",
+  "tests": "本 task 不改生产行为；全量 `test_cmd` 门禁收尾复跑（`pytest tests/unit` + Gradle 双变体 + 模板 contract）；`FLAG_SECURE` 同处理器 403 以既有 JVM 用例为替代证据",
+  "blackbox": "停服恢复、锁屏截图护栏、覆盖安装保留数据、备份往返、静默语音超时与释放、tap_element 解析层与 launch 锁屏拦截回执见 [`evidence/device_verify.json`](evidence/device_verify.json)",
+  "review": "single 级审查中（Round 1 实质 PASS、零实质 finding，仅证据文件落盘时序致指纹 stale，暂存后重渲染 Round 2 刷新）",
+  "review_scope": "9a26215c8ee2aaf9",
+  "follow_up_tasks": [
+    "t0169"
+  ],
+  "findings": []
+}
