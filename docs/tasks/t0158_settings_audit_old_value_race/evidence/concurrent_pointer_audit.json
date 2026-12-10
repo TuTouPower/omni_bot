@@ -1,0 +1,15 @@
+{
+  "pointer_policy_rows": [
+    {
+      "old": "auto",
+      "new": "ble_abs",
+      "status": 200
+    },
+    {
+      "old": "ble_abs",
+      "new": "ble_rel",
+      "status": 200
+    }
+  ],
+  "final_pointer": "ble_rel"
+}

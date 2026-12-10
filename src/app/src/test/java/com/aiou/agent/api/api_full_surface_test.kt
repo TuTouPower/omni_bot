@@ -184,15 +184,17 @@ class ApiFullSurfaceTest {
         }
 
         override fun pointerPolicy(): String = pointer
-        override fun savePointerPolicy(value: String): Boolean {
+        override fun replacePointerPolicy(value: String): String? {
+            val previous = pointer
             pointer = value
-            return true
+            return previous
         }
 
         override fun themeMode(): String = theme
-        override fun saveThemeMode(value: String): Boolean {
+        override fun replaceThemeMode(value: String): String? {
+            val previous = theme
             theme = value
-            return true
+            return previous
         }
 
         override fun applyVoiceSourceMode() {

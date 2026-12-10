@@ -94,7 +94,7 @@ internal fun bindBlePointerPolicy(
         }
         if (selected == current) return@setOnCheckedChangeListener
         current = selected
-        prefs.savePolicy(selected)
+        prefs.replacePolicy(selected)
         if (selected == BlePointerPolicy.AUTO) {
             prefs.clearDeviceProbe(deviceKey)
             prefs.clearAllDeviceProbes()
@@ -306,7 +306,7 @@ class AgentSettingsActivity : AppCompatActivity() {
         SettingsUiBuilder.bindThemeSegment(this, activeTheme, btnThemeSystem, btnThemeLight, btnThemeDark)
         val onPickTheme: (ThemeMode) -> Unit = { chosen ->
             SettingsUiBuilder.bindThemeSegment(this, chosen, btnThemeSystem, btnThemeLight, btnThemeDark)
-            ThemePreferences.saveAndApply(this, chosen)
+            ThemePreferences.replaceAndApply(this, chosen)
         }
         btnThemeSystem.setOnClickListener { onPickTheme(ThemeMode.SYSTEM) }
         btnThemeLight.setOnClickListener { onPickTheme(ThemeMode.LIGHT) }

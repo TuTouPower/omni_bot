@@ -475,18 +475,18 @@ internal class StandaloneOpenApiRuntime(
         runCatching { SharedPrefsBlePointerPreferenceStore(context).loadPolicy().storageValue }
             .getOrDefault(BlePointerPolicy.AUTO.storageValue)
 
-    override fun savePointerPolicy(value: String): Boolean = runCatching {
-        SharedPrefsBlePointerPreferenceStore(context).savePolicy(BlePointerPolicy.fromStorage(value))
-        true
-    }.getOrDefault(false)
+    override fun replacePointerPolicy(value: String): String? = runCatching {
+        SharedPrefsBlePointerPreferenceStore(context)
+            .replacePolicy(BlePointerPolicy.fromStorage(value))
+            .storageValue
+    }.getOrNull()
 
     override fun themeMode(): String =
         runCatching { ThemePreferences.load(context).storageValue }.getOrDefault(ThemeMode.SYSTEM.storageValue)
 
-    override fun saveThemeMode(value: String): Boolean = runCatching {
-        ThemePreferences.saveAndApply(context, ThemeMode.fromStorage(value))
-        true
-    }.getOrDefault(false)
+    override fun replaceThemeMode(value: String): String? = runCatching {
+        ThemePreferences.replaceAndApply(context, ThemeMode.fromStorage(value)).storageValue
+    }.getOrNull()
 
     override fun applyVoiceSourceMode() {
         runCatching { StandaloneAgentHost.syncVoiceSourceMode(store.loadConfig().voiceSourceMode) }

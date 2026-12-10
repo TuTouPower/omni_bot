@@ -118,11 +118,13 @@ internal interface OpenApiRuntime {
 
     fun pointerPolicy(): String
 
-    fun savePointerPolicy(value: String): Boolean
+    /** 锁内读-改-写：成功返回真实旧值（存储值），失败返回 null 且原值不变。 */
+    fun replacePointerPolicy(value: String): String?
 
     fun themeMode(): String
 
-    fun saveThemeMode(value: String): Boolean
+    /** 锁内读-改-写：成功返回真实旧值（存储值），失败返回 null 且原值不变。 */
+    fun replaceThemeMode(value: String): String?
 
     /** 收音源策略落盘后同步给语音运行时与固件。 */
     fun applyVoiceSourceMode()

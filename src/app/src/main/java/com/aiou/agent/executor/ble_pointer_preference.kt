@@ -30,9 +30,20 @@ enum class BleAbsProbeOutcome(val storageValue: String) {
     }
 }
 
+/** 指针策略读-改-写临界区：本机 UI 保存与开放 API PATCH 共用，旧值在锁内取得。 */
+internal object BlePointerPreferenceLock
+
 interface BlePointerPreferenceStore {
     fun loadPolicy(): BlePointerPolicy
     fun savePolicy(policy: BlePointerPolicy)
+
+    /** 锁内读旧值并写入新值，返回真实旧值（t0158：杜绝锁外快照审计竞态）。 */
+    fun replacePolicy(policy: BlePointerPolicy): BlePointerPolicy =
+        synchronized(BlePointerPreferenceLock) {
+            val previous = loadPolicy()
+            savePolicy(policy)
+            previous
+        }
     fun loadDeviceProbe(deviceKey: String): BleAbsProbeOutcome
     fun saveDeviceProbe(deviceKey: String, outcome: BleAbsProbeOutcome)
     fun clearDeviceProbe(deviceKey: String)

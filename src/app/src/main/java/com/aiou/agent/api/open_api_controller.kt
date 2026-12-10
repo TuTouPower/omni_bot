@@ -80,6 +80,9 @@ internal class OpenApiController(
 ) {
     private val gate = ApiExecutionGate()
     private val lock = Any()
+
+    /** 偏好替换与审计写入同一临界区：两条 PATCH 的审计行序与替换序一致（t0158）。 */
+    private val prefsAuditLock = Any()
     private val tasks = LinkedHashMap<String, ApiTaskView>()
     fun handle(request: ApiHttpRequest): ApiHttpResponse = try {
         route(request)
@@ -553,10 +556,8 @@ internal class OpenApiController(
                 else -> throw ApiBadRequest("api_port 必须是整数")
             }
         } else null
-        val previousPointer = runtime.pointerPolicy()
-        val previousTheme = runtime.themeMode()
-
-        // 读-改-写在存储锁内完成：端点只表达字段增量，避免锁外快照整份写回回滚并发写入。
+        // 配置读-改-写在存储锁内完成：端点只表达字段增量，避免锁外快照整份写回回滚并发写入。
+        // 指针/主题旧值改在下方替换临界区内由运行时锁内读改写取得，不再锁外快照（t0158）。
         var rejection: String? = null
         var portUnavailable = false
         var reservedSocket: java.net.ServerSocket? = null
@@ -630,30 +631,44 @@ internal class OpenApiController(
             { runtime.syncApiListener(updated, reservedSocket) }
         } else null
 
-        if (pointerPolicy != null && pointerPolicy != previousPointer) {
-            if (!runtime.savePointerPolicy(pointerPolicy)) {
-                return ApiHttpResponse.error(500, "保存 pointer_policy 失败").copy(afterSend = afterSend)
-            }
-        }
-        if (themeMode != null && themeMode != previousTheme) {
-            if (!runtime.saveThemeMode(themeMode)) {
-                return ApiHttpResponse.error(500, "保存 theme_mode 失败").copy(afterSend = afterSend)
+        val source = "api:${request.remoteAddress}"
+        fun appendConfigAudit() {
+            listOf(
+                Triple("risk_guard_enabled", previous.riskGuardEnabled.toString(), updated.riskGuardEnabled.toString()),
+                Triple("scope_mode", previous.scopeMode.name, updated.scopeMode.name),
+                Triple("api_port", previous.apiPort.toString(), updated.apiPort.toString()),
+                Triple("api_enabled", previous.apiEnabled.toString(), updated.apiEnabled.toString()),
+                Triple("voice_source_mode", previous.voiceSourceMode.name, updated.voiceSourceMode.name),
+            ).forEach { (field, oldValue, newValue) ->
+                if (oldValue != newValue) {
+                    auditLog?.appendSettingChange(field, oldValue, newValue, source)
+                }
             }
         }
 
-        val source = "api:${request.remoteAddress}"
-        listOf(
-            Triple("risk_guard_enabled", previous.riskGuardEnabled.toString(), updated.riskGuardEnabled.toString()),
-            Triple("scope_mode", previous.scopeMode.name, updated.scopeMode.name),
-            Triple("api_port", previous.apiPort.toString(), updated.apiPort.toString()),
-            Triple("api_enabled", previous.apiEnabled.toString(), updated.apiEnabled.toString()),
-            Triple("voice_source_mode", previous.voiceSourceMode.name, updated.voiceSourceMode.name),
-            Triple("pointer_policy", previousPointer, pointerPolicy ?: previousPointer),
-            Triple("theme_mode", previousTheme, themeMode ?: previousTheme),
-        ).forEach { (field, oldValue, newValue) ->
-            if (oldValue != newValue) {
-                auditLog?.appendSettingChange(field, oldValue, newValue, source)
+        synchronized(prefsAuditLock) {
+            if (pointerPolicy != null) {
+                val previousPointer = runtime.replacePointerPolicy(pointerPolicy)
+                if (previousPointer == null) {
+                    // 已提交的配置字段先补审计再报错，不因偏好保存失败整批跳过（t0158）。
+                    appendConfigAudit()
+                    return ApiHttpResponse.error(500, "保存 pointer_policy 失败").copy(afterSend = afterSend)
+                }
+                if (previousPointer != pointerPolicy) {
+                    auditLog?.appendSettingChange("pointer_policy", previousPointer, pointerPolicy, source)
+                }
             }
+            if (themeMode != null) {
+                val previousTheme = runtime.replaceThemeMode(themeMode)
+                if (previousTheme == null) {
+                    appendConfigAudit()
+                    return ApiHttpResponse.error(500, "保存 theme_mode 失败").copy(afterSend = afterSend)
+                }
+                if (previousTheme != themeMode) {
+                    auditLog?.appendSettingChange("theme_mode", previousTheme, themeMode, source)
+                }
+            }
+            appendConfigAudit()
         }
 
         if (updated.voiceSourceMode != previous.voiceSourceMode) {

@@ -15,9 +15,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** 变体路由测试用最小运行时：不触达 Android 依赖，只回答路由需要的字段。 */
-internal class EditionTestRuntime : OpenApiRuntime {
+internal open class EditionTestRuntime : OpenApiRuntime {
     var busy = false
     var lastGoal: String? = null
+    private val prefsLock = Any()
+    @Volatile var pointerValue = "auto"
+    @Volatile var themeValue = "system"
 
     override fun isExecutionBusy(): Boolean = busy
 
@@ -131,10 +134,18 @@ internal class EditionTestRuntime : OpenApiRuntime {
         return ApiVoiceTranscript(text = "完成", final = true, atMs = 1L)
     }
 
-    override fun pointerPolicy(): String = "auto"
-    override fun savePointerPolicy(value: String): Boolean = true
-    override fun themeMode(): String = "system"
-    override fun saveThemeMode(value: String): Boolean = true
+    override fun pointerPolicy(): String = pointerValue
+    override fun replacePointerPolicy(value: String): String? = synchronized(prefsLock) {
+        val previous = pointerValue
+        pointerValue = value
+        previous
+    }
+    override fun themeMode(): String = themeValue
+    override fun replaceThemeMode(value: String): String? = synchronized(prefsLock) {
+        val previous = themeValue
+        themeValue = value
+        previous
+    }
     override fun applyVoiceSourceMode() = Unit
     override fun syncApiListener(expected: AgentConfig, reservedSocket: java.net.ServerSocket?) {
         reservedSocket?.close()
