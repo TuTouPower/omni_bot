@@ -2015,6 +2015,142 @@ internal object StandaloneAgentHost {
         return runCatching { context.contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)
     }
 
+    // ---- t0156 局域网文件上传（公共 Download 目录） ----
+
+    const val FILE_MAX_BYTES: Long = 256L * 1024 * 1024
+    const val FILE_IDLE_TIMEOUT_MS: Long = 15_000L
+    const val FILE_TOTAL_TIMEOUT_MS: Long = 600_000L
+    private val fileUploadSlot = AtomicBoolean(false)
+
+    /**
+     * 文件流拷贝：固定缓冲分块直写，执法单文件上限、空闲读超时与传输总时限；
+     * 超限/超时以 IllegalStateException 携带稳定码（TOO_LARGE / IDLE_TIMEOUT / TOTAL_TIMEOUT）。
+     */
+    internal fun copyFileBounded(
+        input: InputStream,
+        out: java.io.OutputStream,
+        maxBytes: Long,
+        idleTimeoutMs: Long,
+        totalTimeoutMs: Long,
+        nanoTime: () -> Long = System::nanoTime,
+    ): Long {
+        val buffer = ByteArray(8 * 1024)
+        var total = 0L
+        val startedNs = nanoTime()
+        var lastReadNs = startedNs
+        while (true) {
+            val read = try {
+                input.read(buffer)
+            } catch (timeout: java.net.SocketTimeoutException) {
+                // 纯停顿先被 socket 读超时打断：按已流逝时间归类为总时限或空闲超时，而非笼统写失败。
+                val nowNs = nanoTime()
+                throw IllegalStateException(
+                    if (nowNs - startedNs > totalTimeoutMs * 1_000_000L) "TOTAL_TIMEOUT" else "IDLE_TIMEOUT",
+                )
+            }
+            val nowNs = nanoTime()
+            if (nowNs - lastReadNs > idleTimeoutMs * 1_000_000L) throw IllegalStateException("IDLE_TIMEOUT")
+            if (nowNs - startedNs > totalTimeoutMs * 1_000_000L) throw IllegalStateException("TOTAL_TIMEOUT")
+            if (read < 0) break
+            lastReadNs = nowNs
+            total += read
+            if (total > maxBytes) throw IllegalStateException("TOO_LARGE")
+            out.write(buffer, 0, read)
+        }
+        return total
+    }
+
+    internal fun sanitizeFileMime(contentType: String?): String {
+        val mime = contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        return if (Regex("^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+$").matches(mime)) mime else "application/octet-stream"
+    }
+
+    internal fun uploadFile(
+        context: Context,
+        input: InputStream,
+        declaredBytes: Long,
+        contentType: String?,
+        fileName: String?,
+        idleTimeoutMs: Long = FILE_IDLE_TIMEOUT_MS,
+        totalTimeoutMs: Long = FILE_TOTAL_TIMEOUT_MS,
+    ): com.aiou.agent.api.ApiFileUploadResult {
+        fun failed(code: String, message: String) =
+            com.aiou.agent.api.ApiFileUploadResult(ok = false, errorCode = code, error = message)
+        if (declaredBytes <= 0L) return failed("INVALID_CONTENT_LENGTH", "缺少或无效的 Content-Length")
+        if (declaredBytes > FILE_MAX_BYTES) return failed("TOO_LARGE", "文件超过 256 MiB 上限")
+        val name = fileName?.trim().orEmpty()
+        if (name.isEmpty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') ||
+            name.any { it.code < 0x20 || it.code in 0x7F..0x9F }
+        ) {
+            return failed("INVALID_FILE_NAME", "无效文件名或文件名包含路径")
+        }
+        if (!fileUploadSlot.compareAndSet(false, true)) {
+            return failed("BUSY", "已有文件上传在执行")
+        }
+        val mime = sanitizeFileMime(contentType)
+        val resolver = context.contentResolver
+        var uri: android.net.Uri? = null
+        try {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: return failed("FILE_WRITE_FAILED", "下载目录写入创建失败")
+            val targetUri = uri
+            val output = resolver.openOutputStream(targetUri, "w") ?: throw IllegalStateException("openOutputStream null")
+            val written = output.use { out ->
+                copyFileBounded(input, out, FILE_MAX_BYTES, idleTimeoutMs, totalTimeoutMs)
+            }
+            if (written == 0L) {
+                runCatching { resolver.delete(targetUri, null, null) }
+                return failed("EMPTY_FILE", "上传内容为空")
+            }
+            if (written != declaredBytes) {
+                runCatching { resolver.delete(targetUri, null, null) }
+                return failed("FILE_WRITE_FAILED", "上传不完整：声明 $declaredBytes 字节，实际 $written 字节")
+            }
+            val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+            if (resolver.update(targetUri, done, null, null) != 1) {
+                runCatching { resolver.delete(targetUri, null, null) }
+                return failed("FILE_WRITE_FAILED", "下载目录写入确认失败")
+            }
+            // 同名文件由 MediaProvider 独立命名；回读行内实际显示名作为回执。
+            var actualName = name
+            runCatching {
+                resolver.query(
+                    targetUri,
+                    arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                    null, null, null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) actualName = cursor.getString(0).orEmpty().ifBlank { name }
+                }
+            }
+            return com.aiou.agent.api.ApiFileUploadResult(
+                ok = true,
+                displayName = actualName,
+                mimeType = mime,
+                sizeBytes = written,
+                contentUri = targetUri.toString(),
+            )
+        } catch (error: IllegalStateException) {
+            uri?.let { runCatching { resolver.delete(it, null, null) } }
+            return when (error.message) {
+                "TOO_LARGE" -> failed("TOO_LARGE", "文件超过 256 MiB 上限")
+                "IDLE_TIMEOUT" -> failed("FILE_IDLE_TIMEOUT", "文件传输空闲超时，已中止")
+                "TOTAL_TIMEOUT" -> failed("FILE_TOTAL_TIMEOUT", "文件传输总时限已到，已中止")
+                else -> failed("FILE_WRITE_FAILED", "文件写入失败：${error.message}")
+            }
+        } catch (error: Exception) {
+            uri?.let { runCatching { resolver.delete(it, null, null) } }
+            return failed("FILE_WRITE_FAILED", "文件写入失败：${error.message ?: error.javaClass.simpleName}")
+        } finally {
+            fileUploadSlot.set(false)
+        }
+    }
+
     // ---- t0151 屏幕常亮与亮屏 ----
 
     internal fun screenJson(context: Context, keepAwakeEnabled: Boolean): JSONObject {

@@ -310,6 +310,14 @@ internal class StandaloneOpenApiRuntime(
     override fun wakeScreen(dismissSwipe: Boolean): ApiScreenWakeResult =
         StandaloneAgentHost.wakeScreen(context, dismissSwipe)
 
+    override fun uploadFile(
+        input: java.io.InputStream,
+        declaredBytes: Long,
+        contentType: String?,
+        fileName: String?,
+    ): ApiFileUploadResult =
+        StandaloneAgentHost.uploadFile(context, input, declaredBytes, contentType, fileName)
+
     override fun captureScreenshot(maxShortSide: Int, quality: Int): ApiScreenshot {
         val service = AiOuAccessibilityService.instance
             ?: return ApiScreenshot.Failed("无障碍服务未就绪")

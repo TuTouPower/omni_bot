@@ -124,11 +124,16 @@ curl -s "$BASE/v1/tasks/$TASK"
 
 并发限制：同一时间仅允许 1 个任务或 1 个原子操作，冲突返回 `409`；只读查询与急停不受限。急停（`POST /v1/tasks/stop`、`POST /v1/tasks/{id}/stop`）豁免入站限流，配额耗尽时仍可立即停止。
 
-## 微批、相册媒体、通知与屏幕（t0151）
+## 微批、相册媒体、通知与屏幕（t0151）与局域网文件上传（t0156）
+
+- `POST /v1/files`（二进制流，`content-length` 声明 + `x-file-name` 头）：任意类型写入公共 `Download/`，上限 256 MiB、空闲 15 秒/总时限 10 分钟、单槽并发；成功回执 `display_name`（同名实际名）/`mime_type`/`size_bytes`/`content_uri`，失败不留残缺条目。
 
 - `POST /v1/actions/batch`：`steps` 为 1..10 步确定性序列（每步 `{"action": "...", ...}`，`action` 支持 launch/open_url/wait/tap/tap_element/double_tap/long_press/swipe/drag/pinch/type/key/back/home），整批共享一次执行槽位；可选 `expect_package` 逐项断言前台包名，`include_observation`（默认 true）、`include_screenshot`（默认 false）。任一步失败/拦截/急停/包名不符即当步短路，响应含 `completed_steps`、每步回执、`stopped_at_index` 与末尾最新 `observation`。
+
 - `POST /v1/media`（二进制流 + `Content-Type`/`X-File-Name` 头，上限 50 MiB）：流式写入系统相册（图片 `Pictures/AiOu`、视频 `Movies/AiOu`）并确认索引完成，返回 `media_id`/`mime_type`/`size_bytes`/`display_name`/`content_uri`；`GET /v1/media?limit=` 按时间倒序列出（`scope` 诚实标明 `all_visible`/`app_written_only`）；`GET /v1/media/{media_id}` 流式回读字节；`DELETE /v1/media/{media_id}` 只删本应用写入项。
+
 - `GET /v1/notifications?package=&since_ms=&limit=` / `DELETE /v1/notifications`：未授予通知使用权时回 `permission_granted=false` 且主流程不受影响（首屏「通知使用权（可选）」按钮跳系统授权页）；已授权时读进程内存最近 100 条环形缓存（从不落盘），`DELETE` 清空当前缓存。
+
 - `GET /v1/screen`、`POST /v1/screen/keep_awake`（`{"enabled": true|false}`，持久化控机常亮）、`POST /v1/screen/wake`（`{"dismiss_swipe": bool}`）：安全锁（密码/图案/指纹）下 wake 回 `409 LOCKED_SECURITY_REQUIRED` 且不下发任何手势；无安全锁且滑动锁下按 `dismiss_swipe` 经外设上滑并回读锁态。唤醒与保活均不绕过系统锁屏凭据。
 
 ## 审计与排障

@@ -225,6 +225,10 @@ curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=7
 - 上传支持 JPEG/PNG/WebP/MP4，上限 `50 MiB` 流式写入相册 `Pictures/AiOu` 或 `Movies/AiOu` 并刷新索引，响应含 `media_id`、`mime_type`、`size_bytes`、`display_name`、`content_uri`；列表按时间倒序，`scope` 字段标明可见范围（无读取权限时仅本应用写入项）。
 - `GET /v1/media/{media_id}` 流式回读原始字节；`DELETE /v1/media/{media_id}` 只删除本应用写入项，不存在返回 `404`。
 
+`POST /v1/files`（二进制流，须声明 `content-length`，`content-type` 可选、文件名走 `x-file-name` 头）
+
+- 任意文件类型写入公共 `Download/` 目录并完整发布；未知类型按 `application/octet-stream`；同名独立保存并回执实际 `display_name`、`mime_type`、`size_bytes` 与 `content_uri`；上限 256 MiB、空闲 15 秒/总时限 10 分钟与单上传槽位，超限 `413`、并发 `409`、超时 `408`，失败不留残缺条目；仅文件名（带路径拒绝）、不支持分块请求体。
+
 `GET /v1/notifications?package=&since_ms=&limit=` / `DELETE /v1/notifications`
 
 - 无通知使用权时返回 `200` 且 `permission_granted=false`（主流程不受影响）；已授权时按时间倒序返回进程内存环形缓存（最近 100 条，退出即销毁、从不落盘），支持按 `package`、`since_ms`、`limit` 过滤，`DELETE` 清空缓存。

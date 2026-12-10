@@ -191,6 +191,14 @@ internal interface OpenApiRuntime {
 
     fun wakeScreen(dismissSwipe: Boolean): ApiScreenWakeResult =
         ApiScreenWakeResult(state = "WAKE_FAILED", interactive = false, keyguardLocked = false, keyguardSecure = false)
+
+    /** 流式上传任意文件到公共 Download 目录（t0156）；实现负责上限/时限/残留清理。 */
+    fun uploadFile(
+        input: java.io.InputStream,
+        declaredBytes: Long,
+        contentType: String?,
+        fileName: String?,
+    ): ApiFileUploadResult = ApiFileUploadResult(ok = false, errorCode = "UNSUPPORTED", error = "文件上传未实现")
 }
 
 /** 媒体上传结果；errorCode 供控制层映射 HTTP 状态（400 类型 / 413 体积 / 409 并发）。 */
@@ -210,6 +218,17 @@ internal data class ApiMediaDownload(
     val contentType: String,
     val displayName: String,
     val sizeBytes: Long = -1L,
+)
+
+/** 文件上传结果；errorCode 供控制层映射 HTTP 状态（400 参数 / 408 时限 / 409 并发 / 413 体积 / 500 写入）。 */
+internal data class ApiFileUploadResult(
+    val ok: Boolean,
+    val displayName: String = "",
+    val mimeType: String = "",
+    val sizeBytes: Long = 0L,
+    val contentUri: String = "",
+    val errorCode: String = "",
+    val error: String = "",
 )
 
 /** 亮屏结果状态：AWAKE / WOKE_LOCKED / UNLOCKED / LOCKED_SECURITY_REQUIRED / WAKE_FAILED。 */

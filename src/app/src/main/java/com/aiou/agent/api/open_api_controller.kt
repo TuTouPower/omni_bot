@@ -160,6 +160,7 @@ internal class OpenApiController(
             listOf("actions", "home") -> atomic(request) { AgentAction.Home }
             listOf("actions", "batch") -> batchAction(request)
             listOf("media") -> media(request)
+            listOf("files") -> files(request)
             listOf("notifications") -> notifications(request)
             listOf("screen") -> readOnly(request) { ApiHttpResponse.ok(runtime.screenJson()) }
             listOf("screen", "keep_awake") -> keepAwake(request)
@@ -1155,6 +1156,32 @@ internal class OpenApiController(
         }
     }
 
+    private fun files(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        val stream = request.bodyStream ?: throw ApiBadRequest("缺少文件二进制流")
+        val contentType = request.headers["content-type"]?.substringBefore(';')?.trim()?.lowercase()
+        val fileName = request.headers["x-file-name"]?.trim()?.takeIf { it.isNotEmpty() }
+        val result = runtime.uploadFile(stream, request.declaredBodyBytes, contentType, fileName)
+        return when {
+            result.ok -> ApiHttpResponse.ok(
+                JSONObject()
+                    .put("ok", true)
+                    .put("display_name", result.displayName)
+                    .put("mime_type", result.mimeType)
+                    .put("size_bytes", result.sizeBytes)
+                    .put("content_uri", result.contentUri),
+            )
+            result.errorCode == "INVALID_CONTENT_LENGTH" || result.errorCode == "INVALID_FILE_NAME" ||
+                result.errorCode == "EMPTY_FILE" ->
+                typedError(400, result.errorCode, result.error)
+            result.errorCode == "TOO_LARGE" -> typedError(413, "TOO_LARGE", result.error)
+            result.errorCode == "BUSY" -> typedError(409, "BUSY", result.error)
+            result.errorCode == "FILE_IDLE_TIMEOUT" || result.errorCode == "FILE_TOTAL_TIMEOUT" ->
+                typedError(408, result.errorCode, result.error)
+            else -> typedError(500, result.errorCode.ifBlank { "FILE_WRITE_FAILED" }, result.error)
+        }
+    }
+
     private fun mediaItem(request: ApiHttpRequest, idSegment: String): ApiHttpResponse {
         val mediaId = idSegment.toLongOrNull() ?: return ApiHttpResponse.error(404, "媒体不存在")
         return when (request.method) {
@@ -1515,6 +1542,7 @@ internal class OpenApiController(
                 listOf("steps", "expect_package", "include_observation", "include_screenshot"),
             ),
             ApiRouteSpec(setOf("GET", "POST"), "/v1/media", listOf("limit")),
+            ApiRouteSpec(setOf("POST"), "/v1/files", listOf("x-file-name", "content-length", "content-type")),
             ApiRouteSpec(setOf("GET", "DELETE"), "/v1/media/{media_id}"),
             ApiRouteSpec(setOf("GET", "DELETE"), "/v1/notifications", listOf("package", "since_ms", "limit")),
             ApiRouteSpec(setOf("GET"), "/v1/screen"),

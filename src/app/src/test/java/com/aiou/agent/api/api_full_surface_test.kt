@@ -74,6 +74,10 @@ class ApiFullSurfaceTest {
         var keepAwakeApplied: Boolean? = null
         var wakeResult = ApiScreenWakeResult("AWAKE", interactive = true, keyguardLocked = false, keyguardSecure = false)
         var wakeDismissArg: Boolean? = null
+        var uploadedFileBytes: ByteArray? = null
+        var uploadedFileMime: String? = null
+        var uploadedFileName: String? = null
+        var fileStub: ApiFileUploadResult? = null
         var uploadStub: ApiMediaUploadResult? = null
         var lastNotifPackage: String? = null
         var lastNotifSince: Long? = null
@@ -182,6 +186,32 @@ class ApiFullSurfaceTest {
         override fun wakeScreen(dismissSwipe: Boolean): ApiScreenWakeResult {
             wakeDismissArg = dismissSwipe
             return wakeResult
+        }
+
+        override fun uploadFile(
+            input: java.io.InputStream,
+            declaredBytes: Long,
+            contentType: String?,
+            fileName: String?,
+        ): ApiFileUploadResult {
+            val bytes = input.readBytes()
+            uploadedFileBytes = bytes
+            uploadedFileMime = contentType
+            uploadedFileName = fileName
+            fileStub?.let { return it }
+            if (declaredBytes <= 0L) {
+                return ApiFileUploadResult(ok = false, errorCode = "INVALID_CONTENT_LENGTH", error = "缺少长度")
+            }
+            if (fileName.isNullOrBlank() || fileName.contains('/') || fileName.contains('\\')) {
+                return ApiFileUploadResult(ok = false, errorCode = "INVALID_FILE_NAME", error = "文件名无效")
+            }
+            return ApiFileUploadResult(
+                ok = true,
+                displayName = fileName,
+                mimeType = contentType ?: "application/octet-stream",
+                sizeBytes = bytes.size.toLong(),
+                contentUri = "content://media/external/downloads/7",
+            )
         }
 
         override fun peripheralJson(): JSONObject = JSONObject().put("connected", false)
@@ -874,6 +904,92 @@ class ApiFullSurfaceTest {
         assertEquals(200, api.handle(request("DELETE", "/v1/media/42")).status)
         assertEquals(listOf(42L), runtime.deletedMediaIds)
         assertEquals(404, api.handle(request("DELETE", "/v1/media/7")).status)
+    }
+
+    @Test
+    fun `file upload accepts pdf zip image and extensionless with typed receipt`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+        fun upload(mime: String?, name: String?, bytes: ByteArray) = api.handle(
+            ApiHttpRequest(
+                method = "POST",
+                path = "/v1/files",
+                query = emptyMap(),
+                headers = mapOf(
+                    "x-file-name" to name,
+                    "content-type" to mime,
+                ).filterValues { it != null }.mapValues { it.value!! },
+                body = ByteArray(0),
+                remoteAddress = "127.0.0.1",
+                bodyStream = java.io.ByteArrayInputStream(bytes),
+                declaredBodyBytes = bytes.size.toLong(),
+            ),
+        )
+
+        val pdf = upload("application/pdf", "report.pdf", byteArrayOf(1, 2, 3))
+        assertEquals(200, pdf.status)
+        assertEquals("report.pdf", json(pdf).getString("display_name"))
+        assertEquals("application/pdf", json(pdf).getString("mime_type"))
+        assertEquals(3L, json(pdf).getLong("size_bytes"))
+
+        assertEquals(200, upload("application/zip", "bundle.zip", byteArrayOf(4, 5)).status)
+        assertTrue(runtime.uploadedFileBytes!!.contentEquals(byteArrayOf(4, 5)))
+        val pngUpload = upload("image/png", "shot.png", byteArrayOf(6))
+        assertEquals(200, pngUpload.status)
+        assertEquals("shot.png", json(pngUpload).getString("display_name"))
+        assertEquals("image/png", json(pngUpload).getString("mime_type"))
+        assertEquals(1L, json(pngUpload).getLong("size_bytes"))
+        val raw = upload(null, "blob", byteArrayOf(7, 8, 9, 10))
+        assertEquals(200, raw.status)
+        assertEquals("blob", runtime.uploadedFileName)
+        assertNull(runtime.uploadedFileMime)
+    }
+
+    @Test
+    fun `file upload validation and error mappings are typed`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+        fun upload(name: String?, declared: Long, bytes: ByteArray = byteArrayOf(1)) = api.handle(
+            ApiHttpRequest(
+                method = "POST",
+                path = "/v1/files",
+                query = emptyMap(),
+                headers = mapOf("x-file-name" to name).filterValues { it != null }.mapValues { it.value!! },
+                body = ByteArray(0),
+                remoteAddress = "127.0.0.1",
+                bodyStream = java.io.ByteArrayInputStream(bytes),
+                declaredBodyBytes = declared,
+            ),
+        )
+
+        val noLength = upload("a.pdf", declared = 0L, bytes = ByteArray(0))
+        assertEquals(400, noLength.status)
+        assertEquals("INVALID_CONTENT_LENGTH", json(noLength).getString("error_code"))
+
+        val pathName = upload("dir/a.pdf", declared = 1L)
+        assertEquals(400, pathName.status)
+        assertEquals("INVALID_FILE_NAME", json(pathName).getString("error_code"))
+
+        val blankName = upload(null, declared = 1L)
+        assertEquals(400, blankName.status)
+
+        runtime.fileStub = ApiFileUploadResult(ok = false, errorCode = "TOO_LARGE", error = "超过上限")
+        val tooLarge = upload("big.zip", declared = 1L)
+        assertEquals(413, tooLarge.status)
+        assertEquals("TOO_LARGE", json(tooLarge).getString("error_code"))
+
+        runtime.fileStub = ApiFileUploadResult(ok = false, errorCode = "BUSY", error = "上传中")
+        assertEquals(409, upload("b.zip", declared = 1L).status)
+
+        runtime.fileStub = ApiFileUploadResult(ok = false, errorCode = "FILE_IDLE_TIMEOUT", error = "空闲超时")
+        val idleTimeout = upload("c.zip", declared = 1L)
+        assertEquals(408, idleTimeout.status)
+        assertEquals("FILE_IDLE_TIMEOUT", json(idleTimeout).getString("error_code"))
+
+        runtime.fileStub = ApiFileUploadResult(ok = false, errorCode = "FILE_TOTAL_TIMEOUT", error = "总时限超时")
+        val totalTimeout = upload("d.zip", declared = 1L)
+        assertEquals(408, totalTimeout.status)
+        assertEquals("FILE_TOTAL_TIMEOUT", json(totalTimeout).getString("error_code"))
     }
 
     @Test

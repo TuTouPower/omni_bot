@@ -42,6 +42,7 @@ internal data class ApiHttpResponse(
         404 -> "Not Found"
         405 -> "Method Not Allowed"
         409 -> "Conflict"
+        408 -> "Request Timeout"
         413 -> "Payload Too Large"
         429 -> "Too Many Requests"
         500 -> "Internal Server Error"

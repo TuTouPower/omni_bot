@@ -42,6 +42,9 @@ internal class OpenApiHttpServer(
     private var serverSocket: ServerSocket? = null
     private var executor: ExecutorService? = null
 
+    /** 在途连接登记：stop() 时逐个关闭以打断阻塞读并触发上传残留清理（t0156 f0002）。 */
+    private val activeSockets: MutableSet<Socket> = java.util.Collections.synchronizedSet(mutableSetOf())
+
     @Volatile
     var boundPort: Int = 0
         private set
@@ -84,10 +87,19 @@ internal class OpenApiHttpServer(
         synchronized(lock) {
             running.set(false)
             closeSocket()
+            closeActiveSockets()
             executor?.shutdownNow()
             executor = null
+            // 关池后二次快照：关池间隙内已被 accept 并登记的连接一并关闭并清登记（t0156 f0009）。
+            closeActiveSockets(clear = true)
             boundPort = 0
         }
+    }
+
+    private fun closeActiveSockets(clear: Boolean = false) {
+        val snapshot = synchronized(activeSockets) { activeSockets.toList() }
+        snapshot.forEach { socket -> runCatching { socket.close() } }
+        if (clear) synchronized(activeSockets) { activeSockets.clear() }
     }
 
     private fun closeSocket() {
@@ -135,13 +147,17 @@ internal class OpenApiHttpServer(
                 continue
             }
             // 立刻设置读超时：连接排队期间同样受超时约束，静默客户端不会长期占用 fd。
+            // accept 时即登记在途集合，stop() 关闭快照须覆盖尚未进入 serve 的排队连接（t0156 f0008）。
+            activeSockets.add(client)
             runCatching { client.soTimeout = clientTimeoutMs }
             try {
                 pool.execute { serve(client) }
             } catch (_: RejectedExecutionException) {
                 rejectedConnections++
+                activeSockets.remove(client)
                 rejectOverloaded(client)
             } catch (_: Exception) {
+                activeSockets.remove(client)
                 runCatching { client.close() }
             }
         }
@@ -232,20 +248,31 @@ internal class OpenApiHttpServer(
                     if (inboundFailure != null) {
                         response = inboundFailure
                     } else {
-                        val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
+                        val rawContentLength = headers["content-length"]
+                        val parsedContentLength = rawContentLength?.toLongOrNull()
+                        val contentLength = (parsedContentLength ?: 0L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
                         requestBytes = contentLength
-                        // t0151：媒体上传走流式直写（声明长度先行按 50 MiB 门槛拒绝，不整包读入堆）。
+                        // t0151/t0156：媒体与文件上传走流式直写（声明长度先行按路由上限拒绝，不整包读入堆）。
                         val isMediaUpload = method == "POST" && path == MEDIA_PATH
+                        val isFileUpload = method == "POST" && path == FILES_PATH
+                        val isStreamingUpload = isMediaUpload || isFileUpload
+                        if (isFileUpload) {
+                            // 仅文件上传放宽单次读超时（运行时空闲/总时限在拷贝循环执法）；媒体保持既有读超时（t0156 f0006）。
+                            runCatching { client.soTimeout = maxOf(clientTimeoutMs, STREAMING_UPLOAD_SOCKET_TIMEOUT_MS) }
+                        }
                         val bodyLimit = when {
                             path == BACKUP_IMPORT_PATH -> importMaxBodyBytes
+                            isFileUpload -> FILE_MAX_BODY_BYTES
                             isMediaUpload -> MEDIA_MAX_BODY_BYTES
                             else -> maxBodyBytes
                         }
                         when {
                             headers["transfer-encoding"] != null -> response = ApiHttpResponse.error(400, "不支持分块请求体")
-                            contentLength < 0 || contentLength > bodyLimit ->
+                            (rawContentLength != null && parsedContentLength == null) || (parsedContentLength != null && parsedContentLength < 0L) ->
+                                response = ApiHttpResponse.error(400, "Content-Length 无效")
+                            parsedContentLength != null && parsedContentLength > bodyLimit ->
                                 response = ApiHttpResponse.error(413, "请求体超出上限")
-                            isMediaUpload -> {
+                            isStreamingUpload -> {
                                 val request = ApiHttpRequest(
                                     method = method,
                                     path = path,
@@ -284,6 +311,7 @@ internal class OpenApiHttpServer(
         } catch (_: Exception) {
             response = ApiHttpResponse.error(400, "连接处理失败")
         } finally {
+            activeSockets.remove(client)
             runCatching { client.close() }
             // 请求已提交的配置在本连接结束后生效，客户端中途断开也不跳过同步。
             afterSend?.let { action -> runCatching(action) }
@@ -419,8 +447,12 @@ internal class OpenApiHttpServer(
         const val DEFAULT_MAX_BODY_BYTES = 64 * 1024
         const val DEFAULT_MAX_IMPORT_BODY_BYTES = 16 * 1024 * 1024 + 64 * 1024
         const val MEDIA_MAX_BODY_BYTES = 50 * 1024 * 1024
+        const val FILE_MAX_BODY_BYTES = 256 * 1024 * 1024
+        // 与宿主 FILE_IDLE_TIMEOUT_MS 对齐：纯停顿由 socket 读超时在 ~15s 打断并归类 IDLE/TOTAL，不再容忍到 30s（t0156 f0007）。
+        const val STREAMING_UPLOAD_SOCKET_TIMEOUT_MS = 15_000
         const val BACKUP_IMPORT_PATH = "/v1/backup/import"
         const val MEDIA_PATH = "/v1/media"
+        const val FILES_PATH = "/v1/files"
         const val DEFAULT_MAX_WORKERS = 4
         const val DEFAULT_MAX_QUEUED_CONNECTIONS = 8
         const val DEFAULT_CLIENT_TIMEOUT_MS = 5_000
