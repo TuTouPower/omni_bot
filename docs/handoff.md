@@ -4,7 +4,7 @@
 
 ## 2026-12-09T12:00:00+08:00 agent → 接手人 / 接手 agent
 
-- 当前焦点：t0128 在 worktree `../omni_bot_t0128` 实施「移除电脑画面共享与双轨编排、靶场回归迁移端侧开放 API」；代码与文档收口中，尚未提交与评审。
+- 当前焦点：t0128 在 worktree `../obot_t0128` 实施「移除电脑画面共享与双轨编排、靶场回归迁移端侧开放 API」；代码与文档收口中，尚未提交与评审。
 - branch：`main`
 - head_commit：`ceb1a3fa97bf80e0945613e9b76bf27d094b601c`
 - 已完成：
@@ -17,7 +17,7 @@
     - t0128 完成提交与独立评审前不得视为交付；其余 task 以 `task.py list` 为准。
     - 后续若接入新的未烧录控制板，须先用 `scripts/firmware_flash.py backup` 与 `verify-backup` 校验，再刷入合一固件。
 - 陷阱：
-    - 严禁运行 `adb uninstall com.obot.app`（手机 `no_backup/agent_state.enc` 存有真实加密密钥与历史）；真机安装包须用 `/Users/karson/kar/code/omni_bot/.gradle/android_home/debug.keystore` 签名后 `adb install -r`。
+    - 严禁运行 `adb uninstall com.obot.app`（手机 `no_backup/agent_state.enc` 存有真实加密密钥与历史）；真机安装包须用 `/Users/karson/kar/code/obot/.gradle/android_home/debug.keystore` 签名后 `adb install -r`。
     - 内置离线模型与 JNI 二进制不入 Git；构建前运行 `python3 scripts/fetch_asr_models.py`（缓存 `local/sherpa`，产物在 `src/app/src/main/assets/asr/` 与 `src/app/src/main/jniLibs/arm64-v8a/`）。未拉取模型时 JVM 单测可通过，`assembleDebug` 会显式报缺包。
     - 魅族 20 手动关闭系统蓝牙「输入设备」后，ESP32 私有控制 GATT 可能卡在未连接；板子断电重上电可恢复。无线 ADB 与手机 Wi-Fi 绑定，断网测试需用 USB ADB。
     - 主页「无障碍看屏未开启」在部分 Flyme 重绑时序下仍可能显示，为与本轮任务无关的既有展示问题；不影响外设 HID 与离线语音链路。
