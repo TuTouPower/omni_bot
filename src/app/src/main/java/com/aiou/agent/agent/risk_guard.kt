@@ -57,6 +57,23 @@ internal data class RiskHandoffNotice(
 /** Hard safety gate: never emit an input action when any protected condition holds. */
 internal object RiskGuard {
 
+    /**
+     * 效应动作：会驱动外设或改变系统状态的动作。
+     * 采用 fail-safe 白名单：只有明确列出的非效应动作（等待/读屏/请求图像/记忆/终态/回桌面）
+     * 放行，其余（含将来新增而未归类的动作）一律按效应动作处理，避免新动作默认绕过护栏。
+     */
+    fun isEffectfulAction(action: AgentAction): Boolean = when (action) {
+        is AgentAction.Wait,
+        is AgentAction.ListApps,
+        AgentAction.ReadScreen,
+        AgentAction.RequestImage,
+        is AgentAction.Remember,
+        AgentAction.Home,
+        is AgentAction.Finish,
+        -> false
+        else -> true
+    }
+
     fun reason(snapshot: UiSnapshot, riskGuardEnabled: Boolean = true): String? =
         notice(snapshot, riskGuardEnabled)?.reason
 
@@ -235,4 +252,29 @@ internal object RiskGuard {
 
     fun evaluate(snapshot: UiSnapshot, riskGuardEnabled: Boolean = true): RiskVerdict =
         if (reason(snapshot, riskGuardEnabled) == null) RiskVerdict.ALLOW else RiskVerdict.PAUSE
+}
+
+/**
+ * 原子操作护栏决策（`review_20261209_231201` A1）。
+ * 返回 null 表示放行，否则为停手原因。
+ *
+ * - 观察快照为空（无障碍服务未就绪/无法读取）时只放行非效应动作，绝不跳过护栏直发外设；
+ * - 锁屏禁触控是系统级底线，与 `riskGuardEnabled` 解耦：关闭风险拦截后锁屏态依然硬拒绝；
+ * - 风险拦截开启时继续叠加密码框、支付、来电、受保护帧与允许清单等软件层拦截。
+ */
+internal object AtomicGuardPolicy {
+    const val SNAPSHOT_UNAVAILABLE = "无障碍观察快照不可用，已拒绝效应动作"
+    const val LOCKED = "设备已锁定"
+
+    fun evaluate(
+        action: AgentAction,
+        riskGuardEnabled: Boolean,
+        snapshot: UiSnapshot?,
+    ): String? {
+        val effectful = RiskGuard.isEffectfulAction(action)
+        if (snapshot == null) return if (effectful) SNAPSHOT_UNAVAILABLE else null
+        // 关闭风险拦截后软件层拦截全部放开，只保留锁屏禁触控这条系统级底线。
+        if (!riskGuardEnabled) return if (effectful && snapshot.locked) LOCKED else null
+        return RiskGuard.reason(snapshot, riskGuardEnabled = true)
+    }
 }

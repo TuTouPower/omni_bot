@@ -1,9 +1,11 @@
 package com.aiou.agent.ui
 
 import android.Manifest
+import android.bluetooth.BluetoothDevice
+import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.ClipData
-import android.content.ClipboardManager
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -32,7 +34,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.aiou.agent.R
-import com.aiou.agent.agent.ApiTokenGenerator
 import com.aiou.agent.agent.AgentBackup
 import com.aiou.agent.agent.AgentConfig
 import com.aiou.agent.agent.AgentScopeMode
@@ -51,6 +52,7 @@ import com.aiou.agent.agent.VlmTemplate
 import com.aiou.agent.bridge.BundledFirmwareComparator
 import com.aiou.agent.bridge.FirmwareUpdateAvailability
 import com.aiou.agent.bridge.HidMode
+import com.aiou.agent.api.LanDiscoveryTxt
 import com.aiou.agent.api.OpenApiEndpoints
 import com.aiou.agent.api.OpenApiServiceHost
 import com.aiou.agent.executor.BlePointerPolicy
@@ -113,7 +115,7 @@ internal enum class SettingsSheetKind(val title: String) {
     RUN_SCOPE("运行模式"),
     STANDBY_CHECKUP("后台待命与四项体检"),
     RUNTIME_LOG("运行日志与截图"),
-    OPEN_API_SECURITY("开放 API 与风险拦截"),
+    OPEN_API_SECURITY("电脑控制与风险拦截"),
     BACKUP("本机口令加密备份"),
     HARD_STOP("硬急停"),
 }
@@ -176,6 +178,46 @@ class AgentSettingsActivity : AppCompatActivity() {
             findViewById<TextView>(R.id.tvConfigStatus)?.text = "请允许「附近设备」蓝牙权限以连接外设。"
         }
     }
+    private val scanPairingQr = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val mac = result.data?.getStringExtra(QrScanActivity.EXTRA_MAC)
+        if (result.resultCode == android.app.Activity.RESULT_OK && !mac.isNullOrBlank()) {
+            startBoardBonding(mac)
+        } else {
+            val denied = result.data?.getStringExtra(QrScanActivity.EXTRA_REASON) ==
+                QrScanActivity.REASON_NO_PERMISSION
+            offerBoardCandidates(
+                if (denied) "无相机权限，改为按信号强弱选择 AI Fei 设备" else "已取消扫码，改为按信号强弱选择 AI Fei 设备",
+            )
+        }
+    }
+
+    private val bondStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return
+            val device = bondDevice(intent) ?: return
+            val state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE)
+            if (state != BluetoothDevice.BOND_BONDED) return
+            val address = runCatching { device.address }.getOrNull().orEmpty()
+            // 只接受本次扫码/选板请求的目标板：其他蓝牙设备配对成功不得把控制通道连到错板。
+            val expected = pendingBondAddress
+            if (expected != null && !address.equals(expected, ignoreCase = true)) return
+            if (!BoardCandidates.isCandidate(runCatching { device.name }.getOrNull())) return
+            pendingBondAddress = null
+            val status = findViewById<TextView>(R.id.tvComputerControlStatus)
+            status.text = "配对成功，正在建立控制通道…"
+            connectBoard(address)
+        }
+    }
+    private var bondReceiverRegistered = false
+    private var pendingBondAddress: String? = null
+
+    /** 测试接缝：无障碍绑定态来源；生产默认读服务状态。 */
+    internal var accessibilityBoundProvider: () -> Boolean = {
+        AiOuAccessibilityService.state.value.connected
+    }
+    private val boardScanner = BoardBleScanner()
 
     private fun hasBluetoothConnectPermission(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
@@ -365,19 +407,20 @@ class AgentSettingsActivity : AppCompatActivity() {
             }
         }
 
-        val openApiSwitch = findViewById<Switch>(R.id.swOpenApi)
+        val computerControlSwitch = findViewById<Switch>(R.id.swComputerControl)
         val riskGuardSwitch = findViewById<Switch>(R.id.swRiskGuard)
-        openApiSwitch.setOnCheckedChangeListener { _, checked ->
+        computerControlSwitch.setOnCheckedChangeListener { _, checked ->
             if (renderingOpenApi) return@setOnCheckedChangeListener
-            applyOpenApiToggle(checked)
+            applyComputerControlToggle(checked)
         }
         riskGuardSwitch.setOnCheckedChangeListener { _, checked ->
             if (renderingOpenApi) return@setOnCheckedChangeListener
             applyRiskGuardToggle(checked)
         }
         findViewById<Button>(R.id.btnSaveApiPort).setOnClickListener { saveApiPort() }
-        findViewById<Button>(R.id.btnCopyApiToken).setOnClickListener { copyApiToken() }
-        findViewById<Button>(R.id.btnRegenerateApiToken).setOnClickListener { confirmRegenerateApiToken() }
+        findViewById<Button>(R.id.btnSaveDeviceIdentity).setOnClickListener { saveDeviceIdentity() }
+        findViewById<Button>(R.id.btnScanPairingQr).setOnClickListener { launchPairingQrScan() }
+        findViewById<Button>(R.id.btnPickBoardCandidate).setOnClickListener { offerBoardCandidates() }
 
         val wakeWords = mutableListOf<String>()
         val wakeDisplayLabels = mutableListOf<String>()
@@ -571,8 +614,6 @@ class AgentSettingsActivity : AppCompatActivity() {
 
         bindOtaControls(
             hidToken = hidToken,
-            otaProgressText = otaProgressText,
-            status = status,
             oneClickOtaBtn = oneClickOtaBtn,
             selectOtaBtn = selectOtaBtn,
             startOtaBtn = startOtaBtn,
@@ -794,10 +835,29 @@ class AgentSettingsActivity : AppCompatActivity() {
         if (activeSheet == SettingsSheetKind.STANDBY_CHECKUP) {
             renderStandbyCheckupSheet()
         }
+        if (activeSheet == SettingsSheetKind.OPEN_API_SECURITY) {
+            renderComputerControlSheet()
+        }
         refreshRuntimeLogUsage()
+        if (!bondReceiverRegistered) {
+            runCatching {
+                ContextCompat.registerReceiver(
+                    this,
+                    bondStateReceiver,
+                    IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED),
+                    ContextCompat.RECEIVER_NOT_EXPORTED,
+                )
+                bondReceiverRegistered = true
+            }
+        }
     }
 
     override fun onDestroy() {
+        if (bondReceiverRegistered) {
+            runCatching { unregisterReceiver(bondStateReceiver) }
+            bondReceiverRegistered = false
+        }
+        boardScanner.stop()
         ttsProbe?.shutdown()
         ttsProbe = null
         super.onDestroy()
@@ -839,63 +899,183 @@ class AgentSettingsActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderOpenApiSheet() {
-        val endpoint = findViewById<TextView>(R.id.tvOpenApiEndpoint)
+    private fun renderComputerControlSheet() {
+        val endpoint = findViewById<TextView>(R.id.tvComputerControlEndpoint)
+        val readiness = findViewById<TextView>(R.id.tvComputerControlReadiness)
         val riskState = findViewById<TextView>(R.id.tvRiskGuardState)
-        val switch = findViewById<Switch>(R.id.swOpenApi)
+        val switch = findViewById<Switch>(R.id.swComputerControl)
         val riskSwitch = findViewById<Switch>(R.id.swRiskGuard)
-        val token = findViewById<EditText>(R.id.etApiToken)
         val port = findViewById<EditText>(R.id.etApiPort)
+        val deviceName = findViewById<EditText>(R.id.etDeviceName)
+        val deviceGroup = findViewById<EditText>(R.id.etDeviceGroup)
+        // 展示身份取自已落盘快照：旧快照首次打开时惰性补齐并固定，避免每次重绘都换随机短尾。
+        val identity = if (storeReadable) {
+            runCatching { store.deviceConfig() }.getOrDefault(currentConfig)
+        } else {
+            currentConfig
+        }
         renderingOpenApi = true
         try {
             switch.isChecked = currentConfig.apiEnabled
             riskSwitch.isChecked = currentConfig.riskGuardEnabled
             port.setText(currentConfig.apiPort.toString())
-            token.setText(currentConfig.apiToken)
+            deviceName.setText(identity.deviceName)
+            deviceGroup.setText(currentConfig.deviceGroup)
         } finally {
             renderingOpenApi = false
         }
         endpoint.text = when {
             !currentConfig.apiEnabled -> "未开启（不监听任何端口）"
             OpenApiServiceHost.isRunning() -> {
-                "监听中 · ${OpenApiEndpoints.display(currentConfig.apiPort)}\nBearer Token 鉴权，仅受控客户端可用"
+                val mdns = when (OpenApiServiceHost.discoveryState()) {
+                    com.aiou.agent.api.DiscoveryState.REGISTER_FAILED,
+                    com.aiou.agent.api.DiscoveryState.UNREGISTER_FAILED,
+                    -> "mDNS 广播异常（${OpenApiServiceHost.discoveryStateDetail() ?: "局域网发现不可用"}）"
+                    else -> "mDNS 广播 ${LanDiscoveryTxt.SERVICE_TYPE}"
+                }
+                "监听中 · ${OpenApiEndpoints.display(currentConfig.apiPort)}\n局域网零鉴权 · $mdns"
             }
             else -> "已开启，等待无障碍前台服务启动监听；地址 ${OpenApiEndpoints.display(currentConfig.apiPort)}"
         }
-        // 只回填风险状态；操作结果提示（tvOpenApiStatus）不得在重绘中被覆盖。
+        val blocker = ComputerControlReadiness.blocker(
+            accessibilityBound = accessibilityBoundProvider(),
+            peripheralConnected = StandaloneAgentHost.peripheralState.value.connected,
+        )
+        readiness.text = when {
+            !currentConfig.apiEnabled -> "电脑控制就绪判定：未开启"
+            blocker == null -> "电脑控制就绪判定：就绪（无障碍与外设均在位，无需端侧模型或口令）"
+            else -> "电脑控制就绪判定：待处理 · $blocker"
+        }
+        // 只回填风险状态；操作结果提示（tvComputerControlStatus）不得在重绘中被覆盖。
         riskState.text = if (currentConfig.riskGuardEnabled) {
             "风险拦截开启：密码框与危险操作会立即停手；下单待支付等确认环节会自然提醒本人完成。"
         } else {
-            "风险拦截已关闭：软件层不再拦截；锁屏与硬急停仍是安全底线。"
+            "风险拦截已关闭：软件层不再拦截；锁屏禁触控与硬急停仍是安全底线。"
         }
     }
 
-    internal fun applyOpenApiToggle(enabled: Boolean) {
-        val status = findViewById<TextView>(R.id.tvOpenApiStatus)
-        val next = if (enabled) {
-            currentConfig.withGeneratedApiToken().copy(apiEnabled = true)
-        } else {
-            currentConfig.copy(apiEnabled = false)
-        }
+    internal fun applyComputerControlToggle(enabled: Boolean) {
+        val status = findViewById<TextView>(R.id.tvComputerControlStatus)
+        val base = runCatching { store.deviceConfig() }.getOrDefault(currentConfig)
+        val next = base.copy(apiEnabled = enabled)
         if (!saveOpenApiConfig(next)) {
-            status.text = "保存开放 API 开关失败，请重试。"
-            renderOpenApiSheet()
+            status.text = "保存电脑控制开关失败，请重试。"
+            renderComputerControlSheet()
             return
         }
         if (enabled) {
             val running = OpenApiServiceHost.sync(this, store)
             status.text = if (running) {
-                "已开启：${OpenApiEndpoints.display(next.apiPort)}"
+                "已开启：${OpenApiEndpoints.display(next.apiPort)} · 局域网内无需口令"
             } else {
-                "已保存开启状态；请确认无障碍服务已启用后自动开始监听。"
+                "已保存开启状态；请确认无障碍服务已启用后自动开始监听并广播。"
             }
         } else {
             OpenApiServiceHost.stop()
-            status.text = "已关闭，端口已停止监听。"
+            status.text = "已关闭，端口已停止监听并注销广播。"
         }
-        renderOpenApiSheet()
+        renderComputerControlSheet()
         renderGroupedSummary()
     }
+
+    private fun saveDeviceIdentity() {
+        val status = findViewById<TextView>(R.id.tvComputerControlStatus)
+        val name = findViewById<EditText>(R.id.etDeviceName).text.toString().trim()
+        val group = findViewById<EditText>(R.id.etDeviceGroup).text.toString().trim()
+        com.aiou.agent.agent.DeviceIdentity.mutationError(name, group)?.let {
+            status.text = it
+            return
+        }
+        val base = runCatching { store.deviceConfig() }.getOrDefault(currentConfig)
+        if (!saveOpenApiConfig(base.withDeviceNameAndGroup(name, group))) {
+            status.text = "保存设备名称与分组失败，请重试。"
+            return
+        }
+        OpenApiServiceHost.refreshDiscovery(store)
+        status.text = "已保存设备名称与分组，局域网广播已刷新。"
+        renderComputerControlSheet()
+        renderGroupedSummary()
+    }
+
+    private fun launchPairingQrScan() {
+        val status = findViewById<TextView>(R.id.tvComputerControlStatus)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBluetoothConnectPermission()) {
+            pendingConnectAction = { launchPairingQrScan() }
+            bluetoothConnectPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+            return
+        }
+        status.text = "打开相机扫码…"
+        scanPairingQr.launch(Intent(this, QrScanActivity::class.java))
+    }
+
+    /** 扫码不可用（取消/无相机权限）时的尾号选板：短扫 `AI Fei-*` 并按 RSSI 由强到弱列出。 */
+    internal fun offerBoardCandidates(hint: String = "正在扫描附近的 AI Fei 设备…") {
+        val status = findViewById<TextView>(R.id.tvComputerControlStatus)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBluetoothConnectPermission()) {
+            pendingConnectAction = { offerBoardCandidates(hint) }
+            bluetoothConnectPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+            return
+        }
+        status.text = hint
+        boardScanner.scan { candidates ->
+            if (isDestroyed) return@scan
+            if (candidates.isEmpty()) {
+                status.text = "未发现 AI Fei 设备：请让设备通电并保持 3 分钟配对窗开启后重试。"
+                return@scan
+            }
+            val labels = candidates.map { "${it.name}（信号 ${it.rssi} dBm）" }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("选择要配对的设备")
+                .setItems(labels) { _, index ->
+                    startBoardBonding(candidates[index].address)
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+    }
+
+    /** 拉起系统配对弹窗；已配对则直接建连。 */
+    internal fun startBoardBonding(address: String) {
+        val status = findViewById<TextView>(R.id.tvComputerControlStatus)
+        pendingBondAddress = PairingQrPayload.normalize(address)
+        val started = BoardPairingController(
+            bonder = AndroidBluetoothBonder(),
+            connect = { mac -> connectBoard(mac) },
+        ).pair(address)
+        if (started == PairingStart.INVALID) pendingBondAddress = null
+        status.text = when (started) {
+            PairingStart.INVALID -> "无法识别设备地址：请重新扫码或选择列表中的 AI Fei 设备。"
+            PairingStart.BONDING -> "已拉起系统蓝牙配对弹窗，完成配对后自动连接。"
+            PairingStart.CONNECTING -> "设备已配对，正在建立控制通道…"
+        }
+    }
+
+    private fun connectBoard(address: String) {
+        val status = findViewById<TextView>(R.id.tvComputerControlStatus)
+        val token = currentConfig.hidToken.trim()
+        status.text = "正在连接 $address …"
+        lifecycleScope.launch {
+            val snapshot = withContext(Dispatchers.IO) {
+                // 显式目标 MAC：多板环境下必须连用户扫码/选中的那块板。
+                StandaloneAgentHost.connectPeripheral(this@AgentSettingsActivity, token, address)
+            }
+            status.text = if (snapshot.connected) {
+                "已连接 ${snapshot.linkSummary.take(40)}"
+            } else {
+                "连接失败：${snapshot.lastError ?: snapshot.linkSummary}"
+            }
+            renderComputerControlSheet()
+            renderGroupedSummary()
+        }
+    }
+
+    private fun bondDevice(intent: Intent): BluetoothDevice? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+        }
 
     internal fun applyRiskGuardToggle(enabled: Boolean) {
         if (enabled == currentConfig.riskGuardEnabled) return
@@ -908,7 +1088,7 @@ class AgentSettingsActivity : AppCompatActivity() {
             .setTitle("关闭风险拦截？")
             .setMessage(
                 "关闭后软件层将不再拦截密码框、支付、转账、付款、删除、来电界面、受保护界面与自身界面操作，" +
-                    "外部 Agent 可执行这些动作。设备锁定与硬急停仍保留为最小安全底线。确定关闭？",
+                    "外部 Agent 可执行这些动作。设备锁定禁触控与硬急停仍保留为最小安全底线。确定关闭？",
             )
             .setNegativeButton("保持开启") { _, _ ->
                 renderingOpenApi = true
@@ -928,22 +1108,24 @@ class AgentSettingsActivity : AppCompatActivity() {
 
     /**
      * 风险拦截开关落盘：失败时明确提示并重绘回滚到已保存值（currentConfig 未变），
-     * 不得静默回弹让用户误以为已切换。
+     * 不得静默回弹让用户误以为已切换；成功变更写入审计日志（来源 local-ui）。
      */
     private fun persistRiskGuardToggle(enabled: Boolean) {
-        val status = findViewById<TextView>(R.id.tvOpenApiStatus)
+        val status = findViewById<TextView>(R.id.tvComputerControlStatus)
+        val previous = currentConfig.riskGuardEnabled
         if (!saveOpenApiConfig(currentConfig.copy(riskGuardEnabled = enabled))) {
             status.text = "保存风险拦截开关失败，请重试。"
-            renderOpenApiSheet()
+            renderComputerControlSheet()
             renderGroupedSummary()
             return
         }
-        renderOpenApiSheet()
+        OpenApiServiceHost.auditRiskGuardChange(this, previous, enabled)
+        renderComputerControlSheet()
         renderGroupedSummary()
     }
 
     private fun saveApiPort() {
-        val status = findViewById<TextView>(R.id.tvOpenApiStatus)
+        val status = findViewById<TextView>(R.id.tvComputerControlStatus)
         val input = findViewById<EditText>(R.id.etApiPort).text.toString().trim().toIntOrNull()
         if (input == null || input !in AgentConfig.MIN_API_PORT..AgentConfig.MAX_API_PORT) {
             status.text = "端口需在 ${AgentConfig.MIN_API_PORT}..${AgentConfig.MAX_API_PORT}"
@@ -960,39 +1142,8 @@ class AgentSettingsActivity : AppCompatActivity() {
         } else {
             status.text = "端口已保存。"
         }
-        renderOpenApiSheet()
+        renderComputerControlSheet()
         renderGroupedSummary()
-    }
-
-    private fun copyApiToken() {
-        val status = findViewById<TextView>(R.id.tvOpenApiStatus)
-        val token = currentConfig.apiToken
-        if (token.isEmpty()) {
-            status.text = "尚未生成 Token，请先开启开放 API。"
-            return
-        }
-        val clipboard = getSystemService(ClipboardManager::class.java)
-        clipboard?.setPrimaryClip(ClipData.newPlainText("欧宝开放 API Token", token))
-        status.text = "Token 已复制到剪贴板，请仅在受控设备间传递。"
-    }
-
-    private fun confirmRegenerateApiToken() {
-        AlertDialog.Builder(this)
-            .setTitle("重新生成并吊销旧 Token？")
-            .setMessage("旧 Token 会立即失效，所有已挂载的外部 Agent 必须更新配置后才能继续访问。")
-            .setNegativeButton("取消", null)
-            .setPositiveButton("重新生成") { _, _ ->
-                val next = currentConfig.withGeneratedApiToken(force = true)
-                if (!saveOpenApiConfig(next)) {
-                    findViewById<TextView>(R.id.tvOpenApiStatus).text = "重新生成 Token 失败，请重试。"
-                    return@setPositiveButton
-                }
-                if (next.apiEnabled) OpenApiServiceHost.sync(this, store)
-                renderOpenApiSheet()
-                renderGroupedSummary()
-                findViewById<TextView>(R.id.tvOpenApiStatus).text = "已生成新 Token，旧 Token 立即失效。"
-            }
-            .show()
     }
 
     private fun saveOpenApiConfig(next: AgentConfig): Boolean = runCatching {
@@ -1241,7 +1392,7 @@ class AgentSettingsActivity : AppCompatActivity() {
             context = this,
             group = groupModel,
             tagValue = SettingsUiBuilder.TAG_ROW_OPEN_API,
-            label = "开放 API",
+            label = "电脑控制",
             valueText = apiLabel,
             valueColorRes = if (currentConfig.apiEnabled) R.color.brand_primary else R.color.text_muted,
             onClick = { openSheet(SettingsSheetKind.OPEN_API_SECURITY) },
@@ -1594,7 +1745,7 @@ class AgentSettingsActivity : AppCompatActivity() {
             SettingsSheetKind.RUN_SCOPE to findViewById<View>(R.id.panelRunScope),
             SettingsSheetKind.STANDBY_CHECKUP to findViewById<View>(R.id.panelStandbyCheckup),
             SettingsSheetKind.RUNTIME_LOG to findViewById<View>(R.id.panelRuntimeLog),
-            SettingsSheetKind.OPEN_API_SECURITY to findViewById<View>(R.id.panelOpenApi),
+            SettingsSheetKind.OPEN_API_SECURITY to findViewById<View>(R.id.panelComputerControl),
             SettingsSheetKind.BACKUP to findViewById<View>(R.id.panelBackup),
             SettingsSheetKind.HARD_STOP to findViewById<View>(R.id.panelHardStop),
         )
@@ -1609,7 +1760,7 @@ class AgentSettingsActivity : AppCompatActivity() {
             renderRuntimeLogSheet()
             refreshRuntimeLogUsage()
         }
-        if (kind == SettingsSheetKind.OPEN_API_SECURITY) renderOpenApiSheet()
+        if (kind == SettingsSheetKind.OPEN_API_SECURITY) renderComputerControlSheet()
         findViewById<View>(R.id.flSheetBackdrop).visibility = View.VISIBLE
     }
 
@@ -1864,26 +2015,19 @@ class AgentSettingsActivity : AppCompatActivity() {
 
     private fun bindOtaControls(
         hidToken: EditText,
-        otaProgressText: TextView,
-        status: TextView,
         oneClickOtaBtn: Button,
         selectOtaBtn: Button,
         startOtaBtn: Button,
         abortOtaBtn: Button,
     ) {
+        // 免口令会话用空串（下游回退当前会话口令/裸 hello）；口令不再作为升级前置条件，
+        // 是否可升级只由外设连接状态与 OTA 在途状态决定（见 renderOta 的按钮启用逻辑）。
         fun currentToken(): String = hidToken.text.toString().trim().ifEmpty {
             StandaloneAgentHost.activeHidToken()
         }
 
         oneClickOtaBtn.setOnClickListener {
-            val token = currentToken()
-            if (token.isEmpty()) {
-                val msg = "请先填写外设鉴权口令（HID Token）"
-                otaProgressText.text = msg
-                status.text = msg
-                return@setOnClickListener
-            }
-            StandaloneAgentHost.startBundledOtaUpgrade(applicationContext, token)
+            StandaloneAgentHost.startBundledOtaUpgrade(applicationContext, currentToken())
         }
 
         selectOtaBtn.setOnClickListener {
@@ -1891,14 +2035,7 @@ class AgentSettingsActivity : AppCompatActivity() {
         }
 
         startOtaBtn.setOnClickListener {
-            val token = currentToken()
-            if (token.isEmpty()) {
-                val msg = "请先填写外设鉴权口令（HID Token）"
-                otaProgressText.text = msg
-                status.text = msg
-                return@setOnClickListener
-            }
-            StandaloneAgentHost.startOtaUpgrade(applicationContext, token)
+            StandaloneAgentHost.startOtaUpgrade(applicationContext, currentToken())
         }
 
         abortOtaBtn.setOnClickListener {

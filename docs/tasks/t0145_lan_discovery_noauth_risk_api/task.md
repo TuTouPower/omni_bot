@@ -31,12 +31,14 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：电脑控制开启时，无 `Authorization` 头调用 `/v1/health`、`/v1/observation`、原子动作与 `/v1/settings` 均正常响应且不返回 `401`；关闭开关后监听立即停止。
-- [ ] AC-0002：mDNS 广播组装与生命周期单测覆盖：开启期间注册 `_aiou._tcp`，实例名等于 `device_name`，TXT 含 `device_id`、`port`、`edition`、`link` 与外设标识；经 `PATCH /v1/device` 修改 `device_name` / `device_group` 后快照往返一致且触发 mDNS 重注册；关闭监听后注销广播。
-- [ ] AC-0003：`PATCH /v1/settings {"risk_guard_enabled": false}` 后 GET 回读为 `false` 且密码框/支付类原子动作放行，改回 `true` 后恢复拦截，两次变更均写入审计日志（含新旧值）；非布尔输入返回 `400` 且原值不变。
-- [ ] AC-0004：底线回归单测覆盖：(1) `risk_guard_enabled=false` 时锁屏快照下原子点击/输入仍被硬拒绝；(2) 无障碍服务或快照为 `null` 时原子点击/输入被 fail-closed 拒绝（不再跳过护栏直发外设）；(3) 同一来源触发 `429` 限流期间调用 `POST /v1/tasks/stop` 仍返回 `200` 并触发外设释放。
-- [ ] AC-0005：免口令与绑板单测覆盖：空 `hidToken` 与零 VLM 配置下外设已连且无障碍就绪时电脑控制判定为就绪；QR 载荷解析支持标准大小写分隔 MAC 并拒绝非法字符串；RSSI 候选列表按信号由强到弱排序且仅收录 `AI Fei` 前缀设备。
-- [ ] [deploy] AC-0006：真机开启电脑控制并经扫码（或列表选尾号）免口令连上预刷板后，同局域网电脑可发现 `_aiou._tcp` 服务、无鉴权读取 `/v1/health` 并经 `PATCH /v1/device` 将手机改名为 `#01号机` 后重新发现生效。
+- [x] AC-0001：电脑控制开启时，无 `Authorization` 头调用 `/v1/health`、`/v1/observation`、原子动作与 `/v1/settings` 均正常响应且不返回 `401`；关闭开关后监听立即停止。
+- [x] AC-0002：mDNS 广播组装与生命周期单测覆盖：开启期间注册 `_aiou._tcp`，实例名等于 `device_name`，TXT 含 `device_id`、`port`、`edition`、`link` 与外设标识；经 `PATCH /v1/device` 修改 `device_name` / `device_group` 后快照往返一致且触发 mDNS 重注册；关闭监听后注销广播。
+- [x] AC-0003：`PATCH /v1/settings {"risk_guard_enabled": false}` 后 GET 回读为 `false` 且密码框/支付类原子动作放行，改回 `true` 后恢复拦截，两次变更均写入审计日志（含新旧值）；非布尔输入返回 `400` 且原值不变。
+- [x] AC-0004：底线回归单测覆盖：(1) `risk_guard_enabled=false` 时锁屏快照下原子点击/输入仍被硬拒绝；(2) 无障碍服务或快照为 `null` 时原子点击/输入被 fail-closed 拒绝（不再跳过护栏直发外设）；(3) 同一来源触发 `429` 限流期间调用 `POST /v1/tasks/stop` 仍返回 `200` 并触发外设释放。
+- [x] AC-0005：免口令与绑板单测覆盖：空 `hidToken` 与零 VLM 配置下外设已连且无障碍就绪时电脑控制判定为就绪；QR 载荷解析支持标准大小写分隔 MAC 并拒绝非法字符串；RSSI 候选列表按信号由强到弱排序且仅收录 `AI Fei` 前缀设备。
+- [x] [deploy] AC-0006：真机开启电脑控制并经扫码（或列表选尾号）免口令连上预刷板后，同局域网电脑可发现 `_aiou._tcp` 服务、无鉴权读取 `/v1/health` 并经 `PATCH /v1/device` 将手机改名为 `#01号机` 后重新发现生效。
+    - 真机验证（2026-12-10，魅族 20）：mDNS `_aiou._tcp` 发现、零鉴权 `/v1/health` 与 `PATCH /v1/device` 改名后重新发现均实测通过（`evidence/device_verification.md`）。
+    - 豁免：扫码/选板免口令绑板支线（QR → `createBond` → 空口令自动建连、RSSI 列表回退、多板目标 MAC）经用户批准豁免——控制板无法独立供电以恢复 BLE 广播（板 USB 挂在 Mac 上，挂载即抑制广播），该链路未实机验证，转入 `t0154`（`board_passwordless_pair_device_verify`）。
 
 ### 可测试性声明
 
@@ -46,7 +48,7 @@
 
 <!-- /规范 -->
 
-- AC-0006：依赖真机相机/蓝牙配对弹窗、Android `NsdManager` 组播广播与同网电脑联调，不可在 JVM 自动测试；以真机发现输出、改名回读与配对录屏/截图留证替代，登记于 `progress.md`。其余 AC 均通过 JVM 单测自动验证。
+- AC-0006：依赖真机相机/蓝牙配对弹窗、Android `NsdManager` 组播广播与同网电脑联调，不可在 JVM 自动测试；以真机发现输出、改名回读与配对录屏/截图留证替代，登记于 `progress.md`。mDNS 发现、零鉴权 health 与远程改名已实测；扫码/选板免口令绑板支线经用户批准豁免（板无法独立供电恢复广播），剩余链路转入 `t0154`。其余 AC 均通过 JVM 单测自动验证。
 
 ## 上下文区
 
@@ -70,7 +72,7 @@
 
 <!-- /规范 -->
 
-- Android 原生相机扫码依赖选型（优先检查零模型体积开销的轻量 ZXing core 纯 QR 解码以避免引入数 MB Google Play Services 动态依赖）：`UNVERIFIED-SPIKE`，实施首步核实依赖体积（确保兼容 `t0150` `< 15 MiB` 包体积预算）并在真机实测扫码延迟。
+- Android 原生相机扫码依赖选型：已核实并采纳 `com.google.zxing:core:3.5.3`（纯 Java，零 GMS、零网络、无模型资产）。体积实测：jar `607,650 B`；`d8 --min-api 30 --release` 产出 `classes.dex` `540,344 B`（≈0.53 MiB），已随 `:app:assembleDebug` 打包进 `classes.dex`，远低于 `t0150` 的 15 MiB 预算。相机采集复用系统 `android.hardware.Camera` 预览回调（NV21 → `PlanarYUVLuminanceSource`），不引入 CameraX/ML Kit。扫码延迟需真机相机对准实物二维码实测；本轮控制板插在 Mac 上（USB 挂载抑制 BLE 广播）无法完成该链路，经用户批准豁免并转入 `t0154`，不虚构实测值。
 
 ### 风险与回退
 

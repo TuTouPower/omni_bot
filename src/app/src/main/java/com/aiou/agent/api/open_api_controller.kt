@@ -2,6 +2,7 @@ package com.aiou.agent.api
 
 import com.aiou.agent.agent.AgentAction
 import com.aiou.agent.agent.AgentConfig
+import com.aiou.agent.agent.DeviceIdentity
 import com.aiou.agent.agent.ExecutionLimitMode
 import com.aiou.agent.agent.ExecutionResult
 import com.aiou.agent.agent.SemanticSwipePlanner
@@ -74,6 +75,7 @@ internal class OpenApiController(
     private val runtime: OpenApiRuntime,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val idFactory: () -> String = { "api-" + UUID.randomUUID().toString() },
+    private val auditLog: ApiAuditLog? = null,
 ) {
     private val gate = ApiExecutionGate()
     private val lock = Any()
@@ -108,6 +110,7 @@ internal class OpenApiController(
         }
         return when (v1) {
             emptyList<String>(), listOf("health") -> health()
+            listOf("device") -> device(request)
             listOf("tasks") -> when (request.method) {
                 "GET" -> listTasks()
                 "POST" -> createTask(request.bodyJson())
@@ -177,13 +180,61 @@ internal class OpenApiController(
         }
     }
 
-    private fun health(): ApiHttpResponse = ApiHttpResponse.ok(
-        JSONObject()
-            .put("ok", true)
-            .put("service", "aiou-open-api")
-            .put("version", "v1")
-            .put("busy", gate.isBusy() || runtime.isExecutionBusy()),
-    )
+    private fun health(): ApiHttpResponse {
+        val device = runtime.deviceJson()
+        val peripheral = runtime.peripheralJson()
+        return ApiHttpResponse.ok(
+            JSONObject()
+                .put("ok", true)
+                .put("service", "aiou-open-api")
+                .put("version", "v1")
+                .put("busy", gate.isBusy() || runtime.isExecutionBusy())
+                .put("device_id", device.optString(DEVICE_ID))
+                .put("device_name", device.optString(DEVICE_NAME))
+                .put("device_group", device.optString(DEVICE_GROUP))
+                .put("edition", device.optString(DEVICE_EDITION))
+                .put("peripheral_link", peripheral.optString("transport", LanDiscoveryTxt.LINK_NONE))
+                .put("peripheral_connected", peripheral.optBoolean("connected", false))
+                .put("peripheral_summary", peripheral.optString("link_summary")),
+        )
+    }
+
+    private fun device(request: ApiHttpRequest): ApiHttpResponse {
+        return when (request.method) {
+            "GET" -> ApiHttpResponse.ok(JSONObject().put("ok", true).put("device", runtime.deviceJson()))
+            "PATCH" -> {
+                val body = request.bodyJson()
+                if (!body.has("device_name") && !body.has("device_group")) {
+                    throw ApiBadRequest("至少需要提供 device_name 或 device_group")
+                }
+                // 与 /v1/settings 的 risk_guard_enabled 同强度：字段出现时必须是 JSON 字符串。
+                // JSON null/数字/对象/数组/布尔经 optString 会变成 "null"/"1"/"{...}" 文本，
+                // 一旦落盘就成为 mDNS 实例名与 TXT，客户端误用不得污染持久身份。
+                listOf(DEVICE_NAME, DEVICE_GROUP).forEach { key ->
+                    if (body.has(key) && body.opt(key) !is String) {
+                        throw ApiBadRequest("$key 必须是字符串")
+                    }
+                }
+                // 字段是否出现、缺省字段取何值都只在存储锁内判断：端点不读锁外旧快照，
+                // 否则并发两个单字段 PATCH 会各自把对方的字段写回旧值。
+                var rejection: String? = null
+                runtime.saveDeviceIdentity { config ->
+                    val name = if (body.has("device_name")) body.optString("device_name") else config.deviceName
+                    val group = if (body.has("device_group")) body.optString("device_group") else config.deviceGroup
+                    DeviceIdentity.mutationError(name, group)?.let { error ->
+                        rejection = error
+                        return@saveDeviceIdentity null
+                    }
+                    config.withDeviceNameAndGroup(name.trim(), group.trim())
+                } ?: return ApiHttpResponse.error(
+                    if (rejection != null) 400 else 500,
+                    rejection ?: "保存设备名称与分组失败",
+                )
+                ApiHttpResponse.ok(JSONObject().put("ok", true).put("device", runtime.deviceJson()))
+            }
+            else -> methodNotAllowed()
+        }
+    }
 
     private fun createTask(body: JSONObject): ApiHttpResponse {
         val goal = body.optString("goal", "").trim()
@@ -433,27 +484,62 @@ internal class OpenApiController(
             )
             "PATCH", "POST" -> {
                 val body = request.bodyJson()
-                val config = runtime.currentConfig()
-                val updated = config.copy(
-                    scopeMode = body.optString("scope_mode").takeIf { it.isNotBlank() }?.let {
-                        runCatching { com.aiou.agent.agent.AgentScopeMode.valueOf(it.uppercase()) }.getOrNull()
-                            ?: throw ApiBadRequest("scope_mode 仅支持 DAILY/DEV_TEST")
-                    } ?: config.scopeMode,
-                    announceSteps = body.optBoolean("announce_steps", config.announceSteps),
-                    executionLimitMode = body.optString("execution_limit_mode").takeIf { it.isNotBlank() }?.let {
-                        runCatching { ExecutionLimitMode.valueOf(it.uppercase()) }.getOrNull()
-                            ?: throw ApiBadRequest("execution_limit_mode 仅支持 STEPS/TIME/BOTH")
-                    } ?: config.executionLimitMode,
-                    maxSteps = body.optInt("max_steps", config.maxSteps),
-                    maxDurationSec = body.optInt("max_duration_sec", config.maxDurationSec),
-                    stuckThreshold = body.optInt("stuck_threshold", config.stuckThreshold),
-                    captureMaxShortSide = body.optInt("capture_short_side", config.captureMaxShortSide),
-                    maxHistory = body.optInt("max_history", config.maxHistory),
-                    historyMaxAgeDays = body.optInt("history_max_age_days", config.historyMaxAgeDays),
-                    runtimeLogQuotaMb = body.optInt("runtime_log_quota_mb", config.runtimeLogQuotaMb),
+                // 读-改-写在存储锁内完成：端点只表达字段增量，避免锁外快照整份写回回滚并发写入。
+                var rejection: String? = null
+                var previousRiskGuard: Boolean? = null
+                val updated = runtime.updateConfig { config ->
+                    val riskGuard = when {
+                        !body.has("risk_guard_enabled") -> config.riskGuardEnabled
+                        body.opt("risk_guard_enabled") !is Boolean -> {
+                            rejection = "risk_guard_enabled 必须是布尔值"
+                            return@updateConfig null
+                        }
+                        else -> body.optBoolean("risk_guard_enabled")
+                    }
+                    val candidate = config.copy(
+                        scopeMode = body.optString("scope_mode").takeIf { it.isNotBlank() }?.let {
+                            runCatching { com.aiou.agent.agent.AgentScopeMode.valueOf(it.uppercase()) }.getOrNull()
+                                ?: run {
+                                    rejection = "scope_mode 仅支持 DAILY/DEV_TEST"
+                                    return@updateConfig null
+                                }
+                        } ?: config.scopeMode,
+                        announceSteps = body.optBoolean("announce_steps", config.announceSteps),
+                        executionLimitMode = body.optString("execution_limit_mode").takeIf { it.isNotBlank() }?.let {
+                            runCatching { ExecutionLimitMode.valueOf(it.uppercase()) }.getOrNull()
+                                ?: run {
+                                    rejection = "execution_limit_mode 仅支持 STEPS/TIME/BOTH"
+                                    return@updateConfig null
+                                }
+                        } ?: config.executionLimitMode,
+                        maxSteps = body.optInt("max_steps", config.maxSteps),
+                        maxDurationSec = body.optInt("max_duration_sec", config.maxDurationSec),
+                        stuckThreshold = body.optInt("stuck_threshold", config.stuckThreshold),
+                        captureMaxShortSide = body.optInt("capture_short_side", config.captureMaxShortSide),
+                        maxHistory = body.optInt("max_history", config.maxHistory),
+                        historyMaxAgeDays = body.optInt("history_max_age_days", config.historyMaxAgeDays),
+                        runtimeLogQuotaMb = body.optInt("runtime_log_quota_mb", config.runtimeLogQuotaMb),
+                        riskGuardEnabled = riskGuard,
+                    )
+                    candidate.validationError()?.let { error ->
+                        rejection = error
+                        return@updateConfig null
+                    }
+                    previousRiskGuard = config.riskGuardEnabled
+                    candidate
+                } ?: return ApiHttpResponse.error(
+                    if (rejection != null) 400 else 500,
+                    rejection ?: "保存设置失败",
                 )
-                updated.validationError()?.let { return ApiHttpResponse.error(400, it) }
-                if (!runtime.saveConfig(updated)) return ApiHttpResponse.error(500, "保存设置失败")
+                val before = previousRiskGuard
+                if (before != null && before != updated.riskGuardEnabled) {
+                    auditLog?.appendSettingChange(
+                        field = "risk_guard_enabled",
+                        oldValue = before.toString(),
+                        newValue = updated.riskGuardEnabled.toString(),
+                        source = "api:${request.remoteAddress}",
+                    )
+                }
                 ApiHttpResponse.ok(JSONObject().put("ok", true).put("settings", configJson(updated)))
             }
             else -> methodNotAllowed()
@@ -604,10 +690,12 @@ internal class OpenApiController(
         .put("max_history", config.maxHistory)
         .put("history_max_age_days", config.historyMaxAgeDays)
         .put("runtime_log_quota_mb", config.runtimeLogQuotaMb)
-        .put("api_enabled", config.apiEnabled)
+        .put("computer_control_enabled", config.apiEnabled)
         .put("api_port", config.apiPort)
-        .put("api_token_configured", config.apiToken.isNotBlank())
         .put("risk_guard_enabled", config.riskGuardEnabled)
+        .put("device_id", config.deviceId)
+        .put("device_name", config.deviceName)
+        .put("device_group", config.deviceGroup)
 
     private fun profileJson(profile: VlmProfile): JSONObject = JSONObject()
         .put("id", profile.id)
@@ -672,6 +760,10 @@ internal class OpenApiController(
         const val MAX_GOAL_CHARS = 4_000
         const val MAX_TEXT_CHARS = 4_000
         const val MAX_TASKS = 100
+        const val DEVICE_ID = "device_id"
+        const val DEVICE_NAME = "device_name"
+        const val DEVICE_GROUP = "device_group"
+        const val DEVICE_EDITION = "edition"
 
         /**
          * 端点、许可方法、请求参数与成功状态的单一事实来源。
@@ -680,6 +772,10 @@ internal class OpenApiController(
          */
         val ROUTE_SPECS: List<ApiRouteSpec> = listOf(
             ApiRouteSpec(setOf("GET"), "/v1/health"),
+            ApiRouteSpec(
+                setOf("GET", "PATCH"), "/v1/device",
+                listOf("device_name", "device_group"),
+            ),
             ApiRouteSpec(setOf("GET", "POST"), "/v1/tasks", listOf("goal"), successStatus = 202),
             ApiRouteSpec(setOf("GET"), "/v1/tasks/current"),
             ApiRouteSpec(setOf("POST"), "/v1/tasks/stop"),
@@ -713,7 +809,7 @@ internal class OpenApiController(
                 listOf(
                     "scope_mode", "announce_steps", "execution_limit_mode", "max_steps", "max_duration_sec",
                     "stuck_threshold", "capture_short_side", "max_history", "history_max_age_days",
-                    "runtime_log_quota_mb",
+                    "runtime_log_quota_mb", "risk_guard_enabled",
                 ),
             ),
             ApiRouteSpec(

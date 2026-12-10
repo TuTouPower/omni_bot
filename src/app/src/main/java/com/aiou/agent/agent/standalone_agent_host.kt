@@ -514,14 +514,22 @@ internal object StandaloneAgentHost {
             override(context, token)
             return
         }
-        if (token.isNotBlank() && runCatching { checkHasBondedPeripheral(context) }.getOrDefault(false)) {
+        if (runCatching { checkHasBondedPeripheral(context) }.getOrDefault(false)) {
             connectPeripheral(context, token)
             return
         }
         updatePeripheral { it.copy(lastError = "USB 已断开，未发现已绑定的蓝牙外设") }
     }
 
-    fun connectPeripheral(context: Context, token: String): PeripheralStatusSnapshot {
+    /**
+     * 连接外设控制通道。`targetAddress` 非空时只连该 MAC（扫码/选板场景），
+     * 不会退回「上次设备/首个已绑板」，避免多板环境下连错板。
+     */
+    fun connectPeripheral(
+        context: Context,
+        token: String,
+        targetAddress: String? = null,
+    ): PeripheralStatusSnapshot {
         val appContext = context.applicationContext
         lastAppContext = appContext
         ensureInitialized()
@@ -529,28 +537,23 @@ internal object StandaloneAgentHost {
         // 有线控制已就绪时禁止并行打开 GATT 会话，避免双写。
         if (wiredSession != null) return peripheralFlow.value
         val trimmed = token.trim()
-        if (trimmed.isEmpty()) {
-            return updatePeripheral {
-                it.copy(
-                    connected = false,
-                    linkSummary = "缺少外设鉴权口令",
-                    lastError = "请在设置页填写外设鉴权口令（HID Token）",
-                )
-            }
-        }
+        val target = targetAddress?.trim()?.takeIf { it.isNotEmpty() }
+        // 免口令：空口令时 BleHidClient 发裸 `hello`，固件只在 SMP 加密的主人链路上接受。
         val coordinator = BleHogpCoordinator(
             policy = hogpPolicy,
             isHidInputMounted = { hidInputMountedChecker?.invoke() ?: BleHogpCoordinator.isPeripheralInputDeviceMounted() },
             nudgeHidHost = {
                 val dev = runCatching {
                     val disc = BleDeviceDiscovery(appContext)
-                    disc.resolveLastDevice() ?: disc.bondedCandidates().firstOrNull()
+                    target?.let { disc.resolveDevice(it) }
+                        ?: disc.resolveLastDevice()
+                        ?: disc.bondedCandidates().firstOrNull()
                 }.getOrNull()
                 BleHogpCoordinator.bestEffortNudgeHidHost(appContext, dev)
             },
         )
         if (checkHasBondedPeripheral(appContext)) coordinator.yieldForSystemHogpBeforeGatt()
-        val initial = openSingleGattSession(appContext, trimmed, coordinator)
+        val initial = openSingleGattSession(appContext, trimmed, coordinator, target)
         if (!initial.connected || initial.hidReady || initial.mode == HidMode.USB_ABS) {
             return initial
         }
@@ -565,7 +568,7 @@ internal object StandaloneAgentHost {
                 }
             },
             releaseGattSession = { synchronized(lock) { closeSessionLocked() } },
-            reconnectGattSession = { openSingleGattSession(appContext, trimmed, coordinator) },
+            reconnectGattSession = { openSingleGattSession(appContext, trimmed, coordinator, target) },
         )
         return updatePeripheral { recovered }
     }
@@ -591,6 +594,7 @@ internal object StandaloneAgentHost {
         appContext: Context,
         trimmed: String,
         coordinator: BleHogpCoordinator,
+        targetAddress: String? = null,
     ): PeripheralStatusSnapshot = synchronized(lock) {
         closeSessionLocked()
         val newTransport = BleGattTransport(appContext)
@@ -601,20 +605,34 @@ internal object StandaloneAgentHost {
             if (transport === newTransport) handlePeripheralControlEvent(event)
         }
         val discovery = BleDeviceDiscovery(appContext)
+        val targetDevice = targetAddress?.let { discovery.resolveDevice(it) }
         var created: BleBridgeSession? = null
         val newSession = BleBridgeSession(
             transport = newTransport,
             discovery = discovery,
             token = trimmed,
             reconnectDelayMs = com.aiou.agent.bridge.BleControlGatt.RECONNECT_DELAY_MS,
-            resolveReconnectDevice = { discovery.resolveLastDevice() },
+            resolveReconnectDevice = {
+                targetAddress?.let { discovery.resolveDevice(it) } ?: discovery.resolveLastDevice()
+            },
             connectTransport = { newTransport.connect(it) },
             beforeReconnectAttempt = beforeReconnectHook(appContext, coordinator),
             onStateChanged = { state -> created?.let { handleLinkTransition(it, state) } },
         )
         created = newSession
         val connectOutcome = try {
-            if (newSession.connect()) null else "请先在系统蓝牙中配对 AI Fei Bluetooth HID 并确保外设上电"
+            val connected = if (targetDevice != null) {
+                newSession.connect(targetDevice)
+            } else if (targetAddress != null) {
+                false
+            } else {
+                newSession.connect()
+            }
+            when {
+                connected -> null
+                targetAddress != null -> "未找到已配对的目标板 $targetAddress，请重新扫码或先完成系统蓝牙配对"
+                else -> "请先在系统蓝牙中配对 AI Fei Bluetooth HID 并确保外设上电"
+            }
         } catch (e: SecurityException) {
             Log.w(TAG, "connectPeripheral missing bluetooth permission: ${e.message}")
             "缺少蓝牙连接权限，请在系统设置授予附近设备权限"
@@ -795,53 +813,51 @@ internal object StandaloneAgentHost {
         val scopeMode = scopeModeProvider?.invoke() ?: appContext?.let {
             runCatching { LocalAgentStore(it, AndroidKeystoreSecretStore(it)).loadConfig().scopeMode }.getOrDefault(AgentScopeMode.DAILY)
         } ?: AgentScopeMode.DAILY
-        if (riskGuardEnabled) {
-            val service = AiOuAccessibilityService.instance
-            if (service != null) {
-                val snapshot = AccessibilityUiObserver(
-                    serviceProvider = { service },
-                    packageAllowed = { pkg -> AgentPackages.isPackageAllowed(pkg, scopeMode) },
-                ).snapshot()
-                val reason = RiskGuard.reason(snapshot, riskGuardEnabled = true)
-                if (reason != null) {
-                    releaseExecutionClaim(task = false)
-                    return ExecutionResult(
-                        ok = false,
-                        reason = "风险拦截：$reason",
-                        error = ActionError(ActionErrorCode.RISK_BLOCKED, "风险拦截：$reason", retryable = false),
-                    )
-                }
-                if (AgentPackages.isSelfPackage(snapshot.foregroundPackage) &&
-                    !ActionGuardrailState.isAllowedOnSelfApp(action)
-                ) {
-                    releaseExecutionClaim(task = false)
-                    return ExecutionResult(
-                        ok = false,
-                        reason = "风险拦截：禁止对助手自身界面执行原子操作",
-                        error = ActionError(
-                            ActionErrorCode.RISK_BLOCKED,
-                            "风险拦截：禁止对助手自身界面执行原子操作",
-                            retryable = false,
-                        ),
-                    )
-                }
+        val service = AiOuAccessibilityService.instance
+        val snapshot = service?.let {
+            AccessibilityUiObserver(
+                serviceProvider = { it },
+                packageAllowed = { pkg -> AgentPackages.isPackageAllowed(pkg, scopeMode) },
+            ).snapshot()
+        }
+        val guardReason = AtomicGuardPolicy.evaluate(action, riskGuardEnabled, snapshot)
+        if (guardReason != null) {
+            releaseExecutionClaim(task = false)
+            return ExecutionResult(
+                ok = false,
+                reason = "风险拦截：$guardReason",
+                error = ActionError(ActionErrorCode.RISK_BLOCKED, "风险拦截：$guardReason", retryable = false),
+            )
+        }
+        if (snapshot != null) {
+            if (AgentPackages.isSelfPackage(snapshot.foregroundPackage) &&
+                !ActionGuardrailState.isAllowedOnSelfApp(action)
+            ) {
+                releaseExecutionClaim(task = false)
+                return ExecutionResult(
+                    ok = false,
+                    reason = "风险拦截：禁止对助手自身界面执行原子操作",
+                    error = ActionError(
+                        ActionErrorCode.RISK_BLOCKED,
+                        "风险拦截：禁止对助手自身界面执行原子操作",
+                        retryable = false,
+                    ),
+                )
             }
-        } else if (scopeMode == AgentScopeMode.DEV_TEST) {
-            val service = AiOuAccessibilityService.instance
-            if (service != null) {
-                val snapshot = AccessibilityUiObserver(serviceProvider = { service }).snapshot()
-                if (!snapshot.locked && !AgentPackages.isPackageAllowed(snapshot.foregroundPackage, scopeMode)) {
-                    releaseExecutionClaim(task = false)
-                    return ExecutionResult(
-                        ok = false,
-                        reason = "开发测试模式仅允许测试靶场与系统界面：${snapshot.foregroundPackage}",
-                        error = ActionError(
-                            ActionErrorCode.RISK_BLOCKED,
-                            "开发测试模式仅允许测试靶场与系统界面：${snapshot.foregroundPackage}",
-                            retryable = false,
-                        ),
-                    )
-                }
+            // 开发测试模式的包名围栏独立于风险开关继续生效（仅能判定前台包名时校验）。
+            if (!riskGuardEnabled && scopeMode == AgentScopeMode.DEV_TEST && !snapshot.locked &&
+                !AgentPackages.isPackageAllowed(snapshot.foregroundPackage, scopeMode)
+            ) {
+                releaseExecutionClaim(task = false)
+                return ExecutionResult(
+                    ok = false,
+                    reason = "开发测试模式仅允许测试靶场与系统界面：${snapshot.foregroundPackage}",
+                    error = ActionError(
+                        ActionErrorCode.RISK_BLOCKED,
+                        "开发测试模式仅允许测试靶场与系统界面：${snapshot.foregroundPackage}",
+                        retryable = false,
+                    ),
+                )
             }
         }
         val actuator = PeripheralActuator(
@@ -1376,7 +1392,7 @@ internal object StandaloneAgentHost {
                 return
             }
         }
-        if (token.isNotBlank()) {
+        if (runCatching { checkHasBondedPeripheral(appContext) }.getOrDefault(false)) {
             connectPeripheral(appContext, token)
         }
     }
@@ -1521,9 +1537,8 @@ internal object StandaloneAgentHost {
         val token = explicitToken?.trim()?.takeIf { it.isNotEmpty() }
             ?: connectedHidToken.takeIf { it.isNotEmpty() }
             ?: resolveSavedHidToken(appContext)
-        if (token.isBlank()) return
         val hasBonded = checkHasBondedPeripheral(appContext)
-        if (!AutoRecoveryPreferences.shouldAutoReconnectPeripheral(appContext, token, hasBonded)) {
+        if (!AutoRecoveryPreferences.shouldAutoReconnectPeripheral(appContext, hasBonded)) {
             return
         }
         Log.i(TAG, "Triggering background peripheral auto-reconnect ($reason)")
@@ -1536,7 +1551,7 @@ internal object StandaloneAgentHost {
         attempt: Int,
         delayMs: Long,
     ) {
-        if (token.isBlank() || attempt >= BleAutoReconnectBackoff.MAX_BACKGROUND_ATTEMPTS) return
+        if (attempt >= BleAutoReconnectBackoff.MAX_BACKGROUND_ATTEMPTS) return
         val expectedGen: Long
         synchronized(lock) {
             if (otaRunning.get() || clientOverride != null) return
@@ -1566,10 +1581,10 @@ internal object StandaloneAgentHost {
         if (!stillValid) return
         if (!hasBluetoothConnectPerm(appContext)) return
         val hasBonded = checkHasBondedPeripheral(appContext)
-        if (!AutoRecoveryPreferences.shouldAutoReconnectPeripheral(appContext, token, hasBonded)) return
+        if (!AutoRecoveryPreferences.shouldAutoReconnectPeripheral(appContext, hasBonded)) return
         if (!autoReconnectInFlight.compareAndSet(false, true)) return
         try {
-            val connector = autoReconnectConnector ?: ::connectPeripheral
+            val connector = autoReconnectConnector ?: { ctx, tok -> connectPeripheral(ctx, tok) }
             val snap = runCatching { connector(appContext, token) }.getOrNull()
             if (snap?.connected == true) {
                 AutoRecoveryPreferences.markPeripheralConnected(appContext)
@@ -1784,7 +1799,7 @@ internal object StandaloneAgentHost {
         source: String = TaskRecord.SOURCE_TYPED,
         wakeWord: String = "",
         displayGoal: String = goal,
-        connectIfNeeded: (Context, String) -> PeripheralStatusSnapshot = ::connectPeripheral,
+        connectIfNeeded: (Context, String) -> PeripheralStatusSnapshot = { ctx, tok -> connectPeripheral(ctx, tok) },
         runner: ((Context, String, LocalAgentStore, AgentConfig, HardStopController, (String) -> Unit, Boolean) -> RunResult)? = null,
         presetExecutionClaim: Boolean = false,
     ): RunResult {
@@ -1828,7 +1843,7 @@ internal object StandaloneAgentHost {
         )
         val terminalPublished = AtomicBoolean(false)
         return try {
-            if (activeClient()?.connected != true && config.hidToken.isNotBlank()) {
+            if (activeClient()?.connected != true) {
                 connectIfNeeded(appContext, config.hidToken)
             }
             if (stop.isStopped()) {
@@ -2285,7 +2300,10 @@ internal object StandaloneAgentHost {
         }
 
         return updatePeripheral {
-            buildConnectedPeripheralSnapshot(client, kind)
+            buildConnectedPeripheralSnapshot(client, kind).copy(
+                deviceAddress = identity?.address.orEmpty(),
+                deviceName = identity?.name.orEmpty(),
+            )
         }
     }
 

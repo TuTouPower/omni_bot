@@ -13,6 +13,7 @@ import com.aiou.agent.agent.VlmProfile
 import com.aiou.agent.bridge.BundledFirmwareComparator
 import com.aiou.agent.bridge.FirmwareUpdateAvailability
 import com.aiou.agent.service.AiOuAccessibilityService
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -101,14 +102,14 @@ internal class StandaloneOpenApiRuntime(
 
     override fun upgradePeripheralFirmware(token: String?): Boolean {
         val resolved = token?.trim()?.takeIf { it.isNotEmpty() }
-            ?: store.loadConfig().hidToken
-        if (resolved.isBlank()) return false
+            ?: store.loadConfig().hidToken.trim()
+        // 免口令：空口令走固件 SMP 加密主人链路的裸 `hello`。
         return StandaloneAgentHost.startBundledOtaUpgrade(context, resolved)
     }
 
     override fun connectPeripheral(token: String?): Boolean {
-        val resolved = token?.trim()?.takeIf { it.isNotEmpty() } ?: store.loadConfig().hidToken
-        if (resolved.isBlank()) return false
+        val resolved = token?.trim()?.takeIf { it.isNotEmpty() }
+            ?: store.loadConfig().hidToken.trim()
         val snapshot = StandaloneAgentHost.connectPeripheral(context, resolved)
         return snapshot.connected
     }
@@ -159,12 +160,31 @@ internal class StandaloneOpenApiRuntime(
 
     override fun clearHistory() = StandaloneAgentHost.clearTaskHistory(store)
 
-    override fun currentConfig(): AgentConfig = store.loadConfig()
+    override fun currentConfig(): AgentConfig = store.deviceConfig()
 
     override fun saveConfig(config: AgentConfig): Boolean = runCatching {
         store.saveConfig(config)
         true
     }.getOrDefault(false)
+
+    override fun updateConfig(transform: (AgentConfig) -> AgentConfig?): AgentConfig? =
+        runCatching { store.updateConfig(transform) }.getOrNull()
+
+    override fun deviceJson(): JSONObject {
+        val config = store.deviceConfig()
+        val peripheral = StandaloneAgentHost.peripheralState.value
+        return JSONObject()
+            .put(OpenApiController.DEVICE_ID, config.deviceId)
+            .put(OpenApiController.DEVICE_NAME, config.deviceName)
+            .put(OpenApiController.DEVICE_GROUP, config.deviceGroup)
+            .put(OpenApiController.DEVICE_EDITION, LanDiscoveryTxt.EDITION_STANDALONE)
+            .put("peripheral_link", peripheralLinkOf(peripheral))
+    }
+
+    override fun saveDeviceIdentity(transform: (AgentConfig) -> AgentConfig?): AgentConfig? = runCatching {
+        // 字段增量在存储锁内与最新快照合并，避免并发 PATCH 互相回滚。
+        store.updateConfig(transform)?.also { OpenApiServiceHost.refreshDiscovery(store) }
+    }.getOrNull()
 
     override fun probeVlm(profile: VlmProfile): VlmProbeOutcome =
         VlmMultimodalProbe().probe(profile)
@@ -188,43 +208,152 @@ internal class StandaloneOpenApiRuntime(
 }
 
 /**
- * 前台保活服务托管的内置 HTTP API：随「开放 API」开关启停，服务销毁立即停止监听。
- * 单例控制器保留跨配置刷新的 API 任务账本。
+ * 前台保活服务托管的内置 HTTP API：随「电脑控制」开关启停，服务销毁立即停止监听。
+ * 单例控制器保留跨配置刷新的 API 任务账本；监听期间同步维护 `_aiou._tcp` 广播。
  */
 internal object OpenApiServiceHost {
-    private val manager = OpenApiServerManager()
+    private val manager = OpenApiServerManager(auditLog = { auditLog })
     private var controller: OpenApiController? = null
     private var runtime: StandaloneOpenApiRuntime? = null
+    private var auditLog: ApiAuditLog? = null
+    @Volatile
+    private var appContext: android.content.Context? = null
+
+    /**
+     * mDNS 生命周期协调器。生产实现走 `NsdManager`；JVM 单测整体替换为内存 publisher/registry，
+     * 以覆盖开启注册、改名/链路刷新与关闭注销的真实接线。
+     */
+    @Volatile
+    internal var discovery: DiscoveryController = defaultDiscoveryController()
+
+    /** 无障碍前台服务是否在位；JVM 单测可替换，生产直读服务单例。 */
+    internal var accessibilityBoundProbe: () -> Boolean = { AiOuAccessibilityService.instance != null }
+
+    private fun defaultDiscoveryController(): DiscoveryController = DiscoveryController(
+        publisherFactory = { ctx ->
+            LanDiscoveryPublisher(
+                NsdManagerRegistry(
+                    ctx,
+                    onState = { state, detail -> discovery.onRegistryState(state, detail) },
+                ),
+            )
+        },
+        identityProvider = ::discoveryIdentity,
+        peripheralStates = StandaloneAgentHost.peripheralState,
+    )
 
     @Synchronized
     fun sync(context: Context, store: LocalAgentStore): Boolean {
         val config = runCatching { store.loadConfig() }.getOrNull() ?: return stop()
-        if (!config.apiEnabled || config.apiToken.length < AgentConfig.API_TOKEN_MIN_LENGTH) {
+        if (!config.apiEnabled) {
             return stop()
         }
-        if (AiOuAccessibilityService.instance == null) {
+        if (!accessibilityBoundProbe()) {
             manager.stop()
+            stopDiscovery()
             return false
         }
-        val currentRuntime = runtime ?: StandaloneOpenApiRuntime(context.applicationContext, store).also { runtime = it }
-        val currentController = controller ?: OpenApiController(currentRuntime).also { controller = it }
-        val auditRoot = java.io.File(context.filesDir, ApiAuditLog.DIRECTORY)
-        return manager.apply(
+        val currentRuntime = runtime ?: StandaloneOpenApiRuntime(context.applicationContext, store).also {
+            runtime = it
+        }
+        val auditRoot = File(context.filesDir, ApiAuditLog.DIRECTORY)
+        val currentAudit = sharedAuditLog(context)
+        val currentController = controller ?: OpenApiController(
+            runtime = currentRuntime,
+            auditLog = currentAudit,
+        ).also { controller = it }
+        val running = manager.apply(
             enabled = true,
             port = config.apiPort,
-            token = config.apiToken,
             controller = currentController,
             auditRoot = auditRoot,
         )
+        if (running) startDiscovery(context, store) else stopDiscovery()
+        return running
     }
+
+    /** 改名、编组、链路或外设状态变化后刷新广播；未开启时不做任何事。 */
+    fun refreshDiscovery(store: LocalAgentStore) {
+        discovery.refresh(store)
+    }
+
+    /** 手机本机改风险开关同样写入审计（来源标记为 local-ui），复用同一审计实例与文件锁。 */
+    fun auditRiskGuardChange(context: Context, oldValue: Boolean, newValue: Boolean) {
+        if (oldValue == newValue) return
+        sharedAuditLog(context).appendSettingChange(
+            field = "risk_guard_enabled",
+            oldValue = oldValue.toString(),
+            newValue = newValue.toString(),
+            source = "local-ui",
+        )
+    }
+
+    /** 单一审计实例：请求行与设置变更行共用同一把按文件共享的锁。 */
+    @Synchronized
+    private fun sharedAuditLog(context: Context): ApiAuditLog = auditLog ?: ApiAuditLog(
+        File(context.filesDir, ApiAuditLog.DIRECTORY),
+    ).also { auditLog = it }
 
     @Synchronized
     fun stop(): Boolean {
         manager.stop()
+        stopDiscovery()
         return false
     }
 
     fun isRunning(): Boolean = manager.isRunning()
 
     fun boundPort(): Int = manager.boundPort()
+
+    /** 当前 mDNS 注册状态；注册失败时设置页与诊断据此报告「发现不可用」。 */
+    fun discoveryState(): DiscoveryState = discovery.state
+
+    /** 最近一次 mDNS 注册/注销失败的诊断文本。 */
+    fun discoveryStateDetail(): String? = discovery.stateDetail
+
+    /** 测试隔离：停止监听/广播并清空缓存实例，避免单例状态跨用例串扰。 */
+    @Synchronized
+    internal fun resetForTest() {
+        manager.stop()
+        stopDiscovery()
+        controller = null
+        runtime = null
+        auditLog = null
+        appContext = null
+        accessibilityBoundProbe = { AiOuAccessibilityService.instance != null }
+        discovery = defaultDiscoveryController()
+    }
+
+    /** 当前广播身份；未开启监听时为 null。测试与诊断可直接读取。 */
+    fun discoveryIdentity(store: LocalAgentStore): DiscoveryIdentity? {
+        if (!runCatching { store.loadConfig().apiEnabled }.getOrDefault(false)) return null
+        val config = runCatching { store.deviceConfig() }.getOrNull() ?: return null
+        val snapshot = StandaloneAgentHost.peripheralState.value
+        return DiscoveryIdentity(
+            deviceId = config.deviceId,
+            deviceName = config.deviceName,
+            port = config.apiPort,
+            deviceGroup = config.deviceGroup,
+            edition = LanDiscoveryTxt.EDITION_STANDALONE,
+            peripheral = peripheralIdentityOf(snapshot) { bondedPeripheralLabel() },
+            link = peripheralLinkOf(snapshot),
+        )
+    }
+
+    private fun bondedPeripheralLabel(): String? = runCatching {
+        val ctx = appContext ?: return@runCatching null
+        val discovery = com.aiou.agent.bridge.BleDeviceDiscovery(ctx)
+        val device = discovery.bondedCandidates().firstOrNull()
+        device?.name?.takeIf { name -> name.isNotBlank() } ?: device?.address
+    }.getOrNull()
+
+    private fun startDiscovery(context: Context, store: LocalAgentStore) {
+        appContext = context.applicationContext
+        discovery.start(context, store)
+    }
+
+    @Synchronized
+    private fun stopDiscovery() {
+        discovery.stop()
+    }
 }

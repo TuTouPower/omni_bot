@@ -56,6 +56,23 @@ internal interface OpenApiRuntime {
     fun currentConfig(): AgentConfig
     fun saveConfig(config: AgentConfig): Boolean
 
+    /**
+     * 端点级字段读-改-写：在存储锁内基于最新快照执行 transform，只落盘 transform 结果，
+     * 避免「锁外读快照 → 整份写回」回滚并发写入的其它字段。
+     * 返回 null 表示 transform 拒绝写入（参数不合法）或落盘失败。
+     */
+    fun updateConfig(transform: (AgentConfig) -> AgentConfig?): AgentConfig?
+
+    /** 持久设备身份：`device_id` / `device_name` / `device_group` 与版本身份。 */
+    fun deviceJson(): JSONObject
+
+    /**
+     * 远程改名与编组：transform 在存储锁内基于最新快照执行，端点只表达字段增量，
+     * 避免锁外旧快照把并发写入的同组字段回滚；落盘成功后刷新 mDNS 广播。
+     * 返回 null 表示 transform 拒绝写入（参数不合法）或落盘失败。
+     */
+    fun saveDeviceIdentity(transform: (AgentConfig) -> AgentConfig?): AgentConfig?
+
     fun probeVlm(profile: VlmProfile): VlmProbeOutcome
 
     fun runtimeLogReader(): RuntimeLogReader

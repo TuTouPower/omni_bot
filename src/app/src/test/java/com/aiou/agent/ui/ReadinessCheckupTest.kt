@@ -29,6 +29,7 @@ import com.aiou.agent.bridge.HidMode
 import com.aiou.agent.bridge.HidTransport
 import com.aiou.agent.bridge.LinkState
 import com.aiou.agent.service.AiOuAccessibilityService
+import com.aiou.agent.service.AutoRecoveryPreferences
 import com.aiou.agent.agent.LocalAgentRuntime
 import com.aiou.agent.agent.RunResult
 import com.aiou.agent.bridge.BleVoiceGatt
@@ -85,7 +86,6 @@ class ReadinessCheckupTest {
         notificationsEnabled = true,
         bluetoothConnectGranted = true,
         hasBondedPeripheral = true,
-        hidTokenConfigured = true,
         peripheralConnected = true,
         peripheralHidReady = true,
         peripheralSummary = "外设已连接（模式：ble_abs）",
@@ -300,6 +300,68 @@ class ReadinessCheckupTest {
             Thread.sleep(5)
         }
         assertEquals("hid-tok", reconnectedToken)
+        controller.pause().stop().destroy()
+    }
+
+    @Config(sdk = [33])
+    @Test
+    fun `passwordless paired detection falls back to auto reconnect preference without bluetooth permission`() {
+        val app = RuntimeEnvironment.getApplication()
+        MainActivity.secretStoreFactory = { InMemorySecretStore() }
+        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
+        AutoRecoveryPreferences.clearForTest(app)
+        StandaloneAgentHost.resetForTest()
+        try {
+            val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+            val activity = controller.get()
+            shadowOf(Looper.getMainLooper()).idle()
+            // 未授权 BLUETOOTH_CONNECT 时无法枚举系统绑定，按「曾成功连接过外设」偏好判定。
+            assertFalse(activity.hasPairedPeripheral())
+            AutoRecoveryPreferences.markPeripheralConnected(app)
+            assertTrue("缺权限时曾连接过外设也必须判定为已配对，发送任务才能前置申请蓝牙权限", activity.hasPairedPeripheral())
+            controller.pause().stop().destroy()
+        } finally {
+            AutoRecoveryPreferences.clearForTest(app)
+        }
+    }
+
+    @Config(sdk = [33])
+    @Test
+    fun `passwordless reconnect fix connects with empty token when a board is bonded`() {
+        val app = RuntimeEnvironment.getApplication()
+        val secrets = InMemorySecretStore()
+        MainActivity.secretStoreFactory = { secrets }
+        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe(engineReady = true, chineseOffline = true) }
+        connectAccessibilityService()
+        shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+        val adapter = app.getSystemService(BluetoothManager::class.java).adapter
+        val bondedDevice = adapter.getRemoteDevice("AA:BB:CC:DD:EE:FF")
+        shadowOf(bondedDevice).setName("AI Fei HID")
+        shadowOf(adapter).setBondedDevices(setOf(bondedDevice))
+        LocalAgentStore(app, secrets).saveConfig(testAgentConfig(hidToken = ""))
+        StandaloneAgentHost.resetForTest()
+
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        shadowOf(Looper.getMainLooper()).idle()
+        // 免口令会话没有任何口令可作判据，必须按系统绑定状态成立。
+        assertTrue("免口令 + 已绑板必须判定为已配对外设", activity.hasPairedPeripheral())
+
+        var reconnectedToken: String? = null
+        MainActivity.peripheralReconnectRunner = { _, tok ->
+            reconnectedToken = tok
+            PeripheralStatusSnapshot(connected = false, lastError = "模拟重连超时")
+        }
+        val alertStack = activity.findViewById<LinearLayout>(R.id.llAlertStack)
+        val reconnectBtn = alertStack.findViewWithTag<View>(ChatStreamRenderer.TAG_ALERT_FIX_PREFIX + "peripheral_link")
+        assertNotNull(reconnectBtn)
+        reconnectBtn.performClick()
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2)
+        while (reconnectedToken == null && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        assertEquals("空口令也必须发起重连，而不是跳到设置页", "", reconnectedToken)
         controller.pause().stop().destroy()
     }
 
@@ -964,4 +1026,13 @@ class ReadinessCheckupTest {
         controller.pause().stop().destroy()
         AgentSettingsActivity.secretStoreFactory = null
     }
+    @Test
+    fun `computer control readiness needs only accessibility and connected peripheral`() {
+        // 就绪判定只依赖无障碍绑定与外设连接；空口令/零 VLM 不参与判定。
+        assertTrue(ComputerControlReadiness.isReady(accessibilityBound = true, peripheralConnected = true))
+        assertEquals(null, ComputerControlReadiness.blocker(true, true))
+        assertEquals("无障碍看屏服务未绑定", ComputerControlReadiness.blocker(false, true))
+        assertEquals("外设未连接", ComputerControlReadiness.blocker(true, false))
+    }
+
 }

@@ -9,7 +9,6 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
-import java.security.MessageDigest
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.BlockingQueue
 import java.util.concurrent.ExecutorService
@@ -20,12 +19,13 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 应用内置极简 HTTP/1.1 服务：只支持每个连接一次请求，强制 Bearer 鉴权、
- * 请求体上限、固定窗口限流与 JSONL 审计；绝不记录 Token 或请求体。
+ * 应用内置极简 HTTP/1.1 服务：只支持每个连接一次请求。
+ * 「电脑控制」开启后局域网内零鉴权（不校验 `Authorization`，无头或任意头均放行），
+ * 边界控制收敛为请求体上限、按来源固定窗口限流、单机执行互斥与不含请求体的 JSONL 审计；
+ * 急停路由豁免入站限流。
  */
 internal class OpenApiHttpServer(
     private val controller: OpenApiController,
-    private val tokenProvider: () -> String,
     private val auditLog: ApiAuditLog,
     private val rateLimiter: ApiRateLimiter = ApiRateLimiter(),
     private val maxBodyBytes: Int = DEFAULT_MAX_BODY_BYTES,
@@ -223,9 +223,9 @@ internal class OpenApiHttpServer(
                     val rawTarget = parts[1]
                     path = rawTarget.substringBefore('?')
                     val headers = readHeaders(input)
-                    val authFailure = authenticateHeaders(headers, client.inetAddress?.hostAddress.orEmpty())
-                    if (authFailure != null) {
-                        response = authFailure
+                    val inboundFailure = inboundGuard(method, path, client.inetAddress?.hostAddress.orEmpty())
+                    if (inboundFailure != null) {
+                        response = inboundFailure
                     } else {
                         val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
                         requestBytes = contentLength
@@ -269,19 +269,14 @@ internal class OpenApiHttpServer(
         }
     }
 
-    private fun authenticateHeaders(headers: Map<String, String>, remoteAddress: String): ApiHttpResponse? {
+    /**
+     * 入站门禁：零鉴权下不再校验 `Authorization`，只保留按来源限流；
+     * 急停路由豁免限流，确保配额耗尽时仍可立即停止。
+     */
+    private fun inboundGuard(method: String, path: String, remoteAddress: String): ApiHttpResponse? {
+        if (ApiRateLimiter.isEmergencyStopPath(method, path)) return null
         if (!rateLimiter.allow(remoteAddress)) {
             return ApiHttpResponse.error(429, "请求过于频繁，请稍后重试")
-        }
-        val token = tokenProvider()
-        if (token.isBlank()) return ApiHttpResponse.error(401, "开放 API 未就绪")
-        val header = headers["authorization"].orEmpty()
-        if (!header.startsWith("Bearer ", ignoreCase = true)) {
-            return ApiHttpResponse.error(401, "缺少 Authorization: Bearer <token>")
-        }
-        val provided = header.substring(7).trim()
-        if (provided.isEmpty() || !MessageDigest.isEqual(provided.toByteArray(), token.toByteArray())) {
-            return ApiHttpResponse.error(401, "Bearer Token 无效")
         }
         return null
     }
@@ -350,7 +345,6 @@ internal class OpenApiHttpServer(
             append("Connection: close\r\n")
             append("Cache-Control: no-store\r\n")
             append("X-Content-Type-Options: nosniff\r\n")
-            if (response.status == 401) append("WWW-Authenticate: Bearer\r\n")
             append("\r\n")
         }
         output.write(header.toByteArray(Charsets.UTF_8))
@@ -375,13 +369,13 @@ internal class OpenApiHttpServer(
     }
 }
 
-/** 端口监听生命周期：配置关闭时绝不占用端口。 */
+/** 端口监听生命周期：电脑控制关闭时绝不占用端口。 */
 internal class OpenApiServerManager(
-    private val auditLog: (() -> ApiAuditLog)? = null,
+    private val auditLog: (() -> ApiAuditLog?)? = null,
 ) {
     private val lock = Any()
     private var server: OpenApiHttpServer? = null
-    private var activeToken: String = ""
+    private var activePort: Int = 0
 
     fun isRunning(): Boolean = synchronized(lock) { server?.isRunning() == true }
 
@@ -390,7 +384,6 @@ internal class OpenApiServerManager(
     fun apply(
         enabled: Boolean,
         port: Int,
-        token: String,
         controller: OpenApiController?,
         auditRoot: java.io.File?,
     ): Boolean = synchronized(lock) {
@@ -398,25 +391,24 @@ internal class OpenApiServerManager(
         if (!enabled) {
             existing?.stop()
             server = null
-            activeToken = ""
+            activePort = 0
             return true
         }
         if (controller == null) return false
-        if (existing != null && existing.isRunning() && activeToken == token && existing.boundPort == port) {
+        if (existing != null && existing.isRunning() && activePort == port) {
             return true
         }
         existing?.stop()
         server = null
-        activeToken = ""
+        activePort = 0
         val created = OpenApiHttpServer(
             controller = controller,
-            tokenProvider = { token },
             auditLog = auditLog?.invoke() ?: ApiAuditLog(auditRoot),
         )
         val started = created.start(port)
         if (started) {
             server = created
-            activeToken = token
+            activePort = port
         }
         started
     }
@@ -424,6 +416,6 @@ internal class OpenApiServerManager(
     fun stop() = synchronized(lock) {
         server?.stop()
         server = null
-        activeToken = ""
+        activePort = 0
     }
 }

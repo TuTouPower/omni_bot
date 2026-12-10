@@ -41,7 +41,6 @@ internal data class ReadinessInput(
     val notificationsEnabled: Boolean = true,
     val bluetoothConnectGranted: Boolean = true,
     val hasBondedPeripheral: Boolean = false,
-    val hidTokenConfigured: Boolean = false,
     val peripheralConnected: Boolean = false,
     val peripheralHidReady: Boolean = false,
     val peripheralSummary: String = "外设未连接",
@@ -352,17 +351,6 @@ internal object ReadinessDiagnostics {
         }
 
         val linkItem = when {
-            !input.hidTokenConfigured -> CheckupItem(
-                id = "peripheral_link",
-                light = ReadinessLightId.BLUETOOTH_PERIPHERAL,
-                title = "外设连接与配对窗",
-                ready = false,
-                severity = ReadinessSeverity.ERROR,
-                reason = "尚未填写外设鉴权口令（HID Token），请在设置页填入",
-                fixLabel = "去填外设口令",
-                fixAction = QuickFixAction.OPEN_AGENT_SETTINGS,
-                focusSection = SECTION_PERIPHERAL,
-            )
             input.peripheralConnected && input.blePaired != false && !input.peripheralHidReady -> CheckupItem(
                 id = "peripheral_link",
                 light = ReadinessLightId.BLUETOOTH_PERIPHERAL,
@@ -442,7 +430,7 @@ internal object ReadinessDiagnostics {
                 title = "外设连接与配对窗",
                 ready = false,
                 severity = ReadinessSeverity.ERROR,
-                reason = "已存在蓝牙配对与口令，外设尚未连接控制通道",
+                reason = "已存在蓝牙配对，外设尚未连接控制通道",
                 fixLabel = "立即重连外设",
                 fixAction = QuickFixAction.RECONNECT_PERIPHERAL,
             )
@@ -607,4 +595,19 @@ internal object ReadinessDiagnostics {
     const val SECTION_PERIPHERAL = "peripheral"
     const val SECTION_STANDBY = "standby"
     const val SECTION_BACKUP = "backup"
+}
+
+/**
+ * 「电脑控制」就绪判定：外部 Agent 自带决策模型，只需无障碍看屏与已连外设两条硬前提。
+ * 端侧 VLM 配置与外设口令都不参与判定（免口令绑板 + 零 VLM 也应判定就绪）。
+ */
+internal object ComputerControlReadiness {
+    fun blocker(accessibilityBound: Boolean, peripheralConnected: Boolean): String? = when {
+        !accessibilityBound -> "无障碍看屏服务未绑定"
+        !peripheralConnected -> "外设未连接"
+        else -> null
+    }
+
+    fun isReady(accessibilityBound: Boolean, peripheralConnected: Boolean): Boolean =
+        blocker(accessibilityBound, peripheralConnected) == null
 }

@@ -51,12 +51,13 @@ internal object AutoRecoveryPreferences {
             .apply()
     }
 
+    /**
+     * 自动回连只按用户意图与已绑定外设判定；口令可为空（免口令链路同样允许自动回连）。
+     */
     fun shouldAutoReconnectPeripheral(
         context: Context,
-        hidToken: String,
         hasBondedPeripheral: Boolean,
     ): Boolean {
-        if (hidToken.isBlank()) return false
         if (isPeripheralManuallyDisconnected(context)) return false
         if (!hasBondedPeripheral) return false
         return isAutoReconnectPreferred(context) || isAutoStandbyPreferred(context)

@@ -289,6 +289,9 @@ internal data class PeripheralStatusSnapshot(
     val otaRollbackDetected: Boolean = false,
     val otaLastInvalidSlot: String? = null,
     val transport: com.aiou.agent.bridge.ControlTransport = com.aiou.agent.bridge.ControlTransport.NONE,
+    /** 已连外设的主体地址与广播名，供 mDNS/health 报告外设标识；未连为空。 */
+    val deviceAddress: String = "",
+    val deviceName: String = "",
 )
 
 /** 端侧任务执行器：将 LocalAgentRuntime 动作绑定到纯鼠标 PointerExecutor、免键盘 TextInputRouter 与全局急停。 */

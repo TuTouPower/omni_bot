@@ -1026,9 +1026,9 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- Sheet 9: 开放 API 与风险拦截 -->
+            <!-- Sheet 9: 电脑控制与风险拦截 -->
             <LinearLayout
-                android:id="@+id/panelOpenApi"
+                android:id="@+id/panelComputerControl"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
@@ -1037,21 +1037,21 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="开放 API（默认关闭）"
+                    android:text="电脑控制（默认关闭）"
                     android:textColor="@color/text_primary"
                     android:textSize="14sp"
                     android:textStyle="bold" />
 
                 <Switch
-                    android:id="@+id/swOpenApi"
+                    android:id="@+id/swComputerControl"
                     android:layout_width="match_parent"
                     android:layout_height="48dp"
-                    android:text="允许外部 Agent 通过本机 HTTP API 驱动手机"
+                    android:text="允许局域网电脑免口令控制本机（本机零鉴权）"
                     android:textColor="@color/text_primary"
                     android:textSize="13.5sp" />
 
                 <TextView
-                    android:id="@+id/tvOpenApiEndpoint"
+                    android:id="@+id/tvComputerControlEndpoint"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@drawable/bg_sheet_input"
@@ -1059,6 +1059,14 @@
                     android:text="未开启"
                     android:textColor="@color/text_primary"
                     android:textSize="12.5sp" />
+
+                <TextView
+                    android:id="@+id/tvComputerControlReadiness"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
 
                 <EditText
                     android:id="@+id/etApiPort"
@@ -1088,21 +1096,67 @@
                     android:textSize="13sp"
                     app:cornerRadius="10dp" />
 
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:text="设备名称与分组"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
                 <EditText
-                    android:id="@+id/etApiToken"
+                    android:id="@+id/etDeviceName"
                     android:layout_width="match_parent"
                     android:layout_height="40dp"
                     android:layout_marginTop="8dp"
                     android:background="@drawable/bg_sheet_input"
-                    android:hint="Bearer Token"
+                    android:hint="设备名称（1..32 字符）"
                     android:importantForAutofill="no"
-                    android:inputType="textVisiblePassword"
+                    android:inputType="text"
                     android:paddingStart="12dp"
                     android:paddingEnd="12dp"
                     android:saveEnabled="false"
                     android:textColor="@color/text_primary"
                     android:textColorHint="@color/text_muted"
-                    android:textSize="12sp" />
+                    android:textSize="14sp" />
+
+                <EditText
+                    android:id="@+id/etDeviceGroup"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_sheet_input"
+                    android:hint="分组编号（可空，最多 32 字符）"
+                    android:importantForAutofill="no"
+                    android:inputType="text"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:saveEnabled="false"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_muted"
+                    android:textSize="14sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSaveDeviceIdentity"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="38dp"
+                    android:layout_marginTop="8dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="保存名称与分组"
+                    android:textSize="13sp"
+                    app:cornerRadius="10dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:text="免口令绑板"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -1111,7 +1165,7 @@
                     android:orientation="horizontal">
 
                     <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnCopyApiToken"
+                        android:id="@+id/btnScanPairingQr"
                         style="@style/Widget.Material3.Button.OutlinedButton"
                         android:layout_width="0dp"
                         android:layout_height="38dp"
@@ -1119,21 +1173,20 @@
                         android:layout_weight="1"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
-                        android:text="复制 Token"
-                        android:textSize="12.5sp"
+                        android:text="扫码绑板"
+                        android:textSize="13sp"
                         app:cornerRadius="9dp" />
 
                     <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnRegenerateApiToken"
+                        android:id="@+id/btnPickBoardCandidate"
                         style="@style/Widget.Material3.Button.OutlinedButton"
                         android:layout_width="0dp"
                         android:layout_height="38dp"
                         android:layout_weight="1"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
-                        android:text="重新生成并吊销旧 Token"
-                        android:textColor="@color/danger_accent"
-                        android:textSize="12sp"
+                        android:text="按信号选板"
+                        android:textSize="13sp"
                         app:cornerRadius="9dp" />
                 </LinearLayout>
 
@@ -1158,7 +1211,7 @@
                     android:id="@+id/tvRiskGuardHint"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="关闭后软件层不再停手；锁屏与硬急停仍作为最小安全底线。"
+                    android:text="关闭后软件层不再停手；锁屏禁触控与硬急停仍作为最小安全底线。"
                     android:textColor="@color/text_muted"
                     android:textSize="12sp" />
 
@@ -1171,7 +1224,7 @@
                     android:textSize="12.5sp" />
 
                 <TextView
-                    android:id="@+id/tvOpenApiStatus"
+                    android:id="@+id/tvComputerControlStatus"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"

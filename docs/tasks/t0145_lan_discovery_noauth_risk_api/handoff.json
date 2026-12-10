@@ -1,0 +1,18 @@
+{
+  "tid": "t0145",
+  "attempt": 1,
+  "execution_id": "db8ed65300bf47a7a951683d3611e2ec",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0145_lan_discovery_noauth_risk_api",
+  "base_sha": "464c3e63692008c32086777e5e9c2c21f22e73e1",
+  "spec_source_sha": "7f4aad826040f00fa6d517f6314f3ca6425731cf",
+  "tests": "`pytest tests/unit -q` 459 passed；`:app:testDebugUnitTest` 620 passed / 0 failed / 0 skipped（Round 5 新增 1 条全键 PATCH→GET 回读用例）；`:app:lintDebug` 通过；`pytest .repo_template/tests -q -m contract` 416 passed / 1 skipped；`git diff --check` 通过；`preflight --require-verified --owner-id ses_da44013e3ffeDXBBSwCJef0bpw` PASS（仅 t0154 旁支草稿目录告警）；`:app:assembleDebug` 通过并 `install -r` 成功。",
+  "blackbox": "真机魅族 20（192.168.31.78:38643）+ 同网 Mac 验证零鉴权 health（含任意 Authorization）、关闭即停监听、`_aiou._tcp` 注册/注销、改名后广播刷新、风险开关 GET 回读与审计、429 下仅 `POST` 急停 200（`GET`/非法 id 仍 429）、`POST /v1/device` 405、OTA 面板无口令前置（安装包无该提示串、按钮仅受外设连接门禁）、连续单字段 PATCH（先改名后编组）两者均保留且 mDNS 即时刷新、`PATCH /v1/device` 非字符串值（`null`/对象/数字/布尔）全部 400 且回读不变、`history_max_age_days` PATCH→GET 回读生效而旧键 `max_history_age_days` 不再生效（见 `evidence/`）；扫码/选板绑板真机链路经用户批准豁免（板无法独立供电，USB 挂载抑制广播），转入 `t0154`。",
+  "review": "Round 1 FAIL（code 11 条、test 7 条）已修复；Round 2 FAIL（code f0012~f0015、test f0008~f0009 共 6 条）已修复并复验（含变异验证）；Round 3 FAIL（code f0016 1 条 minor）已修复并复验；Round 4 PASS（code f0017、test f0011 两条 minor 已修复，含类型门负例与确定性并发用例及两次变异验证）；Round 5 FAIL（code f0018 1 条 important）已修复并真机复验，待第 6 轮复核。",
+  "review_scope": "4145cbc55ed30159",
+  "follow_up_tasks": [
+    "t0154"
+  ],
+  "findings": []
+}

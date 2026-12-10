@@ -76,6 +76,18 @@ class SeamlessAutoRecoverAndReconnectTest {
     }
 
     @Test
+    fun `auto reconnect eligibility ignores hid token so passwordless boards recover`() {
+        val app = RuntimeEnvironment.getApplication()
+        AutoRecoveryPreferences.clearForTest(app)
+        AutoRecoveryPreferences.markPeripheralConnected(app)
+        // 免口令链路（token 为空）只要已绑定并启用过自动重连就必须可恢复。
+        assertTrue(AutoRecoveryPreferences.shouldAutoReconnectPeripheral(app, hasBondedPeripheral = true))
+        assertFalse(AutoRecoveryPreferences.shouldAutoReconnectPeripheral(app, hasBondedPeripheral = false))
+        AutoRecoveryPreferences.markPeripheralManuallyDisconnected(app)
+        assertFalse(AutoRecoveryPreferences.shouldAutoReconnectPeripheral(app, hasBondedPeripheral = true))
+    }
+
+    @Test
     fun `persists standby intent across service kill, silently self-heals accessibility, and auto-restores standby until user explicitly stops`() {
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecretStore()

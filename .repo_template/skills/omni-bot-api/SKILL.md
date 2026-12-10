@@ -1,30 +1,39 @@
 ---
 name: omni-bot-api
-description: 通过欧宝端侧开放 API 驱动一台 Android 手机：Bearer Token 鉴权、任务级异步下发与追问/急停、原子级屏幕观测与 ESP32 硬件点击输入、App 外设/模型/设置/运行日志与步骤截图管理。适用于电脑或局域网内的其他 Agent 挂载手机执行任务。
+description: 通过欧宝端侧电脑控制 API 驱动一台 Android 手机：局域网零鉴权、mDNS 自动发现、任务级异步下发与追问/急停、原子级屏幕观测与 ESP32 硬件点击输入、设备改名编组、风险开关与运行日志管理。适用于电脑或局域网内的其他 Agent 批量挂载 10～20 台手机执行任务。
 disable-model-invocation: true
 ---
 
 # 欧宝开放 API（omni-bot-api）
 
-欧宝在手机端提供受控 HTTP API。所有触控仍由同一台手机经 ESP32-S3 外设硬件执行，不使用无障碍手势。API 默认关闭，必须由手机持有人显式开启。
+欧宝在手机端提供受控 HTTP API。所有触控仍由同一台手机经 ESP32-S3 外设硬件执行，不使用无障碍手势。电脑控制默认关闭，必须由手机持有人显式开启；关闭即不监听任何端口。
 
 ## 前置条件
 
-1. 手机安装欧宝、启用无障碍服务并完成外设配对。
-2. 打开「欧宝 → 设置 → 模型与执行 → 开放 API」，开启「开放 API」。
-3. 在同一页面复制 Bearer Token，并记录展示的地址（默认端口 `8765`）。
-4. 调用方与手机处于同一局域网、VPN 或用户自备的穿透网络。本项目不内置公网穿透。
-5. 视需要关闭「风险拦截」。关闭必须由手机持有人二次确认；关闭后密码、支付、删除、来电与受保护界面不再由软件停手，但设备锁定与硬急停仍是安全底线。
+1. 手机安装欧宝、启用无障碍服务并完成外设配对（免口令：空口令在 SMP 加密主人链路上同样可用）。
+2. 打开「欧宝 → 设置 → 模型与执行 → 电脑控制」，开启「电脑控制」。
+3. 调用方与手机处于同一局域网、VPN 或用户自备的穿透网络。本项目不内置公网穿透。
+4. 视需要关闭「风险拦截」。关闭必须由手机持有人二次确认；关闭后密码、支付、删除、来电与受保护界面不再由软件停手，但设备锁定禁触控与硬急停仍是安全底线。
 
-Token 是手机上的唯一凭据。不得写入仓库、示例或日志；泄露后立即在设置页「重新生成并吊销旧 Token」。
+局域网内零鉴权：开启电脑控制后，同一网段的任何主机都能调用这些接口。请只在受控网络内开启，用完即关。
 
 ## 鉴权与传输
 
 - 基地址：`http://<手机地址>:<端口>`，所有接口位于 `/v1`。
-- 每个请求必须带：`Authorization: Bearer <token>`。
-- 缺失或错误 Token：`401`；同一来源超过每分钟 120 次：`429`；请求体超过 64 KiB：`413`。
+- 无需 Authorization 头：无头或任意 `Authorization` 头都放行，不返回 `401`。
+- 同一来源超过每分钟 120 次：`429`（`POST /v1/tasks/stop` 与 `POST /v1/tasks/{id}/stop` 急停豁免限流，永远可达）；请求体超过 64 KiB：`413`。
 - 请求与响应均为 UTF-8 JSON，`Content-Type: application/json`。截图下载为 `image/jpeg`。
-- 服务随欧宝无障碍前台保活服务启停；关闭开关立即停止监听。服务端每个请求写一行审计日志（方法、路径、状态、来源、体积、耗时），不记录 Token 与请求体。
+- 服务随欧宝无障碍前台保活服务启停；关闭开关立即停止监听并注销 mDNS 广播。服务端每个请求写一行审计日志（方法、路径、状态、来源、体积、耗时），设置变更额外记录字段与旧值→新值，均不含请求体正文。
+
+## 局域网发现（mDNS）
+
+电脑控制开启期间，手机以 `NsdManager` 注册 `_aiou._tcp` 服务：
+
+- 实例名等于设备名称（如 `#01号机`）；
+- TXT 记录：`device_id`、`device_name`、`device_group`、`port`、`edition`、`link`（`usb_cdc`/`ble_gatt`/`none`）、`peripheral`（已连/已绑板广播名或 MAC，未绑为 `none`）；
+- 改名（`PATCH /v1/device`）、链路切换或关闭电脑控制都会刷新或注销广播。
+
+Mac 侧可用 `dns-sd -B _aiou._tcp` 或任意 mDNS 客户端枚举。组播受网段边界限制，跨子网时用 `/24` 内并发 `GET /v1/health` 兜底探活。
 
 ## 全局执行互斥
 
@@ -174,18 +183,20 @@ Token 是手机上的唯一凭据。不得写入仓库、示例或日志；泄�
 
 |方法|路径|请求|说明|
 |---|---|---|---|
-|GET|`/v1/peripheral`|—|外设连接、HID 就绪、模式、唤醒词、配对窗、固件/OTA 状态|
-|POST|`/v1/peripheral/connect`|`{"token":"<HID Token>"}`，可省略用本机已存口令|连接外设|
+|GET|`/v1/peripheral`|—|外设连接、HID 就绪、模式、`transport`、唤醒词、配对窗、固件/OTA 状态|
+|POST|`/v1/peripheral/connect`|`{"token":"<HID Token>"}` 可省略（免口令）|连接外设|
 |POST|`/v1/peripheral/disconnect`|—|断开外设|
 |POST|`/v1/peripheral/unpair`|—|解除外设绑定|
-|POST|`/v1/peripheral/firmware-upgrade`|`{"token":"<HID Token>"}`，可省略用本机已存口令|校验 APK 内置配套固件并一键蓝牙无线升级（202 已开始）|
+|POST|`/v1/peripheral/firmware-upgrade`|`{"token":"<HID Token>"}` 可省略（免口令）|校验 APK 内置配套固件并一键蓝牙无线升级（202 已开始）|
 |GET|`/v1/wake-words`|—|板载唤醒词与当前词|
 |POST|`/v1/wake-words/select`|`{"word_id":"…"}`|切换板载唤醒词|
 |POST|`/v1/speech`|`{"text":"…"}`|本机离线中文 TTS 播报|
 |POST|`/v1/voice/listen`|—|触发外设免唤醒收音（追问态保留上下文）|
 |GET|`/v1/history`|—|任务历史与小账本|
 |DELETE|`/v1/history`|—|清空任务历史，保留密钥与外设配置|
-|GET|`/v1/settings`|—|查询设置；Token 仅返回 `api_token_configured`|
+|GET|`/v1/device`|—|读取 `device_id`、`device_name`、`device_group`、`edition` 与外设链路|
+|PATCH|`/v1/device`|`{"device_name":"…","device_group":"…"}`|远程改名与编组；名称非空且不超过 32 字符，立即落盘并刷新 mDNS 广播|
+|GET|`/v1/settings`|—|查询设置（含 `risk_guard_enabled`、`computer_control_enabled`、`device_name`）|
 |PATCH/POST|`/v1/settings`|见下|修改安全设置字段|
 |GET|`/v1/vlm-profiles`|—|多视觉大模型列表与激活 ID；密钥只回 `api_key_configured` 布尔值|
 |POST|`/v1/vlm-profiles`|`id` 可选；`display_name`、`template`、`base_url`、`api_key`、`model`|新增或更新模型配置，不强制探测；回执不回显密钥|
@@ -193,7 +204,7 @@ Token 是手机上的唯一凭据。不得写入仓库、示例或日志；泄�
 |POST|`/v1/vlm-profiles/{id}/probe`|—|执行多模态真值探测，返回 `passed`/`status`/`message`|
 |DELETE|`/v1/vlm-profiles/{id}`|—|删除模型配置；删除激活项自动回退首个|
 
-`PATCH /v1/settings` 可修改：`scope_mode`（`DAILY|DEV_TEST`）、`announce_steps`、`execution_limit_mode`（`STEPS|TIME|BOTH`）、`max_steps`、`max_duration_sec`、`stuck_threshold`、`capture_short_side`、`max_history`、`history_max_age_days`、`runtime_log_quota_mb`。开放 API 开关、端口、Token 与风险拦截开关只能由手机持有人在本机设置页修改。
+`PATCH /v1/settings` 可修改：`scope_mode`（`DAILY|DEV_TEST`）、`announce_steps`、`execution_limit_mode`（`STEPS|TIME|BOTH`）、`max_steps`、`max_duration_sec`、`stuck_threshold`、`capture_short_side`、`max_history`、`history_max_age_days`、`runtime_log_quota_mb`、`risk_guard_enabled`（布尔）。电脑控制开关与端口只能由手机持有人在本机设置页修改；`risk_guard_enabled` 双端可写，每次变更都写审计日志（来源、旧值→新值）。非布尔输入返回 `400` 且原值不变。
 
 ## 运行日志与步骤截图（只读）
 
@@ -207,7 +218,7 @@ Token 是手机上的唯一凭据。不得写入仓库、示例或日志；泄�
 
 ## 健康检查
 
-`GET /v1/health` → `{"ok":true,"service":"aiou-open-api","version":"v1","busy":false}`。`busy=true` 表示已有任务或原子操作占用执行槽。
+`GET /v1/health` → `{"ok":true,"service":"aiou-open-api","version":"v1","busy":false,"device_id":"…","device_name":"#01号机","device_group":"A","edition":"standalone","peripheral_link":"usb_cdc","peripheral_connected":true,"peripheral_summary":"…"}`。`busy=true` 表示已有任务或原子操作占用执行槽。发现多台手机后先用本端点核对 `device_id` 再批量派发。
 
 ## 任务级 vs 原子级决策指南
 
@@ -215,23 +226,22 @@ Token 是手机上的唯一凭据。不得写入仓库、示例或日志；泄�
 - 已知精确坐标或已从 `/v1/observation` 拿到 `@编号`，只做 1～3 步确定性操作：用 **原子级**。每步后重新观测，不要复用旧坐标。
 - 任务运行期间不要并发提交原子操作；先急停或等待任务终态。
 - 输密码、支付、删除等高风险动作：风险拦截开启时会被拒绝或停手；需要由手机持有人关闭风险拦截并在任务/动作说明中记录授权来源。
-- 遇到 `401`：检查 Token 是否被重置；`403`：风险拦截或密码框受限，不要绕行重试，先让持有人确认；`404`：路径不存在；`405`：方法不被该路径接受；`409`：退避并查询状态；`400`：按 `detail` 修正坐标、目标或文本；`413`：缩小请求体；`429`：降低频率。
+- `403`：风险拦截或密码框受限，也不要绕行重试，先让持有人确认或按授权关闭风险拦截；`404`：路径不存在；`405`：方法不被该路径接受；`409`：退避并查询状态；`400`：按 `detail` 修正坐标、目标或文本；`413`：缩小请求体；`429`：降低频率。
 
 ## curl 示例
 
 ```bash
 BASE="http://192.168.1.20:8765"
-TOKEN="${OMNI_BOT_API_TOKEN:?请从手机设置页复制 Token 到环境变量}"
 
-curl -s -H "Authorization: Bearer $TOKEN" "$BASE/v1/health"
-curl -s -H "Authorization: Bearer $TOKEN" "$BASE/v1/observation?include_screenshot=true"
+curl -s "$BASE/v1/health"
+curl -s "$BASE/v1/observation?include_screenshot=true"
+curl -s -X PATCH -H "Content-Type: application/json" -d '{"device_name":"#01号机","device_group":"A"}' "$BASE/v1/device"
 
-TASK=$(curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+TASK=$(curl -s -X POST -H "Content-Type: application/json" \
   -d '{"goal":"打开测试 App 并提交表单"}' "$BASE/v1/tasks" | jq -r .task_id)
-curl -s -H "Authorization: Bearer $TOKEN" "$BASE/v1/tasks/$TASK"
+curl -s "$BASE/v1/tasks/$TASK"
 
-curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"x":500,"y":900}' "$BASE/v1/actions/tap"
+curl -s -X POST -H "Content-Type: application/json" -d '{"x":500,"y":900}' "$BASE/v1/actions/tap"
 ```
 
-Token 只能来自手机设置页或调用方自己的密钥管理系统，禁止写入本 Skill、示例仓库或日志。
+零鉴权不等于零风险：只在受控局域网内开启电脑控制，用完即关；审计日志在手机 `filesDir/api_audit/audit.jsonl`。

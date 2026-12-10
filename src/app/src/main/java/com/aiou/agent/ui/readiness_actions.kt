@@ -135,7 +135,6 @@ internal object ReadinessCollector {
             notificationsEnabled = notificationPermissionGranted && a11ySnapshot.notificationsEnabled,
             bluetoothConnectGranted = bluetoothGranted,
             hasBondedPeripheral = hasBondedPeripheral,
-            hidTokenConfigured = effectiveConfig.hidToken.isNotBlank(),
             peripheralConnected = peripheral.connected,
             peripheralHidReady = !peripheral.connected || peripheral.hidReady,
             peripheralSummary = peripheral.linkSummary,
