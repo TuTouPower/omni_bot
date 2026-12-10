@@ -13,7 +13,7 @@
       "role": "internal",
       "model_invocable": false
     },
-    "omni-bot-api": {
+    "obot-api": {
       "role": "public",
       "model_invocable": false
     },

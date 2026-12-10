@@ -24,9 +24,9 @@ std::string toHex(const uint8_t *data, size_t count) {
 }
 
 std::vector<int16_t> makeSpeech() {
-  std::vector<int16_t> pcm(aiou::audio::kAdpcmBlockSamples);
+  std::vector<int16_t> pcm(obot::audio::kAdpcmBlockSamples);
   for (size_t i = 0; i < pcm.size(); i++) {
-    const double t = static_cast<double>(i) / aiou::audio::kSampleRateHz;
+    const double t = static_cast<double>(i) / obot::audio::kSampleRateHz;
     const double envelope = 0.3 + 0.5 * std::abs(std::sin(3.14159 * t * 3));
     pcm[i] = static_cast<int16_t>(12000 * envelope * std::sin(2 * 3.14159 * 220 * t));
   }
@@ -36,10 +36,10 @@ std::vector<int16_t> makeSpeech() {
 int adpcmRoundTrip() {
   const std::vector<int16_t> pcm = makeSpeech();
   std::vector<uint8_t> compressed(4096);
-  aiou::audio::AdpcmEncoder encoder;
+  obot::audio::AdpcmEncoder encoder;
   const size_t encoded = encoder.encode(pcm.data(), pcm.size(), compressed.data(), compressed.size());
   std::vector<int16_t> decoded(4096);
-  aiou::audio::AdpcmDecoder decoder;
+  obot::audio::AdpcmDecoder decoder;
   const size_t decodedCount = decoder.decode(compressed.data(), encoded, decoded.data(), decoded.size());
   long maxError = 0;
   for (size_t i = 0; i < decodedCount && i < pcm.size(); i++) {
@@ -53,10 +53,10 @@ int adpcmRoundTrip() {
 int adpcmTruncate() {
   const std::vector<int16_t> pcm = makeSpeech();
   std::vector<uint8_t> compressed(20);
-  aiou::audio::AdpcmEncoder encoder;
+  obot::audio::AdpcmEncoder encoder;
   const size_t encoded = encoder.encode(pcm.data(), pcm.size(), compressed.data(), compressed.size());
   std::vector<int16_t> decoded(4096);
-  aiou::audio::AdpcmDecoder decoder;
+  obot::audio::AdpcmDecoder decoder;
   const size_t decodedCount = decoder.decode(compressed.data(), encoded, decoded.data(), decoded.size());
   std::printf("encoded=%zu decoded=%zu hex=%s\n", encoded, decodedCount,
               toHex(compressed.data(), encoded).c_str());
@@ -64,7 +64,7 @@ int adpcmTruncate() {
 }
 
 int ringScenario() {
-  aiou::audio::PcmRing<8> ring;
+  obot::audio::PcmRing<8> ring;
   int16_t batch[12];
   for (int i = 0; i < 12; i++) batch[i] = static_cast<int16_t>(100 + i);
   const size_t dropped = ring.push(batch, 12);
@@ -77,13 +77,13 @@ int ringScenario() {
   return 0;
 }
 
-const char *eventName(aiou::audio::VadEvent event) {
+const char *eventName(obot::audio::VadEvent event) {
   switch (event) {
-    case aiou::audio::VadEvent::kSpeechStart:
+    case obot::audio::VadEvent::kSpeechStart:
       return "start";
-    case aiou::audio::VadEvent::kSilenceEnd:
+    case obot::audio::VadEvent::kSilenceEnd:
       return "silence_end";
-    case aiou::audio::VadEvent::kMaxDurationEnd:
+    case obot::audio::VadEvent::kMaxDurationEnd:
       return "max_end";
     default:
       return "none";
@@ -91,14 +91,14 @@ const char *eventName(aiou::audio::VadEvent event) {
 }
 
 int vadScenario() {
-  aiou::audio::Vad vad(200, 300, 2000);
+  obot::audio::Vad vad(200, 300, 2000);
   std::string line;
   uint32_t now = 0;
   while (std::getline(std::cin, line)) {
     std::istringstream stream(line);
     std::string command;
     stream >> command;
-    aiou::audio::VadEvent event = aiou::audio::VadEvent::kNone;
+    obot::audio::VadEvent event = obot::audio::VadEvent::kNone;
     if (command == "feed") {
       unsigned rms = 0;
       stream >> rms >> now;
@@ -120,14 +120,14 @@ int vadScenario() {
 }
 
 int framerScenario() {
-  aiou::audio::AudioFramer framer;
+  obot::audio::AudioFramer framer;
   std::vector<uint8_t> out(32);
   const uint8_t payload[4] = {0xde, 0xad, 0xbe, 0xef};
-  const size_t start = framer.build(out.data(), out.size(), aiou::audio::AudioFlags::kStart, nullptr, 0);
+  const size_t start = framer.build(out.data(), out.size(), obot::audio::AudioFlags::kStart, nullptr, 0);
   const std::string startHex = toHex(out.data(), start);
-  const size_t data = framer.build(out.data(), 10, aiou::audio::AudioFlags::kData, payload, 4);
+  const size_t data = framer.build(out.data(), 10, obot::audio::AudioFlags::kData, payload, 4);
   const std::string dataHex = toHex(out.data(), data);
-  const size_t end = framer.build(out.data(), out.size(), aiou::audio::AudioFlags::kEnd, nullptr, 0);
+  const size_t end = framer.build(out.data(), out.size(), obot::audio::AudioFlags::kEnd, nullptr, 0);
   const std::string endHex = toHex(out.data(), end);
   std::printf("start=%zu:%s data=%zu:%s end=%zu:%s seq=%u\n", start, startHex.c_str(), data,
               dataHex.c_str(), end, endHex.c_str(), framer.sequence());
@@ -135,52 +135,52 @@ int framerScenario() {
 }
 
 int abortScenario() {
-  aiou::audio::PcmRing<8> ring;
+  obot::audio::PcmRing<8> ring;
   int16_t batch[4] = {1, 2, 3, 4};
   ring.push(batch, 4);
-  aiou::audio::Vad vad(200, 300, 2000);
+  obot::audio::Vad vad(200, 300, 2000);
   vad.trigger(10);
-  aiou::audio::AudioFramer framer;
-  uint8_t frame[aiou::audio::AudioFramer::kHeaderBytes];
-  framer.build(frame, sizeof(frame), aiou::audio::AudioFlags::kData, nullptr, 0);
+  obot::audio::AudioFramer framer;
+  uint8_t frame[obot::audio::AudioFramer::kHeaderBytes];
+  framer.build(frame, sizeof(frame), obot::audio::AudioFlags::kData, nullptr, 0);
   bool recording = true;
-  aiou::audio::abortAudioSession(ring, vad, framer, recording);
+  obot::audio::abortAudioSession(ring, vad, framer, recording);
   std::printf("recording=%d ring=%zu vad=%d seq=%u\n", recording ? 1 : 0, ring.size(),
               vad.recording() ? 1 : 0, framer.sequence());
   return 0;
 }
 
 int framerNullScenario() {
-  aiou::audio::AudioFramer framer;
+  obot::audio::AudioFramer framer;
   uint8_t out[16];
-  const size_t bytes = framer.build(out, sizeof(out), aiou::audio::AudioFlags::kData, nullptr, 4);
+  const size_t bytes = framer.build(out, sizeof(out), obot::audio::AudioFlags::kData, nullptr, 4);
   std::printf("bytes=%zu hex=%s\n", bytes, toHex(out, bytes).c_str());
   return 0;
 }
 
 std::vector<int16_t> liveFrame() {
-  std::vector<int16_t> pcm(aiou::audio::kSamplesPerFrame);
+  std::vector<int16_t> pcm(obot::audio::kSamplesPerFrame);
   for (size_t i = 0; i < pcm.size(); i++) {
-    const double t = static_cast<double>(i) / aiou::audio::kSampleRateHz;
+    const double t = static_cast<double>(i) / obot::audio::kSampleRateHz;
     pcm[i] = static_cast<int16_t>(300 * std::sin(2 * 3.14159 * 220 * t));
   }
   return pcm;
 }
 
-void feedFlat(aiou::MicSignalMonitor &monitor, int16_t value, int frames) {
-  std::vector<int16_t> pcm(aiou::audio::kSamplesPerFrame, value);
+void feedFlat(obot::MicSignalMonitor &monitor, int16_t value, int frames) {
+  std::vector<int16_t> pcm(obot::audio::kSamplesPerFrame, value);
   for (int i = 0; i < frames; i++) monitor.feed(pcm.data(), pcm.size());
 }
 
-void feedLive(aiou::MicSignalMonitor &monitor, int frames) {
+void feedLive(obot::MicSignalMonitor &monitor, int frames) {
   const std::vector<int16_t> pcm = liveFrame();
   for (int i = 0; i < frames; i++) monitor.feed(pcm.data(), pcm.size());
 }
 
-const char *micStateText(aiou::MicState state) { return aiou::micStateName(state); }
+const char *micStateText(obot::MicState state) { return obot::micStateName(state); }
 
 int micScenario(const std::string &name) {
-  aiou::MicSignalMonitor monitor;
+  obot::MicSignalMonitor monitor;
   if (name == "floating_zero") {
     feedFlat(monitor, 0, 12);
   } else if (name == "constant_dc") {
@@ -210,11 +210,11 @@ int micScenario(const std::string &name) {
 int limitsScenario() {
   std::printf(
       "rate=%u channels=%u bits=%u frame=%zu block=%zu pins=%d,%d,%d,%d boot=%d reserved=%d\n",
-      aiou::audio::kSampleRateHz, aiou::audio::kChannels, aiou::audio::kBitsPerSample,
-      aiou::audio::kSamplesPerFrame, aiou::audio::kAdpcmBlockSamples,
-      aiou::audio::kPinI2sSck, aiou::audio::kPinI2sWs, aiou::audio::kPinI2sSd,
-      aiou::audio::kPinPtt, aiou::audio::kPinBoot,
-      aiou::audio::isReservedPin(aiou::audio::kPinI2sSck) ? 1 : 0);
+      obot::audio::kSampleRateHz, obot::audio::kChannels, obot::audio::kBitsPerSample,
+      obot::audio::kSamplesPerFrame, obot::audio::kAdpcmBlockSamples,
+      obot::audio::kPinI2sSck, obot::audio::kPinI2sWs, obot::audio::kPinI2sSd,
+      obot::audio::kPinPtt, obot::audio::kPinBoot,
+      obot::audio::isReservedPin(obot::audio::kPinI2sSck) ? 1 : 0);
   return 0;
 }
 

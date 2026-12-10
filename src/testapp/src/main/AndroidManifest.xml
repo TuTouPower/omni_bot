@@ -9,7 +9,7 @@
         android:allowBackup="false"
         android:label="@string/test_app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.AiOuTest">
+        android:theme="@style/Theme.ObotTest">
         <activity
             android:name=".TestCanvasActivity"
             android:exported="false" />
@@ -54,7 +54,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="aiou-test" />
+                <data android:scheme="obot-test" />
             </intent-filter>
         </activity>
     </application>

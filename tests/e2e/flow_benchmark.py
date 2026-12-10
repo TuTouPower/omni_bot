@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-TEST_APP = "com.aiou.testapp"
+TEST_APP = "com.obot.testapp"
 
 PERSON_NAMES = (
     "林知夏", "周牧野", "苏晚晴", "陈嘉树", "许星河", "顾清欢", "唐景行", "沈书意",

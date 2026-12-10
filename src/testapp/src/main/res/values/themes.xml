@@ -1,5 +1,5 @@
 <resources>
-    <style name="Theme.AiOuTest" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.ObotTest" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">#1B6EF3</item>
         <item name="colorPrimaryDark">#1352B8</item>
         <item name="colorAccent">#1B6EF3</item>

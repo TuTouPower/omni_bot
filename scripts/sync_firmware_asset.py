@@ -32,7 +32,7 @@ FLASH_SLOT_BYTES = {"4M": 0x1F0000, "16M": MAX_IMAGE_BYTES}
 ESP_IMAGE_MAGIC = 0xE9
 ESP_APP_DESC_OFFSET = 32
 ESP_APP_DESC_MAGIC = 0xABCD5432
-VERSION_PATTERN = re.compile(r"AIOU_FW_META:ver=([0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?);")
+VERSION_PATTERN = re.compile(r"OBOT_FW_META:ver=([0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?);")
 SEMANTIC_VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$")
 SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 BUILD_GUIDANCE = (
@@ -115,7 +115,7 @@ def extract_version(data: bytes) -> str:
     text = data.decode("latin-1")
     match = VERSION_PATTERN.search(text)
     if match is None:
-        raise FirmwareAssetError("固件镜像缺少 AIOU_FW_META 语义版本元数据，无法生成内置固件清单")
+        raise FirmwareAssetError("固件镜像缺少 OBOT_FW_META 语义版本元数据，无法生成内置固件清单")
     version = match.group(1)
     if not SEMANTIC_VERSION.fullmatch(version):
         raise FirmwareAssetError(f"固件内嵌版本号不是语义版本：{version}")

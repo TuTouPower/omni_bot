@@ -18,7 +18,7 @@ from run_regression import (
     select_scenarios,
 )
 
-TEST_APP = "com.aiou.testapp"
+TEST_APP = "com.obot.testapp"
 
 
 def _sample(*controls, page_unlocked=True, package=TEST_APP):
@@ -407,7 +407,7 @@ class _FakeUnhealthyClient(_FakeOkClient):
 
 
 def test_resolve_api_client_rejects_missing_token(monkeypatch):
-    monkeypatch.delenv("OMNI_BOT_API_TOKEN", raising=False)
+    monkeypatch.delenv("OBOT_API_TOKEN", raising=False)
     args = build_parser().parse_args([])
 
     with pytest.raises(HarnessApiError, match="缺少开放 API Token"):

@@ -12,7 +12,7 @@
 
 #include "wake_selection.h"
 
-namespace aiou::audio {
+namespace obot::audio {
 
 // wake_list answer. `selection` is null whenever the voice service is compiled
 // out or has not finished loading models, which is exactly the unavailability
@@ -35,4 +35,4 @@ inline std::string planWakeSwitch(const WakeSelection *selection, const std::str
   return std::string();
 }
 
-}  // namespace aiou::audio
+}  // namespace obot::audio

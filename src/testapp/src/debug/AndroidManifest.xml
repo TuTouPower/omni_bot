@@ -6,14 +6,14 @@
             android:name=".TestUiDumpReceiver"
             android:exported="true">
             <intent-filter>
-                <action android:name="com.aiou.testapp.action.DUMP_UI" />
+                <action android:name="com.obot.testapp.action.DUMP_UI" />
             </intent-filter>
         </receiver>
         <receiver
             android:name=".TestTextReceiver"
             android:exported="true">
             <intent-filter>
-                <action android:name="com.aiou.testapp.action.SET_TEXT" />
+                <action android:name="com.obot.testapp.action.SET_TEXT" />
             </intent-filter>
         </receiver>
     </application>

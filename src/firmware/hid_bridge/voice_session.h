@@ -2,7 +2,7 @@
 
 #include "audio.h"
 
-namespace aiou::audio {
+namespace obot::audio {
 
 class VoiceSession {
  public:
@@ -102,4 +102,4 @@ class VoiceSession {
   uint32_t speechWaitMs_ = kSpeechWaitMs;
 };
 
-}  // namespace aiou::audio
+}  // namespace obot::audio

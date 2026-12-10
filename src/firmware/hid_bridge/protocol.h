@@ -11,7 +11,7 @@
 #include <cstdlib>
 #include <string>
 
-namespace aiou {
+namespace obot {
 
 constexpr std::size_t kMaxLineBytes = 512;
 constexpr long kAxisMax = 32767;
@@ -504,4 +504,4 @@ inline Parsed parseGuardedCommand(const std::string &request) {
   }
 }
 
-}  // namespace aiou
+}  // namespace obot

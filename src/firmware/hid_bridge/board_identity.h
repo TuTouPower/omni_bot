@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <string>
 
-namespace aiou {
+namespace obot {
 
 inline constexpr const char *kBleNamePrefix = "AI Fei-";
 inline constexpr uint32_t kAdvBackoffMaxMs = 600;
@@ -90,4 +90,4 @@ inline uint32_t deriveAdvBackoffMs(const std::string &macText) {
   return deriveAdvBackoffMs(mac);
 }
 
-}  // namespace aiou
+}  // namespace obot

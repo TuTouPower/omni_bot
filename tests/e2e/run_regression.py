@@ -389,11 +389,11 @@ def run_scenarios(
 
 def resolve_api_client(args: argparse.Namespace) -> OpenApiClient:
     """解析 Token 与地址；默认经 ADB 本机端口转发访问手机端开放 API。"""
-    token = (args.api_token or os.environ.get("OMNI_BOT_API_TOKEN") or "").strip()
+    token = (args.api_token or os.environ.get("OBOT_API_TOKEN") or "").strip()
     if not token:
         raise HarnessApiError(
             "缺少开放 API Token；请从手机设置页复制后通过 --api-token 或 "
-            "OMNI_BOT_API_TOKEN 提供"
+            "OBOT_API_TOKEN 提供"
         )
     if args.api_url:
         base_url = args.api_url
@@ -428,7 +428,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--graph-file", type=Path, help="自定义声明式状态验证图路径（YAML 或 JSON）")
     parser.add_argument("--serial", help="ADB 设备序列号")
     parser.add_argument("--api-url", help="端侧开放 API 地址；省略时经 ADB 端口转发访问本机回环")
-    parser.add_argument("--api-token", help="开放 API Bearer Token；也可用 OMNI_BOT_API_TOKEN")
+    parser.add_argument("--api-token", help="开放 API Bearer Token；也可用 OBOT_API_TOKEN")
     parser.add_argument("--api-port", type=int, default=8765)
     parser.add_argument("--api-timeout", type=float, default=15.0)
     parser.add_argument("--poll-interval", type=float, default=1.0)

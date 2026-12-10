@@ -1,0 +1,406 @@
+package com.obot.app.service
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.PowerManager
+import android.os.SystemClock
+import android.util.Base64
+import android.util.Log
+import android.view.Display
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
+import com.obot.app.agent.AgentConfig
+import com.obot.app.agent.StandaloneAgentHost
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+internal enum class StandbyMode { NONE, STANDALONE }
+
+internal data class SharingState(
+    val connected: Boolean = false,
+    val sharing: Boolean = false,
+    val standbyMode: StandbyMode = StandbyMode.NONE,
+    val message: String = "未待命",
+    val onDemandCaptures: Long = 0L,
+)
+
+class ObotAccessibilityService : AccessibilityService() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val screenshotExecutor = Executors.newSingleThreadExecutor()
+    private val controls by lazy { SharingNotification(this) }
+    private val keyguard by lazy { getSystemService(KeyguardManager::class.java) }
+    private val power by lazy { getSystemService(PowerManager::class.java) }
+    private val onDemandCaptureCounter = AtomicLong(0L)
+    private var capsuleController: EdgeCapsuleOverlayController? = null
+    private var screenWakeReceiverRegistered = false
+    private var microphoneForeground = false
+    private val screenWakeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent?) {
+            val action = intent?.action ?: return
+            if (action != Intent.ACTION_USER_PRESENT && action != Intent.ACTION_SCREEN_ON) return
+            if (AutoRecoveryPreferences.isAutoStandbyPreferred(applicationContext) &&
+                status.value.standbyMode == StandbyMode.NONE &&
+                canShowControls()
+            ) {
+                startStandaloneStandby()
+            }
+            StandaloneAgentHost.triggerAutoReconnectIfEligible(applicationContext, reason = action)
+        }
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching {
+                serviceInfo = serviceInfo?.apply {
+                    flags = flags or AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR
+                }
+            }
+        }
+        Log.i(TAG, "Screen capture service connected")
+        stopSharing()
+        instance = this
+        SeamlessRecoveryCoordinator.resetSelfHealCounter(applicationContext)
+        registerScreenWakeReceiver()
+        capsuleController?.destroy()
+        capsuleController = EdgeCapsuleOverlayController(this, scope)
+        if (AutoRecoveryPreferences.isAutoStandbyPreferred(applicationContext) && canShowControls()) {
+            startStandaloneStandby()
+        } else {
+            status.value = SharingState(connected = true)
+        }
+        StandaloneAgentHost.ensureUsbWatcher(applicationContext)
+        StandaloneAgentHost.triggerAutoReconnectIfEligible(applicationContext, reason = "service_connected")
+        runCatching {
+            com.obot.app.api.OpenApiServiceHost.sync(
+                applicationContext,
+                com.obot.app.agent.LocalAgentStore(
+                    applicationContext,
+                    com.obot.app.agent.AndroidKeystoreSecretStore(applicationContext),
+                ),
+            )
+        }
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+
+    override fun onInterrupt() = Unit
+
+    override fun onDestroy() {
+        // 控机保活唤醒锁随服务销毁一并释放，避免停用后长亮泄漏（t0151 f0004）。
+        runCatching { com.obot.app.agent.StandaloneAgentHost.releaseKeepAwakeLock() }
+        observedWindowsHook = null
+        unregisterScreenWakeReceiver()
+        capsuleController?.destroy()
+        capsuleController = null
+        if (instance === this) {
+            stopSharing()
+            com.obot.app.api.OpenApiServiceHost.stop()
+            instance = null
+            status.value = SharingState()
+        }
+        scope.cancel()
+        screenshotExecutor.shutdown()
+        super.onDestroy()
+    }
+
+    private fun registerScreenWakeReceiver() {
+        unregisterScreenWakeReceiver()
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        val registered = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenWakeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(screenWakeReceiver, filter)
+            }
+        }.isSuccess
+        screenWakeReceiverRegistered = registered
+    }
+
+    private fun unregisterScreenWakeReceiver() {
+        if (!screenWakeReceiverRegistered) return
+        screenWakeReceiverRegistered = false
+        runCatching { unregisterReceiver(screenWakeReceiver) }
+    }
+
+    internal fun canShowControls(): Boolean = controls.isEnabled()
+
+    internal fun canCaptureNow(): Boolean = canCapture()
+
+    @Volatile
+    private var lastCaptureSecure: Boolean = false
+
+    @Volatile
+    private var lastCaptureSecurePackage: String? = null
+
+    /**
+     * 最近一次按需捕获是否为受保护窗口（FLAG_SECURE），供观测面独立布尔字段回读。
+     * 成功捕获后清除；且仅当当前前台包名仍与捕获时一致才算数，避免跨应用导航后的陈旧状态。
+     */
+    internal fun isLastCaptureSecure(): Boolean {
+        if (!lastCaptureSecure) return false
+        val capturedPackage = lastCaptureSecurePackage
+        val currentPackage = currentActivePackageName()
+        return capturedPackage == null || currentPackage == null || capturedPackage == currentPackage
+    }
+
+    private fun currentActivePackageName(): String? {
+        observedWindowsHook?.invoke()
+            ?.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }
+            ?.packageName?.takeIf { it.isNotEmpty() }?.let { return it }
+        return rootInActiveWindow?.packageName?.toString()?.takeIf { it.isNotEmpty() }
+    }
+
+    internal fun isDeviceLocked(): Boolean = keyguard.isKeyguardLocked || !power.isInteractive
+
+    internal fun onDemandCaptureCount(): Long = onDemandCaptureCounter.get()
+
+    /**
+     * 独立助手低功耗待命（闭眼休眠）：
+     * 无需电脑配对、无需局域网 Wi-Fi，不启动任何定时截图协程，空闲期严格零截图。
+     */
+    internal fun startStandaloneStandby() {
+        if (!canShowControls()) return
+        AutoRecoveryPreferences.setAutoStandbyPreferred(applicationContext, true)
+        SeamlessRecoveryCoordinator.resetSelfHealCounter(applicationContext)
+        showForeground(standalone = true)
+        status.value = SharingState(
+            connected = true,
+            sharing = true,
+            standbyMode = StandbyMode.STANDALONE,
+            message = "独立待命中（闭眼休眠）",
+            onDemandCaptures = onDemandCaptureCounter.get(),
+        )
+    }
+
+    internal var onDemandShotHook: (((CaptureShotResult) -> Unit) -> Unit)? = null
+    internal var onDemandBitmapHook: (() -> Bitmap?)? = null
+    internal var observedWindowsHook: (() -> List<ObservedWindow>)? = null
+
+    /** 仅在本地任务步内显式调用的单次按需截图，按短边压缩但保留原始屏幕宽高元数据，不做轮询。 */
+    internal fun captureOnDemandShot(
+        timeoutMs: Long = CAPTURE_TIMEOUT_MS,
+        maxShortSidePx: Int = AgentConfig.DEFAULT_CAPTURE_SHORT_SIDE,
+        jpegQuality: Int = ScreenshotScalePolicy.DEFAULT_JPEG_QUALITY,
+    ): CaptureShotResult {
+        val result = captureOnDemandShotInternal(timeoutMs, maxShortSidePx, jpegQuality)
+        when (result) {
+            is CaptureShotResult.Success -> {
+                lastCaptureSecure = false
+                lastCaptureSecurePackage = null
+            }
+            CaptureShotResult.SecureBlocked -> {
+                lastCaptureSecure = true
+                lastCaptureSecurePackage = currentActivePackageName()
+            }
+            else -> Unit
+        }
+        return result
+    }
+
+    private fun captureOnDemandShotInternal(
+        timeoutMs: Long = CAPTURE_TIMEOUT_MS,
+        maxShortSidePx: Int = AgentConfig.DEFAULT_CAPTURE_SHORT_SIDE,
+        jpegQuality: Int = ScreenshotScalePolicy.DEFAULT_JPEG_QUALITY,
+    ): CaptureShotResult {
+        if (!canCapture()) return CaptureShotResult.Failed("屏幕已锁定或熄屏")
+        val latch = CountDownLatch(1)
+        val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
+        var outcome: CaptureShotResult = CaptureShotResult.Failed("截图超时")
+        val hook = onDemandShotHook
+        val bitmapHook = onDemandBitmapHook
+        when {
+            hook != null -> {
+                hook { result ->
+                    if (!timedOut.get()) {
+                        if (result is CaptureShotResult.Success) {
+                            val count = onDemandCaptureCounter.incrementAndGet()
+                            status.update { it.copy(onDemandCaptures = count) }
+                        }
+                        outcome = result
+                    }
+                    latch.countDown()
+                }
+            }
+            bitmapHook != null -> {
+                outcome = completeOnDemandBitmapShot(
+                    bitmap = bitmapHook(),
+                    maxShortSidePx = maxShortSidePx,
+                    jpegQuality = jpegQuality,
+                    active = !timedOut.get(),
+                )
+                latch.countDown()
+            }
+            else -> {
+                val captureAction = {
+                    takeScreenshot(
+                        Display.DEFAULT_DISPLAY,
+                        screenshotExecutor,
+                        object : TakeScreenshotCallback {
+                            override fun onSuccess(result: ScreenshotResult) {
+                                val captured = captureFromScreenshot(result, active = !timedOut.get())
+                                outcome = completeOnDemandBitmapShot(
+                                    bitmap = captured,
+                                    maxShortSidePx = maxShortSidePx,
+                                    jpegQuality = jpegQuality,
+                                    active = !timedOut.get(),
+                                )
+                                latch.countDown()
+                            }
+
+                            override fun onFailure(errorCode: Int) {
+                                outcome = classifyScreenshotError(errorCode)
+                                latch.countDown()
+                            }
+                        },
+                    )
+                    latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+                }
+                val awaited = capsuleController?.withTemporarilyHiddenForCapture(captureAction)
+                    ?: captureAction()
+                if (!awaited) {
+                    timedOut.set(true)
+                    return CaptureShotResult.Failed("无障碍截图超时")
+                }
+                return outcome
+            }
+        }
+        if (!latch.await(timeoutMs, TimeUnit.MILLISECONDS)) {
+            timedOut.set(true)
+            return CaptureShotResult.Failed("无障碍截图超时")
+        }
+        return outcome
+    }
+
+    private fun completeOnDemandBitmapShot(
+        bitmap: Bitmap?,
+        maxShortSidePx: Int,
+        jpegQuality: Int,
+        active: Boolean,
+    ): CaptureShotResult {
+        if (bitmap == null) return CaptureShotResult.Failed("当前画面无法解码")
+        return try {
+            val encoded = encodeBitmapForOnDemand(bitmap, maxShortSidePx, jpegQuality)
+                ?: return CaptureShotResult.Failed("当前画面编码失败")
+            if (!active) return CaptureShotResult.Failed("截图超时")
+            val count = onDemandCaptureCounter.incrementAndGet()
+            status.update { it.copy(onDemandCaptures = count) }
+            CaptureShotResult.Success(
+                jpegBase64 = Base64.encodeToString(encoded.jpeg, Base64.NO_WRAP),
+                digest = ScreenshotScalePolicy.sha256Hex(encoded.jpeg),
+                capturedAtMs = SystemClock.elapsedRealtime(),
+                width = encoded.screenWidth,
+                height = encoded.screenHeight,
+                contentSample = encoded.contentSample,
+            )
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+    }
+
+    internal fun classifyScreenshotError(errorCode: Int): CaptureShotResult = when (errorCode) {
+        ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT -> CaptureShotResult.RateLimited
+        ERROR_TAKE_SCREENSHOT_SECURE_WINDOW -> CaptureShotResult.SecureBlocked
+        else -> CaptureShotResult.Failed("无障碍截图失败($errorCode)")
+    }
+
+    internal fun stopSharing(message: String = "未待命") {
+        microphoneForeground = false
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        controls.hide()
+        status.value = SharingState(
+            connected = instance === this,
+            sharing = false,
+            standbyMode = StandbyMode.NONE,
+            message = message,
+            onDemandCaptures = onDemandCaptureCounter.get(),
+        )
+    }
+
+    /**
+     * 手机麦采集期间把无障碍前台服务切换为 microphone 类型；待命态采集结束降级回 specialUse，
+     * 非待命态采集结束直接退出前台并移除通知。
+     * Android 11+ 后台进程只有在 microphone 类型前台服务运行中才能拿到可用录音流。
+     * 返回切换是否成功；失败时记录诊断，调用方应据此给出明确失败文案。
+     */
+    internal fun setMicrophoneForeground(active: Boolean): Boolean {
+        if (active == microphoneForeground) return true
+        val previous = microphoneForeground
+        // 必须先更新类型标记，startForeground 才会使用本次请求的 microphone 类型。
+        microphoneForeground = active
+        return try {
+            if (!active && status.value.standbyMode == StandbyMode.NONE) {
+                // 非待命纯手机麦采集结束：退出前台并移除常驻通知，不残留「画面共享」通知。
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                controls.hide()
+            } else {
+                showForeground(standalone = status.value.standbyMode == StandbyMode.STANDALONE)
+            }
+            true
+        } catch (error: RuntimeException) {
+            microphoneForeground = previous
+            Log.w(
+                TAG,
+                "setMicrophoneForeground($active) failed: ${error.javaClass.simpleName}: ${error.message}",
+            )
+            false
+        }
+    }
+
+    private fun showForeground(standalone: Boolean) {
+        val notification = controls.build(standalone)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(SharingNotification.ID, notification, foregroundServiceType(microphoneForeground))
+        } else {
+            startForeground(SharingNotification.ID, notification)
+        }
+    }
+
+    private fun canCapture(): Boolean =
+        CaptureGate.shouldCapture(power.isInteractive, keyguard.isKeyguardLocked)
+
+    internal fun encodeBitmapForOnDemand(
+        bitmap: Bitmap,
+        maxShortSidePx: Int = AgentConfig.DEFAULT_CAPTURE_SHORT_SIDE,
+        jpegQuality: Int = ScreenshotScalePolicy.DEFAULT_JPEG_QUALITY,
+    ): JpegFrame? = ScreenshotScalePolicy.encodeByShortSide(bitmap, maxShortSidePx, jpegQuality)
+
+    companion object {
+        private const val TAG = "ObotScreen"
+        private const val CAPTURE_TIMEOUT_MS = 4_000L
+        private const val ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT = 3
+        private const val ERROR_TAKE_SCREENSHOT_SECURE_WINDOW = 6
+
+        /** 前台服务类型：待命保活始终 specialUse，手机麦采集期间叠加 microphone。 */
+        internal fun foregroundServiceType(microphone: Boolean): Int =
+            if (microphone) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            }
+        private val status = MutableStateFlow(SharingState())
+        internal val state = status.asStateFlow()
+        internal var instance: ObotAccessibilityService? = null
+            private set
+    }
+}

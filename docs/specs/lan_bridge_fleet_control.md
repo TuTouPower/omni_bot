@@ -7,7 +7,7 @@ tasks: [t0144, t0149, t0145, t0150, t0147, t0148, t0151, t0146, t0158, t0152, t0
 
 ## 系统定位与架构边界
 
-本规格定义 `omni_bot` 的「局域网外部 Agent 受控桥（`bridge` 构建变体）」技术架构：外部桌面 Agent（运行于 macOS 或 Windows，具备本机命令行调用与本地图像文件读取能力）作为唯一多模态决策大脑，通过同局域网明文 HTTP API 并发驱动 1～20+ 台 Android 11+ 手机；每台手机运行轻量级受控端 App（不内置离线语音识别模型、不承载端侧视觉大模型循环），并通过单块无麦克风 ESP32-S3 外设以 USB 有线或 BLE 无线方式执行全部物理指针触控动作。
+本规格定义 `obot` 的「局域网外部 Agent 受控桥（`bridge` 构建变体）」技术架构：外部桌面 Agent（运行于 macOS 或 Windows，具备本机命令行调用与本地图像文件读取能力）作为唯一多模态决策大脑，通过同局域网明文 HTTP API 并发驱动 1～20+ 台 Android 11+ 手机；每台手机运行轻量级受控端 App（不内置离线语音识别模型、不承载端侧视觉大模型循环），并通过单块无麦克风 ESP32-S3 外设以 USB 有线或 BLE 无线方式执行全部物理指针触控动作。
 
 全局不变量保持不变：手机端严禁声明或申请 `canPerformGestures` 无障碍手势权限，外设严禁注册实体键盘 HID 描述符（`keyboard=false`），确保屏幕软键盘常驻正常弹出。
 
@@ -33,7 +33,7 @@ tasks: [t0144, t0149, t0145, t0150, t0147, t0148, t0151, t0146, t0158, t0152, t0
 
 ### 3. 局域网零鉴权发现、设备身份与安全底线
 
-- **零鉴权 HTTP 与 mDNS 广播（`t0145`）**：开启「电脑控制」后，HTTP 服务在局域网接口接受无 `Authorization` 头请求，保留单机互斥闸门（`409 BUSY`）、请求体上限、按来源限流与不含敏感正文的 `audit.jsonl` 审计日志；关闭开关立即停止监听并断开活动套接字。监听期间经 `NsdManager` 注册 `_aiou._tcp` 服务（实例名跟随 `device_name`，TXT 记录包含 `device_id`、`port`、`edition`、`link` 与绑定板标识），设备改名、外设切换或关闭监听时同步更新或注销。
+- **零鉴权 HTTP 与 mDNS 广播（`t0145`）**：开启「电脑控制」后，HTTP 服务在局域网接口接受无 `Authorization` 头请求，保留单机互斥闸门（`409 BUSY`）、请求体上限、按来源限流与不含敏感正文的 `audit.jsonl` 审计日志；关闭开关立即停止监听并断开活动套接字。监听期间经 `NsdManager` 注册 `_obot._tcp` 服务（实例名跟随 `device_name`，TXT 记录包含 `device_id`、`port`、`edition`、`link` 与绑定板标识），设备改名、外设切换或关闭监听时同步更新或注销。
 - **持久化身份与远程批量编组（`t0145`）**：`AgentConfig` 持久化随机生成的 `device_id`、用户可读 `device_name` 与 `device_group`；`GET /v1/health` 与 `GET /v1/device` 回报上述身份及外设链路摘要，`PATCH /v1/device` 支持外部 Agent 远程批量重命名编号与写入分组标签。
 - **风险拦截双端可控与不可绕过底线（`t0145`）**：`PATCH /v1/settings` 开放布尔字段 `risk_guard_enabled` 读写并记录新旧值审计日志。无论 `risk_guard_enabled` 开闭：无障碍观察快照缺失时所有效应动作一律 fail-closed 拒绝；系统安全锁屏态下严禁注入触控或文本动作；`/v1/tasks/stop` 急停路由采用高优先通道豁免入站限流，随时释放外设输入。
 
@@ -58,6 +58,6 @@ tasks: [t0144, t0149, t0145, t0150, t0147, t0148, t0151, t0146, t0158, t0152, t0
 
 ### 5. 双平台零安装外部 Agent Skill（`t0146`）
 
-- **独立可分发用户 Skill 包与仓内契约同源**：提供可直接拷贝至外部桌面 Agent（支持本机 Shell/PowerShell 与看图工具）的零依赖 Skill 目录（开放模型自动触发），同时保持仓内 `.repo_template/skills/omni-bot-api/SKILL.md` 路由契约测试同步。
-- **macOS + Windows 原生零依赖混合发现**：同时提供 POSIX Shell（`dns-sd` / 标准工具）与 Windows 原生 PowerShell 发现实现，采用「mDNS `_aiou._tcp` 查询 + 同网段 `/24` 并发 HTTP `/v1/health` 极速探活」双通道合并去重并缓存至本地设备表，彻底规避 Windows 裸机无 Python 及路由器组播隔离导致的漏扫。
+- **独立可分发用户 Skill 包与仓内契约同源**：提供可直接拷贝至外部桌面 Agent（支持本机 Shell/PowerShell 与看图工具）的零依赖 Skill 目录（开放模型自动触发），同时保持仓内 `.repo_template/skills/obot-api/SKILL.md` 路由契约测试同步。
+- **macOS + Windows 原生零依赖混合发现**：同时提供 POSIX Shell（`dns-sd` / 标准工具）与 Windows 原生 PowerShell 发现实现，采用「mDNS `_obot._tcp` 查询 + 同网段 `/24` 并发 HTTP `/v1/health` 极速探活」双通道合并去重并缓存至本地设备表，彻底规避 Windows 裸机无 Python 及路由器组播隔离导致的漏扫。
 - **10～20 台多设备高效操控规范**：固定「巡检编组 → 结构树优先观测 → 同构动作采用 `tap_element` / `batch` 跨机并发下发 → 仅空树/自绘/异常机按需 `curl -o` 拉取 `/v1/screenshot` 落盘看图并阅后即删 → `risk_guard_enabled` 改关前强制向用户对话确认并回读核验」的标准闭环。

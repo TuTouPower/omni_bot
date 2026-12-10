@@ -11,7 +11,7 @@
 #include <cstdint>
 #include <cstring>
 
-namespace aiou {
+namespace obot {
 namespace audio {
 
 constexpr uint32_t kSampleRateHz = 16000;
@@ -312,4 +312,4 @@ inline void abortAudioSession(PcmRing<Capacity> &ring, Vad &vad, AudioFramer &fr
 }
 
 }  // namespace audio
-}  // namespace aiou
+}  // namespace obot

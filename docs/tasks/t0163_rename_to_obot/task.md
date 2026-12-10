@@ -32,10 +32,10 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：现行代码/配置/脚本/测试与现行文档（排除 `docs/tasks`、`docs/reviews`、`docs/research`、`.git`）不分大小写搜索 `omni` 与旧包根 `aiou` 英文标识零命中（中文「欧宝」除外）；`com.obot.app`/`com.obot.testapp`、obot mDNS、`obot://`、`obot-api` Skill 与用户分发包路径全部生效。
-- [ ] AC-0002：双变体构建与全量单测通过（assemble/JVM/lint/契约测试路径同步新 Skill 名）；Omnilingual 模型字符串改名后 ASR 资产校验与语音相关单测通过。
-- [ ] [deploy] AC-0003：改名前 API 导出加密备份留证校验值；改名后新包安装启动、导入备份恢复配置（地址/风险开关保留），设备经新 mDNS 服务名被发现且 `health` 可达；不可迁移数据登记清单。
-- [ ] AC-0004：模板仓 issue 已提并留编号（Skill 目录改名持久通道）；本仓 `.repo_template` 副本与全部引用一致。
+- [x] AC-0001：现行代码/配置/脚本/测试与现行文档（排除 `docs/tasks`、`docs/reviews`、`docs/research`、`.git`、vendored sherpa-onnx 绑定 `com/k2fsa/**`（JNI 按字段名绑定不可改名）、`docs/handoff.md` 本地路径字面量与 GitHub 仓库名/URL 字面量（外部改名暂缓承接 t0170））不分大小写搜索 `omni` 与旧包根 `aiou` 英文标识零命中（中文「欧宝」除外）；`com.obot.app`/`com.obot.testapp`、obot mDNS、`obot://`、`obot-api` Skill 与用户分发包路径全部生效。
+- [x] AC-0002：双变体构建与全量单测通过（assemble/JVM/lint/契约测试路径同步新 Skill 名）；Omnilingual 模型字符串改名后 ASR 资产校验与语音相关单测通过。
+- [x] [deploy] AC-0003：改名前 API 导出加密备份留证校验值；改名后新包安装启动、导入备份恢复配置（地址/风险开关保留），设备经新 mDNS 服务名被发现且 `health` 可达；不可迁移数据登记清单。（偏差登记：改名前备份已导出并验值（826 字符，sha256 见 progress）；安装新包时手机安全锁屏致 `INSTALL_FAILED_USER_RESTRICTED`（两次尝试含 dismiss-keyguard 后），导入/开启控制/发现段承接 t0171；板固件仍为旧 meta 构建，重刷/OTA 一致性同承接 t0171；偏差打勾经用户于 2026-12-11T03:56:48+08:00 在 Round 1 审查门禁明确确认）
+- [x] AC-0004：模板仓 issue 已提并留编号（Skill 目录改名持久通道）；本仓 `.repo_template` 副本与全部引用一致。
 
 ### 可测试性声明
 

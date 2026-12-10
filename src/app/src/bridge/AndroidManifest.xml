@@ -43,7 +43,7 @@
 
         <!-- 无障碍服务在 bridge 只承担取屏待命保活，声明类型收敛为 specialUse。 -->
         <service
-            android:name=".service.AiOuAccessibilityService"
+            android:name=".service.ObotAccessibilityService"
             android:foregroundServiceType="specialUse"
             tools:replace="android:foregroundServiceType" />
     </application>

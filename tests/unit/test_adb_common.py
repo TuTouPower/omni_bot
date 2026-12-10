@@ -27,9 +27,9 @@ def test_load_properties_is_the_only_property_parser(tmp_path):
 def test_parse_foreground_package_handles_focus_and_garbage():
     assert (
         adb_common.parse_foreground_package(
-            "mFocusedApp=AppWindowToken{abc u0 com.aiou.testapp/.FormActivity}\n"
+            "mFocusedApp=AppWindowToken{abc u0 com.obot.testapp/.FormActivity}\n"
         )
-        == "com.aiou.testapp"
+        == "com.obot.testapp"
     )
     assert adb_common.parse_foreground_package("unrelated output") == "unknown"
 
@@ -39,7 +39,7 @@ def test_parse_observation_elements_keeps_exact_visible_text():
 
     elements = parse_observation_elements(
         "[顶栏]\n@1 文本:欧宝测试 App(500,49)\n@2 输入框:你好，测试(500,420)\n[内容区]\n@3 可点:打开列表页(500,203)",
-        "com.aiou.testapp",
+        "com.obot.testapp",
     )
 
     assert [item["text"] for item in elements] == ["欧宝测试 App", "你好，测试", "打开列表页"]
@@ -57,14 +57,14 @@ def test_device_adb_and_testapp_share_adb_common_layer(monkeypatch):
         calls.append(cmd)
         if "dumpsys window" in cmd[-1]:
             return subprocess.CompletedProcess(
-                cmd, 0, "mCurrentFocus=Window{1 u0 com.aiou.testapp/.FormActivity}\n", ""
+                cmd, 0, "mCurrentFocus=Window{1 u0 com.obot.testapp/.FormActivity}\n", ""
             )
         return subprocess.CompletedProcess(cmd, 0, "ok\n", "")
 
     monkeypatch.setattr(adb_common.subprocess, "run", fake_run)
 
     device = device_adb.DeviceAdb(serial="SER-1")
-    assert device.current_package() == "com.aiou.testapp"
+    assert device.current_package() == "com.obot.testapp"
     device.input_text("你好 world")
     device.tap_pixel(120, 340)
     device.swipe_pixel(10, 20, 30, 40, 250)
@@ -79,8 +79,8 @@ def test_device_adb_and_testapp_share_adb_common_layer(monkeypatch):
     ui.swipe_node("按钮", -50, 10, ms=300)
 
     expected_broadcast = (
-        "am broadcast -a com.aiou.testapp.action.SET_TEXT "
-        "-n com.aiou.testapp/.TestTextReceiver --es text '你好 world'"
+        "am broadcast -a com.obot.testapp.action.SET_TEXT "
+        "-n com.obot.testapp/.TestTextReceiver --es text '你好 world'"
     )
     shell_cmds = [cmd[-1] for cmd in calls if "shell" in cmd]
     assert shell_cmds.count(expected_broadcast) == 1

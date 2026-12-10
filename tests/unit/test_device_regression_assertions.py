@@ -28,7 +28,7 @@ class DeviceUi(adb_common.AdbBase):
             if self.override_size:
                 return "Physical size: 1200x1600\nOverride size: 600x1000"
             return "Physical size: 600x1000"
-        assert command == "cat /sdcard/aiou_test_ui.xml"
+        assert command == "cat /sdcard/obot_test_ui.xml"
         self.controls.clear()
         tree = ET.Element("hierarchy")
         parent = tree
@@ -58,7 +58,7 @@ class DeviceUi(adb_common.AdbBase):
             add("打开媒体页", action="media")
         elif self.page == "web":
             add("网页页")
-            add("网页已加载：https://aiou.test/")
+            add("网页已加载：https://obot.test/")
             if self.defect != "missing_web_button":
                 add("打开网页弹窗", action="dialog")
             if "打开网页弹窗" in self.actions:
@@ -82,7 +82,7 @@ class DeviceUi(adb_common.AdbBase):
         return ET.tostring(tree, encoding="unicode")
 
     def shell(self, command):
-        if command == "uiautomator dump /sdcard/aiou_test_ui.xml":
+        if command == "uiautomator dump /sdcard/obot_test_ui.xml":
             return
         operation, action, *values = command.split()
         assert operation == "input"

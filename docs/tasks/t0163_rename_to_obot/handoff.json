@@ -1,0 +1,18 @@
+{
+  "tid": "t0163",
+  "attempt": 1,
+  "execution_id": "df1fa591281d479199be914763f1476b",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0163_rename_to_obot",
+  "base_sha": "7816ec62e501e80249082aac06e9b14137f82c1a",
+  "spec_source_sha": "6d4b63c65384af76eeb21a83504cd48c2f606253",
+  "tests": "全量 `test_cmd` 收尾复跑（Python 单测 + Gradle 双变体 assemble/JVM/lint + 模板 contract）；`aapt2` 包名核验通过",
+  "blackbox": "改名前备份导出成功留证；新包安装/导入/发现段因安全锁未达登记（`INSTALL_FAILED_USER_RESTRICTED`），承接 t0171",
+  "review": "full 级 Round 1（code 3 条+test 1 条已修），Round 2 复审后 finish",
+  "review_scope": "569548475e82d8ba",
+  "follow_up_tasks": [
+    "t0171"
+  ],
+  "findings": []
+}

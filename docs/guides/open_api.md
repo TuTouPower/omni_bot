@@ -8,7 +8,7 @@
 
 1. 确认欧宝无障碍服务已启用且外设已连接（免口令绑板：外设配对后空口令同样可用）。
 2. `standalone` 打开「欧宝 → 设置 → 模型与执行 → 电脑控制」；`bridge` 直接使用首屏「局域网电脑控制」开关。
-3. 开启「电脑控制」。App 立即监听 `0.0.0.0:<端口>` 并注册 `_aiou._tcp` mDNS 广播。
+3. 开启「电脑控制」。App 立即监听 `0.0.0.0:<端口>` 并注册 `_obot._tcp` mDNS 广播。
 4. 按需修改端口（`1024..65535`，默认 `8765`）。端口变更后在弹窗内点「保存端口」。
 5. 按需修改「设备名称」与「分组编号」；也可由局域网电脑经 `PATCH /v1/device` 远程改名编组。
 
@@ -16,7 +16,7 @@
 
 ## 局域网自动发现
 
-电脑控制开启期间手机广播 `_aiou._tcp`：
+电脑控制开启期间手机广播 `_obot._tcp`：
 
 - 实例名 = 设备名称（默认「机型-短尾」，如 `MyPhoneA1B2`）；
 - TXT：`device_id`、`device_name`、`device_group`、`port`、`edition`、`link`（`usb_cdc`/`ble_gatt`/`none`）、`peripheral`（已连/已绑板广播名或 MAC，未绑为 `none`）。
@@ -24,7 +24,7 @@
 Mac 侧验证：
 
 ```bash
-dns-sd -B _aiou._tcp
+dns-sd -B _obot._tcp
 curl -s http://<手机IP>:8765/v1/health
 ```
 
@@ -69,7 +69,7 @@ curl -s -X POST -H "Content-Type: application/json" \
 `tap_element` 按当屏结构树解析控件。`@编号` 须携带同次 `GET /v1/observation` 返回的 `content_signature`，缺少、失效或点击前界面变化均返回 `409 STALE_TARGET`。文本匹配支持精确或折叠等值、剥离状态词缀后等值，以及长度至少为 2 的有界前缀。多种匹配方式合计发现多个可交互控件时，返回 `400 TARGET_AMBIGUOUS` 和候选编号。
 
 - `POST /v1/actions/wait` `{"ms":800}`：`100..15000` 有界自适应等待，页面变化提前结束，急停立即中断。
-- `POST /v1/actions/open_url` `{"uri":"aiou://..."}`：受作用域围栏打开深链并回读 `foreground_package`。
+- `POST /v1/actions/open_url` `{"uri":"obot://..."}`：受作用域围栏打开深链并回读 `foreground_package`。
 
 ## 剪贴板、偏好记忆与备份
 
@@ -97,14 +97,14 @@ curl -s -X POST -H "Content-Type: application/json" \
 
 设置页「免口令绑板」提供两条路径：
 
-1. **扫码绑板**：内置相机扫码解析板面二维码（明文 MAC 或 `aiou://pair?mac=...`），直接调用系统 `createBond()` 拉起配对弹窗，配对成功后自动建立控制通道。
+1. **扫码绑板**：内置相机扫码解析板面二维码（明文 MAC 或 `obot://pair?mac=...`），直接调用系统 `createBond()` 拉起配对弹窗，配对成功后自动建立控制通道。
 2. **按信号选板**：扫码取消或无相机权限时，短扫 `AI Fei-*` 设备并按 RSSI 由强到弱列出尾号供选择。
 
 扫码解码使用 ZXing core 纯本地实现，不依赖 Google Play Services，国产无 GMS 机型可离线使用。
 
 ## 客户端挂载
 
-外部 Agent 直接读取仓库根 `.agents/skills/omni-bot-api/SKILL.md`。该文档含全部端点、请求/返回格式、`403/409/413/429` 处理与任务级/原子级选择指南。终端用户零安装分发拷贝 `assets/user_skill/omni-bot/`（与仓内副本除触发开关外正文一致，含 `scripts/find_devices.sh|py|ps1` 双通道发现脚本与 10～20 台并发规范），仅需同局域网 + 手机已开电脑控制 + 系统自带命令行与 `curl` + Agent 看图工具。
+外部 Agent 直接读取仓库根 `.agents/skills/obot-api/SKILL.md`。该文档含全部端点、请求/返回格式、`403/409/413/429` 处理与任务级/原子级选择指南。终端用户零安装分发拷贝 `assets/user_skill/obot/`（与仓内副本除触发开关外正文一致，含 `scripts/find_devices.sh|py|ps1` 双通道发现脚本与 10～20 台并发规范），仅需同局域网 + 手机已开电脑控制 + 系统自带命令行与 `curl` + Agent 看图工具。
 
 最小检查：
 
@@ -130,7 +130,7 @@ curl -s "$BASE/v1/tasks/$TASK"
 
 - `POST /v1/actions/batch`：`steps` 为 1..10 步确定性序列（每步 `{"action": "...", ...}`，`action` 支持 launch/open_url/wait/tap/tap_element/double_tap/long_press/swipe/drag/pinch/type/key/back/home），整批共享一次执行槽位；可选 `expect_package` 逐项断言前台包名，`include_observation`（默认 true）、`include_screenshot`（默认 false）。任一步失败/拦截/急停/包名不符即当步短路，响应含 `completed_steps`、每步回执、`stopped_at_index` 与末尾最新 `observation`。
 
-- `POST /v1/media`（二进制流 + `Content-Type`/`X-File-Name` 头，上限 50 MiB）：流式写入系统相册（图片 `Pictures/AiOu`、视频 `Movies/AiOu`）并确认索引完成，返回 `media_id`/`mime_type`/`size_bytes`/`display_name`/`content_uri`；`GET /v1/media?limit=` 按时间倒序列出（`scope` 诚实标明 `all_visible`/`app_written_only`）；`GET /v1/media/{media_id}` 流式回读字节；`DELETE /v1/media/{media_id}` 只删本应用写入项。
+- `POST /v1/media`（二进制流 + `Content-Type`/`X-File-Name` 头，上限 50 MiB）：流式写入系统相册（图片 `Pictures/Obot`、视频 `Movies/Obot`）并确认索引完成，返回 `media_id`/`mime_type`/`size_bytes`/`display_name`/`content_uri`；`GET /v1/media?limit=` 按时间倒序列出（`scope` 诚实标明 `all_visible`/`app_written_only`）；`GET /v1/media/{media_id}` 流式回读字节；`DELETE /v1/media/{media_id}` 只删本应用写入项。
 
 - `GET /v1/notifications?package=&since_ms=&limit=` / `DELETE /v1/notifications`：未授予通知使用权时回 `permission_granted=false` 且主流程不受影响（首屏「通知使用权（可选）」按钮跳系统授权页）；已授权时读进程内存最近 100 条环形缓存（从不落盘），`DELETE` 清空当前缓存。
 

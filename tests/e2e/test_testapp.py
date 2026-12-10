@@ -44,8 +44,8 @@ class Ui:
         last = None
         for _ in range(4):
             try:
-                self.adb.shell("uiautomator dump /sdcard/aiou_test_ui.xml")
-                xml = self.adb.shell_text("cat /sdcard/aiou_test_ui.xml")
+                self.adb.shell("uiautomator dump /sdcard/obot_test_ui.xml")
+                xml = self.adb.shell_text("cat /sdcard/obot_test_ui.xml")
                 root = ET.fromstring(xml)
                 nodes = []
                 for node in root.iter("node"):
@@ -417,11 +417,11 @@ def test_canvas(suite):
 @test("深链打开页面")
 def test_deep_link(suite):
     ui = suite.ui
-    suite.adb.shell("am start -a android.intent.action.VIEW -d aiou-test://tabs")
+    suite.adb.shell("am start -a android.intent.action.VIEW -d obot-test://tabs")
     ui.wait_text("标签页", timeout=5)
     suite.adb.back()
     time.sleep(0.5)
-    suite.adb.shell("am start -a android.intent.action.VIEW -d aiou-test://canvas")
+    suite.adb.shell("am start -a android.intent.action.VIEW -d obot-test://canvas")
     ui.wait_text("画板与手势", timeout=5)
 
 
@@ -435,7 +435,7 @@ def main():
 
     adb = Adb()
     adb.require_device()
-    adb.shell("pm grant com.aiou.testapp android.permission.POST_NOTIFICATIONS", check=False)
+    adb.shell("pm grant com.obot.testapp android.permission.POST_NOTIFICATIONS", check=False)
     suite = Suite(adb)
     try:
         failures = suite.run(cases)
@@ -444,7 +444,7 @@ def main():
             adb.ensure_accessibility()
         except Exception:
             pass
-        adb.shell("am force-stop com.aiou.testapp", check=False)
+        adb.shell("am force-stop com.obot.testapp", check=False)
     count = len(cases)
     failed = len(failures)
     print(f"\n选中 {count} 项，执行 {count} 项，通过 {count - failed} 项，失败 {failed} 项")

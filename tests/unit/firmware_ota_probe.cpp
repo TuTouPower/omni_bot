@@ -22,12 +22,12 @@ std::vector<uint8_t> fromHex(const std::string &hex) {
 }
 
 std::string sha256Hex(const std::vector<uint8_t> &bytes) {
-  aiou::Sha256 h;
+  obot::Sha256 h;
   h.init();
   h.update(bytes.data(), bytes.size());
   uint8_t digest[32];
   h.finish(digest);
-  return aiou::Sha256::hexLower(digest);
+  return obot::Sha256::hexLower(digest);
 }
 
 }  // namespace
@@ -38,9 +38,9 @@ int main(int argc, char **argv) {
 
   if (mode == "parse") {
     if (argc < 3) return 2;
-    const aiou::Parsed parsed = aiou::parseGuardedCommand(argv[2]);
+    const obot::Parsed parsed = obot::parseGuardedCommand(argv[2]);
     if (parsed.ok) {
-      std::cout << "ok:" << aiou::kindName(parsed.command.kind) << ":" << parsed.command.values[0]
+      std::cout << "ok:" << obot::kindName(parsed.command.kind) << ":" << parsed.command.values[0]
                 << ":" << parsed.command.values[1] << ":" << parsed.command.text;
     } else {
       std::cout << "err:" << parsed.error;
@@ -56,7 +56,7 @@ int main(int argc, char **argv) {
   }
 
   if (mode == "blocks_input") {
-    aiou::OtaSession session;
+    obot::OtaSession session;
     std::string err;
     const std::string dummySha(64, 'a');
     if (!session.begin(1024, dummySha, 3 * 1024 * 1024, 512, false, 1, &err)) {
@@ -69,7 +69,7 @@ int main(int argc, char **argv) {
         "ota_info",    "ota_abort",  "ota_end",  "reset",
     };
     for (const char *cmd : cmds) {
-      const aiou::Parsed p = aiou::parseCommand(cmd);
+      const obot::Parsed p = obot::parseCommand(cmd);
       std::cout << cmd << "=" << (session.blocksCommand(p.command.kind) ? 1 : 0) << "\n";
     }
     return 0;
@@ -81,7 +81,7 @@ int main(int argc, char **argv) {
     //   chunk <offset> <link_epoch> <hex_payload>
     //   end
     //   abort
-    aiou::OtaSession session;
+    obot::OtaSession session;
     std::string line;
     while (std::getline(std::cin, line)) {
       if (line.empty()) continue;
@@ -255,7 +255,7 @@ int main(int argc, char **argv) {
     const String endReboot = svc.endOta(1);
     svc.abortOta();
     const bool stillRebooting = svc.rebooting();
-    const bool tapBlocked = svc.blocksCommand(aiou::Kind::kTap);
+    const bool tapBlocked = svc.blocksCommand(obot::Kind::kTap);
     firmware_test::clock_ms += 300;
     const bool restarted = svc.pollReboot(nullptr);
     std::printf("unauth=%s malformed=%s overflow=%s open_rx=%d incomplete_end=%s verify_cleanup=%d abort_delta=%d end_fail=%s fail_slot=%d end_ok=%s rebooting=%d end_reboot=%s still_rebooting=%d tap_blocked=%d restarted=%d\n",

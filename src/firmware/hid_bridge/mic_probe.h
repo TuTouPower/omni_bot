@@ -11,7 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace aiou {
+namespace obot {
 
 enum class MicState {
   kUnknown,
@@ -93,4 +93,4 @@ class MicSignalMonitor {
   uint32_t deadFrames_ = 0;
 };
 
-}  // namespace aiou
+}  // namespace obot

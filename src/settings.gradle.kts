@@ -19,6 +19,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "omni_bot"
+rootProject.name = "obot"
 include(":app")
 include(":testapp")

@@ -8,12 +8,12 @@ case "$VARIANT" in
   standalone)
     APK_PATH="$ROOT_DIR/src/app/build/outputs/apk/standalone/debug/app-standalone-debug.apk"
     ASSEMBLE_TASK="assembleStandaloneDebug"
-    LAUNCHER="com.aiou.agent/.ui.MainActivity"
+    LAUNCHER="com.obot.app/.ui.MainActivity"
     ;;
   bridge)
     APK_PATH="$ROOT_DIR/src/app/build/outputs/apk/bridge/debug/app-bridge-debug.apk"
     ASSEMBLE_TASK="assembleBridgeDebug"
-    LAUNCHER="com.aiou.agent/.ui.BridgeHomeActivity"
+    LAUNCHER="com.obot.app/.ui.BridgeHomeActivity"
     ;;
   *)
     echo "未知变体：$VARIANT（可选 standalone | bridge）"

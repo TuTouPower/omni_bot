@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <string>
 
-namespace aiou::audio {
+namespace obot::audio {
 
 struct WakeModel {
   const char *id;
@@ -102,4 +102,4 @@ class WakeSelection {
   std::atomic<int> active_{-1};
 };
 
-}  // namespace aiou::audio
+}  // namespace obot::audio

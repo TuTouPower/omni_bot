@@ -11,13 +11,13 @@
 
 #include "protocol.h"
 
-#ifndef AIOU_FW_VERSION
-#define AIOU_FW_VERSION "0.5.0"
+#ifndef OBOT_FW_VERSION
+#define OBOT_FW_VERSION "0.5.0"
 #endif
 
-namespace aiou {
+namespace obot {
 
-inline constexpr char kFirmwareMeta[] = "AIOU_FW_META:ver=" AIOU_FW_VERSION ";";
+inline constexpr char kFirmwareMeta[] = "OBOT_FW_META:ver=" OBOT_FW_VERSION ";";
 
 class Sha256 {
  public:
@@ -329,4 +329,4 @@ class OtaSession {
   uint32_t linkEpoch_ = 0;
 };
 
-}  // namespace aiou
+}  // namespace obot

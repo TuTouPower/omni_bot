@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <string>
 
-namespace aiou {
+namespace obot {
 
 constexpr uint32_t kPairingWindowMs = 180000;
 constexpr uint32_t kButtonDebounceMs = 20;
@@ -150,4 +150,4 @@ class PairingResetButton {
   uint32_t pressedAtMs_ = 0;
 };
 
-}  // namespace aiou
+}  // namespace obot

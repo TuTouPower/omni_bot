@@ -36,8 +36,8 @@ public:
     // which derive to the deterministic fallback identity.
     uint8_t mac[6] = {};
     static_cast<void>(esp_read_mac(mac, ESP_MAC_BT));
-    deviceName_ = aiou::deriveBleName(mac);
-    advBackoffMs_ = aiou::deriveAdvBackoffMs(mac);
+    deviceName_ = obot::deriveBleName(mac);
+    advBackoffMs_ = obot::deriveAdvBackoffMs(mac);
     if (!preferences_.begin("ble_hid", false) || !BLE.begin(deviceName_.c_str())) return false;
     // Near-field tier: boards sit centimetres apart in a row, full power
     // saturates neighbouring receivers. 0 dBm is a supported quantized level.
@@ -468,7 +468,7 @@ private:
                                                        : sizeof(TouchReport);
   mutable std::mutex stateMux_;
   Preferences preferences_;
-  aiou::PairingWindow pairing_;
+  obot::PairingWindow pairing_;
   BLEServer server_;
   BLECharacteristic reports_[Touch + 1];
   std::atomic<uint32_t> peer_{NO_PEER};

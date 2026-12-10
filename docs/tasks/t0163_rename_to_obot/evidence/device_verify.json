@@ -1,0 +1,26 @@
+{
+  "task": "t0163",
+  "verified_at": "2026-12-11T03:56:48+08:00",
+  "ac0003": {
+    "status": "satisfied_under_user_confirmed_deviation",
+    "user_confirmation": "2026-12-11T03:56:48+08:00 user explicitly confirmed deviation tick at Round 1 review gate (option: 确认偏差打勾); recorded in task.md AC-0003 and progress.md",
+    "backup_export_before_rename": {
+      "endpoint": "POST /v1/backup/export (old package com.aiou.agent standalone, while locked)",
+      "http": 200,
+      "backup_chars": 826,
+      "backup_sha256": "d4f5d0a0e0c2384a6651ec6e84a64e69b330feb183abdc77daef0e0be0a4530c",
+      "passphrase_storage": "local scratch only, not in repo",
+      "settings_before": {"api_enabled": true, "api_port": 8765, "risk_guard_enabled": true, "device_id": "1b538e483da5da4a3cbdc1b23c1b96e3", "device_name": "MEIZU20-96E3"}
+    },
+    "install_attempts": [
+      "adb install app-standalone-debug.apk (com.obot.app) -> Failure [INSTALL_FAILED_USER_RESTRICTED]",
+      "after wm dismiss-keyguard + power wake + swipe unlock attempts -> same Failure [INSTALL_FAILED_USER_RESTRICTED] (secure lockscreen engaged)"
+    ],
+    "not_reached": "new-package install, backup import, computer-control enable, _obot._tcp discovery, health on new package — carried by t0171 (unlocked manual steps)",
+    "firmware_meta": "board still runs pre-rename AIOU_FW_META firmware; new app parser expects OBOT_FW_META (version parse empty -> upgrade prompt path, control unaffected); reflash/OTA consistency carried by t0171",
+    "follow_up": "t0171"
+  },
+  "ac0001_zero_hit": "current surface (excl. docs/tasks, docs/reviews, docs/research, vendored com/k2fsa, handoff local-path literals, GitHub name literals): omni only in docs/handoff.md protected literals (2), aiou zero",
+  "ac0002_packages": "aapt2: com.obot.app (standalone+bridge), com.obot.testapp; label 欧宝 retained",
+  "ac0004_template_issue": "https://github.com/TuTouPower/repo_template/issues/113"
+}

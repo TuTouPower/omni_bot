@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-USER_SKILL_DIR = ROOT / "assets/user_skill/omni-bot"
-REPO_SKILL = ROOT / ".repo_template/skills/omni-bot-api/SKILL.md"
+USER_SKILL_DIR = ROOT / "assets/user_skill/obot"
+REPO_SKILL = ROOT / ".repo_template/skills/obot-api/SKILL.md"
 EXPECTED_FIELDS = {
     "device_id", "device_name", "device_group", "base_url", "edition",
     "busy", "peripheral_link", "board_name", "discovery_source",
@@ -111,12 +111,12 @@ def _health_handler(payload):
 
 MOCK_PAYLOADS = [
     {
-        "ok": True, "service": "aiou-open-api", "device_id": "mock-dev-001",
+        "ok": True, "service": "obot-open-api", "device_id": "mock-dev-001",
         "device_name": "MEIZU20-0001", "device_group": "A", "edition": "bridge",
         "busy": False, "peripheral_link": "ble_gatt", "board_name": "AI Fei-5B1249",
     },
     {
-        "ok": True, "service": "aiou-open-api", "device_id": "mock-dev-002",
+        "ok": True, "service": "obot-open-api", "device_id": "mock-dev-002",
         "device_name": "MEIZU20-0002", "device_group": "B", "edition": "bridge",
         "busy": True, "peripheral_link": "usb_cdc", "board_name": "AI Fei-5B1250",
     },
@@ -224,7 +224,7 @@ def test_user_skill_sync_and_zero_install_contract():
     assert "前必须在对话中" in confirm_stmt and "明确同意" in confirm_stmt
 
     # 全路由覆盖：user 副本含 controller ROUTE_SPECS 每个模板
-    controller = (ROOT / "src/app/src/main/java/com/aiou/agent/api/open_api_controller.kt").read_text(encoding="utf-8")
+    controller = (ROOT / "src/app/src/main/java/com/obot/app/api/open_api_controller.kt").read_text(encoding="utf-8")
     specs_start = controller.index("val ROUTE_SPECS")
     templates = sorted(set(re.findall(r'"(/v1/[^"]+)"', controller[specs_start:])))
     assert templates, "ROUTE_SPECS 解析为空"

@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from adb_common import AdbBase, TEST_APP, parse_foreground_package
 from flow_benchmark import ObservationSample, WindowState
 
-APP = "com.aiou.agent"
-ACCESSIBILITY = f"{APP}/{APP}.service.AiOuAccessibilityService"
+APP = "com.obot.app"
+ACCESSIBILITY = f"{APP}/{APP}.service.ObotAccessibilityService"
 ACCESSIBILITY_LABEL = "欧宝画面采集"
 TEST_HOME = f"{TEST_APP}/.TestHomeActivity"
 

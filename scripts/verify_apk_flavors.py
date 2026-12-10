@@ -163,7 +163,7 @@ def evaluate_bridge(
     )
     bluetooth_permission_checks(report, manifest_text)
     service_types = foreground_service_types(
-        manifest_text, "com.aiou.agent.service.AiOuAccessibilityService",
+        manifest_text, "com.obot.app.service.ObotAccessibilityService",
     )
     report.add(
         "无障碍前台服务仅 specialUse",
@@ -192,7 +192,7 @@ def evaluate_standalone(
     )
     bluetooth_permission_checks(report, manifest_text)
     service_types = foreground_service_types(
-        manifest_text, "com.aiou.agent.service.AiOuAccessibilityService",
+        manifest_text, "com.obot.app.service.ObotAccessibilityService",
     )
     report.add(
         "无障碍前台服务叠加 microphone",

@@ -27,7 +27,7 @@ from run_regression import (
     select_scenarios,
 )
 
-TEST_APP = "com.aiou.testapp"
+TEST_APP = "com.obot.testapp"
 
 
 def _sample(package, controls, unlocked=True):
@@ -80,32 +80,32 @@ nodes:
     deps: []
     next: [filter_applied, remark_filled]
     match:
-      package: com.aiou.testapp
+      package: com.obot.testapp
       all_texts: ["当前页面：首页"]
   - id: filter_applied
     description: 筛选关键词已激活
     deps: [home_start]
     next: [submit_confirmed]
     match:
-      package: com.aiou.testapp
+      package: com.obot.testapp
       controls_all:
-        - ["com.aiou.testapp:id/tvFilterChip", "已筛选：唤醒"]
+        - ["com.obot.testapp:id/tvFilterChip", "已筛选：唤醒"]
   - id: remark_filled
     description: 备注框已填入参数值
     deps: [home_start]
     next: [submit_confirmed]
     match:
-      package: com.aiou.testapp
+      package: com.obot.testapp
       controls_any:
-        - ["com.aiou.testapp:id/etNote", "周牧野预约"]
-        - ["com.aiou.testapp:id/etRemark", "周牧野预约"]
+        - ["com.obot.testapp:id/etNote", "周牧野预约"]
+        - ["com.obot.testapp:id/etRemark", "周牧野预约"]
   - id: submit_confirmed
     description: 提交结果回执页
     deps: [filter_applied, remark_filled]
     next: []
     terminal: true
     match:
-      package: com.aiou.testapp
+      package: com.obot.testapp
       any_texts: ["提交完成", "已保存记录"]
 """
     graph_from_yaml = load_verification_graph(yaml_spec)

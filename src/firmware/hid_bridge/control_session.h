@@ -12,7 +12,7 @@
 
 #include "protocol.h"
 
-namespace aiou {
+namespace obot {
 
 constexpr std::size_t kGattMaxFrameBytes = kMaxLineBytes;
 constexpr uint32_t kGattSessionTimeoutMs = 10000;
@@ -148,4 +148,4 @@ class GattControlSession {
   bool link_authorized_ = false;
 };
 
-}  // namespace aiou
+}  // namespace obot

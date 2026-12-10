@@ -11,7 +11,7 @@
         android:orientation="vertical">
 
         <LinearLayout
-            android:id="@+id/omniNavbar"
+            android:id="@+id/obotNavbar"
             android:layout_width="match_parent"
             android:layout_height="48dp"
             android:background="@color/app_header"

@@ -44,7 +44,7 @@ def probe(tmp_path_factory):
             "-Wno-unused-const-variable",
             "-DENABLE_WIFI_DEBUG=1",
             "-DENABLE_VOICE=0",
-            "-DAIOU_HOST_TEST=1",
+            "-DOBOT_HOST_TEST=1",
             "-I",
             str(STUBS),
             "-I",

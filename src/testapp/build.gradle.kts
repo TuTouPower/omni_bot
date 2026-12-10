@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.aiou.testapp"
+    namespace = "com.obot.testapp"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.aiou.testapp"
+        applicationId = "com.obot.testapp"
         minSdk = 30
         targetSdk = 35
         versionCode = 1

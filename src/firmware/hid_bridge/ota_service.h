@@ -27,7 +27,7 @@ class BleOtaService {
   static constexpr std::size_t kRingDepth = 20;
   static constexpr std::size_t kPacketHeaderBytes = 4;
   static constexpr std::size_t kMaxPacketBytes =
-      kPacketHeaderBytes + aiou::OtaSession::kMaxChunkPayload;
+      kPacketHeaderBytes + obot::OtaSession::kMaxChunkPayload;
   static constexpr uint32_t kBootConfirmMinMs = 1000;
   static constexpr uint32_t kBootSelfTestTimeoutMs = 5000;
   static constexpr uint32_t kRebootGraceMs = 250;
@@ -104,7 +104,7 @@ class BleOtaService {
 
   String infoJson() const {
     String json = "{";
-    json += "\"version\":\"" + String(AIOU_FW_VERSION) + "\"";
+    json += "\"version\":\"" + String(OBOT_FW_VERSION) + "\"";
     json += ",\"slot\":\"" + slotName_ + "\"";
     json += ",\"next_slot\":\"" + nextSlotName_ + "\"";
     json += ",\"state\":\"" + String(pendingVerify_ ? "pending_verify" : "valid") + "\"";
@@ -165,7 +165,7 @@ class BleOtaService {
     taskEXIT_CRITICAL(&ringMux_);
 
     String reply = "ok {\"slot\":\"" + String(target->label) + "\"";
-    reply += ",\"chunk_max\":" + String(static_cast<unsigned long>(aiou::OtaSession::kMaxChunkPayload));
+    reply += ",\"chunk_max\":" + String(static_cast<unsigned long>(obot::OtaSession::kMaxChunkPayload));
     reply += ",\"window_bytes\":" + String(static_cast<unsigned long>(session_.windowBytes()));
     reply += "}";
     return reply;
@@ -236,7 +236,7 @@ class BleOtaService {
   // Returns true if incoming OTA traffic refreshed session activity.
   bool pollTransfer(uint32_t currentLink, const std::function<void()> &onTouch,
                     const std::function<void()> &onAborted) {
-    if (session_.state() != aiou::OtaSession::State::kReceiving) return false;
+    if (session_.state() != obot::OtaSession::State::kReceiving) return false;
     if (!currentLink || currentLink != activeLink_) {
       abortOta();
       if (onAborted) onAborted();
@@ -289,7 +289,7 @@ class BleOtaService {
   }
 
   bool pollReboot(const std::function<void()> &beforeRestart) {
-    if (session_.state() != aiou::OtaSession::State::kRebooting || !rebootAtMs_) return false;
+    if (session_.state() != obot::OtaSession::State::kRebooting || !rebootAtMs_) return false;
     if (static_cast<int32_t>(millis() - rebootAtMs_) < 0) return false;
     rebootAtMs_ = 0;
     if (beforeRestart) beforeRestart();
@@ -300,7 +300,7 @@ class BleOtaService {
   bool active() const { return session_.active(); }
   bool receiving() const { return session_.receiving(); }
   bool rebooting() const { return session_.rebooting(); }
-  bool blocksCommand(aiou::Kind kind) const { return session_.blocksCommand(kind); }
+  bool blocksCommand(obot::Kind kind) const { return session_.blocksCommand(kind); }
   bool pendingVerify() const { return pendingVerify_; }
   bool rollbackDetected() const { return rollbackDetected_; }
   const String &slotName() const { return slotName_; }
@@ -401,7 +401,7 @@ class BleOtaService {
   portMUX_TYPE ringMux_ = portMUX_INITIALIZER_UNLOCKED;
   BLECharacteristic data_;
   BLECharacteristic notify_;
-  aiou::OtaSession session_;
+  obot::OtaSession session_;
   RingSlot *ring_ = nullptr;
   std::size_t head_ = 0;
   std::size_t tail_ = 0;

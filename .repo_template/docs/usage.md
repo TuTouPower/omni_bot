@@ -83,7 +83,7 @@ task 状态读取优先级：登记 worktree → 未合并 task 分支 ref → �
 |`repo-cleanup`|用户入口|自然语言 / `/` 入口|
 |`repo-template-sync`|用户入口|自然语言 / `/` 入口|
 |`repo-template-sync-core`|内部正文流程|仅父流程读取|
-|`omni-bot-api`|用户入口|仅显式 `/` 入口|
+|`obot-api`|用户入口|仅显式 `/` 入口|
 |`task-auto-run`|用户入口|仅显式 `/` 入口|
 |`task-draft-create`|用户入口|自然语言 / `/` 入口|
 |`task-draft-run`|用户入口|仅显式 `/` 入口|

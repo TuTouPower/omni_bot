@@ -15,7 +15,7 @@
 #include "voice_session.h"
 #include "wake_selection.h"
 
-static_assert(aiou::audio::kPinPtt == aiou::kPinResetButton,
+static_assert(obot::audio::kPinPtt == obot::kPinResetButton,
               "PTT and pairing reset share the same physical button pin");
 
 class VoiceService {
@@ -72,7 +72,7 @@ class VoiceService {
                "voice_capture", 8192, this, 1, nullptr, 0) == pdPASS;
   }
 
-  const aiou::audio::WakeSelection &selection() const { return selection_; }
+  const obot::audio::WakeSelection &selection() const { return selection_; }
   void request(int index) { request_.store(index); }
   int takeResult() { return result_.exchange(-1); }
   bool consumeUnpairRequest() { return unpairRequested_.exchange(false); }
@@ -80,11 +80,11 @@ class VoiceService {
   void setOtaBusy(bool busy) { otaBusy_.store(busy); }
 
   /** 外接 I2S 硅麦能力：未初始化/接线故障按无麦处理，持续采样可热恢复。 */
-  aiou::MicState micState() const {
-    if (!micReady_.load()) return aiou::MicState::kAbsent;
+  obot::MicState micState() const {
+    if (!micReady_.load()) return obot::MicState::kAbsent;
     return micMonitor_.state();
   }
-  const char *micStatusName() const { return aiou::micStateName(micState()); }
+  const char *micStatusName() const { return obot::micStateName(micState()); }
 
   /** 端侧任务运行标记：短按 BOOT 时用于区分急停与开麦。 */
   void setTaskRunning(bool running) { taskRunning_.store(running); }
@@ -102,7 +102,7 @@ class VoiceService {
   bool consumeMicRequest() { return micRequest_.exchange(false); }
 
  private:
-  using WakeChange = aiou::audio::WakeChange;
+  using WakeChange = obot::audio::WakeChange;
   static constexpr size_t kMaxWakeSamples = 2048;
 
   struct Model {
@@ -133,7 +133,7 @@ class VoiceService {
       data = api ? api->create(modelName, DET_MODE_95) : nullptr;
       if (!data) return false;
       chunk = api->get_samp_chunksize(data);
-      if (api->get_samp_rate(data) == aiou::audio::kSampleRateHz &&
+      if (api->get_samp_rate(data) == obot::audio::kSampleRateHz &&
           api->get_channel_num(data) == 1 && chunk > 0 &&
           static_cast<size_t>(chunk) <= kMaxWakeSamples) return true;
       clear();
@@ -189,8 +189,8 @@ class VoiceService {
   struct CaptureState {
     Model current;
     Model candidate;
-    aiou::audio::VoiceSession stream;
-    aiou::PairingResetButton resetButton;
+    obot::audio::VoiceSession stream;
+    obot::PairingResetButton resetButton;
     uint32_t oldLink = 0;
     uint32_t oldSubscription = 0;
     size_t used = 0;
@@ -199,7 +199,7 @@ class VoiceService {
  private:
 
   bool initMic(I2SClass &mic) {
-    using namespace aiou::audio;
+    using namespace obot::audio;
     pinMode(kPinPtt, INPUT_PULLUP);
     pinMode(kPinBoot, INPUT_PULLUP);
     // Deterministic pull-down on an unpopulated SD line removes floating-pin
@@ -218,9 +218,9 @@ class VoiceService {
 
   bool loadCandidate(Model &candidate, int index) {
     const uint32_t start = millis();
-    const bool loaded = candidate.load(aiou::audio::kWakeModels[index].name);
+    const bool loaded = candidate.load(obot::audio::kWakeModels[index].name);
     log_i("WakeNet %s loaded=%d time_ms=%lu internal_free=%u psram_free=%u",
-          aiou::audio::kWakeModels[index].name, loaded,
+          obot::audio::kWakeModels[index].name, loaded,
           static_cast<unsigned long>(millis() - start),
           heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
           heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
@@ -228,7 +228,7 @@ class VoiceService {
   }
 
   void initModels(CaptureState &state, Preferences &prefs, bool storageReady) {
-    using namespace aiou::audio;
+    using namespace obot::audio;
     // Skip the model parser on erased flash. The official image starts with its model count.
     const auto *part =
         esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "model");
@@ -290,7 +290,7 @@ class VoiceService {
     if (requested < 0) return;
     const auto load = [&](int index) { return loadCandidate(state.candidate, index); };
     const auto save = [&](int index) {
-      return storageReady && prefs.putString("wake", aiou::audio::kWakeModels[index].id) > 0;
+      return storageReady && prefs.putString("wake", obot::audio::kWakeModels[index].id) > 0;
     };
     const auto activate = [&](int) {
       state.current.swap(state.candidate);
@@ -305,8 +305,8 @@ class VoiceService {
  public:
   template <typename Send>
   void pollButton(CaptureState &state, bool ready, bool micReady, Send &&send) {
-    const bool button = digitalRead(aiou::audio::kPinPtt) == LOW ||
-                        digitalRead(aiou::audio::kPinBoot) == LOW;
+    const bool button = digitalRead(obot::audio::kPinPtt) == LOW ||
+                        digitalRead(obot::audio::kPinBoot) == LOW;
     const uint32_t now = millis();
     if (state.resetButton.poll(button, state.stream.recording(), state.stream.heardSpeech(), now)) {
       state.stream.abort();
@@ -322,7 +322,7 @@ class VoiceService {
         emergencyStop_.store(true);
         pressHandled_ = true;
       } else if (ready && !mute_.load() &&
-                 (phoneMicForced_.load() || micState() == aiou::MicState::kAbsent)) {
+                 (phoneMicForced_.load() || micState() == obot::MicState::kAbsent)) {
         // Forced phone mic or a mic-less board: the board must not capture; ask
         // the phone for a short-lived microphone session instead.
         pressHandled_ = true;
@@ -340,7 +340,7 @@ class VoiceService {
       pressHandled_ = false;
       if (unhandled && ready && !mute_.load() && !taskRunning_.load() &&
           !gestureActive_.load() &&
-          (phoneMicForced_.load() || micState() == aiou::MicState::kAbsent)) {
+          (phoneMicForced_.load() || micState() == obot::MicState::kAbsent)) {
         micRequest_.store(true);
       }
     }
@@ -353,7 +353,7 @@ class VoiceService {
       return;
     }
     if (state.stream.muted(now) || !state.current.ensureClean(now)) return;
-    for (size_t i = 0; i < aiou::audio::kSamplesPerFrame; ++i) {
+    for (size_t i = 0; i < obot::audio::kSamplesPerFrame; ++i) {
       wakeSamples_[state.used++] = samples[i];
       if (state.used != static_cast<size_t>(state.current.chunk)) continue;
       state.used = 0;
@@ -373,7 +373,7 @@ class VoiceService {
     const uint32_t subscription = subscriptionEpoch_.load();
     const bool ready = link && audio_.isSubscribed(handle) &&
                        server_.getConnInfo(handle).getMTU() >=
-                           aiou::audio::VoiceSession::kPacketBytes + 3;
+                           obot::audio::VoiceSession::kPacketBytes + 3;
     const auto send = [&](const uint8_t *data, size_t length) {
       return ready && hid_.ownerLink() == link && subscriptionEpoch_.load() == subscription &&
              static_cast<bool>(audio_.notify(handle, data, length));
@@ -387,14 +387,14 @@ class VoiceService {
     }
     pollButton(state, ready, micReady, send);
 
-    int16_t samples[aiou::audio::kSamplesPerFrame];
+    int16_t samples[obot::audio::kSamplesPerFrame];
     if (!micReady || mic.readBytes(reinterpret_cast<char *>(samples), sizeof(samples)) !=
                          sizeof(samples)) {
       delay(1);
       return;
     }
-    micMonitor_.feed(samples, aiou::audio::kSamplesPerFrame);
-    if (micMonitor_.state() == aiou::MicState::kAbsent) {
+    micMonitor_.feed(samples, obot::audio::kSamplesPerFrame);
+    if (micMonitor_.state() == obot::MicState::kAbsent) {
       // An absent mic has nothing useful for WakeNet. Suspend inference until the
       // monitor observes a live acoustic stream again (hot recovery).
       if (state.stream.recording()) state.stream.abort();
@@ -429,7 +429,7 @@ class VoiceService {
   const BleHid &hid_;
   BLEServer server_;
   BLECharacteristic audio_;
-  aiou::audio::WakeSelection selection_;
+  obot::audio::WakeSelection selection_;
   std::atomic<uint32_t> subscriptionEpoch_{0};
   std::atomic<uint32_t> mute_{0};
   std::atomic<int> request_{-1};
@@ -445,6 +445,6 @@ class VoiceService {
   std::atomic<bool> micRequest_{false};
   // Whether the current physical press already resolved to a stop or capture.
   bool pressHandled_ = false;
-  aiou::MicSignalMonitor micMonitor_;
+  obot::MicSignalMonitor micMonitor_;
   int16_t wakeSamples_[kMaxWakeSamples];
 };

@@ -15,7 +15,7 @@
     - 请求体上限 64 KiB（`413`）与有界连接池；
     - 按来源固定窗口限流（默认每分钟 120 次，`429`），`/v1/tasks/stop` 与 `/v1/tasks/{id}/stop` **豁免限流**，急停永远可达；
     - `audit.jsonl` 逐请求记录方法/路径/状态/来源/体积/耗时；设置变更额外记录字段与旧值→新值；任何字段都不含请求体正文、口令或密钥。
-4. **mDNS 自动发现**：电脑控制开启期间经 `NsdManager` 注册 `_aiou._tcp`。实例名跟随 `device_name`；TXT 含 `device_id`、`device_name`、`device_group`、`port`、`edition`、`link`（`usb_cdc`/`ble_gatt`/`none`）与外设标识（已连/已绑板广播名或 MAC，未绑 `none`）。改名、链路变化、关闭开关均刷新或注销。
+4. **mDNS 自动发现**：电脑控制开启期间经 `NsdManager` 注册 `_obot._tcp`。实例名跟随 `device_name`；TXT 含 `device_id`、`device_name`、`device_group`、`port`、`edition`、`link`（`usb_cdc`/`ble_gatt`/`none`）与外设标识（已连/已绑板广播名或 MAC，未绑 `none`）。改名、链路变化、关闭开关均刷新或注销。
 5. **持久设备身份**：`AgentConfig` 新增 `device_id`（首见生成后随加密快照与口令备份往返，老快照惰性补齐）、`device_name`（默认「机型-短尾」）、`device_group`（默认空串）。`GET /v1/health` 返回身份与链路概要；`PATCH /v1/device` 远程改名编组（名称非空、长度 ≤32），立即落盘并刷新广播。身份在需要时物化，普通配置读取不产生写副作用。
 6. **风险开关双端可控 + 安全底线**：`PATCH /v1/settings` 接受布尔 `risk_guard_enabled`，非布尔返回 `400` 且原值不变，变更写审计（来源/旧值→新值）。两条底线与开关解耦、永不关闭：
     - 无障碍快照为空时对效应动作 fail-closed（只放行 `Wait`/`Home`/读屏类），绝不跳过护栏直发外设；

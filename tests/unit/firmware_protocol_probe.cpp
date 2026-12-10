@@ -34,26 +34,26 @@ int main(int argc, char **argv) {
   const std::string mode = argv[1];
 
   if (mode == "limits") {
-    std::cout << aiou::kMaxLineBytes;
+    std::cout << obot::kMaxLineBytes;
     return 0;
   }
 
   if (mode == "tap_hold_ms") {
-    std::cout << aiou::kTapHoldMs;
+    std::cout << obot::kTapHoldMs;
     return 0;
   }
 
   if (mode == "accumulate") {
-    aiou::LineAccumulator accumulator;
-    auto status = aiou::LineAccumulator::Status::kPending;
+    obot::LineAccumulator accumulator;
+    auto status = obot::LineAccumulator::Status::kPending;
     for (char ch : read_all()) {
       status = accumulator.feed(ch);
-      if (status != aiou::LineAccumulator::Status::kPending) break;
+      if (status != obot::LineAccumulator::Status::kPending) break;
     }
     const char *name = "pending";
-    if (status == aiou::LineAccumulator::Status::kComplete) name = "complete";
-    if (status == aiou::LineAccumulator::Status::kOverflow) name = "overflow";
-    if (status == aiou::LineAccumulator::Status::kPending && accumulator.overflowed()) {
+    if (status == obot::LineAccumulator::Status::kComplete) name = "complete";
+    if (status == obot::LineAccumulator::Status::kOverflow) name = "overflow";
+    if (status == obot::LineAccumulator::Status::kPending && accumulator.overflowed()) {
       name = "overflow";
     }
     std::cout << name << " stored=" << accumulator.line().size()
@@ -64,7 +64,7 @@ int main(int argc, char **argv) {
   if (mode == "split") {
     std::string id;
     std::string rest;
-    if (!aiou::splitRequest(read_all(), &id, &rest)) {
+    if (!obot::splitRequest(read_all(), &id, &rest)) {
       std::cout << "err";
       return 0;
     }
@@ -73,12 +73,12 @@ int main(int argc, char **argv) {
   }
 
   if (mode == "parse") {
-    const aiou::Parsed parsed = aiou::parseCommand(read_all());
+    const obot::Parsed parsed = obot::parseCommand(read_all());
     if (!parsed.ok) {
       std::cout << "err text=" << hex(parsed.error);
       return 0;
     }
-    std::cout << "ok kind=" << aiou::kindName(parsed.command.kind)
+    std::cout << "ok kind=" << obot::kindName(parsed.command.kind)
               << " count=" << parsed.command.count << " values=";
     for (int i = 0; i < parsed.command.count; i++) {
       if (i) std::cout << ',';

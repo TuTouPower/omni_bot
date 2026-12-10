@@ -11,11 +11,11 @@ plugins {
  * bridge 不打包离线 ASR 模型与 sherpa-onnx/onnxruntime，也不声明麦克风权限。
  */
 android {
-    namespace = "com.aiou.agent"
+    namespace = "com.obot.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.aiou.agent"
+        applicationId = "com.obot.app"
         minSdk = 30
         targetSdk = 35
         versionCode = 3
@@ -56,10 +56,10 @@ android {
         System.getenv(envName)?.trim()?.takeIf { it.isNotEmpty() }
             ?: localProperties.getProperty(propertyName)?.trim()?.takeIf { it.isNotEmpty() }
 
-    val releaseStoreFileRaw = releaseValue("OMNI_RELEASE_STORE_FILE", "omni.release.storeFile")
-    val releaseStorePassword = releaseValue("OMNI_RELEASE_STORE_PASSWORD", "omni.release.storePassword")
-    val releaseKeyAlias = releaseValue("OMNI_RELEASE_KEY_ALIAS", "omni.release.keyAlias")
-    val releaseKeyPassword = releaseValue("OMNI_RELEASE_KEY_PASSWORD", "omni.release.keyPassword")
+    val releaseStoreFileRaw = releaseValue("OBOT_RELEASE_STORE_FILE", "obot.release.storeFile")
+    val releaseStorePassword = releaseValue("OBOT_RELEASE_STORE_PASSWORD", "obot.release.storePassword")
+    val releaseKeyAlias = releaseValue("OBOT_RELEASE_KEY_ALIAS", "obot.release.keyAlias")
+    val releaseKeyPassword = releaseValue("OBOT_RELEASE_KEY_PASSWORD", "obot.release.keyPassword")
     val releaseStoreFile = releaseStoreFileRaw?.let { raw ->
         val candidate = file(raw)
         if (candidate.isAbsolute) candidate else rootProject.projectDir.parentFile.resolve(raw)
@@ -92,9 +92,9 @@ android {
             } else {
                 logger.lifecycle(
                     "未提供 Release 签名材料：产出未签名 APK。请用环境变量 " +
-                        "OMNI_RELEASE_STORE_FILE / OMNI_RELEASE_STORE_PASSWORD / " +
-                        "OMNI_RELEASE_KEY_ALIAS / OMNI_RELEASE_KEY_PASSWORD，或 local.properties 的 " +
-                        "omni.release.storeFile / storePassword / keyAlias / keyPassword 注入。",
+                        "OBOT_RELEASE_STORE_FILE / OBOT_RELEASE_STORE_PASSWORD / " +
+                        "OBOT_RELEASE_KEY_ALIAS / OBOT_RELEASE_KEY_PASSWORD，或 local.properties 的 " +
+                        "obot.release.storeFile / storePassword / keyAlias / keyPassword 注入。",
                 )
             }
         }
@@ -114,8 +114,8 @@ android {
         unitTests.all {
             it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
             it.jvmArgs("-Duser.home=${System.getProperty("user.home")}", "--add-opens", "java.base/java.io=ALL-UNNAMED")
-            System.getProperty("omni.screenshot.dir")?.let { dir ->
-                it.systemProperty("omni.screenshot.dir", dir)
+            System.getProperty("obot.screenshot.dir")?.let { dir ->
+                it.systemProperty("obot.screenshot.dir", dir)
             }
         }
     }

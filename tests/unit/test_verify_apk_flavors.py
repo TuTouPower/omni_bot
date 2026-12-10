@@ -71,7 +71,7 @@ def manifest_xml(
         '<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
         f"{permission_nodes}"
         "<application>"
-        '<service android:name="com.aiou.agent.service.AiOuAccessibilityService" '
+        '<service android:name="com.obot.app.service.ObotAccessibilityService" '
         f'android:foregroundServiceType="{service_type}" />'
         "</application></manifest>"
     )

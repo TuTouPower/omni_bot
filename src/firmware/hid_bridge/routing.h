@@ -8,7 +8,7 @@
 
 #include "protocol.h"
 
-namespace aiou {
+namespace obot {
 
 enum class ActivePath { kUsbAbs, kBleAbs, kBleRel };
 
@@ -51,4 +51,4 @@ inline bool commandAllowed(ActivePath path, Kind kind) {
 
 inline const char *absolutePathError() { return "err absolute commands require absolute mode"; }
 
-}  // namespace aiou
+}  // namespace obot

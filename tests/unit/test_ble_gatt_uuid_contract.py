@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-APP = ROOT / "src/app/src/main/java/com/aiou/agent/bridge/ble_gatt_transport.kt"
+APP = ROOT / "src/app/src/main/java/com/obot/app/bridge/ble_gatt_transport.kt"
 FIRMWARE = ROOT / "src/firmware/hid_bridge/gatt_control.h"
 
 
@@ -28,7 +28,7 @@ def test_gatt_uuids_match_between_app_and_firmware():
 
 
 def test_voice_gatt_uuids_match_between_app_and_firmware():
-    app_file = ROOT / "src/app/src/main/java/com/aiou/agent/bridge/ble_voice_gatt.kt"
+    app_file = ROOT / "src/app/src/main/java/com/obot/app/bridge/ble_voice_gatt.kt"
     fw_file = ROOT / "src/firmware/hid_bridge/voice_service.h"
     assert app_file.exists(), "缺少 App 侧 BLE 语音通道定义 ble_voice_gatt.kt"
     app = app_file.read_text(encoding="utf-8")
@@ -63,7 +63,7 @@ def test_voice_gatt_uuids_match_between_app_and_firmware():
 
 
 def test_ota_gatt_uuids_match_between_app_and_firmware():
-    app_file = ROOT / "src/app/src/main/java/com/aiou/agent/bridge/ble_ota_gatt.kt"
+    app_file = ROOT / "src/app/src/main/java/com/obot/app/bridge/ble_ota_gatt.kt"
     fw_file = ROOT / "src/firmware/hid_bridge/ota_service.h"
     assert app_file.exists(), "缺少 App 侧 BLE OTA 通道定义 ble_ota_gatt.kt"
     assert fw_file.exists(), "缺少固件侧 BLE OTA 服务定义 ota_service.h"

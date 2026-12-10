@@ -34,7 +34,7 @@ def make_esp32s3_image(
     buf[1] = segments
     struct.pack_into("<H", buf, 12, chip_id)
     struct.pack_into("<I", buf, 32, app_desc_magic)
-    meta = f"AIOU_FW_META:ver={version};".encode("utf-8")
+    meta = f"OBOT_FW_META:ver={version};".encode("utf-8")
     buf[160 : 160 + len(meta)] = meta
     buf[320 : 320 + len(token)] = token
     return bytes(buf)

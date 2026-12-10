@@ -53,12 +53,12 @@ static_assert(ARDUINO_RUNNING_CORE == 1, "HID loop must use core 1");
 static BleHid bleHid;
 static BleGattControl gatt;
 static BleOtaService ota;
-static aiou::UsbCdcControl usbControl(HID_TOKEN);
+static obot::UsbCdcControl usbControl(HID_TOKEN);
 static bool usbControlReady = false;
 static bool subsystemsReady = false;
 static uint32_t controlLink = 0;
 static bool bleAbsEnabled = true;
-static aiou::ActivePath lastActivePath = aiou::ActivePath::kUsbAbs;
+static obot::ActivePath lastActivePath = obot::ActivePath::kUsbAbs;
 #if ENABLE_VOICE
 static VoiceService voice(bleHid);
 static bool voiceReady = false;
@@ -75,14 +75,14 @@ struct PendingWakeReply {
 static PendingWakeReply wakeReply;
 // Defined with the GATT wake handler below; USB CDC shares it for wake_set so
 // both channels validate and defer identically.
-String requestWakeChange(const aiou::Command &command, const String &id, uint16_t handle,
+String requestWakeChange(const obot::Command &command, const String &id, uint16_t handle,
                          uint32_t link, WakeReplyChannel channel);
 #else
-static aiou::PairingResetButton resetButton;
+static obot::PairingResetButton resetButton;
 #endif
 static DualMouse mouse(bleHid);
 static DualConsumer consumer(bleHid);
-#ifdef AIOU_HOST_TEST
+#ifdef OBOT_HOST_TEST
 // Native-test seam: a real unplug clears held pointer state without emitting a
 // report, so host probes read the local state instead of the USB bus.
 bool testPointerHeld() { return mouse.pressed(); }
@@ -104,8 +104,8 @@ static const uint16_t AC_BACK = 0x0224;
 WiFiServer server(HID_PORT);
 WiFiClient client;
 WiFiClient candidate;
-aiou::LineAccumulator inputBuffer;
-aiou::LineAccumulator candidateBuffer;
+obot::LineAccumulator inputBuffer;
+obot::LineAccumulator candidateBuffer;
 uint32_t candidateStarted = 0;
 uint32_t lastWifiTry = 0;
 bool authenticated = false;
@@ -114,8 +114,8 @@ uint32_t holdUntil = 0;
 uint32_t lastStatus = 0;
 uint32_t lastNotifiedLink = 0;
 bool lastNotifiedBleReady = false;
-aiou::ActivePath lastNotifiedPath = aiou::ActivePath::kUsbAbs;
-aiou::ControlTransport lastNotifiedTransport = aiou::ControlTransport::kNone;
+obot::ActivePath lastNotifiedPath = obot::ActivePath::kUsbAbs;
+obot::ControlTransport lastNotifiedTransport = obot::ControlTransport::kNone;
 String lastNotifiedMic = "";
 bool releasePending = false;
 bool usbReleasePending = false;
@@ -166,13 +166,13 @@ void wakeUsbIfMounted() {
   }
 }
 
-aiou::ActivePath activePath() {
+obot::ActivePath activePath() {
   const bool touchAvailable = bleAbsEnabled && bleHid.touchSubscribed();
-  return aiou::choosePath(tud_mounted() && !tud_suspended(), bleHid.ready(), touchAvailable);
+  return obot::choosePath(tud_mounted() && !tud_suspended(), bleHid.ready(), touchAvailable);
 }
 
 bool hidReady() {
-  return lastActivePath == aiou::ActivePath::kUsbAbs
+  return lastActivePath == obot::ActivePath::kUsbAbs
       ? usbReady() : !releasePending && bleHid.ready();
 }
 
@@ -186,10 +186,10 @@ bool controlConnected() {
 #endif
 }
 
-aiou::ControlTransport activeControlTransport() {
-  if (usbControl.authenticated()) return aiou::ControlTransport::kUsbCdc;
-  if (gatt.session().authenticated() && bleHid.ownerLink()) return aiou::ControlTransport::kBleGatt;
-  return aiou::ControlTransport::kNone;
+obot::ControlTransport activeControlTransport() {
+  if (usbControl.authenticated()) return obot::ControlTransport::kUsbCdc;
+  if (gatt.session().authenticated() && bleHid.ownerLink()) return obot::ControlTransport::kBleGatt;
+  return obot::ControlTransport::kNone;
 }
 
 bool handleControlDuringGesture();
@@ -207,7 +207,7 @@ bool moveWithinBudget(long dx, long dy, int step) {
 }
 
 MoveResult movePacedInternal(long dx, long dy, int step, int maxStep) {
-  step = constrain(step, (int)aiou::kStepMin, maxStep);
+  step = constrain(step, (int)obot::kStepMin, maxStep);
   if (!moveWithinBudget(dx, dy, step)) return MOVE_OVER_BUDGET;
   const uint32_t started = millis();
   while (dx || dy) {
@@ -226,7 +226,7 @@ MoveResult movePacedInternal(long dx, long dy, int step, int maxStep) {
 }
 
 MoveResult movePaced(long dx, long dy, int step = STEP) {
-  return movePacedInternal(dx, dy, step, (int)aiou::kStepMax);
+  return movePacedInternal(dx, dy, step, (int)obot::kStepMax);
 }
 }  // namespace
 
@@ -249,7 +249,7 @@ void releaseAll() {
 }
 
 void refreshActivePath() {
-  const aiou::ActivePath path = activePath();
+  const obot::ActivePath path = activePath();
   if (path == lastActivePath) return;
   releaseAll();
   lastActivePath = path;
@@ -268,9 +268,9 @@ bool handleControlDuringGesture() {
       if (link != gattCommandLink || !controlConnected()) continue;
       // Only an SMP-encrypted NVS-owner link may use the empty-token hello.
       gatt.session().setLinkAuthorized(link != 0 && link == bleHid.ownerLink());
-      const aiou::GattFrameResult out = gatt.session().feed(frame, millis());
-      const bool isCommand = out.kind == aiou::GattFrameResult::Kind::kCommand;
-      const bool reset = isCommand && out.command.kind == aiou::Kind::kReset;
+      const obot::GattFrameResult out = gatt.session().feed(frame, millis());
+      const bool isCommand = out.kind == obot::GattFrameResult::Kind::kCommand;
+      const bool reset = isCommand && out.command.kind == obot::Kind::kReset;
       if ((out.releaseRequired || reset) && !interrupted) {
         releaseAll();
         interrupted = true;
@@ -297,9 +297,9 @@ String statusJson() {
   json += ",\"rssi\":" + String(WiFi.RSSI());
 #endif
   json += ",\"heap\":" + String(ESP.getFreeHeap());
-  json += ",\"mode\":\"" + String(aiou::pathName(lastActivePath)) + "\"";
-  json += ",\"transport\":\"" + String(aiou::controlTransportName(activeControlTransport())) + "\"";
-  json += ",\"usb\":\"" + String(lastActivePath == aiou::ActivePath::kUsbAbs ? "ok" : "asleep") + "\"";
+  json += ",\"mode\":\"" + String(obot::pathName(lastActivePath)) + "\"";
+  json += ",\"transport\":\"" + String(obot::controlTransportName(activeControlTransport())) + "\"";
+  json += ",\"usb\":\"" + String(lastActivePath == obot::ActivePath::kUsbAbs ? "ok" : "asleep") + "\"";
   json += ",\"ble\":\"" + String(bleHid.ready() ? "ok" : "unavailable") + "\"";
   json += ",\"ble_abs\":true";
   json += ",\"path_guard\":true";
@@ -312,7 +312,7 @@ String statusJson() {
   json += ",\"ble_paired\":" + String(bleHid.paired() ? "true" : "false");
   json += ",\"pairing_window_open\":" + String(bleHid.pairingWindowOpen() ? "true" : "false");
   json += ",\"pairing_window_remaining_sec\":" + String(bleHid.pairingWindowRemainingSec());
-  json += ",\"fw_version\":\"" + String(AIOU_FW_VERSION) + "\"";
+  json += ",\"fw_version\":\"" + String(OBOT_FW_VERSION) + "\"";
   json += ",\"ota_slot\":\"" + ota.slotName() + "\"";
   json += ",\"ota_active\":" + String(ota.active() ? "true" : "false");
   json += "}";
@@ -347,7 +347,7 @@ String executeRelativeHome() {
 }
 
 String executeRelativeMove(long dx, long dy, int step) {
-  step = constrain(step, (int)aiou::kStepMin, (int)aiou::kStepMax);
+  step = constrain(step, (int)obot::kStepMin, (int)obot::kStepMax);
   if (!moveWithinBudget(dx, dy, step)) return "err move exceeds budget";
   const MoveResult result = movePaced(dx, dy, step);
   if (result == MOVE_ABORTED) {
@@ -359,7 +359,7 @@ String executeRelativeMove(long dx, long dy, int step) {
 }
 
 String executeRelativeFlick(long dx, long dy, int step) {
-  step = constrain(step, (int)aiou::kStepMin, (int)aiou::kStepMax);
+  step = constrain(step, (int)obot::kStepMin, (int)obot::kStepMax);
   if (!moveWithinBudget(dx, dy, step)) return "err flick exceeds budget";
   if (!controlConnected()) return "err disconnected";
   mouse.press(MOUSE_LEFT);
@@ -376,7 +376,7 @@ String executeSingleTap(bool bleAbs, long x, long y) {
   mouse.moveTo(x, y);
   if (!waitWhileControlling(bleAbs ? 0 : 60)) return gestureError();
   mouse.pressAtPosition();
-  const bool connected = waitWhileControlling(aiou::kTapHoldMs);
+  const bool connected = waitWhileControlling(obot::kTapHoldMs);
   mouse.releaseAtPosition();
   if (!connected || !hidReady()) {
     releaseAll();
@@ -394,7 +394,7 @@ String executePinch(long cx, long cy, long halfStart, long halfEnd, long duratio
   const long x1Start = constrain(cx + halfStart, 0L, (long)AbsMouse::FULL);
   const long x0End = constrain(cx - halfEnd, 0L, (long)AbsMouse::FULL);
   const long x1End = constrain(cx + halfEnd, 0L, (long)AbsMouse::FULL);
-  const bool bleAbs = lastActivePath == aiou::ActivePath::kBleAbs;
+  const bool bleAbs = lastActivePath == obot::ActivePath::kBleAbs;
   const long distance = max(labs(x0End - x0Start), labs(x1End - x1Start));
   const long floorMs = bleAbs ? BLE_SWIPE_REPORT_FLOOR_MS : SWIPE_REPORT_FLOOR_MS;
   long reports = 1;
@@ -422,7 +422,7 @@ String executePinch(long cx, long cy, long halfStart, long halfEnd, long duratio
 // state, slide to the target without ever lifting the tip, settle, release.
 // The whole gesture is one press session (Tip Switch stays 1 throughout).
 String executeDrag(long x1, long y1, long x2, long y2, long preholdMs, long durationMs) {
-  const bool bleAbs = lastActivePath == aiou::ActivePath::kBleAbs;
+  const bool bleAbs = lastActivePath == obot::ActivePath::kBleAbs;
   mouse.moveTo(x1, y1);
   if (!waitWhileControlling(bleAbs ? 0 : 60)) return gestureError();
   mouse.pressAtPosition();
@@ -458,7 +458,7 @@ String executeDrag(long x1, long y1, long x2, long y2, long preholdMs, long dura
 String executeRelativeClick() {
   if (!controlConnected()) return "err disconnected";
   mouse.press(MOUSE_LEFT);
-  const bool connected = waitWhileControlling(aiou::kTapHoldMs);
+  const bool connected = waitWhileControlling(obot::kTapHoldMs);
   mouse.release(MOUSE_LEFT);
   if (!connected || !hidReady()) {
     releaseAll();
@@ -479,17 +479,17 @@ struct VoiceGestureScope {
 }  // namespace
 #endif
 
-String runInputCommand(const aiou::Command &command) {
-  using aiou::Kind;
-  if (!aiou::commandAllowed(lastActivePath, command.kind)) return aiou::absolutePathError();
+String runInputCommand(const obot::Command &command) {
+  using obot::Kind;
+  if (!obot::commandAllowed(lastActivePath, command.kind)) return obot::absolutePathError();
 #if ENABLE_VOICE
   VoiceGestureScope gestureScope;
 #endif
   const long a = command.values[0];
   const long b = command.values[1];
   const long c = command.values[2];
-  const bool usbAbs = lastActivePath == aiou::ActivePath::kUsbAbs;
-  const bool bleAbs = lastActivePath == aiou::ActivePath::kBleAbs;
+  const bool usbAbs = lastActivePath == obot::ActivePath::kUsbAbs;
+  const bool bleAbs = lastActivePath == obot::ActivePath::kBleAbs;
 
   switch (command.kind) {
     case Kind::kHome:
@@ -545,8 +545,8 @@ String runInputCommand(const aiou::Command &command) {
       // values: CX CY HALF_START HALF_END DURATION (protocol-validated).
       return executePinch(a, b, c, command.values[3], command.values[4]);
     case Kind::kDrag: {
-      const long prehold = command.count >= 5 ? command.values[4] : aiou::kDragDefaultPreholdMs;
-      const long duration = command.count == 6 ? command.values[5] : aiou::kDragDefaultMs;
+      const long prehold = command.count >= 5 ? command.values[4] : obot::kDragDefaultPreholdMs;
+      const long duration = command.count == 6 ? command.values[5] : obot::kDragDefaultMs;
       return executeDrag(a, b, c, command.values[3], prehold, duration);
     }
     case Kind::kMove:
@@ -605,7 +605,7 @@ String runInputCommand(const aiou::Command &command) {
 // The wake catalog exists only once the audio task has loaded its models. Every
 // control channel asks through this one predicate, so "voice unavailable" and
 // "catalog ready" can never disagree between BLE, USB CDC and Wi-Fi TCP.
-const aiou::audio::WakeSelection *wakeCatalog() {
+const obot::audio::WakeSelection *wakeCatalog() {
 #if ENABLE_VOICE
   return voiceReady && voice.initialized() ? &voice.selection() : nullptr;
 #else
@@ -615,9 +615,9 @@ const aiou::audio::WakeSelection *wakeCatalog() {
 
 // Replies that do not depend on the transport are shared by the Wi-Fi and GATT
 // channels, so `result` can replay any command across both.
-String runCommonCommand(const aiou::Command &command) {
-  using aiou::Kind;
-  if (!command.expectedPath.empty() && command.expectedPath != aiou::pathName(lastActivePath)) {
+String runCommonCommand(const obot::Command &command) {
+  using obot::Kind;
+  if (!command.expectedPath.empty() && command.expectedPath != obot::pathName(lastActivePath)) {
     return "err pointer path changed";
   }
   if (ota.blocksCommand(command.kind)) return "err ota in progress";
@@ -626,7 +626,7 @@ String runCommonCommand(const aiou::Command &command) {
   if (command.kind == Kind::kStatus) return "ok " + statusJson();
   if (command.kind == Kind::kOtaInfo) return "ok " + ota.infoJson();
   if (command.kind == Kind::kWakeList) {
-    return String(aiou::audio::wakeCatalogReply(wakeCatalog()).c_str());
+    return String(obot::audio::wakeCatalogReply(wakeCatalog()).c_str());
   }
   // wake_set needs a transport to defer its reply on, so the channels intercept
   // it before this point; this is the not-ready answer that keeps a voice-less
@@ -644,8 +644,8 @@ String runCommonCommand(const aiou::Command &command) {
 bool performControlledUnpair();
 void resetControlAfterUnpair();
 
-String runCommand(const aiou::Command &command) {
-  using aiou::Kind;
+String runCommand(const obot::Command &command) {
+  using obot::Kind;
   wakeUsbIfMounted();
   refreshActivePath();
   const String common = runCommonCommand(command);
@@ -671,7 +671,7 @@ String runCommand(const aiou::Command &command) {
 void replyUsbOverflow(const std::string &line) {
   std::string id;
   std::string rest;
-  if (aiou::splitRequest(line, &id, &rest)) {
+  if (obot::splitRequest(line, &id, &rest)) {
     Serial.println((String(id.c_str()) + " err line too long").c_str());
   } else {
     Serial.println("err line too long");
@@ -682,7 +682,7 @@ void replyUsbOverflow(const std::string &line) {
 // auth and syntax rejections. The phone transport routes by id, so an untagged
 // `err ...` would never reach the waiting command (and an expired USB session
 // could not trigger re-authentication).
-String usbReplyFrame(const aiou::GattFrameResult &out) {
+String usbReplyFrame(const obot::GattFrameResult &out) {
   if (out.request_id.empty()) return String(out.reply.c_str());
   return String(out.request_id.c_str()) + " " + String(out.reply.c_str());
 }
@@ -694,15 +694,15 @@ void handleUsbLine() {
     return;
   }
   if (line.empty()) return;
-  const aiou::GattFrameResult out = usbControl.session().feed(line, millis());
+  const obot::GattFrameResult out = usbControl.session().feed(line, millis());
   if (out.releaseRequired) releaseAll();
-  if (out.kind != aiou::GattFrameResult::Kind::kCommand) {
+  if (out.kind != obot::GattFrameResult::Kind::kCommand) {
     if (!out.reply.empty()) Serial.println(usbReplyFrame(out).c_str());
     return;
   }
   const String id(out.request_id.c_str());
 #if ENABLE_VOICE
-  if (out.command.kind == aiou::Kind::kWakeSet) {
+  if (out.command.kind == obot::Kind::kWakeSet) {
     const String reply =
         ota.blocksCommand(out.command.kind)
             ? String("err ota in progress")
@@ -717,7 +717,7 @@ void handleUsbLine() {
   }
 #endif
   const String reply = runCommand(out.command);
-  if (out.command.kind != aiou::Kind::kResult) keepReply(id, reply);
+  if (out.command.kind != obot::Kind::kResult) keepReply(id, reply);
   const String frame = id + " " + reply;
   Serial.println(frame.c_str());
 }
@@ -737,7 +737,7 @@ bool handleUsbControlDuringGesture() {
       continue;
     }
     if (line.empty()) continue;
-    const aiou::GattFrameResult out = usbControl.session().feed(line, millis());
+    const obot::GattFrameResult out = usbControl.session().feed(line, millis());
     // Release first, then still answer the frame: a re-auth (`hello`) mid-gesture
     // must get its `ok hello` like the idle `handleUsbLine()` path does, or the
     // phone's handshake slot waits out its 8s reply timeout.
@@ -745,12 +745,12 @@ bool handleUsbControlDuringGesture() {
       releaseAll();
       interrupted = true;
     }
-    if (out.kind != aiou::GattFrameResult::Kind::kCommand) {
+    if (out.kind != obot::GattFrameResult::Kind::kCommand) {
       if (!out.reply.empty()) Serial.println(usbReplyFrame(out).c_str());
       continue;
     }
     const String id(out.request_id.c_str());
-    if (out.command.kind == aiou::Kind::kReset) {
+    if (out.command.kind == obot::Kind::kReset) {
       releaseAll();
       keepReply(id, "ok");
       const String frame = id + " ok";
@@ -844,12 +844,12 @@ void serviceCandidate() {
   while (candidate.available()) {
     int ch = candidate.read();
     if (ch < 0) return;
-    const aiou::LineAccumulator::Status status = candidateBuffer.feed(static_cast<char>(ch));
-    if (status == aiou::LineAccumulator::Status::kPending) continue;
+    const obot::LineAccumulator::Status status = candidateBuffer.feed(static_cast<char>(ch));
+    if (status == obot::LineAccumulator::Status::kPending) continue;
     const std::string hello = candidateBuffer.line();
     candidateBuffer.reset();
     const std::string expected = std::string("hello ") + HID_TOKEN;
-    if (status == aiou::LineAccumulator::Status::kOverflow || hello != expected) {
+    if (status == obot::LineAccumulator::Status::kOverflow || hello != expected) {
       candidate.println("err auth");
       discardCandidate();
       // 无活动会话时的防御性释放保持既有行为；有会话时不得改动旧输入状态。
@@ -879,7 +879,7 @@ void processLine(const std::string &line, bool overflow) {
   if (overflow) {
     std::string id;
     std::string rest;
-    if (aiou::splitRequest(line, &id, &rest)) {
+    if (obot::splitRequest(line, &id, &rest)) {
       client.println(String(id.c_str()) + " err line too long");
     } else {
       client.println("err line too long");
@@ -888,11 +888,11 @@ void processLine(const std::string &line, bool overflow) {
   }
   std::string id;
   std::string rest;
-  if (!aiou::splitRequest(line, &id, &rest)) {
+  if (!obot::splitRequest(line, &id, &rest)) {
     client.println("err missing request id");
     return;
   }
-  const aiou::Parsed parsed = aiou::parseGuardedCommand(rest);
+  const obot::Parsed parsed = obot::parseGuardedCommand(rest);
   const String request_id(id.c_str());
   uint32_t started = millis();
   String reply = parsed.ok ? runCommand(parsed.command)
@@ -905,20 +905,20 @@ void processLine(const std::string &line, bool overflow) {
 
 // BLE GATT commands share the Wi-Fi command semantics but are validated by the
 // GATT session state machine before they reach here.
-String runGattCommand(const aiou::Command &command, const String &request_id, uint32_t link,
+String runGattCommand(const obot::Command &command, const String &request_id, uint32_t link,
                       uint16_t handle = 0) {
   GattCommandScope scope(link);
   wakeUsbIfMounted();
   refreshActivePath();
   String reply = runCommonCommand(command);
   if (!reply.length()) {
-    if (command.kind == aiou::Kind::kUnpair) {
+    if (command.kind == obot::Kind::kUnpair) {
       releaseAll();
       reply = bleHid.clearStoredOwner() ? "ok" : "err unpair failed";
-    } else if (command.kind == aiou::Kind::kReset) {
+    } else if (command.kind == obot::Kind::kReset) {
       releaseAll();
       reply = "ok";
-    } else if (command.kind == aiou::Kind::kOtaBegin) {
+    } else if (command.kind == obot::Kind::kOtaBegin) {
       releaseAll();
 #if ENABLE_VOICE
       voice.setOtaBusy(true);
@@ -930,14 +930,14 @@ String runGattCommand(const aiou::Command &command, const String &request_id, ui
         voice.setOtaBusy(false);
 #endif
       }
-    } else if (command.kind == aiou::Kind::kOtaEnd) {
+    } else if (command.kind == obot::Kind::kOtaEnd) {
       reply = ota.endOta(link);
       if (!reply.startsWith("ok")) {
 #if ENABLE_VOICE
         voice.setOtaBusy(false);
 #endif
       }
-    } else if (command.kind == aiou::Kind::kOtaAbort) {
+    } else if (command.kind == obot::Kind::kOtaAbort) {
       if (ota.rebooting()) {
         reply = "err ota rebooting";
       } else {
@@ -953,7 +953,7 @@ String runGattCommand(const aiou::Command &command, const String &request_id, ui
       reply = runInputCommand(command);
     }
   }
-  if (command.kind != aiou::Kind::kResult) keepReply(request_id, reply);
+  if (command.kind != obot::Kind::kResult) keepReply(request_id, reply);
   return reply;
 }
 
@@ -961,10 +961,10 @@ String runGattCommand(const aiou::Command &command, const String &request_id, ui
 // wake_set runs on the audio task, so the reply is deferred: the caller gets ""
 // and replyToWakeChange() writes it once the swap reports back. BLE GATT and USB
 // CDC share this validation, so their answers cannot drift.
-String requestWakeChange(const aiou::Command &command, const String &id, uint16_t handle,
+String requestWakeChange(const obot::Command &command, const String &id, uint16_t handle,
                          uint32_t link, WakeReplyChannel channel) {
   int index = -1;
-  const String reply = String(aiou::audio::planWakeSwitch(wakeCatalog(), command.text,
+  const String reply = String(obot::audio::planWakeSwitch(wakeCatalog(), command.text,
                                                           wakeReply.id.length() != 0, &index)
                                   .c_str());
   if (reply.length()) return reply;
@@ -978,7 +978,7 @@ void replyToWakeChange(uint32_t link) {
   const int result = voice.takeResult();
   if (result < 0) return;
 
-  using aiou::audio::WakeChange;
+  using obot::audio::WakeChange;
   String reply;
   switch (static_cast<WakeChange>(result)) {
     case WakeChange::kOk: reply = "ok"; break;
@@ -1004,8 +1004,8 @@ void replyToWakeChange(uint32_t link) {
 }
 #endif
 
-static_assert(aiou::kAxisMax == AbsMouse::FULL, "protocol axis range must match AbsMouse::FULL");
-static_assert(aiou::kRelativeMax == AbsMouse::MAX_MOVE,
+static_assert(obot::kAxisMax == AbsMouse::FULL, "protocol axis range must match AbsMouse::FULL");
+static_assert(obot::kRelativeMax == AbsMouse::MAX_MOVE,
               "protocol relative range must match AbsMouse::MAX_MOVE");
 
 void resetControlAfterUnpair() {
@@ -1032,10 +1032,10 @@ void setup() {
   // UART0 (Serial0) and never interleave with `<id> ok|err` protocol replies.
   Serial.begin(115200);
   Serial0.begin(115200);
-  Serial0.println(aiou::kFirmwareMeta);
+  Serial0.println(obot::kFirmwareMeta);
 #if !ENABLE_VOICE
-  pinMode(aiou::kPinResetButton, INPUT_PULLUP);
-  pinMode(aiou::audio::kPinBoot, INPUT_PULLUP);
+  pinMode(obot::kPinResetButton, INPUT_PULLUP);
+  pinMode(obot::audio::kPinBoot, INPUT_PULLUP);
 #endif
   ota.initBootState();
   bool gattOk = false;
@@ -1085,7 +1085,7 @@ void setup() {
   Serial0.println();
   if (WiFi.status() == WL_CONNECTED) {
     Serial0.println("Wi-Fi " + WiFi.localIP().toString());
-    if (MDNS.begin("aiou-hid")) MDNS.addService("aiou-hid", "tcp", HID_PORT);
+    if (MDNS.begin("obot-hid")) MDNS.addService("obot-hid", "tcp", HID_PORT);
   } else {
     Serial0.println("Wi-Fi not connected; will retry");
   }
@@ -1110,19 +1110,19 @@ void processGattControlFrames(uint32_t link) {
     if (!link || frameLink != link || link != bleHid.ownerLink()) continue;
     // Only an SMP-encrypted NVS-owner link may use the empty-token hello.
     gatt.session().setLinkAuthorized(true);
-    const aiou::GattFrameResult out = gatt.session().feed(frame, millis());
+    const obot::GattFrameResult out = gatt.session().feed(frame, millis());
     if (out.releaseRequired) {
       abortReceivingOta();
       releaseAll();
     }
-    if (out.kind != aiou::GattFrameResult::Kind::kCommand) {
+    if (out.kind != obot::GattFrameResult::Kind::kCommand) {
       if (link == bleHid.ownerLink()) gatt.notifyReply(out.reply, handle);
       continue;
     }
     const String id(out.request_id.c_str());
     String reply;
 #if ENABLE_VOICE
-    if (out.command.kind == aiou::Kind::kWakeSet) {
+    if (out.command.kind == obot::Kind::kWakeSet) {
       reply = ota.blocksCommand(out.command.kind)
                   ? String("err ota in progress")
                   : requestWakeChange(out.command, id, handle, link, WakeReplyChannel::kBleGatt);
@@ -1133,7 +1133,7 @@ void processGattControlFrames(uint32_t link) {
     {
       reply = runGattCommand(out.command, id, link, handle);
     }
-    const bool committedUnpair = out.command.kind == aiou::Kind::kUnpair && reply == "ok";
+    const bool committedUnpair = out.command.kind == obot::Kind::kUnpair && reply == "ok";
     const bool stillConnected = link == bleHid.ownerLink();
     if (stillConnected) {
       const String numbered = id + " " + reply;
@@ -1157,7 +1157,7 @@ void processGattControlFrames(uint32_t link) {
 bool wiredAdvertisingSuppressed() {
   const bool wired = tud_mounted() && !tud_suspended();
   if (!wired) return false;
-  return usbControl.authenticated() || activePath() == aiou::ActivePath::kUsbAbs;
+  return usbControl.authenticated() || activePath() == obot::ActivePath::kUsbAbs;
 }
 
 void loop() {
@@ -1172,8 +1172,8 @@ void loop() {
 #else
   ota.pollBootConfirm(subsystemsReady, true);
   if (resetButton.poll(
-          digitalRead(aiou::kPinResetButton) == LOW ||
-              digitalRead(aiou::audio::kPinBoot) == LOW,
+          digitalRead(obot::kPinResetButton) == LOW ||
+              digitalRead(obot::audio::kPinBoot) == LOW,
           false, false, millis())) {
     performControlledUnpair();
   }
@@ -1282,9 +1282,9 @@ void loop() {
   }
 
   while (client.available()) {
-    const aiou::LineAccumulator::Status status = inputBuffer.feed(client.read());
-    if (status == aiou::LineAccumulator::Status::kPending) continue;
-    processLine(inputBuffer.line(), status == aiou::LineAccumulator::Status::kOverflow);
+    const obot::LineAccumulator::Status status = inputBuffer.feed(client.read());
+    if (status == obot::LineAccumulator::Status::kPending) continue;
+    processLine(inputBuffer.line(), status == obot::LineAccumulator::Status::kOverflow);
     inputBuffer.reset();
   }
 

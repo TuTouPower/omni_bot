@@ -18,7 +18,7 @@
 #include "control_session.h"
 #include "protocol.h"
 
-namespace aiou {
+namespace obot {
 
 class UsbCdcControl {
  public:
@@ -93,4 +93,4 @@ inline const char *controlTransportName(ControlTransport transport) {
   return "none";
 }
 
-}  // namespace aiou
+}  // namespace obot

@@ -8,18 +8,18 @@
 #include "wake_commands.h"
 #include "wake_selection.h"
 
-using namespace aiou::audio;
+using namespace obot::audio;
 
 int main() {
-  aiou::GattControlSession unprovisioned("");
+  obot::GattControlSession unprovisioned("");
   assert(unprovisioned.feed("hello ", 0).reply == "err auth");
-  aiou::GattControlSession control("probe");
+  obot::GattControlSession control("probe");
   assert(control.feed("1 wake_list", 0).reply == "err auth");
   assert(control.feed("hello probe", 1).reply == "ok hello");
-  assert(control.feed("2 wake_list", 2).command.kind == aiou::Kind::kWakeList);
+  assert(control.feed("2 wake_list", 2).command.kind == obot::Kind::kWakeList);
   assert(control.feed("3 wake_set hiandy", 3).command.text == "hiandy");
   assert(control.feed("4 wake_set id extra", 4).kind ==
-         aiou::GattFrameResult::Kind::kRejected);
+         obot::GattFrameResult::Kind::kRejected);
 
   WakeSelection selection;
   selection.add(0);
@@ -60,7 +60,7 @@ int main() {
   assert(wakeIndex("hilexin") == -1 && wakeIndex("xiaoaitongxue") == -1);
   assert(wakeIndex("sophia") >= 0 && wakeIndex("himiaomiao") == kWakeModelCount - 1);
   assert(full.change(wakeIndex("himiaomiao"), load, save, activate) == WakeChange::kOk);
-  assert(full.list().size() + 16 <= aiou::kGattMaxFrameBytes);
+  assert(full.list().size() + 16 <= obot::kGattMaxFrameBytes);
 
   WakeSelection defaults;
   defaults.add(wakeIndex("nihaoxiaozhi"));
@@ -186,7 +186,7 @@ int main() {
   assert(!voice.recording() && packets.back()[3] == AudioFlags::kEnd);
 
   // 实体按键正常按住说话（触发语音采集并有语音输入）即使超过 8 秒也不触发解除绑定
-  aiou::PairingResetButton pttReset;
+  obot::PairingResetButton pttReset;
   assert(!pttReset.poll(true, false, false, 50000));
   assert(!pttReset.poll(true, false, false, 50020));
   assert(pttReset.justPressed());

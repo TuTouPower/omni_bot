@@ -775,7 +775,7 @@ def test_cli_tap_in_ble_rel_mode_uses_firmware_home_and_in_mode_guard(monkeypatc
                 "tap", "500", "500",
             ],
         )
-        monkeypatch.setenv("AIOU_REL_MOUSE_GAIN", "2.0")
+        monkeypatch.setenv("OBOT_REL_MOUSE_GAIN", "2.0")
         hid_client.main()
         captured = capsys.readouterr()
         assert captured.out.strip() == "ok"
