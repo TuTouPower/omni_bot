@@ -17,6 +17,9 @@ class AtomicGuardPolicyTest {
             AgentAction.TapElement("提交"),
             AgentAction.LongPress(10, 20),
             AgentAction.Swipe(1, 2, 3, 4, 300),
+            AgentAction.Pinch(500, 500, directionIn = true, magnitude = "short"),
+            AgentAction.DoubleTap(500, 500),
+            AgentAction.Drag(1, 2, 3, 4),
             AgentAction.Type("hello"),
             AgentAction.Key("enter"),
             AgentAction.Launch("com.aiou.testapp"),
@@ -130,7 +133,7 @@ class AtomicGuardPolicyTest {
      */
     @Test
     fun `every agent action subclass is explicitly classified`() {
-        val effectful = setOf("Tap", "TapElement", "LongPress", "Swipe", "Type", "Key", "Launch", "Back")
+        val effectful = setOf("Tap", "TapElement", "LongPress", "Swipe", "Pinch", "DoubleTap", "Drag", "Type", "Key", "Launch", "Back")
         val nonEffectful = setOf("Wait", "ListApps", "ReadScreen", "RequestImage", "Remember", "Home", "Finish")
         val declared = AgentAction::class.java.declaredClasses
             .filter { AgentAction::class.java.isAssignableFrom(it) }

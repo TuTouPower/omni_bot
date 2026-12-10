@@ -139,6 +139,9 @@ internal class OpenApiController(
                 AgentAction.LongPress(coordinate(body, "x"), coordinate(body, "y"), duration)
             }
             listOf("actions", "swipe") -> atomic(request) { body -> swipeAction(body) }
+            listOf("actions", "pinch") -> atomic(request) { body -> pinchAction(body) }
+            listOf("actions", "double_tap") -> atomic(request) { body -> doubleTapAction(body) }
+            listOf("actions", "drag") -> atomic(request) { body -> dragAction(body) }
             listOf("actions", "type") -> atomic(request) { body -> typeAction(body) }
             listOf("actions", "key") -> atomic(request) { body ->
                 val combo = body.optString("combo", "").trim()
@@ -472,7 +475,8 @@ internal class OpenApiController(
             // 状态码由类型化错误码决定，不再匹配 reason 中文文案：文案调整不会把 403/409 降级为 400。
             val status = when (result.error?.code) {
                 com.aiou.agent.agent.ActionErrorCode.BUSY,
-                com.aiou.agent.agent.ActionErrorCode.STALE_TARGET -> 409
+                com.aiou.agent.agent.ActionErrorCode.STALE_TARGET,
+                com.aiou.agent.agent.ActionErrorCode.ACTION_UNSUPPORTED -> 409
                 com.aiou.agent.agent.ActionErrorCode.RISK_BLOCKED,
                 com.aiou.agent.agent.ActionErrorCode.PASSWORD_FIELD_RESTRICTED,
                 -> 403
@@ -506,6 +510,42 @@ internal class OpenApiController(
             trajectory.x2,
             trajectory.y2,
             body.optInt("duration_ms", 350),
+        )
+    }
+
+    private fun pinchAction(body: JSONObject): AgentAction {
+        val direction = body.optString("direction", "").trim().lowercase()
+        if (direction !in setOf("in", "out")) throw ApiBadRequest("direction 仅支持 in|out")
+        val magnitude = body.optString("magnitude", AgentAction.Pinch.MAGNITUDE_SHORT).trim().lowercase()
+        if (magnitude !in setOf(AgentAction.Pinch.MAGNITUDE_SHORT, AgentAction.Pinch.MAGNITUDE_LONG)) {
+            throw ApiBadRequest("magnitude 仅支持 short|long")
+        }
+        return AgentAction.Pinch(
+            x = coordinate(body, "x"),
+            y = coordinate(body, "y"),
+            directionIn = direction == "in",
+            magnitude = magnitude,
+        )
+    }
+
+    private fun doubleTapAction(body: JSONObject): AgentAction {
+        val interval = body.optInt("interval_ms", AgentAction.DoubleTap.DEFAULT_INTERVAL_MS)
+        if (interval !in 40..1_000) throw ApiBadRequest("interval_ms 需在 40..1000")
+        return AgentAction.DoubleTap(coordinate(body, "x"), coordinate(body, "y"), interval)
+    }
+
+    private fun dragAction(body: JSONObject): AgentAction {
+        val hold = body.optInt("hold_ms", AgentAction.Drag.DEFAULT_HOLD_MS)
+        if (hold !in 0..5_000) throw ApiBadRequest("hold_ms 需在 0..5000")
+        val duration = body.optInt("duration_ms", AgentAction.Drag.DEFAULT_DURATION_MS)
+        if (duration !in 100..5_000) throw ApiBadRequest("duration_ms 需在 100..5000")
+        return AgentAction.Drag(
+            coordinate(body, "x1"),
+            coordinate(body, "y1"),
+            coordinate(body, "x2"),
+            coordinate(body, "y2"),
+            hold,
+            duration,
         )
     }
 
@@ -1137,6 +1177,9 @@ internal class OpenApiController(
         is AgentAction.Tap -> "tap"
         is AgentAction.LongPress -> "long_press"
         is AgentAction.Swipe -> "swipe"
+        is AgentAction.Pinch -> "pinch"
+        is AgentAction.DoubleTap -> "double_tap"
+        is AgentAction.Drag -> "drag"
         is AgentAction.Type -> "type"
         is AgentAction.Key -> "key"
         is AgentAction.Launch -> "launch"
@@ -1203,6 +1246,12 @@ internal class OpenApiController(
                 listOf("direction", "magnitude", "duration_ms", "x1", "y1", "x2", "y2"),
             ),
             ApiRouteSpec(setOf("POST"), "/v1/actions/type", listOf("text", "clear_first", "submit", "x", "y")),
+            ApiRouteSpec(setOf("POST"), "/v1/actions/pinch", listOf("x", "y", "direction", "magnitude")),
+            ApiRouteSpec(setOf("POST"), "/v1/actions/double_tap", listOf("x", "y", "interval_ms")),
+            ApiRouteSpec(
+                setOf("POST"), "/v1/actions/drag",
+                listOf("x1", "y1", "x2", "y2", "hold_ms", "duration_ms"),
+            ),
             ApiRouteSpec(setOf("POST"), "/v1/actions/key", listOf("combo")),
             ApiRouteSpec(setOf("POST"), "/v1/actions/launch", listOf("package")),
             ApiRouteSpec(setOf("POST"), "/v1/actions/back"),

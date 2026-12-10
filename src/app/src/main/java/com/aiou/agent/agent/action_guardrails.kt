@@ -205,10 +205,10 @@ internal class ActionGuardrailState(
     fun recordExecuted(action: AgentAction, result: ExecutionResult, snapshotAtExecution: UiSnapshot) {
         when (action) {
             is AgentAction.Type -> recordTypeExecuted(action, result)
-            is AgentAction.Tap, is AgentAction.TapElement, is AgentAction.LongPress -> recordTapExecuted(action, snapshotAtExecution)
+            is AgentAction.Tap, is AgentAction.TapElement, is AgentAction.LongPress, is AgentAction.DoubleTap -> recordTapExecuted(action, snapshotAtExecution)
             is AgentAction.Key -> recordKeyExecuted(action.combo)
             is AgentAction.Wait, is AgentAction.ListApps, AgentAction.ReadScreen, AgentAction.RequestImage, is AgentAction.Remember -> Unit
-            is AgentAction.Swipe, is AgentAction.Launch, is AgentAction.Home, is AgentAction.Back, is AgentAction.Finish -> {
+            is AgentAction.Swipe, is AgentAction.Pinch, is AgentAction.Drag, is AgentAction.Launch, is AgentAction.Home, is AgentAction.Back, is AgentAction.Finish -> {
                 lastSubmittedTarget = null
                 lastTypeAttempt = null
             }
@@ -231,7 +231,7 @@ internal class ActionGuardrailState(
         val attempt = lastTypeAttempt ?: return
         if (attempt.committed) return
         val switchedToNonSubmitPath = lastSubmittedTarget == null && when (lastExecutedAction) {
-            is AgentAction.Tap, is AgentAction.TapElement, is AgentAction.LongPress -> true
+            is AgentAction.Tap, is AgentAction.TapElement, is AgentAction.LongPress, is AgentAction.DoubleTap -> true
             else -> false
         }
         // 已落地的失败回执留到发送前校验放行后再核销；仅当改点其它路径且屏上确无目标文本时视为放弃打字。
@@ -352,13 +352,17 @@ internal class ActionGuardrailState(
         internal fun targetsAnyRegion(action: AgentAction, regions: List<NormalizedRect>): Boolean = when (action) {
             is AgentAction.Tap -> regions.any { it.contains(action.x, action.y) }
             is AgentAction.LongPress -> regions.any { it.contains(action.x, action.y) }
+            is AgentAction.DoubleTap -> regions.any { it.contains(action.x, action.y) }
+            is AgentAction.Pinch -> regions.any { it.contains(action.x, action.y) }
             is AgentAction.Swipe -> regions.any { it.intersectsSegment(action.x1, action.y1, action.x2, action.y2) }
+            is AgentAction.Drag -> regions.any { it.intersectsSegment(action.x1, action.y1, action.x2, action.y2) }
             else -> false
         }
 
         private fun tapCoordinatesOf(action: AgentAction): Pair<Int, Int>? = when (action) {
             is AgentAction.Tap -> action.x to action.y
             is AgentAction.LongPress -> action.x to action.y
+            is AgentAction.DoubleTap -> action.x to action.y
             else -> null
         }
 

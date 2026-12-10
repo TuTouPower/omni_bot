@@ -94,6 +94,65 @@ def run_scenario(probe, scenario):
     return replies, typed, reports, keypresses, release_all, consumer_releases
 
 
+def _touch_slots(payload):
+    def u16(at):
+        return payload[at] | (payload[at + 1] << 8)
+
+    return {
+        "tip0": payload[0] & 1,
+        "x0": u16(2),
+        "y0": u16(4),
+        "tip1": payload[6] & 1,
+        "x1": u16(8),
+        "y1": u16(10),
+        "count": payload[12],
+    }
+
+
+def _touch_frames(reports):
+    return [_touch_slots(r) for r in reports if len(r) == 13]
+
+
+def test_pinch_usb_emits_symmetric_two_contact_reports(probe):
+    replies, _, reports, _, _, _ = run_scenario(probe, "pinch_usb")
+    assert "1 ok" in replies
+    frames = _touch_frames(reports)
+    assert len(frames) >= 3
+    first = frames[0]
+    assert (first["tip0"], first["tip1"], first["count"]) == (1, 1, 2)
+    assert (first["x0"], first["x1"]) == (14384, 18384)
+    assert (first["y0"], first["y1"]) == (12000, 12000)
+    last_down = frames[-2]
+    assert (last_down["tip0"], last_down["tip1"], last_down["count"]) == (1, 1, 2)
+    assert (last_down["x0"], last_down["x1"]) == (11384, 21384)
+    lift = frames[-1]
+    assert (lift["tip0"], lift["tip1"], lift["count"]) == (0, 0, 0)
+
+
+def test_drag_usb_never_lifts_tip_mid_gesture(probe):
+    replies, _, reports, _, _, _ = run_scenario(probe, "drag_usb")
+    assert "1 ok" in replies
+    frames = _touch_frames(reports)
+    assert len(frames) >= 4
+    assert frames[0]["tip0"] == 1 and frames[0]["x0"] == 4000 and frames[0]["y0"] == 10000
+    for frame in frames[1:-1]:
+        assert frame["tip0"] == 1
+    xs = [f["x0"] for f in frames[:-1]]
+    assert xs == sorted(xs)
+    assert frames[-2]["x0"] == 24000 and frames[-2]["y0"] == 10000
+    assert frames[-1]["tip0"] == 0
+
+
+def test_pinch_and_drag_rejected_on_ble_rel_without_reports(probe):
+    replies, _, reports, _, _, _ = run_scenario(probe, "rel_pinch_drag_rejected")
+    assert replies == [
+        "ok hello",
+        "1 err absolute commands require absolute mode",
+        "2 err absolute commands require absolute mode",
+    ]
+    assert _touch_frames(reports) == []
+
+
 def test_overlong_request_fails_with_id_and_runs_no_hid(probe):
     replies, typed, reports, keypresses, release_all, consumer_releases = run_scenario(probe, "overflow_with_id")
     assert replies == ["ok hello", "7 err line too long", "2 ok"]

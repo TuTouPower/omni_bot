@@ -184,6 +184,20 @@ curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=7
 
 `direction`：`up|down|left|right`；`magnitude`：`short`（浏览）或 `long`（翻页）。也可显式传 `x1,y1,x2,y2`。
 
+### 双指缩放、双击与精准拖拽
+
+`POST /v1/actions/pinch` `{"x": 500, "y": 500, "direction": "in", "magnitude": "short"}`
+
+- `direction`：`in`（捏合缩小间距，内容放大）或 `out`；`magnitude`：`short` 或 `long`。仅绝对触控路径（`USB_ABS`/`BLE_ABS`）支持；相对路径或旧固件返回 `409 ACTION_UNSUPPORTED`。
+
+`POST /v1/actions/double_tap` `{"x": 500, "y": 500, "interval_ms": 110}`
+
+- `interval_ms` 为 `40..1000`，默认 `110`；两次物理点击，间隔内急停立即中断。
+
+`POST /v1/actions/drag` `{"x1": 100, "y1": 200, "x2": 300, "y2": 400, "hold_ms": 450, "duration_ms": 600}`
+
+- 起点驻留拾取后不抬指平滑移动至终点再释放（无快速滑动飞出惯性）；`hold_ms` 为 `0..5000` 默认 `450`，`duration_ms` 为 `100..5000` 默认 `600`。
+
 ### 输入
 
 `POST /v1/actions/type`
@@ -198,7 +212,7 @@ curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=7
 
 ### 按键、启动、返回、回桌面
 
-- `POST /v1/actions/key` `{"combo": "enter"}`（`back`、`home`、`enter`、`search`、`send`、`done`、`go`）
+- `POST /v1/actions/key` `{"combo": "enter"}`（`back`、`home`、`enter`、`search`、`send`、`done`、`go`、`recents` 最近任务、`notifications` 通知栏、`power` 锁屏、`volume_up`、`volume_down`；后五项经无障碍全局动作/系统音量步进，音量回执含回读变化）
 - `POST /v1/actions/launch` `{"package": "com.aiou.testapp"}` 或应用中文名
 - `POST /v1/actions/back`
 - `POST /v1/actions/home`
@@ -209,7 +223,7 @@ curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=7
 {"ok": true, "action": "tap", "detail": "", "text_committed": true}
 ```
 
-执行器拒绝时 `ok=false`，`detail` 给出原因，`error_code` 给出类型化错误码：占用中为 `BUSY`/`409`，风险拦截与密码框受限为 `RISK_BLOCKED`/`PASSWORD_FIELD_RESTRICTED`/`403`，其余参数或执行失败为 `400`。
+执行器拒绝时 `ok=false`，`detail` 给出原因，`error_code` 给出类型化错误码：占用中为 `BUSY`/`409`，动作不支持（相对路径 pinch、旧固件）为 `ACTION_UNSUPPORTED`/`409`，风险拦截与密码框受限为 `RISK_BLOCKED`/`PASSWORD_FIELD_RESTRICTED`/`403`，其余参数或执行失败为 `400`。
 
 ## App 自身能力
 

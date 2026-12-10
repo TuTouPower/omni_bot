@@ -385,6 +385,76 @@ String executeSingleTap(bool bleAbs, long x, long y) {
   return "ok";
 }
 
+// Two-finger pinch: contacts start symmetrically around the center at
+// cx±halfStart and converge/diverge to cx±halfEnd over the duration. Each
+// contact coordinate is clamped into the 0..32767 axis before reporting, so
+// an off-center pinch near an edge can never overflow the report fields.
+String executePinch(long cx, long cy, long halfStart, long halfEnd, long duration) {
+  const long x0Start = constrain(cx - halfStart, 0L, (long)AbsMouse::FULL);
+  const long x1Start = constrain(cx + halfStart, 0L, (long)AbsMouse::FULL);
+  const long x0End = constrain(cx - halfEnd, 0L, (long)AbsMouse::FULL);
+  const long x1End = constrain(cx + halfEnd, 0L, (long)AbsMouse::FULL);
+  const bool bleAbs = lastActivePath == aiou::ActivePath::kBleAbs;
+  const long distance = max(labs(x0End - x0Start), labs(x1End - x1Start));
+  const long floorMs = bleAbs ? BLE_SWIPE_REPORT_FLOOR_MS : SWIPE_REPORT_FLOOR_MS;
+  long reports = 1;
+  if (distance > 0) {
+    reports = min(moveReports(distance, 0, AbsMouse::MIN_STEP), AbsMouse::MAX_REPORTS);
+    reports = min(reports, max(1L, duration / floorMs));
+  }
+  mouse.pressTwo(x0Start, cy, x1Start, cy);
+  const uint32_t started = millis();
+  for (long i = 1; i <= reports; i++) {
+    mouse.moveTwo(x0Start + (x0End - x0Start) * i / reports, cy,
+                  x1Start + (x1End - x1Start) * i / reports, cy);
+    const uint32_t target = started + (uint32_t)(duration * i / reports);
+    const int32_t remaining = (int32_t)(target - millis());
+    if (!waitWhileControlling(std::max<int32_t>(0, remaining))) {
+      mouse.releaseTwo();
+      return gestureError();
+    }
+  }
+  mouse.releaseTwo();
+  return hidReady() ? "ok" : gestureError();
+}
+
+// Continuous-contact drag: press at the start, hold still to enter the pickup
+// state, slide to the target without ever lifting the tip, settle, release.
+// The whole gesture is one press session (Tip Switch stays 1 throughout).
+String executeDrag(long x1, long y1, long x2, long y2, long preholdMs, long durationMs) {
+  const bool bleAbs = lastActivePath == aiou::ActivePath::kBleAbs;
+  mouse.moveTo(x1, y1);
+  if (!waitWhileControlling(bleAbs ? 0 : 60)) return gestureError();
+  mouse.pressAtPosition();
+  if (!waitWhileControlling((uint32_t)preholdMs)) {
+    mouse.releaseAtPosition();
+    return gestureError();
+  }
+  const uint32_t started = millis();
+  const long distance = max(labs(x2 - x1), labs(y2 - y1));
+  const long floorMs = bleAbs ? BLE_SWIPE_REPORT_FLOOR_MS : SWIPE_REPORT_FLOOR_MS;
+  long reports = 1;
+  if (distance > 0) {
+    reports = min(moveReports(x2 - x1, y2 - y1, AbsMouse::MIN_STEP), AbsMouse::MAX_REPORTS);
+    reports = min(reports, max(1L, durationMs / floorMs));
+  }
+  for (long i = 1; i <= reports; i++) {
+    mouse.moveTo(x1 + (x2 - x1) * i / reports, y1 + (y2 - y1) * i / reports);
+    const uint32_t target = started + (uint32_t)(durationMs * i / reports);
+    const int32_t remaining = (int32_t)(target - millis());
+    if (!waitWhileControlling(std::max<int32_t>(0, remaining))) {
+      mouse.releaseAtPosition();
+      return gestureError();
+    }
+  }
+  if (!waitWhileControlling(60)) {
+    mouse.releaseAtPosition();
+    return gestureError();
+  }
+  mouse.releaseAtPosition();
+  return hidReady() ? "ok" : gestureError();
+}
+
 String executeRelativeClick() {
   if (!controlConnected()) return "err disconnected";
   mouse.press(MOUSE_LEFT);
@@ -470,6 +540,14 @@ String runInputCommand(const aiou::Command &command) {
       }
       mouse.releaseAtPosition();
       return hidReady() ? "ok" : gestureError();
+    }
+    case Kind::kPinch:
+      // values: CX CY HALF_START HALF_END DURATION (protocol-validated).
+      return executePinch(a, b, c, command.values[3], command.values[4]);
+    case Kind::kDrag: {
+      const long prehold = command.count >= 5 ? command.values[4] : aiou::kDragDefaultPreholdMs;
+      const long duration = command.count == 6 ? command.values[5] : aiou::kDragDefaultMs;
+      return executeDrag(a, b, c, command.values[3], prehold, duration);
     }
     case Kind::kMove:
       if (usbAbs) {

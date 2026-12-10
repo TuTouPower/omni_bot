@@ -63,6 +63,7 @@ class ApiFullSurfaceTest {
         var listenerSyncs = 0
         val executed = mutableListOf<AgentAction>()
         var throwOnExecute = false
+        var executeResult: ExecutionResult? = null
 
         override fun isExecutionBusy(): Boolean = busy
         override fun startTask(goal: String, onFinished: (ApiTaskResult) -> Unit): Boolean = true
@@ -73,7 +74,7 @@ class ApiFullSurfaceTest {
         override fun execute(action: AgentAction): ExecutionResult {
             if (throwOnExecute) throw IllegalStateException("boom")
             executed += action
-            return ExecutionResult(true, "")
+            return executeResult ?: ExecutionResult(true, "")
         }
 
         override fun peripheralJson(): JSONObject = JSONObject().put("connected", false)
@@ -391,6 +392,78 @@ class ApiFullSurfaceTest {
 
         runtime.busy = true
         assertEquals(409, api.handle(request("POST", "/v1/actions/wait", """{"ms":800}""")).status)
+    }
+
+    @Test
+    fun `pinch double tap drag routes validate bounds and map typed outcomes`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+
+        val pinch = api.handle(
+            request("POST", "/v1/actions/pinch", """{"x":500,"y":400,"direction":"in","magnitude":"long"}"""),
+        )
+        assertEquals(200, pinch.status)
+        assertEquals("pinch", json(pinch).getString("action"))
+        val pinchAction = runtime.executed.last() as AgentAction.Pinch
+        assertEquals(500, pinchAction.x)
+        assertEquals(400, pinchAction.y)
+        assertTrue(pinchAction.directionIn)
+        assertEquals("long", pinchAction.magnitude)
+
+        assertEquals(400, api.handle(request("POST", "/v1/actions/pinch", """{"x":500,"y":400,"direction":"sideways"}""")).status)
+        assertEquals(400, api.handle(request("POST", "/v1/actions/pinch", """{"x":500,"y":400,"direction":"in","magnitude":"huge"}""")).status)
+        assertEquals(400, api.handle(request("POST", "/v1/actions/pinch", """{"x":1001,"y":400,"direction":"in"}""")).status)
+        assertEquals(400, api.handle(request("POST", "/v1/actions/pinch", """{"y":400,"direction":"in"}""")).status)
+        assertEquals(405, api.handle(request("GET", "/v1/actions/pinch")).status)
+
+        val tap = api.handle(request("POST", "/v1/actions/double_tap", """{"x":100,"y":200}"""))
+        assertEquals(200, tap.status)
+        assertEquals("double_tap", json(tap).getString("action"))
+        assertEquals(110, (runtime.executed.last() as AgentAction.DoubleTap).intervalMs)
+        assertEquals(400, api.handle(request("POST", "/v1/actions/double_tap", """{"x":100,"y":200,"interval_ms":10}""")).status)
+        assertEquals(400, api.handle(request("POST", "/v1/actions/double_tap", """{"x":100,"y":200,"interval_ms":1001}""")).status)
+
+        val drag = api.handle(
+            request("POST", "/v1/actions/drag", """{"x1":100,"y1":200,"x2":300,"y2":400}"""),
+        )
+        assertEquals(200, drag.status)
+        assertEquals("drag", json(drag).getString("action"))
+        val dragAction = runtime.executed.last() as AgentAction.Drag
+        assertEquals(450, dragAction.holdMs)
+        assertEquals(600, dragAction.durationMs)
+        assertEquals(400, api.handle(request("POST", "/v1/actions/drag", """{"x1":100,"y1":200,"x2":300,"y2":400,"hold_ms":5001}""")).status)
+        assertEquals(400, api.handle(request("POST", "/v1/actions/drag", """{"x1":100,"y1":200,"x2":300,"y2":400,"duration_ms":99}""")).status)
+        assertEquals(400, api.handle(request("POST", "/v1/actions/drag", """{"x1":100,"y1":200,"x2":300}""")).status)
+
+        runtime.executeResult = ExecutionResult(
+            ok = false,
+            reason = "pinch 在相对鼠标路径不支持",
+            error = com.aiou.agent.agent.ActionError(
+                code = com.aiou.agent.agent.ActionErrorCode.ACTION_UNSUPPORTED,
+                message = "pinch 在相对鼠标路径不支持",
+                retryable = false,
+            ),
+        )
+        val unsupported = api.handle(
+            request("POST", "/v1/actions/pinch", """{"x":500,"y":500,"direction":"out"}"""),
+        )
+        assertEquals(409, unsupported.status)
+        assertEquals("ACTION_UNSUPPORTED", json(unsupported).getString("error_code"))
+        runtime.executeResult = null
+    }
+
+    @Test
+    fun `key route forwards new system combos to the actuator`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+
+        for (combo in listOf("recents", "notifications", "power", "volume_up", "volume_down")) {
+            val response = api.handle(request("POST", "/v1/actions/key", """{"combo":"$combo"}"""))
+            assertEquals(200, response.status)
+            assertEquals("key", json(response).getString("action"))
+            assertEquals(combo, (runtime.executed.last() as AgentAction.Key).combo)
+        }
+        assertEquals(400, api.handle(request("POST", "/v1/actions/key", "{}")).status)
     }
 
     @Test

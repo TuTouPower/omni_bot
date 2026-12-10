@@ -919,6 +919,7 @@ internal object StandaloneAgentHost {
             textRouterProvider = { textRouter },
             launcher = launch ?: { target -> appContext != null && launchAllowedTarget(appContext, target, scopeMode) },
             stop = stop,
+            volumeStepper = { up -> stepMediaVolume(appContext, up) },
             // 原子 wait 复用同一自适应语义：应用窗内容变化即提前结束，急停立即中断。
             uiSignatureProvider = service?.let { svc ->
                 {
@@ -2184,6 +2185,7 @@ internal object StandaloneAgentHost {
             textRouterProvider = { textRouter },
             launcher = { target -> launchAllowedTarget(appContext, target, config.scopeMode) },
             stop = stop,
+            volumeStepper = { up -> stepMediaVolume(appContext, up) },
             uiSignatureProvider = { observer.contentSignature() },
         )
         val wrappedUiStatus: (String) -> Unit = { msg ->

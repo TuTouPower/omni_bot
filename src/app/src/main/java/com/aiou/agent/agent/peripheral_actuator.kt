@@ -3,10 +3,13 @@ package com.aiou.agent.agent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
+import android.accessibilityservice.AccessibilityService
 import com.aiou.agent.bridge.BleHidClient
 import com.aiou.agent.bridge.HidLinkException
 import com.aiou.agent.bridge.HidMode
+import com.aiou.agent.executor.ActionUnsupportedException
 import com.aiou.agent.executor.ExecutorAborted
 import com.aiou.agent.executor.PointerExecutor
 import com.aiou.agent.input.AccessibilityImeTextCommitter
@@ -270,6 +273,20 @@ internal fun buildStandaloneTextRouter(
     )
 }
 
+/** 媒体流音量步进实现：调节后回读 (before, after, max)；无服务返回 null。 */
+internal fun stepMediaVolume(context: Context?, up: Boolean): Triple<Int, Int, Int>? {
+    val manager = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
+    val before = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
+    manager.adjustStreamVolume(
+        AudioManager.STREAM_MUSIC,
+        if (up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
+        0,
+    )
+    val after = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
+    val max = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+    return Triple(before, after, max)
+}
+
 /** 开放 API 原子观察结果：@编号控件树文本与可选截图原文。 */
 internal data class HostObservation(
     val ok: Boolean = false,
@@ -321,6 +338,10 @@ internal class PeripheralActuator(
     private val textRouterProvider: () -> TextInputRouter?,
     private val launcher: (String) -> Boolean,
     private val stop: HardStopController,
+    /** 系统全局动作执行位（recents/notifications/power）；默认走本应用无障碍服务，单测可注入假实现。 */
+    private val globalActionPerformer: ((Int) -> Boolean)? = null,
+    /** 系统媒体音量步进位：入参 true=调高，返回 (before, after, max)；null=音量服务不可用。 */
+    private val volumeStepper: ((Boolean) -> Triple<Int, Int, Int>?)? = null,
     private val sleeper: (Long) -> Unit = { Thread.sleep(it) },
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val uiSignatureProvider: (() -> String?)? = null,
@@ -335,6 +356,18 @@ internal class PeripheralActuator(
         }
         return try {
             dispatchAction(action)
+        } catch (e: ActionUnsupportedException) {
+            val msg = e.message ?: "动作不支持"
+            ExecutionResult(
+                ok = false,
+                reason = msg,
+                error = ActionError(
+                    code = ActionErrorCode.ACTION_UNSUPPORTED,
+                    message = msg,
+                    hint = "请确认外设处于绝对触控路径（USB_ABS/BLE_ABS）并已升级至内置固件",
+                    retryable = false,
+                ),
+            )
         } catch (e: ExecutorAborted) {
             val msg = e.message ?: "外设执行中止"
             ExecutionResult(
@@ -385,6 +418,15 @@ internal class PeripheralActuator(
         is AgentAction.LongPress -> runPointer { it.longPress(action.x, action.y, action.durationMs) }
         is AgentAction.Swipe -> runPointer {
             it.swipe(action.x1, action.y1, action.x2, action.y2, action.durationMs)
+        }
+        is AgentAction.Pinch -> runPointer {
+            it.pinch(action.x, action.y, action.directionIn, action.magnitude)
+        }
+        is AgentAction.DoubleTap -> runPointer {
+            it.doubleTap(action.x, action.y, action.intervalMs)
+        }
+        is AgentAction.Drag -> runPointer {
+            it.drag(action.x1, action.y1, action.x2, action.y2, action.holdMs, action.durationMs)
         }
         is AgentAction.Type -> handleType(action)
         is AgentAction.Key -> handleKey(action.combo)
@@ -463,11 +505,66 @@ internal class PeripheralActuator(
         "back" -> runClient { it.send("back") }
         "home", "homescreen" -> runClient { it.send("homescreen") }
         "enter", "return", "search", "send", "done", "go" -> runText { it.submit() }
+        // 系统全局动作走本应用无障碍服务（非手势注入，不以 canPerformGestures 为前提）。
+        "recents" -> runGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS, combo)
+        "notifications" -> runGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS, combo)
+        "power" -> runGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN, combo)
+        "volume_up" -> adjustVolume(up = true)
+        "volume_down" -> adjustVolume(up = false)
         else -> ExecutionResult(
             ok = false,
             reason = "纯鼠标外设不支持实体按键组合：$combo",
             error = ActionError(ActionErrorCode.UNKNOWN_ACTION, "纯鼠标外设不支持实体按键组合：$combo", retryable = true),
         )
+    }
+
+    private fun runGlobalAction(action: Int, combo: String): ExecutionResult {
+        val performer = globalActionPerformer
+            ?: { actionId -> AiOuAccessibilityService.instance?.performGlobalAction(actionId) ?: false }
+        val accepted = runCatching { performer(action) }.getOrDefault(false)
+        return if (accepted) {
+            ExecutionResult(true)
+        } else {
+            val msg = "系统全局动作未被接受：$combo（无障碍服务未启用或系统拒绝）"
+            ExecutionResult(
+                ok = false,
+                reason = msg,
+                error = ActionError(
+                    code = ActionErrorCode.EXECUTION_FAILED,
+                    message = msg,
+                    hint = "请确认本应用无障碍服务已启用",
+                    retryable = true,
+                ),
+            )
+        }
+    }
+
+    /** 媒体流音量步进并回读真实变化；已达上限/下限时如实回报未变化。 */
+    private fun adjustVolume(up: Boolean): ExecutionResult {
+        val stepped = volumeStepper?.invoke(up) ?: return ExecutionResult(
+            ok = false,
+            reason = "系统音量服务不可用",
+            error = ActionError(
+                code = ActionErrorCode.EXECUTION_FAILED,
+                message = "系统音量服务不可用",
+                retryable = false,
+            ),
+        )
+        val (before, after, max) = stepped
+        if (after == before) {
+            val edge = if (up) "已达上限" else "已达下限"
+            val msg = "媒体流音量未变化：$before->$after（上限 $max，$edge）"
+            return ExecutionResult(
+                ok = false,
+                reason = msg,
+                error = ActionError(
+                    code = ActionErrorCode.EXECUTION_FAILED,
+                    message = msg,
+                    retryable = false,
+                ),
+            )
+        }
+        return ExecutionResult(true, "媒体流音量 $before->$after（上限 $max）")
     }
 
     private inline fun runPointer(block: (PointerExecutor) -> Unit): ExecutionResult {

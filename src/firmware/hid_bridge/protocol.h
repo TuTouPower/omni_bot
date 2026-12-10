@@ -30,6 +30,19 @@ constexpr long kSwipeMsMin = 100;
 // 2000ms cap turned a contract-valid request into a usage error.
 constexpr long kSwipeMsMax = 5000;
 static_assert(kSwipeMsMax == kHoldMsMax, "swipe and hold duration ceilings must match");
+// pinch: CX CY HALF_START HALF_END DURATION_MS (half-spacings in axis units;
+// HALF_END < HALF_START zooms in, HALF_END > HALF_START zooms out).
+constexpr long kPinchMsMin = 100;
+constexpr long kPinchMsMax = 5000;
+constexpr long kHalfSpacingMax = kAxisMax / 2;
+// drag: X1 Y1 X2 Y2 [PREHOLD_MS] [DURATION_MS]; one continuous press session
+// (pickup hold -> smooth move -> release), never lifting the tip in between.
+constexpr long kDragPreholdMsMin = 0;
+constexpr long kDragPreholdMsMax = 5000;
+constexpr long kDragMsMin = 100;
+constexpr long kDragMsMax = 5000;
+constexpr long kDragDefaultPreholdMs = 450;
+constexpr long kDragDefaultMs = 600;
 constexpr long kPressForMsMin = 1;
 constexpr long kPressForMsMax = 60000;
 
@@ -47,6 +60,8 @@ enum class Kind {
   kTap,
   kHold,
   kSwipe,
+  kPinch,
+  kDrag,
   kMove,
   kFlick,
   kPress,
@@ -93,6 +108,10 @@ inline const char *kindName(Kind kind) {
       return "hold";
     case Kind::kSwipe:
       return "swipe";
+    case Kind::kPinch:
+      return "pinch";
+    case Kind::kDrag:
+      return "drag";
     case Kind::kMove:
       return "move";
     case Kind::kFlick:
@@ -130,7 +149,7 @@ inline const char *kindName(Kind kind) {
 
 struct Command {
   Kind kind = Kind::kUnknown;
-  long values[5] = {0, 0, 0, 0, 0};
+  long values[6] = {0, 0, 0, 0, 0, 0};
   int count = 0;
   std::string text;
   std::string expectedPath;
@@ -375,6 +394,37 @@ inline Parsed parseCommand(const std::string &line) {
     return finish(Kind::kSwipe);
   }
 
+  if (name == "pinch") {
+    if (!numbers(5, 5, "usage: pinch CX CY HALF_START HALF_END DURATION")) return parsed;
+    if (parsed.command.values[0] < 0 || parsed.command.values[0] > kAxisMax ||
+        parsed.command.values[1] < 0 || parsed.command.values[1] > kAxisMax ||
+        parsed.command.values[2] < 0 || parsed.command.values[2] > kHalfSpacingMax ||
+        parsed.command.values[3] < 0 || parsed.command.values[3] > kHalfSpacingMax ||
+        parsed.command.values[4] < kPinchMsMin || parsed.command.values[4] > kPinchMsMax) {
+      return fail("usage: pinch CX CY HALF_START HALF_END DURATION");
+    }
+    return finish(Kind::kPinch);
+  }
+
+  if (name == "drag") {
+    if (!numbers(4, 6, "usage: drag X1 Y1 X2 Y2 [PREHOLD_MS] [DURATION_MS]")) return parsed;
+    for (int i = 0; i < 4; i++) {
+      if (parsed.command.values[i] < 0 || parsed.command.values[i] > kAxisMax) {
+        return fail("usage: drag X1 Y1 X2 Y2 [PREHOLD_MS] [DURATION_MS]");
+      }
+    }
+    if (parsed.command.count >= 5 &&
+        (parsed.command.values[4] < kDragPreholdMsMin ||
+         parsed.command.values[4] > kDragPreholdMsMax)) {
+      return fail("usage: drag X1 Y1 X2 Y2 [PREHOLD_MS] [DURATION_MS]");
+    }
+    if (parsed.command.count == 6 &&
+        (parsed.command.values[5] < kDragMsMin || parsed.command.values[5] > kDragMsMax)) {
+      return fail("usage: drag X1 Y1 X2 Y2 [PREHOLD_MS] [DURATION_MS]");
+    }
+    return finish(Kind::kDrag);
+  }
+
   if (name == "move" || name == "flick") {
     if (!numbers(2, 3, "usage: " + name + " DX DY [step]")) return parsed;
     if (parsed.command.values[0] < -kRelativeMax || parsed.command.values[0] > kRelativeMax ||
@@ -438,6 +488,8 @@ inline Parsed parseGuardedCommand(const std::string &request) {
     case Kind::kTap:
     case Kind::kHold:
     case Kind::kSwipe:
+    case Kind::kPinch:
+    case Kind::kDrag:
     case Kind::kMove:
     case Kind::kFlick:
     case Kind::kPress:

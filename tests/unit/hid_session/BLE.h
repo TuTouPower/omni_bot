@@ -69,7 +69,7 @@ inline std::vector<uint8_t> report_map_bytes;
 inline uint8_t failReport = 0;
 inline size_t sent = 0;
 inline std::array<size_t, 6> sent_by_id;
-inline std::vector<std::array<uint8_t, 7>> touch_reports;
+inline std::vector<std::array<uint8_t, 13>> touch_reports;
 inline uint32_t min_notify_interval_ms = 0;
 inline uint32_t last_notify_ms = 0;
 inline size_t notify_failures = 0;
@@ -162,12 +162,15 @@ public:
             ble_sdk::mouse_reports.push_back(copy);
         }
         if (id_ == 3 && length == 2) consumer_pressed = data[0] || data[1];
-        if (id_ == 4 && length == 7) {
+        if (id_ == 4 && length == 13) {
             touch_pressed = (data[0] & 0x01) != 0;
             touch_x = static_cast<uint16_t>(data[2] | (static_cast<uint16_t>(data[3]) << 8));
             touch_y = static_cast<uint16_t>(data[4] | (static_cast<uint16_t>(data[5]) << 8));
-            std::array<uint8_t, 7> copy{};
-            std::memcpy(copy.data(), data, 7);
+            touch2_pressed = (data[6] & 0x01) != 0;
+            touch2_x = static_cast<uint16_t>(data[8] | (static_cast<uint16_t>(data[9]) << 8));
+            touch2_y = static_cast<uint16_t>(data[10] | (static_cast<uint16_t>(data[11]) << 8));
+            std::array<uint8_t, 13> copy{};
+            std::memcpy(copy.data(), data, 13);
             ble_sdk::touch_reports.push_back(copy);
         }
         return true;

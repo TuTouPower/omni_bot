@@ -81,12 +81,18 @@ inline int usb_wheel_reports;
 inline int8_t usb_wheel_delta;
 inline int usb_abs_x;
 inline int usb_abs_y;
+inline int usb_abs_x2;
+inline int usb_abs_y2;
+inline bool usb_touch2_pressed;
 inline int usb_abs_presses;
 inline bool keyboard_pressed;
 inline bool consumer_pressed;
 inline bool touch_pressed;
 inline uint16_t touch_x;
 inline uint16_t touch_y;
+inline bool touch2_pressed;
+inline uint16_t touch2_x;
+inline uint16_t touch2_y;
 
 struct Connection {
     bool connected = true;
@@ -359,11 +365,14 @@ struct USBHID {
     bool SendReport(uint8_t id, const void* raw, size_t size) {
         if (!tud_hid_n_ready(0) || !raw) return false;
         const auto* bytes = static_cast<const uint8_t*>(raw);
-        if (id == 10 && size == 7) {
+        if (id == 10 && size == 13) {
             usb_touch_pressed = (bytes[0] & 0x01) != 0;
             if (usb_touch_pressed) ++usb_abs_presses;
             usb_abs_x = bytes[2] | (static_cast<int>(bytes[3]) << 8);
             usb_abs_y = bytes[4] | (static_cast<int>(bytes[5]) << 8);
+            usb_touch2_pressed = (bytes[6] & 0x01) != 0;
+            usb_abs_x2 = bytes[8] | (static_cast<int>(bytes[9]) << 8);
+            usb_abs_y2 = bytes[10] | (static_cast<int>(bytes[11]) << 8);
         } else if (id == 12 && size == 4) {
             usb_wheel_buttons = bytes[0];
             usb_wheel_delta = static_cast<int8_t>(bytes[3]);

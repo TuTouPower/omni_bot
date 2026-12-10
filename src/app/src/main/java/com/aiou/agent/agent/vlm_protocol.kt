@@ -109,6 +109,45 @@ internal sealed class AgentAction {
         }
     }
 
+    /** 双指捏合：归一化中心 + 方向（in=缩小间距放大内容） + 幅度档位 short|long。仅绝对触控路径。 */
+    data class Pinch(
+        val x: Int,
+        val y: Int,
+        val directionIn: Boolean,
+        val magnitude: String = MAGNITUDE_SHORT,
+    ) : AgentAction() {
+        companion object {
+            const val MAGNITUDE_SHORT = "short"
+            const val MAGNITUDE_LONG = "long"
+        }
+    }
+
+    /** 双击：归一化坐标 + 两次物理点击间隔（有界，默认 110ms）。 */
+    data class DoubleTap(
+        val x: Int,
+        val y: Int,
+        val intervalMs: Int = DEFAULT_INTERVAL_MS,
+    ) : AgentAction() {
+        companion object {
+            const val DEFAULT_INTERVAL_MS = 110
+        }
+    }
+
+    /** 精准拖拽：起点长按驻留拾取后不抬指平滑移动至终点再释放（默认驻留 450ms、移动 600ms）。 */
+    data class Drag(
+        val x1: Int,
+        val y1: Int,
+        val x2: Int,
+        val y2: Int,
+        val holdMs: Int = DEFAULT_HOLD_MS,
+        val durationMs: Int = DEFAULT_DURATION_MS,
+    ) : AgentAction() {
+        companion object {
+            const val DEFAULT_HOLD_MS = 450
+            const val DEFAULT_DURATION_MS = 600
+        }
+    }
+
     data class Key(val combo: String) : AgentAction()
     data class Launch(val packageName: String) : AgentAction()
     data class Wait(val ms: Int) : AgentAction()
