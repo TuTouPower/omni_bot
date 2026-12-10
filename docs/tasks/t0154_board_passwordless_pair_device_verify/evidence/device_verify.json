@@ -1,0 +1,27 @@
+{
+  "wiring": "board USB-tethered to Mac (/dev/cu.usbmodem84C7BB5B12482, tokenless generic image from t0148), phone Meizu 20 wireless ADB; phone was unlocked by swipe at execution start (secure keyguard from t0148 power test cleared by swipe unlock)",
+  "broadcast": {
+    "cdc_unpair": "ok (bare hello); status ble_paired=false pairing_window_open=true remaining=180",
+    "mac_scan_45s_in_open_window": "15 devices seen, 0 AI Fei-* advertisements",
+    "conclusion": "suppressed while USB mounted (wiredAdvertisingSuppressed); consistent with t0152/t0155"
+  },
+  "board_selection_ui_real_device": {
+    "entry": "BridgeHomeActivity 选板连接 button",
+    "permission_dialog": "tapped 选板连接 with BLUETOOTH_SCAN initially granted=false -> system dialog '允许欧宝扫描附近的设备?' appeared",
+    "grant_branch": "tapped 允许 -> BLUETOOTH_SCAN granted=true; scan executed in-app; empty result honestly echoed in UI node tvBridgeActionStatus: '未发现 AI Fei 设备：请让设备通电并保持配对窗开启后重试。'",
+    "deny_branch": "pm revoke to initial granted=false, re-triggered dialog, tapped 始终拒绝 -> UI echoes '蓝牙权限已被永久拒绝：请在应用权限设置中授予「附近设备」权限。' (tvBridgeActionStatus node on BridgeHomeActivity); Flyme navigated to the system permission page",
+    "candidate_selected_and_bonded": "not reached: no AI Fei candidate exists while broadcast is suppressed, so createBond/BOND_BONDED/auto-connect were not executed on device; logic is locked by BoardPairingTest (7 tests, both flavors green)"
+  },
+  "qr_subpath": "not tested: board has no QR sticker to present and unattended camera aiming at a rendered code is not attempted; payload parsing covered by JVM tests (BoardPairingTest)",
+  "passwordless_handshake_equivalent": {
+    "cdc_bare_hello": "ok hello on tokenless image (wired trust boundary, same session state machine)",
+    "note": "SMP-encrypted owner-link bare hello requires BLE bond which is unreachable while suppressed; deferred to t0164 off-USB retest"
+  },
+  "target_mac_derivation": "esptool chip-id public MAC 84:c7:bb:5b:12:48; BT MAC 84:c7:bb:5b:12:49 (tail 5B1249); single-board environment, multi-board redirection not tested",
+  "state_snapshot": {
+    "before": {"bonded_devices": [], "default_input_method": "com.tencent.wetype/.plugin.hld.WxHldService", "enabled_accessibility_services": "com.aiou.agent/com.aiou.agent.service.AiOuAccessibilityService", "BLUETOOTH_SCAN": "granted=false flags=[USER_SET|USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED]"},
+    "after": {"bonded_devices": [], "default_input_method": "com.tencent.wetype/.plugin.hld.WxHldService", "enabled_accessibility_services": "com.aiou.agent/com.aiou.agent.service.AiOuAccessibilityService", "BLUETOOTH_SCAN": "granted=false flags=[USER_SET|USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED] (USER_FIXED cleared via cmd package clear-permission-flags)"},
+    "test_binding_created": false,
+    "user_settings_changed": false
+  }
+}

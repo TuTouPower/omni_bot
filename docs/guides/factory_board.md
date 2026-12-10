@@ -91,3 +91,5 @@ python3 scripts/sync_firmware_asset.py --source src/firmware/hid_bridge/build/un
 4. 出厂未绑定判据：解绑后 NVS 无主人记录，固件 `status` 的持久状态为 `ble_paired=false` 并重新打开 180 秒配对窗。用检查机在该窗内配对读取 `status` 时，若 `pairing_window_open=true` 则证明此前无主人锁定；注意检查配对本身会认领主人使 `ble_paired` 转为 `true`，检查完成后再次执行 `unpair` 恢复 `ble_paired=false` 再断电出厂。买家首次上电在 180 秒窗内配对即可认领；若窗已关闭，按住 `BOOT` 满 8 秒重新开窗。
 
 除解绑外，出厂检查还应包含：上电自检通过（`ota_info` 返回活动槽位为 `valid`）、扫描可见唯一广播名、免口令构建下裸 `hello` 能进入已认证态并执行 `status`（带口令构建则用 `hello <HID_TOKEN>`）。
+
+注记（t0154 真机验证，2026-12-10）：验收板 USB 挂 Mac 期间广播被抑制（配对窗内扫描零 `AI Fei-*`，结论与 t0152/t0155 一致），手机首屏选板链路已真机走通授权弹窗（允许→扫描执行→空结果如实回显；始终拒绝→永久拒绝回显并跳系统权限页），但无候选可列时 `createBond` 配对与建连未在真机执行；扫码路径因无板面 QR 贴纸未实测（载荷解析由 JVM 用例锁定）。脱离 USB 后的广播可见性、选板/扫码配对与加密主人链路裸 `hello` 统一在 t0164 补验。
