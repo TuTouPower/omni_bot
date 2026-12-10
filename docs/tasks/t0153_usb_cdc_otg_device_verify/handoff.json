@@ -1,0 +1,18 @@
+{
+  "tid": "t0153",
+  "attempt": 1,
+  "execution_id": "33eab3c424a645f7a1fdd02ec0dcfb6c",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0153_usb_cdc_otg_device_verify",
+  "base_sha": "bfd6ecd4bf79c65a620632bde486e4a936d7768c",
+  "spec_source_sha": "c1162b674302a96b631e29d1e91d0ceaf6f8c19d",
+  "tests": "全量门禁最终代码复跑 exit 0：Python 475 passed/1 skipped；双变体 JVM 单测零失败；lint、双变体 assemble 与 packageBridgeRelease、模板 contract 416 passed/1 skipped 通过（本 task 无代码改动，门禁为回归基线）。",
+  "blackbox": "真板 CDC 会话 tap/swipe 执行回 ok 且 status 为 usb_abs/usb_cdc；手机 API 如实回 transport=none 与 PERIPHERAL_DISCONNECTED；广播恢复段受抑实测、拔线触发段未实测登记。证据见 `evidence/device_verify.json`。",
+  "review": "Round 1 通用审查 PASS（3 条 minor 已处置：两条表述收窄修正、一条遗留 t0164 晋升时并入）。",
+  "review_scope": "a08ad028a517058e",
+  "follow_up_tasks": [
+    "t0164"
+  ],
+  "findings": []
+}

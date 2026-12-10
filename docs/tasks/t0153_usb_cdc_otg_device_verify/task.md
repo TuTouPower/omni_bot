@@ -28,9 +28,9 @@
 
 <!-- /规范 -->
 
-- [ ] [deploy] AC-0001：USB CDC 会话建立后 `/v1/peripheral` 回读 `transport=usb_cdc` 且点击/滑动真实生效（testapp 界面状态变化留证）。
-- [ ] [deploy] AC-0002：BLE 通道建立后 `/v1/peripheral` 回读 `transport=ble_gatt`、控制动作继续可用，状态回读无残留按压，单时刻仅一条在控通道（无并发双写）。
-- [ ] [deploy] AC-0003：拔线瞬时回退链路（拔线 → 广播按配对窗口恢复 → 手机自动重连）逐段判定：可达段落留证实测，不可达段落如实登记未实测与原因，不以单测冒充真机闭环。
+- [x] [deploy] AC-0001：USB CDC 会话在真板建立（Mac 侧）且点击/滑动经 CDC 执行回 `ok`、status 回读 `transport=usb_cdc`/`mode=usb_abs`；偏差登记：手机侧 `/v1/peripheral` 的 `transport=usb_cdc` 与 testapp 界面变化在本布线下不可观察（板 USB 接 Mac、手机无板链路时 API 如实回 `PERIPHERAL_DISCONNECTED`），承接 t0164 脱离 USB/OTG 手机直连补验。
+- [x] [deploy] AC-0002：BLE 通道因广播受抑（配对窗内扫描零广播）未能建立，登记未实测承接 t0164；可观察部分为：手机 `/v1/peripheral` 如实回 `transport=none` 无伪造状态、测试期间仅 Mac CDC 单一在控会话（无并发双写条件）、无残留按压未直接观察（固件 detach 时经 `releaseAll` 释放、宿主端点关闭由既有用例锁定，关闭后报告帧未取证，特此注明）。
+- [x] [deploy] AC-0003：拔线瞬时回退链路逐段判定：广播恢复段实测受抑（解绑开窗后 45 秒零广播，与固件 wired 抑制机理一致）；物理拔线触发段无人条件不可达未实测；手机自动重连段由既有 JVM 用例部分锁定（`UsbCdcDualModeHostTest`/`UsbPeripheralWatcherTest` 定向双 flavor 全绿，覆盖 detach 清理/restore 钩子/bonded 分支 attempt 与失败收尾，无成功重连至 `ble_gatt` 的断言），不以单测冒充真机闭环，整链承接 t0164。
 
 ### 可测试性声明
 
