@@ -44,6 +44,8 @@ class OpenApiServerTest {
         var onFinished: ((ApiTaskResult) -> Unit)? = null
         var onFollowUp: ((ApiTaskResult) -> Unit)? = null
         var nextStartAccepted = true
+        var followUpAccepted = true
+        var expiredFlag = false
         var atomicCalls = 0
         var stops = 0
         var saved: AgentConfig? = null
@@ -72,10 +74,13 @@ class OpenApiServerTest {
         }
 
         override fun submitFollowUp(answer: String, onFinished: (ApiTaskResult) -> Unit): Boolean {
+            if (!followUpAccepted) return false
             this.onFollowUp = onFinished
             busy = true
             return true
         }
+
+        override fun wasIrreversibleConfirmationExpired(): Boolean = expiredFlag
 
         override fun stopAll(): Long {
             stops++
@@ -866,6 +871,50 @@ class OpenApiServerTest {
         assertEquals(200, jpeg.first)
         assertEquals("image/jpeg", jpeg.third)
         assertEquals(3, jpeg.second.length)
+    }
+
+    @Test
+    fun `reply after irreversible confirmation expiry terminalizes task as blocked_decision`() {
+        // t0162：续跑被拒且过期标记为真时任务终态化（t0112 f0012 直达）
+        val runtime = FakeRuntime()
+        val (port, _) = startServer(runtime)
+        val taskId = JSONObject(
+            request(port, "POST", "/v1/tasks", """{"goal":"删除旧文件"}""").second,
+        ).getString("task_id")
+        runtime.finish("ask_user", "尚未得到你的明确授权")
+
+        runtime.followUpAccepted = false
+        runtime.expiredFlag = true
+        val replied = request(port, "POST", "/v1/tasks/$taskId/reply", """{"answer":"确认删除"}""")
+        assertEquals(409, replied.first)
+
+        val task = JSONObject(request(port, "GET", "/v1/tasks/$taskId").second)
+        assertEquals("blocked_decision", task.getString("status"))
+        assertEquals("不可逆操作确认已过期", task.getString("blocked_reason"))
+        assertFalse(task.isNull("finished_at_ms"))
+    }
+
+    @Test
+    fun `reply busy rejection keeps ask_user retryable when not expired`() {
+        // t0162：忙碌等拒绝不终态化，任务保留 ask_user 可重试（t0112 f0012 直达）
+        val runtime = FakeRuntime()
+        val (port, _) = startServer(runtime)
+        val taskId = JSONObject(
+            request(port, "POST", "/v1/tasks", """{"goal":"打开表单"}""").second,
+        ).getString("task_id")
+        runtime.finish("ask_user", "请确认城市")
+
+        runtime.followUpAccepted = false
+        runtime.expiredFlag = false
+        val rejected = request(port, "POST", "/v1/tasks/$taskId/reply", """{"answer":"北京"}""")
+        assertEquals(409, rejected.first)
+        val asking = JSONObject(request(port, "GET", "/v1/tasks/$taskId").second)
+        assertEquals("ask_user", asking.getString("status"))
+        assertEquals("请确认城市", asking.getString("pending_question"))
+
+        runtime.followUpAccepted = true
+        val retried = request(port, "POST", "/v1/tasks/$taskId/reply", """{"answer":"北京"}""")
+        assertEquals(202, retried.first)
     }
 
     @Test

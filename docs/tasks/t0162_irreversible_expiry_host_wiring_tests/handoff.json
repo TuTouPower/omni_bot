@@ -1,0 +1,16 @@
+{
+  "tid": "t0162",
+  "attempt": 1,
+  "execution_id": "049242111a704062a8127d8c036e5cc2",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0162_irreversible_expiry_host_wiring_tests",
+  "base_sha": "b96323fba4ea33cb1542dbe5a61d768dcd93c7c9",
+  "spec_source_sha": "6d4b63c65384af76eeb21a83504cd48c2f606253",
+  "tests": "新增宿主直达 4 例 + 控制器分流 2 例定向通过；全量 `test_cmd` 收尾复跑",
+  "blackbox": "不适用（宿主接线纯逻辑测试，离线可测）",
+  "review": "full 级 Round 1 双路 PASS 零 finding（code+test）",
+  "review_scope": "63733d43fa523bea",
+  "follow_up_tasks": [],
+  "findings": []
+}
