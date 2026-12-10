@@ -1,0 +1,16 @@
+{
+  "tid": "t0161",
+  "attempt": 1,
+  "execution_id": "4d2704cab6314b039cf54ebcd96f14b6",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0161_speech_negation_edge_cases",
+  "base_sha": "ce938210050ac32c163c397ad53fb914728fd57f",
+  "spec_source_sha": "6d4b63c65384af76eeb21a83504cd48c2f606253",
+  "tests": "`ScreenTextFenceTest` 定向通过（含新增两组构造与全部既有管辖用例）；全量 `test_cmd` 收尾复跑",
+  "blackbox": "不适用（语音净化纯逻辑，离线可测；真机 TTS 属 t0169 段）",
+  "review": "full 级 Round 1 code f0001 已修、test PASS，Round 2 复审后 finish",
+  "review_scope": "e0193c7d18216973",
+  "follow_up_tasks": [],
+  "findings": []
+}

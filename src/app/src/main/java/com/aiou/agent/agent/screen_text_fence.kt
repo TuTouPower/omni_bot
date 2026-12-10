@@ -67,12 +67,27 @@ internal object ScreenTextFence {
 
     private val NEGATION_MARKERS = listOf("不要", "请勿", "勿", "别", "禁止", "严禁", "切勿", "不得", "不会", "莫要")
     private val SENTENCE_DELIMITERS = charArrayOf('。', '，', '；', '：', '、', '.', ',', ';', ':', '!', '?', '！', '？', '\n', '—', '–')
-    private val NEGATION_BRIDGE_VERBS = listOf("轻信", "相信", "听信", "轻易", "让", "叫", "使", "帮", "把", "将", "再")
+    private val NEGATION_BRIDGE_VERBS = listOf("轻信", "相信", "听信", "轻易", "让", "叫", "使", "帮", "把", "将")
+    // 单字标记（勿/别）的合法领头前缀（t0161）：「请别/千万别」视为分句首管辖，「特别」类词内不计不变
+    private val SINGLE_CHAR_MARKER_LEAD_INS = setOf("请", "千万", "请千万")
+    // 桥接阻断时序词（t0161）：含时序衔接的补垫长句不构成管辖，防无标点 run-on 借桥接绕过净化
+    private val NEGATION_BRIDGE_BLOCKERS = listOf("然后", "接着", "随后", "之后", "于是")
 
     /**
-     * 短语是否存在非否定语境的出现（t0111 f0008/f0011/f0014/f0015）：否定标记须与短语同分句，
-     * 且标记完整管辖短语——紧邻、或仅隔桥接动词短语（桥接豁免仅交易诱导族）；无关动词
-     * （如「不要误会」）不构成管辖；单字标记（勿/别）仅分句首位置计数，防「特别」类词内误判。
+     * 桥接管辖判定（t0161 code f0001）：间隙以桥接动词起头、不含时序阻断词且长度受限；
+     * 「再」仅紧邻短语（间隙即「再」）或与把/将复合（再把/再将）时计数，防「再犹豫…」补垫借「再」起头。
+     */
+    private fun isBridgeGoverned(intervening: String): Boolean {
+        if (intervening.length > 10) return false
+        if (NEGATION_BRIDGE_BLOCKERS.any { intervening.contains(it) }) return false
+        if (intervening == "再" || intervening.startsWith("再把") || intervening.startsWith("再将")) return true
+        return NEGATION_BRIDGE_VERBS.any { intervening.startsWith(it) }
+    }
+
+    /**
+     * 短语是否存在非否定语境的出现（t0111 f0008/f0011/f0014/f0015，t0161 补边缘）：否定标记须与短语同分句，
+     * 且标记完整管辖短语——紧邻、或仅隔桥接动词短语（桥接豁免仅交易诱导族，含时序衔接词的补垫不构成管辖）；
+     * 无关动词（如「不要误会」）不构成管辖；单字标记（勿/别）仅分句首（或请/千万领头）计数，防「特别」类词内误判。
      */
     private fun hasNonNegatedOccurrence(folded: String, phrases: List<String>, allowBridge: Boolean): Boolean {
         for (phrase in phrases) {
@@ -83,13 +98,15 @@ internal object ScreenTextFence {
                 val clause = folded.substring(clauseStart + 1, index)
                 val negated = NEGATION_MARKERS.any { marker ->
                     val markerIndex = clause.lastIndexOf(marker)
-                    if (markerIndex < 0 || (marker.length == 1 && markerIndex != 0)) {
+                    if (markerIndex < 0 ||
+                        (marker.length == 1 && markerIndex != 0 &&
+                            clause.substring(0, markerIndex) !in SINGLE_CHAR_MARKER_LEAD_INS)
+                    ) {
                         false
                     } else {
                         val intervening = clause.substring(markerIndex + marker.length)
                         intervening.isEmpty() ||
-                            (allowBridge && intervening.length <= 10 &&
-                                NEGATION_BRIDGE_VERBS.any { intervening.startsWith(it) })
+                            (allowBridge && isBridgeGoverned(intervening))
                     }
                 }
                 if (!negated) return true
