@@ -82,14 +82,17 @@ internal fun buildUiSnapshot(
         CallScreenDetector.detectCallBannerRegions(windows, active, screenWidth, screenHeight)
     }
     val editableFields = appWindows
-        .flatMap { it.nodes }
-        .filter { it.editable && (allowProtectedFields || !it.password) }
-        .map { node ->
-            EditableFieldState(
-                text = node.actualText,
-                focused = node.focused,
-                bounds = boundsToNormalizedRect(node.bounds, screenWidth, screenHeight),
-            )
+        .flatMap { win ->
+            win.nodes
+                .filter { it.editable && (allowProtectedFields || !it.password) }
+                .map { node ->
+                    EditableFieldState(
+                        // 自身窗口编辑值脱敏（t0113）：可编辑字段真实文本不进入快照。
+                        text = if (AgentPackages.isSelfPackage(win.packageName)) "***" else node.actualText,
+                        focused = node.focused,
+                        bounds = boundsToNormalizedRect(node.bounds, screenWidth, screenHeight),
+                    )
+                }
         }
     val clickableTargets = appWindows
         .flatMap { it.nodes }

@@ -385,6 +385,196 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    if (scenario == "dual_ble_report_map_dual_finger_pages") {
+        // t0148_test_f0003: the BLE descriptor's second Finger collection must
+        // reset Usage Page to Digitizers (0x0D) after slot 0 X/Y switched it to
+        // Generic Desktop, mirroring the USB descriptor guard.
+        setup();
+        usb_mounted = false;
+        pairPhone(1);
+        loop();
+        const auto &map = ble_sdk::report_map_bytes;
+        CHECK(!map.empty());
+        const auto findNth = [&map](uint8_t first, uint8_t second, size_t nth) -> int {
+            size_t seen = 0;
+            for (size_t i = 0; i + 1 < map.size(); i++) {
+                if (map[i] == first && map[i + 1] == second) {
+                    if (seen == nth) return (int)i;
+                    seen++;
+                }
+            }
+            return -1;
+        };
+        // Digitizers page sets in the touch collection: app collection start,
+        // slot-1 reset, Contact Count = 3; Tip Switch usages = 2 (one per slot).
+        CHECK(findNth(0x05, 0x0D, 0) >= 0);
+        CHECK(findNth(0x05, 0x0D, 1) >= 0);
+        CHECK(findNth(0x05, 0x0D, 2) >= 0);
+        CHECK(findNth(0x05, 0x0D, 3) == -1);
+        CHECK(findNth(0x09, 0x42, 0) >= 0);
+        CHECK(findNth(0x09, 0x42, 1) > findNth(0x05, 0x0D, 1));
+        CHECK(findNth(0x09, 0x42, 2) == -1);
+        CHECK(findNth(0x09, 0x51, 1) > findNth(0x05, 0x0D, 1));
+        return 0;
+    }
+    if (scenario == "dual_pinch_ble_abs_and_bounds") {
+        setup();
+        usb_mounted = false;
+        pairPhone(1);
+        loop();
+        const uint32_t link = bleHid.ownerLink();
+        CHECK(hidReady());
+        const auto slotX = [](const std::array<uint8_t, 13> &r, bool second) {
+            const size_t at = second ? 8 : 2;
+            return (uint16_t)(r[at] | (r[at + 1] << 8));
+        };
+
+        // Pinch out: both tips down, symmetric around the center, spacing widens, clean lift.
+        ble_sdk::touch_reports.clear();
+        CHECK(runGattCommand(aiou::parseCommand("pinch 16384 12000 2000 5000 360").command, "1", link) == "ok");
+        CHECK(ble_sdk::touch_reports.size() >= 3);
+        const auto &first = ble_sdk::touch_reports.front();
+        CHECK((first[0] & 1) == 1 && (first[6] & 1) == 1 && first[12] == 2);
+        CHECK(slotX(first, false) == 14384 && slotX(first, true) == 18384);
+        CHECK(slotX(first, false) + slotX(first, true) == 32768);
+        const auto &lastDown = ble_sdk::touch_reports[ble_sdk::touch_reports.size() - 2];
+        CHECK((lastDown[0] & 1) == 1 && (lastDown[6] & 1) == 1 && lastDown[12] == 2);
+        CHECK(slotX(lastDown, false) == 11384 && slotX(lastDown, true) == 21384);
+        const auto &lift = ble_sdk::touch_reports.back();
+        CHECK((lift[0] & 1) == 0 && (lift[6] & 1) == 0 && lift[12] == 0);
+        CHECK(!touch_pressed && !touch2_pressed);
+        checkReleased();
+
+        // Pinch in: spacing narrows from 10000 to 4000.
+        ble_sdk::touch_reports.clear();
+        CHECK(runGattCommand(aiou::parseCommand("pinch 16384 12000 5000 2000 360").command, "2", link) == "ok");
+        CHECK(slotX(ble_sdk::touch_reports.front(), true) - slotX(ble_sdk::touch_reports.front(), false) == 10000);
+        CHECK(slotX(ble_sdk::touch_reports[ble_sdk::touch_reports.size() - 2], true) -
+                  slotX(ble_sdk::touch_reports[ble_sdk::touch_reports.size() - 2], false) ==
+              4000);
+        checkReleased();
+
+        // Edge clamp: center near the corner clamps each contact into 0..32767, never overflows.
+        ble_sdk::touch_reports.clear();
+        CHECK(runGattCommand(aiou::parseCommand("pinch 100 100 3000 6000 240").command, "3", link) == "ok");
+        CHECK(slotX(ble_sdk::touch_reports.front(), false) == 0);
+        CHECK(slotX(ble_sdk::touch_reports.front(), true) == 3100);
+        CHECK(slotX(ble_sdk::touch_reports[ble_sdk::touch_reports.size() - 2], false) == 0);
+        CHECK(slotX(ble_sdk::touch_reports[ble_sdk::touch_reports.size() - 2], true) == 6100);
+        checkReleased();
+
+        // Invalid pinch parameters are rejected at parse time with zero reports.
+        CHECK(!aiou::parseCommand("pinch 32768 100 100 200 300").ok);
+        CHECK(!aiou::parseCommand("pinch 100 100 20000 100 300").ok);
+        CHECK(!aiou::parseCommand("pinch 100 100 100 200 50").ok);
+        CHECK(!aiou::parseCommand("pinch 100 100 100 200").ok);
+        return 0;
+    }
+    if (scenario == "dual_pinch_reset_interrupts_both_contacts") {
+        setup();
+        usb_mounted = false;
+        pairPhone(1);
+        ble_sdk::writeControl(std::string("hello ") + HID_TOKEN);
+        loop();
+        CHECK(ble_sdk::control_replies.back() == "ok hello");
+        bool resetQueued = false;
+        on_delay = [&] {
+            if (!resetQueued && touch2_pressed) {
+                resetQueued = true;
+                ble_sdk::writeControl("3 move 10 5");
+                ble_sdk::writeControl("2 reset");
+            }
+        };
+        ble_sdk::touch_reports.clear();
+        ble_sdk::writeControl("1 pinch 16384 12000 2000 6000 5000");
+        loop();
+        on_delay = {};
+        CHECK(resetQueued);
+        CHECK(ble_sdk::control_replies[1] == "3 err gesture busy");
+        CHECK(ble_sdk::control_replies[2] == "2 ok");
+        CHECK(ble_sdk::control_replies[3] == "1 err gesture interrupted");
+        CHECK(!touch_pressed && !touch2_pressed);
+        CHECK(!ble_sdk::touch_reports.empty());
+        CHECK((ble_sdk::touch_reports.back()[0] & 1) == 0);
+        CHECK((ble_sdk::touch_reports.back()[6] & 1) == 0);
+        checkReleased();
+        return 0;
+    }
+    if (scenario == "dual_pinch_and_drag_ble_rel_rejected") {
+        setup();
+        usb_mounted = false;
+        pairPhone(1);
+        loop();
+        const uint32_t link = bleHid.ownerLink();
+        CHECK(runGattCommand(aiou::parseCommand("ble_mode rel").command, "1", link) == "ok");
+        ble_sdk::touch_reports.clear();
+        const size_t sentBefore = ble_sdk::sent;
+        CHECK(runGattCommand(aiou::parseCommand("pinch 16384 12000 2000 5000 300").command, "2", link) ==
+              "err absolute commands require absolute mode");
+        CHECK(runGattCommand(aiou::parseCommand("drag 4000 10000 24000 10000 450 600").command, "3", link) ==
+              "err absolute commands require absolute mode");
+        CHECK(ble_sdk::sent == sentBefore);
+        CHECK(ble_sdk::touch_reports.empty());
+        checkReleased();
+        return 0;
+    }
+    if (scenario == "dual_drag_ble_abs_no_lift") {
+        setup();
+        usb_mounted = false;
+        pairPhone(1);
+        loop();
+        const uint32_t link = bleHid.ownerLink();
+        CHECK(hidReady());
+        const auto slotX = [](const std::array<uint8_t, 13> &r) { return (uint16_t)(r[2] | (r[3] << 8)); };
+
+        ble_sdk::touch_reports.clear();
+        const uint32_t dragStart = clock_ms;
+        CHECK(runGattCommand(aiou::parseCommand("drag 4000 10000 24000 10000 450 600").command, "1", link) ==
+              "ok");
+        CHECK(clock_ms - dragStart >= 450 + 600);
+        CHECK(ble_sdk::touch_reports.size() >= 4);
+        // First frame: tip down at the start point.
+        CHECK((ble_sdk::touch_reports.front()[0] & 1) == 1);
+        CHECK(slotX(ble_sdk::touch_reports.front()) == 4000);
+        // Every frame except the final lift keeps Tip Switch=1 (no mid-drag lift).
+        for (size_t i = 1; i + 1 < ble_sdk::touch_reports.size(); i++) {
+            CHECK((ble_sdk::touch_reports[i][0] & 1) == 1);
+            CHECK(slotX(ble_sdk::touch_reports[i]) >= slotX(ble_sdk::touch_reports[i - 1]));
+        }
+        const auto &lastDown = ble_sdk::touch_reports[ble_sdk::touch_reports.size() - 2];
+        CHECK((lastDown[0] & 1) == 1 && slotX(lastDown) == 24000);
+        CHECK((ble_sdk::touch_reports.back()[0] & 1) == 0);
+        checkReleased();
+
+        // Defaults-only form parses (4 args); execution defaults are covered in JVM tests.
+        CHECK(aiou::parseCommand("drag 1 2 3 4").ok);
+        CHECK(!aiou::parseCommand("drag 1 2 3").ok);
+        CHECK(!aiou::parseCommand("drag 1 2 3 32768").ok);
+        CHECK(!aiou::parseCommand("drag 1 2 3 4 5001").ok);
+        CHECK(!aiou::parseCommand("drag 1 2 3 4 100 50").ok);
+        return 0;
+    }
+    if (scenario == "usb_pinch_and_drag_reports") {
+        setup();
+        usb_mounted = false;
+        pairPhone(1);
+        loop();
+        const uint32_t link = bleHid.ownerLink();
+        usb_mounted = true;
+        loop();
+        CHECK(hidReady());
+        CHECK(runGattCommand(aiou::parseCommand("pinch 16384 12000 2000 5000 240").command, "1", link) == "ok");
+        CHECK(usb_abs_x == 11384 && usb_abs_x2 == 21384);
+        CHECK(usb_abs_y == 12000 && usb_abs_y2 == 12000);
+        CHECK(!usb_touch_pressed && !usb_touch2_pressed);
+        checkReleased();
+
+        CHECK(runGattCommand(aiou::parseCommand("drag 4000 10000 24000 10000 100 240").command, "2", link) == "ok");
+        CHECK(usb_abs_x == 24000 && usb_abs_y == 10000);
+        CHECK(!usb_touch_pressed && !usb_touch2_pressed);
+        checkReleased();
+        return 0;
+    }
     if (scenario == "dual_ble_mode_switch_and_usb_hotplug_release") {
         setup();
         usb_mounted = false;

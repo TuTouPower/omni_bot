@@ -1,0 +1,31 @@
+{
+  "device": "Meizu 20, bridge APK built from t0151 tree installed -r, API via adb forward 8765",
+  "media": {
+    "upload": "POST /v1/media image/jpeg 211B -> {media_id:8983, size_bytes:211, content_uri:content://media/external/images/media/8983}",
+    "list": "GET /v1/media?limit=5 -> scope=app_written_only, item t0151_test.jpg present (newest first)",
+    "download_sha256": "9ceed8e5d583444bb0bd5ca4ba2de249ff58c3212f3eaf1f4a691726b8f4fc04 (matches uploaded bytes)",
+    "delete": "DELETE -> ok; subsequent GET -> 404",
+    "bad_mime": "text/plain -> 400 UNSUPPORTED_MEDIA_TYPE"
+  },
+  "notifications": {
+    "before_grant": "GET /v1/notifications -> permission_granted=false []",
+    "grant_path": "secure-settings direct write was pruned by Flyme; granted via system settings UI (通知读取权限 -> 欧宝 switch -> confirmation dialog 允许), snapshot taken before (two pre-existing listeners)",
+    "after_grant": "permission_granted=true; listener initial-load plus live posts visible newest-first",
+    "test_notification": "cmd notification post AiOuTest appears at head of list after posting",
+    "clear": "DELETE /v1/notifications -> cleared=true; filtered GET returns empty",
+    "restore": "listener toggled off via settings UI confirmation; enabled_notification_listeners back to the exact pre-test two components; permission_granted=false again"
+  },
+  "batch": {
+    "request": "launch com.aiou.testapp -> wait 1200 -> tap_element 打开表单页 -> type batchprobe, expect_package=com.aiou.testapp",
+    "result": "completed_steps=2 (launch ok expect matched, wait ok expect matched), stopped_at_index=2 error_code=PERIPHERAL_DISCONNECTED (detail 外设未连接，无法执行指针操作); type step never dispatched; final observation returned with foreground_package=com.aiou.testapp",
+    "note": "tap/type execution needs the board link (board is USB-tethered to the Mac); sequencing, expect check and short-circuit are device-proven, pointer execution itself is covered by JVM executor tests and t0148 board CDC evidence"
+  },
+  "screen": {
+    "status_initial": {"interactive": true, "keyguard_locked": false, "keyguard_secure": true, "keep_awake_enabled": false},
+    "keep_awake_on": "POST keep_awake enabled=true -> dumpsys power shows held SCREEN_BRIGHT_WAKE_LOCK 'aiou:keep_screen_on' ACQUIRE_CAUSES_WAKEUP (Flyme honors wakeup-causing wakelock; UNVERIFIED-SPIKE closed for the wakelock path)",
+    "power_lock": "POST /v1/actions/key power -> mWakefulness=Dozing",
+    "wake_dismiss_false": "POST /v1/screen/wake -> 409 LOCKED_SECURITY_REQUIRED with interactive=true (screen lit, no gesture sent)",
+    "wake_dismiss_true": "same 409 while secure; host never swipes under a secure keyguard",
+    "restore": "keep_awake disabled via API (flag false, held locks list no longer contains aiou:keep_screen_on); device left on the secure lockscreen (swipe variants did not dismiss it this time; fingerprint/PIN unlock remains with the user)"
+  }
+}

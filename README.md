@@ -46,7 +46,7 @@ bash scripts/dev_meizu.sh bridge                    # 安装并启动 bridge 首
 
 ## 开放 API 与风险拦截（可选）
 
-设置页「模型与执行 → 电脑控制」可开启本机 HTTP API，供同一局域网、VPN 或自备穿透网络中的其他 Agent 驱动手机；默认关闭。开启后局域网内零鉴权（不校验 `Authorization`），立即监听 `0.0.0.0:<端口>` 并注册 `_aiou._tcp` mDNS 广播；边界由单机执行互斥、请求体上限、按来源限流与不含请求体的审计日志承担。`bridge` 变体把同一开关放在一屏首屏，关闭即停止监听。全部接口、契约与任务级/原子级选择指南见 [`.agents/skills/omni-bot-api/SKILL.md`](.agents/skills/omni-bot-api/SKILL.md)，人类操作步骤见 [`docs/guides/open_api.md`](docs/guides/open_api.md)。
+设置页「模型与执行 → 电脑控制」可开启本机 HTTP API，供同一局域网、VPN 或自备穿透网络中的其他 Agent 驱动手机；默认关闭。开启后局域网内零鉴权（不校验 `Authorization`），立即监听 `0.0.0.0:<端口>` 并注册 `_aiou._tcp` mDNS 广播；边界由单机执行互斥、请求体上限、按来源限流与不含请求体的审计日志承担。`bridge` 变体把同一开关放在一屏首屏，关闭即停止监听。全部接口、契约与任务级/原子级选择指南见 [`.agents/skills/omni-bot-api/SKILL.md`](.agents/skills/omni-bot-api/SKILL.md)，人类操作步骤见 [`docs/guides/open_api.md`](docs/guides/open_api.md)。给终端用户的外部桌面 Agent 只需拷贝 [`assets/user_skill/omni-bot/`](assets/user_skill/omni-bot/SKILL.md) 一个文件夹（已启用模型自动触发、无 `disable-model-invocation`），电脑零额外安装即可运行随附 `scripts/find_devices.sh|py|ps1` 做 mDNS + 同网段探活双通道发现并按多机群控规范操控。
 
 同一时间仅允许 1 个任务或 1 个原子操作，冲突返回 `409`；只读查询与急停豁免。所有触控仍经 ESP32 外设硬件执行，不申请无障碍手势。
 

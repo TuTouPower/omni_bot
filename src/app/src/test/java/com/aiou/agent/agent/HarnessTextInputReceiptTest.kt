@@ -122,6 +122,7 @@ class HarnessTextInputReceiptTest {
 
         val clipboard = object : ClipboardWriter {
             override fun writeAndReturnFocus(text: String): Boolean = pasteAvailable
+            override fun clearSensitiveResidual(): Boolean = true
         }
         val paster = MouseMenuClipboardPaster(
             clipboardWriter = clipboard,

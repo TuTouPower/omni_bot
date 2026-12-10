@@ -175,7 +175,8 @@ int main(int argc, char **argv) {
   const std::string scenario = argv[1];
 
   const bool isBleRel =
-      scenario.rfind("rel_", 0) == 0 || scenario.rfind("ble_scroll_", 0) == 0;
+      scenario.rfind("rel_", 0) == 0 || scenario.rfind("ble_scroll_", 0) == 0 ||
+      scenario == "rel_pinch_drag_rejected";
   if (isBleRel) {
     initBleRel();
   } else {
@@ -200,6 +201,12 @@ int main(int argc, char **argv) {
         "4 hold 1 2 99\n" + "5 scroll 128 0\n" + "6 move 1 2 0\n" + "7 ping\n");
   } else if (scenario == "valid_tap") {
     run(auth() + "1 tap 100 200\n");
+  } else if (scenario == "pinch_usb") {
+    run(auth() + "1 pinch 16384 12000 2000 5000 240\n");
+  } else if (scenario == "drag_usb") {
+    run(auth() + "1 drag 4000 10000 24000 10000 100 240\n");
+  } else if (scenario == "rel_pinch_drag_rejected") {
+    run(auth() + "1 pinch 16384 12000 2000 5000 240\n2 drag 4000 10000 24000 10000 100 240\n");
   } else if (scenario == "boundary_512_ping") {
     run(auth() + "1 ping" + std::string(506, ' ') + "\n" + "2 ping\n");
   } else if (scenario == "boundary_513_ping") {

@@ -153,15 +153,132 @@ class VlmProtocolTest {
         assertTrue(changedText, changedText.contains("上一步动作后画面是否变化：是"))
     }
 
+    // t0143：旧「截断为期望语义」用例整体替换——越界坐标改为拒绝并类型化回喂，
+    // 不再静默截断到底边误触。保留帧序号/思考透传断言。
     @Test
-    fun `parse clamps coordinates and keeps frame sequence`() {
+    fun `parse rejects out of range tap coordinates and keeps frame sequence`() {
         val content = JSONObject().put("thought", "点击").put("frame_seq", 7).put(
             "action", JSONObject().put("type", "tap").put("x", 1200).put("y", -5)
         )
         val decision = ActionParser.parse(response(content))
-        assertEquals(AgentAction.Tap(1000, 0), decision.action)
+        assertNull(decision.action)
+        assertEquals(ActionErrorCode.COORDINATE_OUT_OF_RANGE, decision.actionError?.code)
         assertEquals(7L, decision.frameSeq)
         assertEquals("点击", decision.thought)
+    }
+
+    @Test
+    fun `coordinate rejection covers all coordinate entry points`() {
+        fun parseAction(action: JSONObject): Decision =
+            ActionParser.parse(response(JSONObject().put("frame_seq", 1).put("action", action)))
+
+        val pixelTap = parseAction(JSONObject().put("type", "tap").put("x", 500).put("y", 1638))
+        assertEquals(ActionErrorCode.COORDINATE_OUT_OF_RANGE, pixelTap.actionError?.code)
+        assertNull(pixelTap.action)
+
+        val longPress = parseAction(JSONObject().put("type", "long_press").put("x", 1200).put("y", 100))
+        assertEquals(ActionErrorCode.COORDINATE_OUT_OF_RANGE, longPress.actionError?.code)
+
+        val typeAction = parseAction(
+            JSONObject().put("type", "type").put("text", "你好").put("x", 1200).put("y", 100),
+        )
+        assertEquals(ActionErrorCode.COORDINATE_OUT_OF_RANGE, typeAction.actionError?.code)
+
+        val swipe = parseAction(
+            JSONObject().put("type", "swipe")
+                .put("x1", 100).put("y1", 200).put("x2", 1200).put("y2", 300),
+        )
+        assertEquals(ActionErrorCode.COORDINATE_OUT_OF_RANGE, swipe.actionError?.code)
+
+        val tapElement = parseAction(
+            JSONObject().put("type", "tap_element").put("target", "@2").put("x", 1200).put("y", 100),
+        )
+        assertEquals(ActionErrorCode.COORDINATE_OUT_OF_RANGE, tapElement.actionError?.code)
+
+        val negative = parseAction(JSONObject().put("type", "tap").put("x", -1).put("y", 100))
+        assertEquals(ActionErrorCode.COORDINATE_OUT_OF_RANGE, negative.actionError?.code)
+
+        val edgeValid = parseAction(JSONObject().put("type", "tap").put("x", 0).put("y", 1000))
+        assertEquals(AgentAction.Tap(0, 1000), edgeValid.action)
+        assertNull(longPress.action)
+        assertNull(typeAction.action)
+        assertNull(swipe.action)
+        assertNull(tapElement.action)
+        assertNull(negative.action)
+        assertNull(pixelTap.action)
+    }
+
+    // t0143 f0001：浮点坐标判界以原始浮点值进行，不先截断；浮点字符串越界同样拒绝。
+    @Test
+    fun `parse rejects fractional out of range coordinates`() {
+        fun parseAction(action: JSONObject): Decision =
+            ActionParser.parse(response(JSONObject().put("frame_seq", 1).put("action", action)))
+
+        val floatTap = parseAction(JSONObject().put("type", "tap").put("x", 1000.9).put("y", 500))
+        assertEquals(ActionErrorCode.COORDINATE_OUT_OF_RANGE, floatTap.actionError?.code)
+        assertNull(floatTap.action)
+
+        val negativeFloat = parseAction(JSONObject().put("type", "tap").put("x", -0.5).put("y", 500))
+        assertEquals(ActionErrorCode.COORDINATE_OUT_OF_RANGE, negativeFloat.actionError?.code)
+
+        val floatString = parseAction(JSONObject().put("type", "tap").put("x", "1638.0").put("y", 500))
+        assertEquals(ActionErrorCode.COORDINATE_OUT_OF_RANGE, floatString.actionError?.code)
+
+        val inRangeFraction = parseAction(JSONObject().put("type", "tap").put("x", 500.9).put("y", 100))
+        assertEquals(AgentAction.Tap(500, 100), inRangeFraction.action)
+    }
+
+    @Test
+    fun `swipe every coordinate and alias keys are range checked`() {
+        fun parseSwipe(action: JSONObject): Decision =
+            ActionParser.parse(response(JSONObject().put("frame_seq", 1).put("action", action)))
+
+        val base = JSONObject().put("type", "swipe").put("x1", 100).put("y1", 200).put("x2", 300).put("y2", 400)
+        val x1Bad = parseSwipe(JSONObject(base.toString()).put("x1", 1200))
+        assertEquals(ActionErrorCode.COORDINATE_OUT_OF_RANGE, x1Bad.actionError?.code)
+        assertNull(x1Bad.action)
+        val y1Bad = parseSwipe(JSONObject(base.toString()).put("y1", -5))
+        assertEquals(ActionErrorCode.COORDINATE_OUT_OF_RANGE, y1Bad.actionError?.code)
+        assertNull(y1Bad.action)
+        val y2Bad = parseSwipe(JSONObject(base.toString()).put("y2", 1001))
+        assertEquals(ActionErrorCode.COORDINATE_OUT_OF_RANGE, y2Bad.actionError?.code)
+        assertNull(y2Bad.action)
+        val alias = JSONObject().put("type", "swipe")
+            .put("start_x", 1200).put("start_y", 200).put("end_x", 300).put("end_y", 400)
+        val aliasBad = parseSwipe(alias)
+        assertEquals(ActionErrorCode.COORDINATE_OUT_OF_RANGE, aliasBad.actionError?.code)
+        assertNull(aliasBad.action)
+        val aliasY = JSONObject().put("type", "swipe")
+            .put("start_x", 100).put("start_y", 200).put("end_x", 300).put("end_y", -1)
+        assertEquals(ActionErrorCode.COORDINATE_OUT_OF_RANGE, parseSwipe(aliasY).actionError?.code)
+    }
+
+    @Test
+    fun `chain action out of range rejects whole decision`() {
+        val content = JSONObject().put("frame_seq", 3).put(
+            "actions",
+            JSONArray()
+                .put(JSONObject().put("type", "tap").put("x", 100).put("y", 200))
+                .put(JSONObject().put("type", "tap").put("x", 1200).put("y", 200))
+                .put(JSONObject().put("type", "tap").put("x", 300).put("y", 200)),
+        )
+        val decision = ActionParser.parse(response(content))
+        assertEquals(ActionErrorCode.COORDINATE_OUT_OF_RANGE, decision.actionError?.code)
+        assertNull(decision.action)
+        assertTrue(decision.actions.isEmpty())
+    }
+
+    @Test
+    fun `long press edge coordinates are valid`() {
+        val decision = ActionParser.parse(
+            response(
+                JSONObject().put("frame_seq", 1).put(
+                    "action",
+                    JSONObject().put("type", "long_press").put("x", 0).put("y", 1000),
+                ),
+            ),
+        )
+        assertEquals(AgentAction.LongPress(0, 1000, AgentAction.LongPress.DEFAULT_LONG_PRESS_MS), decision.action)
     }
 
     @Test
@@ -402,7 +519,7 @@ class VlmProtocolTest {
             },
             feedback = object : AgentFeedback { override fun notify(message: String) = Unit },
             stop = HardStopController(),
-        ).run("JSON直连连发")
+        ).run("JSON直连连发并提交")
 
         assertEquals(LocalAgentRuntime.STATUS_FINISHED, result.status)
         assertEquals("JSON连发完成", result.reply)

@@ -209,9 +209,11 @@ data class TextInputReceipt(
         if (readbackPreview != null) {
             val preview = readbackPreview.replace('\n', ' ').take(MAX_PREVIEW_CHARS)
             append("（当前框内文本：「").append(preview).append("」）")
-        } else if (diagnosticNote.isNotBlank()) {
+        }
+        if (diagnosticNote.isNotBlank()) {
+            // 诊断告警（含剪贴板残留清空失败）不被预览遮蔽（t0113）。
             append("（").append(diagnosticNote).append("）")
-        } else {
+        } else if (readbackPreview == null) {
             val wanted = requestedText.take(20)
             append("（目标文本：「").append(wanted).append("」）")
         }

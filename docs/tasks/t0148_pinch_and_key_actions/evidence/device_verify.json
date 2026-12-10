@@ -1,0 +1,30 @@
+{
+  "board_flash": {
+    "image": "tokenless generic-4M build of t0148 firmware (secrets.h absent during build, restored after)",
+    "app_bin_sha256": "7b1c7e18d49245df096be3383a241a3c911051c20f2cd9c5bdcbe3c7cf9c8e3f",
+    "app_bin_sha256_note": "Round 2 rebuild after descriptor Usage Page fix (second Finger collection resets Digitizers page); reflash verified 4x Hash of data verified and CDC pinch/drag ok again",
+    "method": "segmented direct write preserving NVS (bootloader 0x0, partitions 0x8000, app 0x10000 + 0x200000), 4x Hash of data verified",
+    "cdc_replies": {
+      "bare_hello": "ok hello",
+      "pinch_in": "1 ok (pinch 16384 12000 3000 1500 400)",
+      "pinch_out": "2 ok (pinch 16384 12000 3000 7500 400)",
+      "drag": "3 ok (drag 4000 10000 24000 10000 450 600)",
+      "ota_info_state": "valid",
+      "status": "mode=usb_abs transport=usb_cdc mic=absent ble_paired=false fw_version=0.5.0 ota_slot=app0"
+    }
+  },
+  "phone_keys_real_device": {
+    "device": "Meizu 20 (wireless ADB), bridge APK built from t0148 tree installed -r, API via adb forward 8765",
+    "accessibility": "AiOuAccessibilityService was already enabled before the test; no user setting was changed",
+    "self_app_guard": "with BridgeHomeActivity foreground the API correctly returned 403 RISK_BLOCKED for key actions; retested with com.aiou.testapp foreground",
+    "results": {
+      "volume_up": {"http": 200, "detail": "媒体流音量 30->34（上限 60）"},
+      "volume_down": {"http": 200, "detail": "媒体流音量 34->30（上限 60）"},
+      "recents": {"http": 200, "observed": "topResumedActivity became Flyme QuickstepLauncher (recents host)"},
+      "notifications": {"http": 200, "observed": "notification shade expanded (screenshot inspected locally, not archived to avoid leaking notification contents)"},
+      "power": {"http": 200, "observed": "dumpsys power mWakefulness=Awake -> Dozing after lock; WAKEUP keyevent restored Awake"}
+    },
+    "post_test_device_state": "secure keyguard showing (fingerprint/PIN lockscreen engaged by the power test); swipe/WAKEUP/wm-dismiss-keyguard did not unlock, pending user fingerprint unlock. Wireless ADB and the API server remain reachable while locked."
+  },
+  "deviation": "testapp画板手势页 observation of pinch/double_tap/drag is not reachable in the current wiring: the board is USB-tethered to the Mac so its HID reports land on the Mac host, and BLE advertising is suppressed while USB is mounted (see t0152). Firmware gesture execution on the real board is evidenced by CDC replies above plus host-probe report sequences; testapp observation is deferred to off-USB wiring under t0164."
+}

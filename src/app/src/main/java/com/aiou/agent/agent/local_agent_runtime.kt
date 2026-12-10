@@ -26,7 +26,7 @@ internal class LocalAgentRuntime(
     fun run(goal: String): RunResult {
         val startedAtMs = clockMs()
         logTaskId = runtimeLog?.start(goal, startedAtMs)
-        val session = AgentLoopSession(config.riskGuardEnabled)
+        val session = AgentLoopSession(config.riskGuardEnabled).also { it.originalGoal = goal }
         return try {
             val result = runLoop(goal, session)
             val withLog = logTaskId?.let { result.copy(runtimeLogId = it) } ?: result
@@ -116,6 +116,8 @@ internal class LocalAgentRuntime(
         before: UiSnapshot,
         session: AgentLoopSession,
     ): AgentStepResolution {
+        // 薄帧（t0143）：观察层已强制截图层级，模型凭截图而非稀疏文本猜点；不在回路重试取帧，
+        // 避免破坏稳态帧复用经济性，持续薄帧由停滞/循环熔断兜底收尾。
         val observation = observationRuntime.buildObservation(before, session)
         val decision = decider.decide(goal, frame, observation, memory(), step)
         logTaskId?.let { taskId ->

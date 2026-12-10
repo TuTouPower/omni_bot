@@ -1,0 +1,16 @@
+{
+  "tid": "t0148",
+  "attempt": 1,
+  "execution_id": "f0a9314b1351474ca534f3519a61c3c0",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0148_pinch_and_key_actions",
+  "base_sha": "86dd9cfa094e7f98517325a9fddd7076ef1ab3cb",
+  "spec_source_sha": "c1162b674302a96b631e29d1e91d0ceaf6f8c19d",
+  "tests": "全量门禁最终代码复跑 exit 0：Python 476 passed；双变体 JVM 单测零失败（含新增 PinchDragExecutorTest、PeripheralKeyActionsTest 与 API 新路由用例）；lint、双变体 assemble 与 packageBridgeRelease、模板 contract 416 passed/1 skipped 通过。",
+  "blackbox": "真板 CDC 空口令 pinch 入/出 + drag 回 ok 且 ota_info valid；手机 API 五键实测生效（音量回读、recents 前台、通知栏展开、power 锁屏 engaged）；testapp 画板观察因布线不可达登记偏差承接 t0164。证据见 `evidence/device_verify.json`。",
+  "review": "Round 3 双审 PASS（code/test 均零新 finding）。Round 1 code 轴 critical 描述符缺陷（第二 Finger Usage Page）已修复并双档重建重刷复验，important 契约关闭与音量上限语义、test 轴 usb_touch 迁移与 BLE 双页断言均闭环。",
+  "review_scope": "5130e61352cb8c6a",
+  "follow_up_tasks": [],
+  "findings": []
+}

@@ -1,0 +1,14 @@
+{
+  "device": "Meizu 20 (Android 11+), bridge APK built from t0156 tree installed -r, API via adb forward 8765, no storage permission granted to the app",
+  "uploads": {
+    "pdf": {"name": "t0156_report.pdf", "size_bytes": 355, "sha256": "735a5f6f38794a9c63f5b0ce989041e4a33f809fc6c117ee249467d0fb366a06", "receipt_uri": "content://media/external/downloads/8993"},
+    "zip": {"name": "t0156_bundle.zip", "size_bytes": 125, "sha256": "5bc65ce26bebd536af4bdac07cfa9827662d59b39ab45bc61e2c4b6d29b786ed"},
+    "extensionless": {"name": "t0156_blob", "size_bytes": 1024, "sha256": "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9", "note": "curl default form content-type passed through as declared; absent/unknown type sanitizes to application/octet-stream (host test)"},
+    "same_name": "second upload of t0156_report.pdf stored independently as 't0156_report (1).pdf' (receipt returns actual name)",
+    "big_file_over_media_cap": {"name": "t0156_big60.bin", "size_bytes": 62914560, "sha256": "7280cd2a6c853584f425e84374ff03b65808780be6e14ddbbc441743d2ff49a2", "mime_type": "application/octet-stream", "readback": "content read back via MediaStore content URI, SHA-256 identical"}
+  },
+  "visibility": "content query on MediaStore Downloads lists all uploaded items with sizes; files land in public Download/ without any storage permission grant. Flyme file manager Downloads list was opened and scrolled multiple screens without directly locating the t0156_pic entry, so visibility is evidenced by the provider query + content readback rather than a file-manager screenshot",
+  "interrupted_upload": "raw-socket upload aborted after 1 MiB of a declared 60 MiB: Downloads query shows no t0156_interrupted.bin row (partial entry cleaned, nothing published); /v1/health still 200 afterwards",
+  "concurrent_upload": "slow-drip upload occupying the single file slot: second concurrent upload -> 409 BUSY; /v1/health -> 200 during; bridge /v1/tasks/stop responds immediately with 501 UNSUPPORTED_IN_BRIDGE (bridge edition design, HTTP layer not hung)",
+  "cleanup": "all t0156_* test downloads deleted afterwards (Downloads query back to zero t0156 rows)"
+}

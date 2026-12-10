@@ -62,6 +62,7 @@ enum class ActionErrorCode {
     TOO_MANY_ACTIONS,
     FINISH_NOT_LAST,
     MISSING_TARGET_OR_COORDS,
+    COORDINATE_OUT_OF_RANGE,
     MISSING_SWIPE_PARAMS,
     INVALID_SWIPE_DIRECTION,
     INVALID_SWIPE_MAGNITUDE,
@@ -77,6 +78,7 @@ enum class ActionErrorCode {
     TEXT_INPUT_FAILED,
     LAUNCH_FAILED,
     PERIPHERAL_DISCONNECTED,
+    ACTION_UNSUPPORTED,
     EXECUTION_ABORTED,
     EXECUTION_FAILED,
 }
@@ -268,6 +270,17 @@ internal object SemanticActionResolver {
         toolbox: HarnessToolbox,
         buildResolved: (Int, Int) -> AgentAction,
     ): SemanticResolution {
+        // 兜底越界前置拒绝（t0143 f0004）：与协议层严格口径一致，不因目标命中而短路放行。
+        if ((fallbackX != null && fallbackX !in 0..1000) || (fallbackY != null && fallbackY !in 0..1000)) {
+            return SemanticResolution.Failed(
+                ActionError(
+                    code = ActionErrorCode.COORDINATE_OUT_OF_RANGE,
+                    message = "兜底坐标超出 0..1000 范围（$fallbackX,$fallbackY），已拒绝执行",
+                    hint = "请提供 0..1000 归一化坐标，勿发送截图像素值",
+                    retryable = true,
+                ),
+            )
+        }
         val resolution = toolbox.resolveTarget(target)
         if (resolution is TargetResolution.Ambiguous) return ambiguousTarget(resolution)
         if (resolution is TargetResolution.Matched) {
@@ -280,7 +293,7 @@ internal object SemanticActionResolver {
         }
         if (fallbackX != null && fallbackY != null) {
             return SemanticResolution.Resolved(
-                action = buildResolved(fallbackX.coerceIn(0, 1000), fallbackY.coerceIn(0, 1000)),
+                action = buildResolved(fallbackX, fallbackY),
                 usedCoordinateFallback = true,
             )
         }

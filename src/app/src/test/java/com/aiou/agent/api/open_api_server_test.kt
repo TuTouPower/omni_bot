@@ -56,6 +56,7 @@ class OpenApiServerTest {
         var speakCalls = 0
         var executeStarted: CountDownLatch? = null
         var executeGate: CountDownLatch? = null
+        var uploadStarted: CountDownLatch? = null
         var nextExecuteResult: ExecutionResult? = null
         val localTasks = mutableListOf<JSONObject>()
         val actions = mutableListOf<AgentAction>()
@@ -104,6 +105,22 @@ class OpenApiServerTest {
             executeStarted?.countDown()
             executeGate?.await(5, TimeUnit.SECONDS)
             return nextExecuteResult ?: ExecutionResult(true, "已执行")
+        }
+
+        override fun uploadFile(
+            input: java.io.InputStream,
+            declaredBytes: Long,
+            contentType: String?,
+            fileName: String?,
+        ): ApiFileUploadResult {
+            // 阻塞读尽声明体：供停服断连用例占用在途连接（客户端中途断开则抛错冒泡给上层清理）。
+            uploadStarted?.countDown()
+            val bytes = input.readBytes()
+            return ApiFileUploadResult(
+                ok = true, displayName = fileName.orEmpty(),
+                mimeType = contentType ?: "application/octet-stream",
+                sizeBytes = bytes.size.toLong(), contentUri = "content://media/external/downloads/1",
+            )
         }
 
         override fun peripheralJson(): JSONObject = JSONObject()
@@ -271,16 +288,18 @@ class OpenApiServerTest {
 
         override fun pointerPolicy(): String = pointer
 
-        override fun savePointerPolicy(value: String): Boolean {
+        override fun replacePointerPolicy(value: String): String? {
+            val previous = pointer
             pointer = value
-            return true
+            return previous
         }
 
         override fun themeMode(): String = theme
 
-        override fun saveThemeMode(value: String): Boolean {
+        override fun replaceThemeMode(value: String): String? {
+            val previous = theme
             theme = value
-            return true
+            return previous
         }
 
         override fun applyVoiceSourceMode() {
@@ -956,6 +975,96 @@ class OpenApiServerTest {
         assertTrue(audit.contains("\"status\":413"))
         assertFalse(audit.contains("aaaa"))
         assertTrue(audit.contains("tasks"))
+    }
+
+    @Test
+    fun `media upload declared length over 50MiB is rejected before body read`() {
+        val runtime = FakeRuntime()
+        val (port, _) = startServer(runtime)
+        Socket().use { socket ->
+            socket.connect(java.net.InetSocketAddress("127.0.0.1", port), 2_000)
+            socket.soTimeout = 3_000
+            val head = buildString {
+                append("POST /v1/media HTTP/1.1\r\n")
+                append("Host: 127.0.0.1\r\n")
+                append("Content-Type: image/jpeg\r\n")
+                append("Content-Length: ").append(50L * 1024 * 1024 + 1).append("\r\n")
+                append("Connection: close\r\n\r\n")
+            }
+            socket.getOutputStream().apply {
+                write(head.toByteArray(Charsets.UTF_8))
+                flush()
+            }
+            val raw = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
+            val status = raw.substringBefore("\r\n").split(' ').getOrNull(1)?.toIntOrNull() ?: 0
+            assertEquals(413, status)
+        }
+    }
+
+    @Test
+    fun `file upload declared length over 256MiB is rejected before body read`() {
+        val runtime = FakeRuntime()
+        val (port, _) = startServer(runtime)
+        Socket().use { socket ->
+            socket.connect(java.net.InetSocketAddress("127.0.0.1", port), 2_000)
+            socket.soTimeout = 3_000
+            val head = buildString {
+                append("POST /v1/files HTTP/1.1\r\n")
+                append("Host: 127.0.0.1\r\n")
+                append("Content-Type: application/zip\r\n")
+                append("X-File-Name: big.zip\r\n")
+                append("Content-Length: ").append(256L * 1024 * 1024 + 1).append("\r\n")
+                append("Connection: close\r\n\r\n")
+            }
+            socket.getOutputStream().apply {
+                write(head.toByteArray(Charsets.UTF_8))
+                flush()
+            }
+            val raw = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
+            val status = raw.substringBefore("\r\n").split(' ').getOrNull(1)?.toIntOrNull() ?: 0
+            assertEquals(413, status)
+        }
+    }
+
+    @Test
+    fun `server stop closes in-flight upload connections`() {
+        val runtime = FakeRuntime()
+        runtime.uploadStarted = CountDownLatch(1)
+        val (port, server) = startServer(runtime)
+        Socket().use { socket ->
+            socket.connect(java.net.InetSocketAddress("127.0.0.1", port), 2_000)
+            socket.soTimeout = 3_000
+            val head = buildString {
+                append("POST /v1/files HTTP/1.1\r\n")
+                append("Host: 127.0.0.1\r\n")
+                append("Content-Type: application/octet-stream\r\n")
+                append("X-File-Name: inflight.bin\r\n")
+                append("Content-Length: ").append(10 * 1024 * 1024).append("\r\n")
+                append("Connection: close\r\n\r\n")
+            }
+            socket.getOutputStream().apply {
+                write(head.toByteArray(Charsets.UTF_8))
+                write(byteArrayOf(1, 2, 3))
+                flush()
+            }
+            assertTrue("上传应已进入拷贝", runtime.uploadStarted!!.await(5, TimeUnit.SECONDS))
+            server.stop()
+            val terminated = try {
+                socket.getInputStream().read() == -1
+            } catch (_: java.net.SocketTimeoutException) {
+                false
+            } catch (_: Exception) {
+                true
+            }
+            assertTrue("stop() 应关闭在途连接", terminated)
+        }
+        val refused = try {
+            Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", port), 1_000) }
+            false
+        } catch (_: Exception) {
+            true
+        }
+        assertTrue("stop() 后监听应拒绝新连", refused)
     }
 
     @Test

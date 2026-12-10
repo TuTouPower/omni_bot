@@ -1,0 +1,18 @@
+{
+  "tid": "t0112",
+  "attempt": 1,
+  "execution_id": "51de0c47903047d18fc3833b2b5fca55",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0112_irreversible_action_precheck_gate",
+  "base_sha": "75f2da9d4d497fce658e70a8724ab9e02032432d",
+  "spec_source_sha": "443fff93d373bef0d6ee75f52921582b28255143",
+  "tests": "全量门禁最终代码复跑 exit 0：Python 467 passed；双变体 JVM 单测零失败（含新增 IrreversibleActionGateTest 链级与护栏级全例）；lint、双变体 assemble 与 packageBridgeRelease、模板 contract 416 passed/1 skipped 通过。",
+  "blackbox": "standalone APK 装机存活确认（health `edition=standalone`，风险开关与 API 设置回读正常）；不可逆停手→确认续跑→拒绝终止闭环由 JVM 链级测试锁定（假模型驱动 LocalAgentRuntime 全链），真机任务循环需模型端点连通，未冒充真机闭环。验后已恢复 bridge 版；口径见 `evidence/blackbox_scope.json`。",
+  "review": "Round 4 双审 PASS（code 零新 finding；test 1 条 minor API 分流用例缺口遗留 t0162）。四轮审查中 Round 1/2 的 critical/important 均逐项修复闭环。",
+  "review_scope": "37531feca8f7e3f2",
+  "follow_up_tasks": [
+    "t0162"
+  ],
+  "findings": []
+}

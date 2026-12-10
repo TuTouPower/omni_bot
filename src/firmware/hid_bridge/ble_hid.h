@@ -16,12 +16,18 @@ class BleHid {
 public:
   enum Report : uint8_t { Mouse = 2, Consumer = 3, Touch = 4, TouchMax = 5 };
 
+  // MT Protocol B two-slot report (mirrors the USB AbsMouse layout): slot 0,
+  // slot 1, then Contact Count = active contacts (0..2).
   struct __attribute__((packed)) TouchReport {
-    uint8_t flags;         // bit0 = Tip Switch
-    uint8_t contactId;     // slot/contact identifier (0 for single touch)
-    uint16_t x;            // 0..32767 absolute X
-    uint16_t y;            // 0..32767 absolute Y
-    uint8_t contactCount;  // 1 when reporting slot 0 state
+    uint8_t flags;         // slot 0 bit0 = Tip Switch
+    uint8_t contactId;     // slot 0 identifier (0)
+    uint16_t x;            // slot 0 0..32767 absolute X
+    uint16_t y;            // slot 0 0..32767 absolute Y
+    uint8_t flags2;        // slot 1 bit0 = Tip Switch
+    uint8_t contactId2;    // slot 1 identifier (1)
+    uint16_t x2;           // slot 1 X
+    uint16_t y2;           // slot 1 Y
+    uint8_t contactCount;  // active contacts in this frame (0..2)
   };
 
   bool begin(const std::function<void(BLEServer)> &configureServer = {}) {
@@ -167,6 +173,35 @@ public:
       0xA1, 0x01,        // Collection (Application)
       0x85, Touch,       //   Report ID (Touch)
       0x09, 0x22,        //   Usage (Finger)
+      0xA1, 0x02,        //   Collection (Logical)
+      0x09, 0x42,        //     Usage (Tip Switch)
+      0x15, 0x00,        //     Logical Minimum (0)
+      0x25, 0x01,        //     Logical Maximum (1)
+      0x75, 0x01,        //     Report Size (1)
+      0x95, 0x01,        //     Report Count (1)
+      0x81, 0x02,        //     Input (Data, Var, Abs)
+      0x75, 0x07,        //     Report Size (7)
+      0x95, 0x01,        //     Report Count (1)
+      0x81, 0x03,        //     Input (Const, Var, Abs)
+      0x09, 0x51,        //     Usage (Contact Identifier)
+      0x15, 0x00,        //     Logical Minimum (0)
+      0x26, 0xFF, 0x00,  //     Logical Maximum (255)
+      0x75, 0x08,        //     Report Size (8)
+      0x95, 0x01,        //     Report Count (1)
+      0x81, 0x02,        //     Input (Data, Var, Abs)
+      0x05, 0x01,        //     Usage Page (Generic Desktop)
+      0x09, 0x30,        //     Usage (X)
+      0x09, 0x31,        //     Usage (Y)
+      0x15, 0x00,        //     Logical Minimum (0)
+      0x26, 0xFF, 0x7F,  //     Logical Maximum (32767)
+      0x35, 0x00,        //     Physical Minimum (0)
+      0x46, 0xFF, 0x7F,  //     Physical Maximum (32767)
+      0x75, 0x10,        //     Report Size (16)
+      0x95, 0x02,        //     Report Count (2)
+      0x81, 0x02,        //     Input (Data, Var, Abs)
+      0xC0,              //   End Collection (Logical)
+      0x05, 0x0D,        //   Usage Page (Digitizers) — reset after slot 0 X/Y Generic Desktop
+      0x09, 0x22,        //   Usage (Finger) — slot 1 for pinch
       0xA1, 0x02,        //   Collection (Logical)
       0x09, 0x42,        //     Usage (Tip Switch)
       0x15, 0x00,        //     Logical Minimum (0)
@@ -405,7 +440,7 @@ public:
     const uint8_t neutral[kMaxReportBytes] = {};
     const bool mouseReleased = neutralize(Mouse, handle, neutral, sizeof(hid_mouse_report_t));
     const bool consumerReleased = neutralize(Consumer, handle, neutral, sizeof(uint16_t));
-    const TouchReport neutralTouch{0, 0, 0, 0, 1};
+    const TouchReport neutralTouch{0, 0, 0, 0, 0, 1, 0, 0, 0};
     const bool touchReleased = !reports_[Touch].isSubscribed(handle) ||
         neutralize(Touch, handle, reinterpret_cast<const uint8_t *>(&neutralTouch),
                    sizeof(TouchReport));
@@ -526,22 +561,58 @@ public:
     send(0x01);
   }
   void release() {
-    if (!pressed_) return;
+    if (!pressed_ && !pressed2_) return;
     pressed_ = false;
+    pressed2_ = false;
     send(0x00);
   }
-  void clear() { pressed_ = false; }
-  bool pressed() const { return pressed_; }
+  // Two-finger pinch frame: both contacts down at the given positions.
+  void pressTwo(long x0, long y0, long x1, long y1) {
+    x_ = static_cast<uint16_t>(constrain(x0, 0, FULL));
+    y_ = static_cast<uint16_t>(constrain(y0, 0, FULL));
+    x2_ = static_cast<uint16_t>(constrain(x1, 0, FULL));
+    y2_ = static_cast<uint16_t>(constrain(y1, 0, FULL));
+    pressed_ = true;
+    pressed2_ = true;
+    sendTwo();
+  }
+  void moveTwo(long x0, long y0, long x1, long y1) {
+    if (!pressed2_) return;
+    x_ = static_cast<uint16_t>(constrain(x0, 0, FULL));
+    y_ = static_cast<uint16_t>(constrain(y0, 0, FULL));
+    x2_ = static_cast<uint16_t>(constrain(x1, 0, FULL));
+    y2_ = static_cast<uint16_t>(constrain(y1, 0, FULL));
+    sendTwo();
+  }
+  void releaseTwo() {
+    if (!pressed_ && !pressed2_) return;
+    pressed_ = false;
+    pressed2_ = false;
+    sendTwo();
+  }
+  void clear() { pressed_ = false; pressed2_ = false; }
+  bool pressed() const { return pressed_ || pressed2_; }
 
 private:
   void send(uint8_t flags) {
-    const BleHid::TouchReport report{flags, 0, x_, y_, 1};
+    const BleHid::TouchReport report{flags, 0, x_, y_,
+                                     static_cast<uint8_t>(pressed2_ ? 1 : 0), static_cast<uint8_t>(1), x2_, y2_,
+                                     static_cast<uint8_t>((pressed_ ? 1 : 0) + (pressed2_ ? 1 : 0))};
+    hid_.send(BleHid::Touch, &report, sizeof(report));
+  }
+  void sendTwo() {
+    const BleHid::TouchReport report{static_cast<uint8_t>(pressed_ ? 1 : 0), static_cast<uint8_t>(0), x_, y_,
+                                     static_cast<uint8_t>(pressed2_ ? 1 : 0), static_cast<uint8_t>(1), x2_, y2_,
+                                     static_cast<uint8_t>((pressed_ ? 1 : 0) + (pressed2_ ? 1 : 0))};
     hid_.send(BleHid::Touch, &report, sizeof(report));
   }
   BleHid &hid_;
   uint16_t x_ = 0;
   uint16_t y_ = 0;
+  uint16_t x2_ = 0;
+  uint16_t y2_ = 0;
   bool pressed_ = false;
+  bool pressed2_ = false;
 };
 
 class BleConsumer {

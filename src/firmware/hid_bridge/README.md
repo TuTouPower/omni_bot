@@ -130,6 +130,8 @@ Commands:
 |`home`|move pointer to top-left corner (`usb_abs` absolute jump or paced relative homing in `ble_rel`)|
 |`abs X Y`|absolute position, 0–32767 (`usb_abs` / `ble_abs` only; rejected in `ble_rel`)|
 |`tap X Y`|direct tap (`usb_abs` / `ble_abs` only; rejected in `ble_rel`)|
+|`pinch CX CY HALF_START HALF_END DURATION`|two-finger pinch around center (`usb_abs` / `ble_abs` only; rejected in `ble_rel`); half-spacings 0–16383 axis units, end\<start zooms in, end>start zooms out, duration 100–5000 ms; contacts clamp into 0..32767|
+|`drag X1 Y1 X2 Y2 [PREHOLD_MS] [DURATION_MS]`|continuous-contact drag (`usb_abs` / `ble_abs` only; rejected in `ble_rel`): press at start, hold still for PREHOLD_MS (default 450), glide to target over DURATION_MS (default 600) without lifting, settle, release|
 |`swipe X1 Y1 X2 Y2 [duration]`|press, glide, release (`usb_abs` / `ble_abs` only; rejected in `ble_rel`)|
 |`hold X Y [ms]`|press and hold at a point, auto-release (`usb_abs` / `ble_abs` only; rejected in `ble_rel`)|
 |`move DX DY [step]`|relative move|

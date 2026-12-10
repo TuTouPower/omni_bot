@@ -1,5 +1,7 @@
 package com.aiou.agent.agent
 
+import com.aiou.agent.agent.LocalAgentRuntime.Companion.STATUS_ASK_USER
+import com.aiou.agent.agent.LocalAgentRuntime.Companion.STATUS_BLOCKED_DECISION
 import com.aiou.agent.agent.LocalAgentRuntime.Companion.STATUS_BLOCKED_EXECUTION
 import com.aiou.agent.agent.LocalAgentRuntime.Companion.STATUS_BLOCKED_RISK
 import com.aiou.agent.agent.LocalAgentRuntime.Companion.STATUS_FINISHED
@@ -85,7 +87,24 @@ internal class AgentActionChain(
     }
 
     private fun evaluateGuardrails(action: AgentAction, after: UiSnapshot, session: AgentLoopSession): AgentStepResolution? =
-        when (val outcome = session.guardrails.evaluateBeforeExecute(action, after)) {
+        when (val outcome = session.guardrails.evaluateBeforeExecute(action, after, session.originalGoal)) {
+            is GuardOutcome.RequestConfirmation -> {
+                feedback.notify(outcome.question, FeedbackCategory.ASK_USER)
+                AgentStepResolution.Terminate(
+                    session.finishWith(STATUS_ASK_USER, reply = outcome.question),
+                )
+            }
+            is GuardOutcome.DeclinedIrreversible -> {
+                val message = "已按你的回复取消${outcome.category.label}操作，任务终止。"
+                feedback.notify(message, FeedbackCategory.FINAL_RESULT)
+                AgentStepResolution.Terminate(
+                    session.finishWith(
+                        STATUS_BLOCKED_DECISION,
+                        reply = message,
+                        blockedReason = outcome.reason,
+                    ),
+                )
+            }
             is GuardOutcome.BlockRiskImmediate -> {
                 feedback.notify(outcome.feedbackMessage, FeedbackCategory.RISK_PAUSE)
                 AgentStepResolution.Terminate(
@@ -192,7 +211,8 @@ internal class AgentActionChain(
             suspiciousText = ActionChaining.textOf(action),
             suspiciousTextIsTypedInput = action is AgentAction.Type,
         )
-        observationRuntime.checkRiskPause(stepRisk, session)?.let { return ChainStepOutcome.ResolveStep(AgentStepResolution.Terminate(it)) }
+        observationRuntime.checkRiskPause(stepRisk, session, deferDeleteLabel = true)
+            ?.let { return ChainStepOutcome.ResolveStep(AgentStepResolution.Terminate(it)) }
 
         ActionChaining.checkMidChainTransition(stepIndex, action, expectedPackage, stepSnap, priorChain)?.let {
             return ChainStepOutcome.AbortAndReadback(it)

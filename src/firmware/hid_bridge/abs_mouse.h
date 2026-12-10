@@ -22,12 +22,20 @@ class AbsMouse : public USBHIDDevice {
   static constexpr uint8_t REPORT_ID_WHEEL = 12;
   static constexpr uint8_t MAX_CONTACTS = 2;
 
+  // MT Protocol B two-slot report: slot 0 then slot 1 (Tip Switch, Contact
+  // Identifier, X, Y each), then Contact Count = active contacts (0..2).
+  // Single-touch traffic keeps slot 1 Tip Switch=0 with Contact Count 1 down /
+  // 0 up; pinch frames report both slots Tip Switch=1 with Contact Count 2.
   struct __attribute__((packed)) TouchReport {
-    uint8_t flags;         // bit 0 = Tip Switch
-    uint8_t contactId;     // single active finger on slot 0
-    uint16_t x;            // 0..32767 absolute X
-    uint16_t y;            // 0..32767 absolute Y
-    uint8_t contactCount;  // 1 when reporting slot 0 state
+    uint8_t flags;         // slot 0 bit 0 = Tip Switch
+    uint8_t contactId;     // slot 0 identifier (0)
+    uint16_t x;            // slot 0 0..32767 absolute X
+    uint16_t y;            // slot 0 0..32767 absolute Y
+    uint8_t flags2;        // slot 1 bit 0 = Tip Switch
+    uint8_t contactId2;    // slot 1 identifier (1)
+    uint16_t x2;           // slot 1 X
+    uint16_t y2;           // slot 1 Y
+    uint8_t contactCount;  // active contacts in this frame (0..2)
   };
 
   struct __attribute__((packed)) WheelReport {
@@ -44,6 +52,33 @@ class AbsMouse : public USBHIDDevice {
     x_ = static_cast<uint16_t>(constrain(x, 0, FULL));
     y_ = static_cast<uint16_t>(constrain(y, 0, FULL));
     if (pressed_) sendTouch(0x01);
+  }
+
+  // Two-finger pinch frame: both contacts down at the given positions.
+  void pressTwo(long x0, long y0, long x1, long y1) {
+    x_ = static_cast<uint16_t>(constrain(x0, 0, FULL));
+    y_ = static_cast<uint16_t>(constrain(y0, 0, FULL));
+    x2_ = static_cast<uint16_t>(constrain(x1, 0, FULL));
+    y2_ = static_cast<uint16_t>(constrain(y1, 0, FULL));
+    pressed_ = true;
+    pressed2_ = true;
+    sendTwoTouch();
+  }
+
+  void moveTwo(long x0, long y0, long x1, long y1) {
+    if (!pressed2_) return;
+    x_ = static_cast<uint16_t>(constrain(x0, 0, FULL));
+    y_ = static_cast<uint16_t>(constrain(y0, 0, FULL));
+    x2_ = static_cast<uint16_t>(constrain(x1, 0, FULL));
+    y2_ = static_cast<uint16_t>(constrain(y1, 0, FULL));
+    sendTwoTouch();
+  }
+
+  void releaseTwo() {
+    if (!pressed_ && !pressed2_) return;
+    pressed_ = false;
+    pressed2_ = false;
+    sendTwoTouch();
   }
 
   void move(int dx, int dy, int8_t wheel = 0, int8_t = 0) {
@@ -69,12 +104,13 @@ class AbsMouse : public USBHIDDevice {
   // Unconditional USB safety lift on disconnect, mode switch, timeout, or wakeup.
   void clear() {
     pressed_ = false;
+    pressed2_ = false;
     sendTouch(0x00);
   }
 
-  void resetState() { pressed_ = false; }
+  void resetState() { pressed_ = false; pressed2_ = false; }
 
-  bool held() const { return pressed_; }
+  bool held() const { return pressed_ || pressed2_; }
 
   uint16_t _onGetDescriptor(uint8_t *buffer) override {
     std::memcpy(buffer, DESCRIPTOR, sizeof(DESCRIPTOR));
@@ -97,6 +133,35 @@ class AbsMouse : public USBHIDDevice {
     0xA1, 0x01,                    // Collection (Application)
     0x85, REPORT_ID_TOUCH,         //   Report ID (Touch)
     0x09, 0x22,                    //   Usage (Finger)
+    0xA1, 0x02,                    //   Collection (Logical)
+    0x09, 0x42,                    //     Usage (Tip Switch)
+    0x15, 0x00,                    //     Logical Minimum (0)
+    0x25, 0x01,                    //     Logical Maximum (1)
+    0x75, 0x01,                    //     Report Size (1)
+    0x95, 0x01,                    //     Report Count (1)
+    0x81, 0x02,                    //     Input (Data, Var, Abs)
+    0x75, 0x07,                    //     Report Size (7)
+    0x95, 0x01,                    //     Report Count (1)
+    0x81, 0x03,                    //     Input (Const, Var, Abs)
+    0x09, 0x51,                    //     Usage (Contact Identifier)
+    0x15, 0x00,                    //     Logical Minimum (0)
+    0x26, 0xFF, 0x00,              //     Logical Maximum (255)
+    0x75, 0x08,                    //     Report Size (8)
+    0x95, 0x01,                    //     Report Count (1)
+    0x81, 0x02,                    //     Input (Data, Var, Abs)
+    0x05, 0x01,                    //     Usage Page (Generic Desktop)
+    0x09, 0x30,                    //     Usage (X)
+    0x09, 0x31,                    //     Usage (Y)
+    0x15, 0x00,                    //     Logical Minimum (0)
+    0x26, 0xFF, 0x7F,              //     Logical Maximum (32767)
+    0x35, 0x00,                    //     Physical Minimum (0)
+    0x46, 0xFF, 0x7F,              //     Physical Maximum (32767)
+    0x75, 0x10,                    //     Report Size (16)
+    0x95, 0x02,                    //     Report Count (2)
+    0x81, 0x02,                    //     Input (Data, Var, Abs)
+    0xC0,                          //   End Collection (Logical)
+    0x05, 0x0D,                    //   Usage Page (Digitizers) — reset after slot 0 X/Y Generic Desktop
+    0x09, 0x22,                    //   Usage (Finger) — slot 1 for pinch
     0xA1, 0x02,                    //   Collection (Logical)
     0x09, 0x42,                    //     Usage (Tip Switch)
     0x15, 0x00,                    //     Logical Minimum (0)
@@ -176,7 +241,16 @@ class AbsMouse : public USBHIDDevice {
   };
 
   void sendTouch(uint8_t flags) {
-    const TouchReport report{flags, 0, x_, y_, 1};
+    const TouchReport report{flags, 0, x_, y_,
+                             static_cast<uint8_t>(pressed2_ ? 1 : 0), static_cast<uint8_t>(1), x2_, y2_,
+                             static_cast<uint8_t>((pressed_ ? 1 : 0) + (pressed2_ ? 1 : 0))};
+    hid.SendReport(REPORT_ID_TOUCH, &report, sizeof(report));
+  }
+
+  void sendTwoTouch() {
+    const TouchReport report{static_cast<uint8_t>(pressed_ ? 1 : 0), static_cast<uint8_t>(0), x_, y_,
+                             static_cast<uint8_t>(pressed2_ ? 1 : 0), static_cast<uint8_t>(1), x2_, y2_,
+                             static_cast<uint8_t>((pressed_ ? 1 : 0) + (pressed2_ ? 1 : 0))};
     hid.SendReport(REPORT_ID_TOUCH, &report, sizeof(report));
   }
 
@@ -188,5 +262,8 @@ class AbsMouse : public USBHIDDevice {
   USBHID hid;
   uint16_t x_ = 0;
   uint16_t y_ = 0;
+  uint16_t x2_ = 0;
+  uint16_t y2_ = 0;
   bool pressed_ = false;
+  bool pressed2_ = false;
 };

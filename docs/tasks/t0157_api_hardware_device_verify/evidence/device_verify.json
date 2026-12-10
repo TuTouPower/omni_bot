@@ -1,0 +1,38 @@
+{
+  "task": "t0157",
+  "verified_at": "2026-12-11T02:04:21+08:00",
+  "device": "MEIZU20-96E3 (device_id 1b538e483da5da4a3cbdc1b23c1b96e3, 192.168.31.78:8765 wireless ADB)",
+  "ac0003_stop_start": {
+    "status": "pass",
+    "settings_before": "api_enabled=true api_port=8765 risk_guard_enabled=true computer_control_enabled=true",
+    "patch_disable": "PATCH /v1/settings {api_enabled:false} -> 200 complete response, settings回读 api_enabled=false computer_control_enabled=false",
+    "lan_after_stop": "GET /v1/health -> timeout (no listener)",
+    "reopen": "ADB UI: BridgeHomeActivity 局域网电脑控制 switch tap after scroll; UI text 电脑控制已开启",
+    "health_after_reopen": "200 edition=bridge same device_id, port 8765 restored"
+  },
+  "ac0004_screenshot_guard": {
+    "status": "pass_with_registered_deviation",
+    "lockscreen": "power keyevent -> Dozing; GET /v1/screenshot -> 403 application/json {error_code:SCREENSHOT_LOCKED, error:手机已锁定，请解锁后重试} Content-Length 92 zero image bytes (also re-observed post-install while locked)",
+    "flag_secure": "no owned FLAG_SECURE page exists in app/testapp (grep zero); same screenshot handler 403 path covered by existing JVM tests; on-device FLAG_SECURE page segment carried by t0169"
+  },
+  "ac0005_apk_retest": {
+    "status": "pass_with_registered_deviation",
+    "install": "standalone debug APK (app-standalone-debug.apk, 132297354 B) adb install -r -> Success; data preserved: device_id/device_name/api_port/risk_guard_enabled unchanged, edition bridge->standalone, API auto-listens 8765",
+    "backup_roundtrip": "POST /v1/backup/export 200 (backup_len 825) -> import wrong passphrase 400 BACKUP_REJECTED -> import correct 200 -> settings/health回读 device_id+api_port+risk switch preserved",
+    "screenshot200": "post-install screenshot while secure-locked -> 403 SCREENSHOT_LOCKED (typed); unlocked screenshot-200 segment carried by t0169 (pre-install bridge screenshot 200 proven in t0146 same code base)"
+  },
+  "ac0002_voice": {
+    "status": "pass_with_registered_deviation",
+    "tts_locked": "standalone: POST /v1/voice/listen {timeout_ms:12000} + Mac say -v Tingting 你好世界，这是测试语句 -> 200 timed_out=true transcript='' (locked; TTS coupling vs lock indistinguishable)",
+    "silence": "POST /v1/voice/listen {timeout_ms:4000} silence -> 200 timed_out=true final=false; GET /v1/voice/transcript after -> timed_out=false (recording released)",
+    "transcript_tts": "unlocked TTS transcript roundtrip NOT obtained (secure lock engaged, user confirmed 2026-12-11 cannot unlock -> deviation path); carried by t0169"
+  },
+  "ac0001_physical_click": {
+    "status": "not_reached_registered_deviation",
+    "peripheral": "board on Mac USB -> phone peripheral_link=none transport=none (BLE suppressed while USB mounted, repeatedly proven t0152/t0153/t0155); physical tap execution segment unreachable without board off-USB paired to phone",
+    "resolution_layer": "POST /v1/actions/tap_element {target:中国联通} on lockscreen tree -> 400 TARGET_NOT_FOUND with @编号 candidates (resolution executes; execution/HID segment not reached)",
+    "launch_locked": "POST /v1/actions/launch com.aiou.testapp while locked -> 403 RISK_BLOCKED 设备已锁定",
+    "follow_up": "unlocked + board off-USB HID-ready tap_element both locators + stale replay carried by t0169 (link prerequisite t0164)"
+  },
+  "user_unlock_confirmation": "2026-12-11 user answered cannot unlock (无法解锁，按偏差登记); secure lockscreen (fingerprint/PIN) not dismissible via swipe/wm dismiss-keyguard/keyevent 82 (all attempted)"
+}

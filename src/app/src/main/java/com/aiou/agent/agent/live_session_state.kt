@@ -20,6 +20,10 @@ internal data class LiveSessionState(
     val liveNotes: List<String> = emptyList(),
     val liveProgress: String? = null,
     val pendingQuestion: String? = null,
+    /** 待确认问题提出时刻（不可逆确认过期判定，t0112 f0006）。 */
+    val pendingQuestionAtMs: Long = 0L,
+    /** 不可逆确认已过期墓碑：迟到回答不得再续跑（t0112 f0006/f0011）。 */
+    val irreversibleExpired: Boolean = false,
     val voiceListening: Boolean = false,
     val handoffReason: String? = null,
     val handoffKind: RiskHandoffKind? = null,

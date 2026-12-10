@@ -9,6 +9,9 @@ import kotlin.math.roundToInt
 
 class ExecutorAborted(message: String) : Exception(message)
 
+/** 当前路径或已连接固件不支持该动作（类型化拒绝，如 ble_rel pinch / 旧固件无 pinch）。 */
+class ActionUnsupportedException(message: String) : Exception(message)
+
 data class ExecutorConfig(
     val width: Int = 1080,
     val height: Int = 2400,
@@ -83,6 +86,122 @@ class PointerExecutor(
         }
     }
 
+    /**
+     * 双指捏合缩放：仅绝对触控路径（双触点 MT 报告）；ble_rel 单指针鼠标无
+     * 双触点概念，类型化拒绝。旧固件回 `err unknown command` 时同样映射为
+     * 不支持，绝不静默吞掉。
+     */
+    fun pinch(nx: Int, ny: Int, directionIn: Boolean, magnitude: String) {
+        val (halfStart, halfEnd, durationMs) = pinchGeometry(directionIn, magnitude)
+        try {
+            withMode { mode ->
+                if (!isAbsolute(mode)) {
+                    throw ActionUnsupportedException(
+                        "pinch 在相对鼠标路径（ble_rel）不支持：双指缩放需绝对多点触控路径",
+                    )
+                }
+                sendPointer(
+                    "pinch ${HidProtocol.axis(nx)} ${HidProtocol.axis(ny)} $halfStart $halfEnd $durationMs",
+                )
+            }
+        } catch (error: ExecutorAborted) {
+            if (error.message?.contains("unknown command") == true) {
+                throw ActionUnsupportedException("已连接固件不支持 pinch 指令，请升级固件至内置版本")
+            }
+            throw error
+        }
+    }
+
+    private fun pinchGeometry(directionIn: Boolean, magnitude: String): Triple<Int, Int, Int> {
+        val start = 3000
+        val (delta, durationMs) = when (magnitude.trim().lowercase()) {
+            "short" -> 1500 to 300
+            "long" -> 4500 to 600
+            else -> throw ActionUnsupportedException("pinch magnitude 仅支持 short|long：$magnitude")
+        }
+        val end = if (directionIn) {
+            maxOf(200, start - delta)
+        } else {
+            minOf(16000, start + delta)
+        }
+        return Triple(start, end, durationMs)
+    }
+
+    /** 双击：两次物理点击，间隔可调；急停在间隔内即时中断（轮询 stopEpoch）。 */
+    fun doubleTap(nx: Int, ny: Int, intervalMs: Int) {
+        withMode { mode ->
+            tapOnce(mode, nx, ny)
+            sleepCheckingStop(intervalMs.toLong())
+            tapOnce(mode, nx, ny)
+        }
+    }
+
+    private fun tapOnce(mode: HidMode, nx: Int, ny: Int) {
+        if (isAbsolute(mode)) {
+            sendPointer("tap ${HidProtocol.axis(nx)} ${HidProtocol.axis(ny)}")
+        } else {
+            moveTo(nx, ny)
+            sendPointer("click")
+        }
+    }
+
+    /**
+     * 精准拖拽：绝对路径下发固件单条 `drag`（驻留拾取→不抬指移动→释放）；
+     * ble_rel 本地实现 press→驻留→分段匀速 move→release，全程不抬指。
+     */
+    fun drag(nx1: Int, ny1: Int, nx2: Int, ny2: Int, holdMs: Int, durationMs: Int) {
+        try {
+            withMode { mode ->
+                if (isAbsolute(mode)) {
+                    sendPointer(
+                        "drag ${HidProtocol.axis(nx1)} ${HidProtocol.axis(ny1)} " +
+                            "${HidProtocol.axis(nx2)} ${HidProtocol.axis(ny2)} $holdMs $durationMs",
+                    )
+                } else {
+                    moveTo(nx1, ny1)
+                    sendPointer("press")
+                    sleepCheckingStop(holdMs.toLong())
+                    val target = targetCounts(nx2, ny2)
+                    val current = cursorCounts!!
+                    val segments = maxOf(
+                        ceil(abs(target.first - current.first).toDouble() / config.maxDiagChunk).toInt(),
+                        ceil(abs(target.second - current.second).toDouble() / config.maxDiagChunk).toInt(),
+                    ).coerceAtLeast(1)
+                    val segmentSleepMs = (durationMs / segments).coerceAtLeast(1)
+                    var sentX = 0
+                    var sentY = 0
+                    for (index in 1..segments) {
+                        val nextX = ((target.first - current.first).toDouble() * index / segments).roundToInt()
+                        val nextY = ((target.second - current.second).toDouble() * index / segments).roundToInt()
+                        sendMove(nextX - sentX, nextY - sentY, config.diagStep)
+                        sentX = nextX
+                        sentY = nextY
+                        if (index < segments) sleepCheckingStop(segmentSleepMs.toLong())
+                    }
+                    cursorCounts = target
+                    sleepCheckingStop(60)
+                    sendPointer("release")
+                }
+            }
+        } catch (error: ExecutorAborted) {
+            if (error.message?.contains("unknown command") == true) {
+                throw ActionUnsupportedException("已连接固件不支持 drag 指令，请升级固件至内置版本")
+            }
+            throw error
+        }
+    }
+
+    private fun sleepCheckingStop(ms: Long) {
+        var remaining = ms
+        while (remaining > 0) {
+            if (client.stopEpoch != gestureEpoch) throw ExecutorAborted("执行被急停中断")
+            val slice = minOf(remaining, 20L)
+            sleeper(slice)
+            remaining -= slice
+        }
+        if (client.stopEpoch != gestureEpoch) throw ExecutorAborted("执行被急停中断")
+    }
+
     private fun isAbsolute(mode: HidMode): Boolean =
         mode == HidMode.USB_ABS || mode == HidMode.BLE_ABS
 
@@ -122,6 +241,9 @@ class PointerExecutor(
             lastDisconnectCount = client.disconnectCount
             guardedMode = effectiveMode
             action(effectiveMode)
+        } catch (error: ActionUnsupportedException) {
+            safeRelease()
+            throw error
         } catch (error: ExecutorAborted) {
             safeRelease()
             throw error

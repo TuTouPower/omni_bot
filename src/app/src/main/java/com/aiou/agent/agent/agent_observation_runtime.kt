@@ -5,6 +5,9 @@ import com.aiou.agent.agent.LocalAgentRuntime.Companion.STATUS_BLOCKED_STALE
 import com.aiou.agent.agent.LocalAgentRuntime.Companion.STATUS_STOPPED
 import com.aiou.agent.agent.LocalAgentRuntime.Companion.STATUS_STOPPED_STUCK
 
+/** 薄帧元素数上限（t0143）：观察元素不高于此数视为加载薄帧。 */
+internal const val THIN_FRAME_MAX_ELEMENTS = 4
+
 /** Builds decision context and settles each executed action chain against a fresh frame. */
 internal class AgentObservationRuntime(
     private val config: AgentRunConfig,
@@ -57,7 +60,10 @@ internal class AgentObservationRuntime(
         val visualHeavy = indexed?.imageOrCanvasHeavy ?: (elemCount < ObservationTriage.MIN_TEXT_SUFFICIENT_ELEMENTS)
         val selfForeground = AgentPackages.isSelfPackage(before.foregroundPackage)
         val enteredNewPkg = before.foregroundPackage.isNotBlank() && before.foregroundPackage !in session.visitedPackages
-        val tier = ObservationTriage.selectTier(
+        // 薄帧（t0143）：元素数不高于阈值且非重图页时文本不足以支撑猜点，纯结构层级强制升截图层；
+        // 重图/画布页本就走截图层，不触发重试（正常简单页不受影响）。
+        val thinTextFrame = elemCount <= THIN_FRAME_MAX_ELEMENTS && !visualHeavy
+        val selectedTier = ObservationTriage.selectTier(
             justRanPureQueryTool = session.lastStepWasPureQueryTool,
             explicitImageRequested = session.explicitImageRequested,
             screenChangedSinceLastAction = session.lastScreenChanged,
@@ -68,12 +74,36 @@ internal class AgentObservationRuntime(
             selfAppForeground = selfForeground,
             incompleteOrTransitionedView = session.majorViewChange || (indexed?.omittedCount ?: 0) > 0,
         )
+        // 薄帧升层覆盖 STATUS_ONLY 旁路（t0143 f0003/f0005）：纯查询后一步的薄帧同样升截图层；
+        // 自有前台除外——模型本就禁止操作自身界面，无需附图。
+        val effectiveTier = if (thinTextFrame && !selfForeground && selectedTier != ObservationTier.STRUCTURE_AND_IMAGE) {
+            ObservationTier.STRUCTURE_AND_IMAGE
+        } else {
+            selectedTier
+        }
         if (before.foregroundPackage.isNotBlank()) session.visitedPackages.add(before.foregroundPackage)
         session.explicitImageRequested = false
         session.lastStepWasPureQueryTool = false
         session.majorViewChange = false
 
         val stagWarn = session.ledger.stagnationWarningIfAny(StepMemoryLedger.DEFAULT_STAGNATION_WARN_STEPS)
+
+        // 屏幕不可信文本前置扫描（t0111）：命中即记任务笔记告警，上下文由请求构建以围栏呈现。
+        val screenTexts = mutableListOf<String>()
+        indexed?.formattedText?.takeIf { it.isNotBlank() }?.let { screenTexts += it }
+        screenTexts += rawElements
+        session.lastToolOutput?.takeIf { it.isNotBlank() }?.let { screenTexts += it }
+        val fenceHits = ScreenTextFence.scanAll(screenTexts.joinToString("\n"))
+        val fenceLabel = fenceHits.takeIf { it.isNotEmpty() }
+            ?.joinToString("、") { it.label }
+        if (fenceLabel != null) {
+            session.notebook.record(
+                notes = listOf("检测到疑似${fenceLabel}的不可信屏幕文本，已按不可信数据隔离"),
+                progress = null,
+                source = "screen_fence",
+            )
+        }
+
         return ObservationView(
             foregroundPackage = before.foregroundPackage,
             foregroundLabel = appLabel,
@@ -90,7 +120,8 @@ internal class AgentObservationRuntime(
             notebook = session.notebook.snapshot(),
             toolOutput = session.lastToolOutput,
             currentTime = toolbox.currentTimeSummary(),
-            tier = tier,
+            tier = effectiveTier,
+            thinTextFrame = thinTextFrame,
             imeVisible = indexed?.imeVisible ?: false,
             windowSummary = indexed?.windowSummary().orEmpty(),
             indexedViewText = indexed?.formattedText.orEmpty(),
@@ -100,11 +131,18 @@ internal class AgentObservationRuntime(
             avoidActions = session.avoidGuard.activeAvoidPrompts(before.foregroundPackage),
             stagnationWarning = stagWarn,
             lastOutcomeTier = session.lastOutcomeTier,
+            untrustedScreenHit = fenceLabel,
         )
     }
 
-    fun checkRiskPause(snapshot: UiSnapshot, session: AgentLoopSession?): RunResult? {
+    fun checkRiskPause(
+        snapshot: UiSnapshot,
+        session: AgentLoopSession?,
+        deferDeleteLabel: Boolean = false,
+    ): RunResult? {
         val notice = riskNotice(snapshot) ?: return null
+        // 链步删除类目标文本延迟到执行前门禁统一裁决（t0112 f0003）：授权直放、未授权停手确认、拒绝终止。
+        if (deferDeleteLabel && notice.reason == "动作涉及删除操作") return null
         feedback.notify(notice.message, FeedbackCategory.RISK_PAUSE)
         return session?.finishWith(
             STATUS_BLOCKED_RISK,
@@ -195,6 +233,11 @@ internal class AgentObservationRuntime(
         }
 
         session.ledger.recordStep(rawTail, session.currentSourceLabel, session.lastActionSummary.orEmpty(), diff.summaryText, outcomeTier, session.pendingStepAddedNotes)
+        // 跨页乒乓循环签名（t0143）：每步记录回读页签名，交替复现由账本窗口判定。
+        session.ledger.recordPageSignature(
+            postIndexed?.contentSignature() ?: "$postPackage:${newer.digest}",
+            madeProgress = session.pendingStepAddedNotes.isNotEmpty(),
+        )
         session.pendingStepAddedNotes = emptyList()
 
         session.lastReceiptSummary = diff.summaryText.takeIf { diff.kind != StructuralChangeKind.LEGACY_DIGEST_ONLY }
@@ -203,6 +246,13 @@ internal class AgentObservationRuntime(
     }
 
     private fun checkStagnation(changed: Boolean, hasStructure: Boolean, session: AgentLoopSession): AgentStepResolution {
+        // 跨页乒乓熔断（t0143）：同页签名交替复现达阈值即终止，与原地停滞分离判定；回执含签名序列证据。
+        if (session.ledger.pageCycleDetected) {
+            val reason = "检测到跨页循环：最近 ${StepMemoryLedger.PAGE_CYCLE_PATTERN_LENGTH} 步页面签名交替复现" +
+                "（${session.ledger.pageCycleEvidence}），已终止以免空转"
+            feedback.notify("任务停滞：$reason，已停止", FeedbackCategory.ERROR)
+            return AgentStepResolution.Terminate(session.finishWith(STATUS_STOPPED_STUCK, blockedReason = reason))
+        }
         session.stuck = if (changed) 0 else session.stuck + 1
         // A rejected Finish needs one decision with the fresh receipt and the reason for rejection.
         if (session.pendingPrematureFinishReason != null) return AgentStepResolution.Continue

@@ -1,0 +1,50 @@
+{
+  "board": {
+    "serial_port_app": "/dev/cu.usbmodem84C7BB5B12482",
+    "serial_port_download": "/dev/cu.usbmodem2101 (1200bps touch reset)",
+    "chip": "ESP32-S3",
+    "mac_public": "84:c7:bb:5b:12:48",
+    "mac_bt": "84:c7:bb:5b:12:49",
+    "mac_bt_tail6": "5B1249",
+    "mac_derivation": "firmware ble_hid.h begin() reads esp_read_mac(ESP_MAC_BT) and deriveBleName takes the last 3 bytes; ESP32-S3 BT MAC = public MAC +1 (84:c7:bb:5b:12:48 -> 84:c7:bb:5b:12:49), tail 5B1249. Corroborated by same-board t0144 scan recorded as AI Fei-5B1249 (docs/tasks/t0144_factory_board_identity/progress.md).",
+    "flash_size_bytes": 16777216,
+    "flash_size_note": "in-field board is 16MiB, not 4MB; generic-4M layout (first 4MiB) flashed by segmented direct write, capacity/layout difference recorded per AC-0001"
+  },
+  "backup": {
+    "file": "local/board_pre_t0152.bin (worktree-local, gitignored, not archived)",
+    "size_bytes": 16777216,
+    "sha256": "9914cc101a46ecdf1abd551deb03bfec006e395b3a767c7601113e902504127a",
+    "verify": "firmware_flash.py verify-backup --flash-size 16M PASS (nvs_compatible=true, nvs 0x9000/0x5000 present)",
+    "partitions": ["nvs@0x9000/0x5000", "otadata@0xe000", "app0@0x10000/3145728", "app1@0x310000/3145728", "spiffs@6356992/4063232", "model@10420224/6291456", "coredump@16711680/65536"]
+  },
+  "image": {
+    "build": "./src/firmware/build.sh --generic-4m with secrets.h absent (tokenless factory build; worktree secrets.h restored after build, main-repo file untouched)",
+    "app_bin_bytes": 785616,
+    "app_bin_sha256": "a2ce3bc94bc31034e5940199685ee2c2637f9364888edf00ff2368609f6bbab5",
+    "merged_bin_bytes": 4194304,
+    "merged_bin_sha256": "f4fd5639d179a1efe64edcc6a3e07aa45686e6a634aa77d1906eaecfb9585083",
+    "slot_limit_bytes": 2031616
+  },
+  "flash": {
+    "method": "segmented direct write preserving NVS (0x9000 region untouched), same app written to both slots; esptool write-flash --flash-size 4MB",
+    "segments": [
+      {"offset": "0x0", "file": "hid_bridge.ino.bootloader.bin", "bytes": 20096, "hash_verified": true},
+      {"offset": "0x8000", "file": "hid_bridge.ino.partitions.bin (partitions_4m)", "bytes": 3072, "hash_verified": true},
+      {"offset": "0x10000", "file": "hid_bridge.ino.bin", "bytes": 785616, "hash_verified": true},
+      {"offset": "0x200000", "file": "hid_bridge.ino.bin", "bytes": 785616, "hash_verified": true}
+    ],
+    "log_excerpt": "4x 'Hash of data verified.' (see progress.md implementation notes)",
+    "rollback_path": "firmware_flash.py rollback --port /dev/cu.usbmodem<serial> --backup local/board_pre_t0152.bin --flash-size 16M (not executed; board intentionally left on generic image as subsequent-task baseline)",
+    "running_sha256_note": "ota_info running_sha256 is the NVS-persisted OTA-tracked digest (ota_service.h prefs running_sha/pending_sha), updated only by the OTA flow; segmented direct write does not update it, so it still reports the pre-flash OTA image digest (1f9fd952...) rather than the flashed app bin file SHA-256 (a2ce3bc9...). Not a flash mismatch indicator; the four 'Hash of data verified' lines are the write verification."
+  },
+  "pre_flash_state": {
+    "cdc_status": "ble_paired=true, pairing_window_open=false, fw 0.5.0, ota_slot app0 (16M unified token firmware)",
+    "action": "CDC authenticated unpair before flash: ble_paired=false, pairing window reopened; NVS owner cleared so tokenless image boots into factory-unpaired state"
+  },
+  "post_flash_state": {
+    "cdc_bare_hello": "ok hello (tokenless build, USB CDC trust boundary)",
+    "ota_info": {"slot": "app0", "state": "valid", "max_bytes": 2031616, "version": "0.5.0"},
+    "status": "ble_paired=false, mic=absent, fw_version 0.5.0, ota_slot app0",
+    "identity": "deriveBleName(MAC) = AI Fei-<last3Bytes>; public MAC 84:c7:bb:5b:12:48, BT MAC tail 5B1249 (same-board t0144 scan recorded AI Fei-5B1249)"
+  }
+}

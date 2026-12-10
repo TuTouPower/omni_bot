@@ -184,6 +184,20 @@ curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=7
 
 `direction`：`up|down|left|right`；`magnitude`：`short`（浏览）或 `long`（翻页）。也可显式传 `x1,y1,x2,y2`。
 
+### 双指缩放、双击与精准拖拽
+
+`POST /v1/actions/pinch` `{"x": 500, "y": 500, "direction": "in", "magnitude": "short"}`
+
+- `direction`：`in`（捏合缩小间距，内容放大）或 `out`；`magnitude`：`short` 或 `long`。仅绝对触控路径（`USB_ABS`/`BLE_ABS`）支持；相对路径或旧固件返回 `409 ACTION_UNSUPPORTED`。
+
+`POST /v1/actions/double_tap` `{"x": 500, "y": 500, "interval_ms": 110}`
+
+- `interval_ms` 为 `40..1000`，默认 `110`；两次物理点击，间隔内急停立即中断。
+
+`POST /v1/actions/drag` `{"x1": 100, "y1": 200, "x2": 300, "y2": 400, "hold_ms": 450, "duration_ms": 600}`
+
+- 起点驻留拾取后不抬指平滑移动至终点再释放（无快速滑动飞出惯性）；`hold_ms` 为 `0..5000` 默认 `450`，`duration_ms` 为 `100..5000` 默认 `600`。
+
 ### 输入
 
 `POST /v1/actions/type`
@@ -198,7 +212,30 @@ curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=7
 
 ### 按键、启动、返回、回桌面
 
-- `POST /v1/actions/key` `{"combo": "enter"}`（`back`、`home`、`enter`、`search`、`send`、`done`、`go`）
+- `POST /v1/actions/key` `{"combo": "enter"}`（`back`、`home`、`enter`、`search`、`send`、`done`、`go`、`recents` 最近任务、`notifications` 通知栏、`power` 锁屏、`volume_up`、`volume_down`；后五项经无障碍全局动作/系统音量步进，音量回执含回读变化）
+
+### 微批序列、媒体、通知与屏幕
+
+`POST /v1/actions/batch` `{"steps": [{"action": "launch", "package": "com.aiou.testapp"}, {"action": "wait", "ms": 800}], "expect_package": "com.aiou.testapp", "include_observation": true, "include_screenshot": false}`
+
+- `steps` 为 `1..10` 步确定性序列，整批共享一次执行槽位；任一步失败、风险拦截、急停或 `expect_package` 包名不符即在当步短路，响应含 `completed_steps`、每步回执、`stopped_at_index` 与末尾最新 `observation`。
+
+`POST /v1/media`（二进制流，`Content-Type` 标明类型、`X-File-Name` 可选文件名）/`GET /v1/media?limit=20`
+
+- 上传支持 JPEG/PNG/WebP/MP4，上限 `50 MiB` 流式写入相册 `Pictures/AiOu` 或 `Movies/AiOu` 并刷新索引，响应含 `media_id`、`mime_type`、`size_bytes`、`display_name`、`content_uri`；列表按时间倒序，`scope` 字段标明可见范围（无读取权限时仅本应用写入项）。
+- `GET /v1/media/{media_id}` 流式回读原始字节；`DELETE /v1/media/{media_id}` 只删除本应用写入项，不存在返回 `404`。
+
+`POST /v1/files`（二进制流，须声明 `content-length`，`content-type` 可选、文件名走 `x-file-name` 头）
+
+- 任意文件类型写入公共 `Download/` 目录并完整发布；未知类型按 `application/octet-stream`；同名独立保存并回执实际 `display_name`、`mime_type`、`size_bytes` 与 `content_uri`；上限 256 MiB、空闲 15 秒/总时限 10 分钟与单上传槽位，超限 `413`、并发 `409`、超时 `408`，失败不留残缺条目；仅文件名（带路径拒绝）、不支持分块请求体。
+
+`GET /v1/notifications?package=&since_ms=&limit=` / `DELETE /v1/notifications`
+
+- 无通知使用权时返回 `200` 且 `permission_granted=false`（主流程不受影响）；已授权时按时间倒序返回进程内存环形缓存（最近 100 条，退出即销毁、从不落盘），支持按 `package`、`since_ms`、`limit` 过滤，`DELETE` 清空缓存。
+
+`GET /v1/screen` / `POST /v1/screen/keep_awake` `{"enabled": true}` / `POST /v1/screen/wake` `{"dismiss_swipe": true}`
+
+- 状态含 `interactive`、`keyguard_locked`、`keyguard_secure`、`keep_awake_enabled`；`keep_awake` 持久化启停控机常亮保活；`wake` 在安全锁下返回 `409 LOCKED_SECURITY_REQUIRED` 且不下发触控，无安全锁时点亮并在 `dismiss_swipe=true` 时上滑解锁回读。
 - `POST /v1/actions/launch` `{"package": "com.aiou.testapp"}` 或应用中文名
 - `POST /v1/actions/back`
 - `POST /v1/actions/home`
@@ -209,7 +246,17 @@ curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=7
 {"ok": true, "action": "tap", "detail": "", "text_committed": true}
 ```
 
-执行器拒绝时 `ok=false`，`detail` 给出原因，`error_code` 给出类型化错误码：占用中为 `BUSY`/`409`，风险拦截与密码框受限为 `RISK_BLOCKED`/`PASSWORD_FIELD_RESTRICTED`/`403`，其余参数或执行失败为 `400`。
+执行器拒绝时 `ok=false`，`detail` 给出原因，`error_code` 给出类型化错误码：占用中为 `BUSY`/`409`，动作不支持（相对路径 pinch、旧固件）为 `ACTION_UNSUPPORTED`/`409`，风险拦截与密码框受限为 `RISK_BLOCKED`/`PASSWORD_FIELD_RESTRICTED`/`403`，其余参数或执行失败为 `400`。
+
+## 零安装发现与多机群控规范（10～20 台）
+
+用户分发包随附零依赖发现脚本（`scripts/find_devices.sh` / `find_devices.py` / `find_devices.ps1`，系统自带工具即可）：mDNS `_aiou._tcp` 与同网段 `/24` 并发 `GET :8765/v1/health` 双通道合并去重，输出含 `device_id`/`device_name`/`device_group`/`base_url`/`edition`/`busy`/`peripheral_link`/`board_name`/`discovery_source` 的 JSON 数组并更新 `~/.omni-bot/devices.json` 缓存；路由器隔离组播时探活通道兜底。`--simulate` 输出契约样例自检。电脑侧前置仅同局域网 + 手机已开电脑控制 + 系统自带命令行（macOS Bash/zsh 或 Windows PowerShell）与 `curl`，无任何额外安装。
+
+1. **发现与批量编组**：首次发现或连接失败时运行对应系统发现脚本；用 `PATCH /v1/device` 给每台机改名/分组（机号 + 分组标签与 `device_id` 一并写入缓存核对），群控期逐台 `POST /v1/screen/keep_awake {"enabled": true}` 防闲置息屏。
+2. **结构树优先、截图按需直拉**：常规步骤先 `GET /v1/observation`（默认不含截图）读 `@编号` 控件树决策；仅空树、Canvas 自绘或异常核验时 `curl -s "http://<host>:8765/v1/screenshot" -o <tmp.jpg>` 落盘后用看图工具读本地文件、用完即删，严禁把 Base64 塞进对话上下文。
+3. **多机并发与微批**：同构流程优先按文本定位 `tap_element` 与单请求多步 `POST /v1/actions/batch` 跨机并发下发，附随机短抖动错峰；单台 `409 BUSY` 独立退避不影响其余手机；不同手机的坐标与 `@编号` 严禁跨机混用。
+4. **媒体、通知与亮屏**：发图片/视频走 `POST /v1/media` 流式入相册（大规格明细走 `POST /v1/files` 入下载目录），收验证码/新消息走 `GET /v1/notifications`，无密码息屏走 `POST /v1/screen/wake`；`bridge` 变体不支持 `/v1/tasks` 端侧模型循环（`501 UNSUPPORTED_IN_BRIDGE`）。
+5. **风险安全红线**：调用 `PATCH /v1/settings {"risk_guard_enabled": false}` 前必须在对话中向用户明示关闭密码/支付拦截的后果并获得明确同意，写入后 `GET /v1/settings` 回读确认；遇安全锁屏 `LOCKED_SECURITY_REQUIRED` 或风险拦截 `403 RISK_BLOCKED` 如实请持有人处理，严禁绕行盲点。
 
 ## App 自身能力
 

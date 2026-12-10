@@ -80,6 +80,9 @@ internal class OpenApiController(
 ) {
     private val gate = ApiExecutionGate()
     private val lock = Any()
+
+    /** 偏好替换与审计写入同一临界区：两条 PATCH 的审计行序与替换序一致（t0158）。 */
+    private val prefsAuditLock = Any()
     private val tasks = LinkedHashMap<String, ApiTaskView>()
     fun handle(request: ApiHttpRequest): ApiHttpResponse = try {
         route(request)
@@ -136,6 +139,9 @@ internal class OpenApiController(
                 AgentAction.LongPress(coordinate(body, "x"), coordinate(body, "y"), duration)
             }
             listOf("actions", "swipe") -> atomic(request) { body -> swipeAction(body) }
+            listOf("actions", "pinch") -> atomic(request) { body -> pinchAction(body) }
+            listOf("actions", "double_tap") -> atomic(request) { body -> doubleTapAction(body) }
+            listOf("actions", "drag") -> atomic(request) { body -> dragAction(body) }
             listOf("actions", "type") -> atomic(request) { body -> typeAction(body) }
             listOf("actions", "key") -> atomic(request) { body ->
                 val combo = body.optString("combo", "").trim()
@@ -152,6 +158,13 @@ internal class OpenApiController(
             }
             listOf("actions", "back") -> atomic(request) { AgentAction.Back }
             listOf("actions", "home") -> atomic(request) { AgentAction.Home }
+            listOf("actions", "batch") -> batchAction(request)
+            listOf("media") -> media(request)
+            listOf("files") -> files(request)
+            listOf("notifications") -> notifications(request)
+            listOf("screen") -> readOnly(request) { ApiHttpResponse.ok(runtime.screenJson()) }
+            listOf("screen", "keep_awake") -> keepAwake(request)
+            listOf("screen", "wake") -> wake(request)
             listOf("peripheral") -> readOnly(request) { ApiHttpResponse.ok(runtime.peripheralJson()) }
             listOf("peripheral", "connect") -> writeAction(request) {
                 runtime.connectPeripheral(bodyOrNull(request)?.optString("token"))
@@ -189,6 +202,7 @@ internal class OpenApiController(
                 else -> runtimeLogs(request, emptyList())
             }
             else -> when {
+                v1.size == 2 && v1[0] == "media" -> mediaItem(request, v1[1])
                 v1.size == 2 && v1[0] == "tasks" -> taskStatus(v1[1])
                 v1.size == 3 && v1[0] == "tasks" && v1[2] == "reply" -> replyTask(request, v1[1])
                 v1.size == 3 && v1[0] == "tasks" && v1[2] == "stop" ->
@@ -346,6 +360,21 @@ internal class OpenApiController(
         }
         if (!accepted) {
             gate.release(owner)
+            // 仅不可逆确认过期时任务终态化（t0112 f0012）：忙碌等拒绝保留 ask_user 可重试。
+            if (runtime.wasIrreversibleConfirmationExpired()) {
+                updateTask(id) {
+                    if (it.status == "ask_user") {
+                        it.copy(
+                            status = "blocked_decision",
+                            pendingQuestion = "",
+                            blockedReason = "不可逆操作确认已过期",
+                            finishedAtMs = clockMs(),
+                        )
+                    } else {
+                        it
+                    }
+                }
+            }
             return ApiHttpResponse.error(409, "端侧拒绝续跑：追问已失效或执行资源占用")
         }
         updateTask(id) {
@@ -454,7 +483,8 @@ internal class OpenApiController(
             // 状态码由类型化错误码决定，不再匹配 reason 中文文案：文案调整不会把 403/409 降级为 400。
             val status = when (result.error?.code) {
                 com.aiou.agent.agent.ActionErrorCode.BUSY,
-                com.aiou.agent.agent.ActionErrorCode.STALE_TARGET -> 409
+                com.aiou.agent.agent.ActionErrorCode.STALE_TARGET,
+                com.aiou.agent.agent.ActionErrorCode.ACTION_UNSUPPORTED -> 409
                 com.aiou.agent.agent.ActionErrorCode.RISK_BLOCKED,
                 com.aiou.agent.agent.ActionErrorCode.PASSWORD_FIELD_RESTRICTED,
                 -> 403
@@ -482,12 +512,50 @@ internal class OpenApiController(
         val magnitude = SwipeMagnitude.fromWire(body.optString("magnitude", "short"))
             ?: throw ApiBadRequest("magnitude 仅支持 short/long")
         val trajectory = SemanticSwipePlanner.plan(direction, magnitude)
+        val duration = body.optInt("duration_ms", 350)
+        if (duration !in 100..5_000) throw ApiBadRequest("duration_ms 需在 100..5000")
         return AgentAction.Swipe(
             trajectory.x1,
             trajectory.y1,
             trajectory.x2,
             trajectory.y2,
-            body.optInt("duration_ms", 350),
+            duration,
+        )
+    }
+
+    private fun pinchAction(body: JSONObject): AgentAction {
+        val direction = body.optString("direction", "").trim().lowercase()
+        if (direction !in setOf("in", "out")) throw ApiBadRequest("direction 仅支持 in|out")
+        val magnitude = body.optString("magnitude", AgentAction.Pinch.MAGNITUDE_SHORT).trim().lowercase()
+        if (magnitude !in setOf(AgentAction.Pinch.MAGNITUDE_SHORT, AgentAction.Pinch.MAGNITUDE_LONG)) {
+            throw ApiBadRequest("magnitude 仅支持 short|long")
+        }
+        return AgentAction.Pinch(
+            x = coordinate(body, "x"),
+            y = coordinate(body, "y"),
+            directionIn = direction == "in",
+            magnitude = magnitude,
+        )
+    }
+
+    private fun doubleTapAction(body: JSONObject): AgentAction {
+        val interval = body.optInt("interval_ms", AgentAction.DoubleTap.DEFAULT_INTERVAL_MS)
+        if (interval !in 40..1_000) throw ApiBadRequest("interval_ms 需在 40..1000")
+        return AgentAction.DoubleTap(coordinate(body, "x"), coordinate(body, "y"), interval)
+    }
+
+    private fun dragAction(body: JSONObject): AgentAction {
+        val hold = body.optInt("hold_ms", AgentAction.Drag.DEFAULT_HOLD_MS)
+        if (hold !in 0..5_000) throw ApiBadRequest("hold_ms 需在 0..5000")
+        val duration = body.optInt("duration_ms", AgentAction.Drag.DEFAULT_DURATION_MS)
+        if (duration !in 100..5_000) throw ApiBadRequest("duration_ms 需在 100..5000")
+        return AgentAction.Drag(
+            coordinate(body, "x1"),
+            coordinate(body, "y1"),
+            coordinate(body, "x2"),
+            coordinate(body, "y2"),
+            hold,
+            duration,
         )
     }
 
@@ -553,10 +621,8 @@ internal class OpenApiController(
                 else -> throw ApiBadRequest("api_port 必须是整数")
             }
         } else null
-        val previousPointer = runtime.pointerPolicy()
-        val previousTheme = runtime.themeMode()
-
-        // 读-改-写在存储锁内完成：端点只表达字段增量，避免锁外快照整份写回回滚并发写入。
+        // 配置读-改-写在存储锁内完成：端点只表达字段增量，避免锁外快照整份写回回滚并发写入。
+        // 指针/主题旧值改在下方替换临界区内由运行时锁内读改写取得，不再锁外快照（t0158）。
         var rejection: String? = null
         var portUnavailable = false
         var reservedSocket: java.net.ServerSocket? = null
@@ -630,30 +696,44 @@ internal class OpenApiController(
             { runtime.syncApiListener(updated, reservedSocket) }
         } else null
 
-        if (pointerPolicy != null && pointerPolicy != previousPointer) {
-            if (!runtime.savePointerPolicy(pointerPolicy)) {
-                return ApiHttpResponse.error(500, "保存 pointer_policy 失败").copy(afterSend = afterSend)
-            }
-        }
-        if (themeMode != null && themeMode != previousTheme) {
-            if (!runtime.saveThemeMode(themeMode)) {
-                return ApiHttpResponse.error(500, "保存 theme_mode 失败").copy(afterSend = afterSend)
+        val source = "api:${request.remoteAddress}"
+        fun appendConfigAudit() {
+            listOf(
+                Triple("risk_guard_enabled", previous.riskGuardEnabled.toString(), updated.riskGuardEnabled.toString()),
+                Triple("scope_mode", previous.scopeMode.name, updated.scopeMode.name),
+                Triple("api_port", previous.apiPort.toString(), updated.apiPort.toString()),
+                Triple("api_enabled", previous.apiEnabled.toString(), updated.apiEnabled.toString()),
+                Triple("voice_source_mode", previous.voiceSourceMode.name, updated.voiceSourceMode.name),
+            ).forEach { (field, oldValue, newValue) ->
+                if (oldValue != newValue) {
+                    auditLog?.appendSettingChange(field, oldValue, newValue, source)
+                }
             }
         }
 
-        val source = "api:${request.remoteAddress}"
-        listOf(
-            Triple("risk_guard_enabled", previous.riskGuardEnabled.toString(), updated.riskGuardEnabled.toString()),
-            Triple("scope_mode", previous.scopeMode.name, updated.scopeMode.name),
-            Triple("api_port", previous.apiPort.toString(), updated.apiPort.toString()),
-            Triple("api_enabled", previous.apiEnabled.toString(), updated.apiEnabled.toString()),
-            Triple("voice_source_mode", previous.voiceSourceMode.name, updated.voiceSourceMode.name),
-            Triple("pointer_policy", previousPointer, pointerPolicy ?: previousPointer),
-            Triple("theme_mode", previousTheme, themeMode ?: previousTheme),
-        ).forEach { (field, oldValue, newValue) ->
-            if (oldValue != newValue) {
-                auditLog?.appendSettingChange(field, oldValue, newValue, source)
+        synchronized(prefsAuditLock) {
+            if (pointerPolicy != null) {
+                val previousPointer = runtime.replacePointerPolicy(pointerPolicy)
+                if (previousPointer == null) {
+                    // 已提交的配置字段先补审计再报错，不因偏好保存失败整批跳过（t0158）。
+                    appendConfigAudit()
+                    return ApiHttpResponse.error(500, "保存 pointer_policy 失败").copy(afterSend = afterSend)
+                }
+                if (previousPointer != pointerPolicy) {
+                    auditLog?.appendSettingChange("pointer_policy", previousPointer, pointerPolicy, source)
+                }
             }
+            if (themeMode != null) {
+                val previousTheme = runtime.replaceThemeMode(themeMode)
+                if (previousTheme == null) {
+                    appendConfigAudit()
+                    return ApiHttpResponse.error(500, "保存 theme_mode 失败").copy(afterSend = afterSend)
+                }
+                if (previousTheme != themeMode) {
+                    auditLog?.appendSettingChange("theme_mode", previousTheme, themeMode, source)
+                }
+            }
+            appendConfigAudit()
         }
 
         if (updated.voiceSourceMode != previous.voiceSourceMode) {
@@ -893,6 +973,281 @@ internal class OpenApiController(
         }
     }
 
+    /** 微批：整批共享一次原子门闩，步间短路语义见 task AC-0001（t0151）。 */
+    private fun batchAction(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        val body = request.bodyJson()
+        val steps = body.optJSONArray("steps") ?: throw ApiBadRequest("缺少 steps 数组")
+        if (steps.length() !in 1..10) throw ApiBadRequest("steps 需为 1..10 步")
+        val expectPackage = body.optString("expect_package", "").trim().takeIf { it.isNotEmpty() }
+        val includeObservation = if (body.has("include_observation")) body.optBoolean("include_observation") else true
+        val includeScreenshot = body.optBoolean("include_screenshot", false)
+        return withAtomicGate {
+            val receipts = JSONArray()
+            var stoppedAt: Int? = null
+            var stopError: String? = null
+            var completed = 0
+            for (index in 0 until steps.length()) {
+                val step = steps.optJSONObject(index)
+                if (step == null) {
+                    receipts.put(batchReceipt(index, "", false, "步骤不是对象", "INVALID_STEP"))
+                    stoppedAt = index
+                    stopError = "INVALID_STEP"
+                    break
+                }
+                val kind = step.optString("action", "").trim().lowercase()
+                val outcome: Triple<Boolean, String, String?> = try {
+                    executeBatchStep(kind, step, resetStop = index == 0)
+                } catch (error: ApiBadRequest) {
+                    Triple(false, error.message ?: "参数不合法", "BAD_REQUEST")
+                }
+                val receipt = batchReceipt(index, kind, outcome.first, outcome.second, outcome.third)
+                receipts.put(receipt)
+                if (!outcome.first) {
+                    stoppedAt = index
+                    stopError = outcome.third ?: "STEP_FAILED"
+                    break
+                }
+                completed++
+                if (expectPackage != null) {
+                    val foreground = runtime.observation(false).optString("foreground_package", "")
+                    if (foreground != expectPackage) {
+                        receipt.put("expect_package_matched", false)
+                        stoppedAt = index
+                        stopError = "EXPECT_PACKAGE_MISMATCH"
+                        break
+                    }
+                    receipt.put("expect_package_matched", true)
+                }
+            }
+            val response = JSONObject()
+                .put("ok", stoppedAt == null)
+                .put("action", "batch")
+                .put("completed_steps", completed)
+                .put("steps", receipts)
+                .put("stopped_at_index", stoppedAt ?: JSONObject.NULL)
+            stopError?.let { response.put("error_code", it) }
+            if (includeObservation) {
+                response.put("observation", runtime.observation(includeScreenshot))
+            }
+            ApiHttpResponse.ok(response)
+        }
+    }
+
+    private fun batchReceipt(index: Int, kind: String, ok: Boolean, detail: String, errorCode: String?): JSONObject {
+        val receipt = JSONObject()
+            .put("index", index)
+            .put("action", kind)
+            .put("ok", ok)
+            .put("detail", detail)
+        errorCode?.let { receipt.put("error_code", it) }
+        return receipt
+    }
+
+    private fun executeBatchStep(
+        kind: String,
+        step: JSONObject,
+        resetStop: Boolean,
+    ): Triple<Boolean, String, String?> {
+        fun fromResult(result: com.aiou.agent.agent.ExecutionResult): Triple<Boolean, String, String?> =
+            Triple(result.ok, result.reason, result.error?.code?.name)
+        fun run(action: AgentAction) = fromResult(runtime.executeBatchStep(action, resetStop))
+        return when (kind) {
+            "tap" -> run(AgentAction.Tap(coordinate(step, "x"), coordinate(step, "y")))
+            "long_press" -> {
+                val duration = step.optInt("duration_ms", AgentAction.LongPress.DEFAULT_LONG_PRESS_MS)
+                if (duration !in 100..5_000) throw ApiBadRequest("duration_ms 需在 100..5000")
+                run(AgentAction.LongPress(coordinate(step, "x"), coordinate(step, "y"), duration))
+            }
+            "swipe" -> run(swipeAction(step))
+            "pinch" -> run(pinchAction(step))
+            "double_tap" -> run(doubleTapAction(step))
+            "drag" -> run(dragAction(step))
+            "type" -> run(typeAction(step))
+            "key" -> {
+                val combo = step.optString("combo", "").trim()
+                if (combo.isEmpty()) throw ApiBadRequest("缺少 combo")
+                run(AgentAction.Key(combo))
+            }
+            "launch" -> {
+                val pkg = step.optString("package", "").trim()
+                if (pkg.isEmpty()) throw ApiBadRequest("缺少 package")
+                run(AgentAction.Launch(pkg))
+            }
+            "wait" -> {
+                if (!step.has("ms")) throw ApiBadRequest("缺少 ms")
+                val ms = step.optInt("ms", Int.MIN_VALUE)
+                if (ms !in ApiLimits.MIN_WAIT_MS..ApiLimits.MAX_WAIT_MS) {
+                    throw ApiBadRequest("ms 需在 ${ApiLimits.MIN_WAIT_MS}..${ApiLimits.MAX_WAIT_MS}")
+                }
+                run(AgentAction.Wait(ms))
+            }
+            "back" -> run(AgentAction.Back)
+            "home" -> run(AgentAction.Home)
+            "tap_element" -> {
+                val target = step.optString("target", "").trim()
+                if (target.isEmpty()) throw ApiBadRequest("缺少 target")
+                if (target.length > ApiLimits.MAX_TARGET_CHARS) throw ApiBadRequest("target 过长")
+                val signature = step.opt("signature").let { raw ->
+                    if (raw == null || raw == JSONObject.NULL) return@let null
+                    if (raw !is String) throw ApiBadRequest("signature 必须是字符串")
+                    raw.trim().takeIf { it.isNotEmpty() }
+                }
+                if ((signature?.length ?: 0) > ApiLimits.MAX_SIGNATURE_CHARS) throw ApiBadRequest("signature 过长")
+                when (val resolution = runtime.resolveElement(target, signature)) {
+                    is ApiElementResolution.Resolved ->
+                        run(resolution.action)
+                    is ApiElementResolution.Ambiguous ->
+                        Triple(false, "当前画面有多个匹配「${resolution.target}」的控件，请用 @编号 指定", "TARGET_AMBIGUOUS")
+                    is ApiElementResolution.NotFound ->
+                        Triple(false, resolution.hint.ifBlank { "未找到目标控件「${resolution.target}」" }, "TARGET_NOT_FOUND")
+                    is ApiElementResolution.Stale ->
+                        Triple(false, "页面已变化，目标引用已过期，请重新观测", "STALE_TARGET")
+                }
+            }
+            "open_url" -> {
+                val uri = step.optString("uri", "").trim()
+                if (uri.isEmpty()) throw ApiBadRequest("缺少 uri")
+                if (uri.length > ApiLimits.MAX_URI_CHARS) throw ApiBadRequest("uri 过长")
+                val result = runtime.openUrlForBatch(uri, resetStop)
+                when {
+                    !result.allowed -> Triple(false, result.reason.ifBlank { "深链不在当前作用域允许范围" }, "URL_NOT_ALLOWED")
+                    result.errorCode == com.aiou.agent.agent.ActionErrorCode.BUSY ->
+                        Triple(false, result.reason, "BUSY")
+                    result.errorCode == com.aiou.agent.agent.ActionErrorCode.RISK_BLOCKED ->
+                        Triple(false, result.reason, "RISK_BLOCKED")
+                    !result.ok -> Triple(false, result.reason.ifBlank { "无法打开深链" }, "OPEN_URL_FAILED")
+                    else -> Triple(true, result.foregroundPackage, null)
+                }
+            }
+            else -> throw ApiBadRequest("不支持的 batch 步骤 action：$kind")
+        }
+    }
+
+    private fun media(request: ApiHttpRequest): ApiHttpResponse {
+        return when (request.method) {
+            "GET" -> {
+                val limit = request.query["limit"]?.toIntOrNull() ?: 20
+                ApiHttpResponse.ok(runtime.listMedia(limit.coerceIn(1, 100)))
+            }
+            "POST" -> {
+                val stream = request.bodyStream ?: throw ApiBadRequest("缺少媒体二进制流")
+                val contentType = request.headers["content-type"]?.substringBefore(';')?.trim()?.lowercase()
+                val fileName = request.headers["x-file-name"]?.trim()?.takeIf { it.isNotEmpty() }
+                val result = runtime.uploadMedia(stream, request.declaredBodyBytes, contentType, fileName)
+                when {
+                    result.ok -> ApiHttpResponse.ok(
+                        JSONObject()
+                            .put("ok", true)
+                            .put("media_id", result.mediaId)
+                            .put("mime_type", result.mimeType)
+                            .put("size_bytes", result.sizeBytes)
+                            .put("display_name", result.displayName)
+                            .put("content_uri", result.contentUri),
+                    )
+                    result.errorCode == "UNSUPPORTED_MEDIA_TYPE" ->
+                        typedError(400, "UNSUPPORTED_MEDIA_TYPE", result.error)
+                    result.errorCode == "TOO_LARGE" -> typedError(413, "TOO_LARGE", result.error)
+                    result.errorCode == "BUSY" -> typedError(409, "BUSY", result.error)
+                    else -> typedError(400, result.errorCode.ifBlank { "MEDIA_UPLOAD_FAILED" }, result.error)
+                }
+            }
+            else -> methodNotAllowed()
+        }
+    }
+
+    private fun files(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        val stream = request.bodyStream ?: throw ApiBadRequest("缺少文件二进制流")
+        val contentType = request.headers["content-type"]?.substringBefore(';')?.trim()?.lowercase()
+        val fileName = request.headers["x-file-name"]?.trim()?.takeIf { it.isNotEmpty() }
+        val result = runtime.uploadFile(stream, request.declaredBodyBytes, contentType, fileName)
+        return when {
+            result.ok -> ApiHttpResponse.ok(
+                JSONObject()
+                    .put("ok", true)
+                    .put("display_name", result.displayName)
+                    .put("mime_type", result.mimeType)
+                    .put("size_bytes", result.sizeBytes)
+                    .put("content_uri", result.contentUri),
+            )
+            result.errorCode == "INVALID_CONTENT_LENGTH" || result.errorCode == "INVALID_FILE_NAME" ||
+                result.errorCode == "EMPTY_FILE" ->
+                typedError(400, result.errorCode, result.error)
+            result.errorCode == "TOO_LARGE" -> typedError(413, "TOO_LARGE", result.error)
+            result.errorCode == "BUSY" -> typedError(409, "BUSY", result.error)
+            result.errorCode == "FILE_IDLE_TIMEOUT" || result.errorCode == "FILE_TOTAL_TIMEOUT" ->
+                typedError(408, result.errorCode, result.error)
+            else -> typedError(500, result.errorCode.ifBlank { "FILE_WRITE_FAILED" }, result.error)
+        }
+    }
+
+    private fun mediaItem(request: ApiHttpRequest, idSegment: String): ApiHttpResponse {
+        val mediaId = idSegment.toLongOrNull() ?: return ApiHttpResponse.error(404, "媒体不存在")
+        return when (request.method) {
+            "GET" -> {
+                val download = runtime.downloadMedia(mediaId)
+                    ?: return ApiHttpResponse.error(404, "媒体不存在")
+                ApiHttpResponse(
+                    200,
+                    contentType = download.contentType,
+                    stream = download.stream,
+                    streamSize = download.sizeBytes,
+                )
+            }
+            "DELETE" -> {
+                if (!runtime.deleteMedia(mediaId)) return ApiHttpResponse.error(404, "媒体不存在")
+                ApiHttpResponse.ok(JSONObject().put("ok", true).put("deleted", true).put("media_id", mediaId))
+            }
+            else -> methodNotAllowed()
+        }
+    }
+
+    private fun notifications(request: ApiHttpRequest): ApiHttpResponse {
+        return when (request.method) {
+            "GET" -> ApiHttpResponse.ok(
+                runtime.notificationsJson(
+                    packageName = request.query["package"]?.trim()?.takeIf { it.isNotEmpty() },
+                    sinceMs = request.query["since_ms"]?.toLongOrNull(),
+                    limit = (request.query["limit"]?.toIntOrNull() ?: 50).coerceIn(1, 100),
+                ),
+            )
+            "DELETE" -> {
+                runtime.clearNotificationsCache()
+                ApiHttpResponse.ok(JSONObject().put("ok", true).put("cleared", true))
+            }
+            else -> methodNotAllowed()
+        }
+    }
+
+    private fun keepAwake(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        val body = request.bodyJson()
+        if (!body.has("enabled")) throw ApiBadRequest("缺少 enabled")
+        val enabled = body.optBoolean("enabled")
+        if (!runtime.setKeepAwake(enabled)) {
+            return typedError(500, "KEEP_AWAKE_FAILED", "屏幕保活启停失败")
+        }
+        return ApiHttpResponse.ok(runtime.screenJson())
+    }
+
+    private fun wake(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        val dismissSwipe = request.bodyJson().optBoolean("dismiss_swipe", false)
+        val result = runtime.wakeScreen(dismissSwipe)
+        val body = JSONObject()
+            .put("ok", result.state != "LOCKED_SECURITY_REQUIRED" && result.state != "WAKE_FAILED")
+            .put("state", result.state)
+            .put("interactive", result.interactive)
+            .put("keyguard_locked", result.keyguardLocked)
+            .put("keyguard_secure", result.keyguardSecure)
+        return when (result.state) {
+            "LOCKED_SECURITY_REQUIRED" -> ApiHttpResponse.json(409, body.put("error_code", "LOCKED_SECURITY_REQUIRED"))
+            "WAKE_FAILED" -> ApiHttpResponse.json(409, body.put("error_code", "WAKE_FAILED"))
+            else -> ApiHttpResponse.ok(body)
+        }
+    }
+
     private fun clipboard(request: ApiHttpRequest): ApiHttpResponse {
         return when (request.method) {
             "GET" -> ApiHttpResponse.ok(
@@ -1107,6 +1462,9 @@ internal class OpenApiController(
         is AgentAction.Tap -> "tap"
         is AgentAction.LongPress -> "long_press"
         is AgentAction.Swipe -> "swipe"
+        is AgentAction.Pinch -> "pinch"
+        is AgentAction.DoubleTap -> "double_tap"
+        is AgentAction.Drag -> "drag"
         is AgentAction.Type -> "type"
         is AgentAction.Key -> "key"
         is AgentAction.Launch -> "launch"
@@ -1173,6 +1531,23 @@ internal class OpenApiController(
                 listOf("direction", "magnitude", "duration_ms", "x1", "y1", "x2", "y2"),
             ),
             ApiRouteSpec(setOf("POST"), "/v1/actions/type", listOf("text", "clear_first", "submit", "x", "y")),
+            ApiRouteSpec(setOf("POST"), "/v1/actions/pinch", listOf("x", "y", "direction", "magnitude")),
+            ApiRouteSpec(setOf("POST"), "/v1/actions/double_tap", listOf("x", "y", "interval_ms")),
+            ApiRouteSpec(
+                setOf("POST"), "/v1/actions/drag",
+                listOf("x1", "y1", "x2", "y2", "hold_ms", "duration_ms"),
+            ),
+            ApiRouteSpec(
+                setOf("POST"), "/v1/actions/batch",
+                listOf("steps", "expect_package", "include_observation", "include_screenshot"),
+            ),
+            ApiRouteSpec(setOf("GET", "POST"), "/v1/media", listOf("limit")),
+            ApiRouteSpec(setOf("POST"), "/v1/files", listOf("x-file-name", "content-length", "content-type")),
+            ApiRouteSpec(setOf("GET", "DELETE"), "/v1/media/{media_id}"),
+            ApiRouteSpec(setOf("GET", "DELETE"), "/v1/notifications", listOf("package", "since_ms", "limit")),
+            ApiRouteSpec(setOf("GET"), "/v1/screen"),
+            ApiRouteSpec(setOf("POST"), "/v1/screen/keep_awake", listOf("enabled")),
+            ApiRouteSpec(setOf("POST"), "/v1/screen/wake", listOf("dismiss_swipe")),
             ApiRouteSpec(setOf("POST"), "/v1/actions/key", listOf("combo")),
             ApiRouteSpec(setOf("POST"), "/v1/actions/launch", listOf("package")),
             ApiRouteSpec(setOf("POST"), "/v1/actions/back"),

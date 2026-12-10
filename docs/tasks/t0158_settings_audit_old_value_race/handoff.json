@@ -1,0 +1,16 @@
+{
+  "tid": "t0158",
+  "attempt": 1,
+  "execution_id": "c52920b31bec417da60fc1ecc62659b9",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0158_settings_audit_old_value_race",
+  "base_sha": "443fff93d373bef0d6ee75f52921582b28255143",
+  "spec_source_sha": "443fff93d373bef0d6ee75f52921582b28255143",
+  "tests": "全量门禁通过（exit 0 一轮完整 + 一次双变体单测强制重跑确认）：Python 466 passed/1 skipped；双变体 JVM 单测 bridge 704 / standalone 691 / testapp 19（含新增并发审计 5 例）零失败；lint、双变体 assemble 与 packageBridgeRelease、模板 contract 416 passed/1 skipped 通过；`ReadinessCheckupTest` 一例快速切换在全量并行负载下出现时序 flaky，隔离连跑 2 次与整组强制重跑均通过。",
+  "blackbox": "魅族 20 无线 ADB 安装 worktree bridge APK 后，双 curl 并发 PATCH `pointer_policy=ble_abs/ble_rel` 均 200，`/v1/audit` 指针行序 `auto→ble_abs→ble_rel` 连续、终值一致，验后恢复 `auto/system` 原值；脱敏证据见 `evidence/concurrent_pointer_audit.json`。",
+  "review": "Round 1 双审 PASS，双轴零 finding（test 轴 coverage 3/4、code 轴 3/4，AC-0004 trust_prior）。",
+  "review_scope": "6bc00f3d470285b0",
+  "follow_up_tasks": [],
+  "findings": []
+}

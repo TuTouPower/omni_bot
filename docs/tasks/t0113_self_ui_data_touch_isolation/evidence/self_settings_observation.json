@@ -1,0 +1,8 @@
+{
+  "foreground_package": "com.aiou.agent",
+  "editable_lines": [
+    "@5 输入框:***(500,187)",
+    "@6 输入框:***(500,247)"
+  ],
+  "note": "bridge 首屏自身窗口可编辑字段观察掩码（t0113 黑盒）"
+}

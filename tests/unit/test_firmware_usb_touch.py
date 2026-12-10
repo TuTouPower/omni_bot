@@ -75,8 +75,11 @@ def run_probe(probe, scenario):
 
 
 def parse_touch_report(item):
-    assert item["id"] == 10 and len(item["data"]) == 7, f"expected 7-byte TouchReport on id=10, got {item}"
-    flags, contact_id, x, y, count = struct.unpack("<BBHHB", item["data"])
+    # t0148: two-slot MT Protocol B report (13 bytes, slot0 + slot1 + count).
+    # Single-touch frames keep slot1 Tip Switch=0; Contact Count is the number
+    # of active contacts in the frame (1 while down, 0 after full release).
+    assert item["id"] == 10 and len(item["data"]) == 13, f"expected 13-byte TouchReport on id=10, got {item}"
+    flags, contact_id, x, y, flags2, contact_id2, x2, y2, count = struct.unpack("<BBHHBBHHB", item["data"])
     return {
         "id": item["id"],
         "at_ms": item["at_ms"],
@@ -85,6 +88,10 @@ def parse_touch_report(item):
         "contact_id": contact_id,
         "x": x,
         "y": y,
+        "tip2": flags2 & 1,
+        "contact_id2": contact_id2,
+        "x2": x2,
+        "y2": y2,
         "contact_count": count,
     }
 
@@ -196,7 +203,12 @@ def test_usb_hid_descriptor_uses_digitizer_touchscreen_with_separated_wheel_and_
     touch_items = flatten_items(touch_col)
     touch_usages = [u for it in touch_items for u in it["usages"]]
     assert (0x0D, 0x42) in touch_usages  # Tip Switch
+    # t0148: both Finger collections must declare Tip Switch / Contact
+    # Identifier on the Digitizers page (second collection resets the page
+    # after slot 0 X/Y switched it to Generic Desktop).
+    assert touch_usages.count((0x0D, 0x42)) == 2
     assert (0x0D, 0x51) in touch_usages  # Contact Identifier
+    assert touch_usages.count((0x0D, 0x51)) == 2
     assert (0x01, 0x30) in touch_usages  # X
     assert (0x01, 0x31) in touch_usages  # Y
     assert (0x0D, 0x54) in touch_usages  # Contact Count
@@ -208,7 +220,7 @@ def test_usb_hid_descriptor_uses_digitizer_touchscreen_with_separated_wheel_and_
     assert xy_item["logical"] == (0, 32767)
     assert xy_item["physical"] == (0, 32767)
     assert xy_item["flags"] == 0x02  # Data, Var, Abs
-    assert sum(it["bits"] for it in touch_items if it["report_id"] == 10 and it["kind"] == "input") == 56
+    assert sum(it["bits"] for it in touch_items if it["report_id"] == 10 and it["kind"] == "input") == 104
 
     feat_item = next(it for it in touch_items if it["report_id"] == 11 and it["kind"] == "feature")
     assert feat_item["bits"] == 8 and feat_item["logical"][1] >= 2
@@ -251,9 +263,9 @@ def test_usb_touch_tap_bounds_guard_and_keyboard_rejection(usb_probe):
     touch = [parse_touch_report(r) for r in reports]
     assert [(r["tip"], r["contact_id"], r["x"], r["y"], r["contact_count"]) for r in touch] == [
         (1, 0, 0, 0, 1),
-        (0, 0, 0, 0, 1),
+        (0, 0, 0, 0, 0),
         (1, 0, 32767, 32767, 1),
-        (0, 0, 32767, 32767, 1),
+        (0, 0, 32767, 32767, 0),
     ]
     tap1_hold_ms = touch[1]["at_ms"] - touch[0]["at_ms"]
     tap2_hold_ms = touch[3]["at_ms"] - touch[2]["at_ms"]
@@ -280,7 +292,7 @@ def test_usb_touch_move_and_axis_clamping(usb_probe):
         (1, 100, 200, 1),
         (1, 600, 1200, 1),
         (1, 0, 32767, 1),
-        (0, 0, 32767, 1),
+        (0, 0, 32767, 0),
     ]
 
 
@@ -290,9 +302,9 @@ def test_usb_touch_hold_and_reset_releases_active_contact(usb_probe):
     touch = [parse_touch_report(r) for r in reports]
     assert [(r["tip"], r["x"], r["y"], r["contact_count"]) for r in touch] == [
         (1, 1234, 5678, 1),
-        (0, 1234, 5678, 1),
+        (0, 1234, 5678, 0),
         (1, 999, 888, 1),
-        (0, 999, 888, 1),
+        (0, 999, 888, 0),
     ]
     assert touch[1]["at_ms"] - touch[0]["at_ms"] >= 120
     assert touch[3]["at_ms"] == touch[2]["at_ms"]
@@ -321,7 +333,7 @@ def test_unauthenticated_overlong_request_is_auth_failure_and_releases_touch_and
     assert len(reports) == 1
     touch = [parse_touch_report(r) for r in reports]
     assert [(r["tip"], r["contact_id"], r["x"], r["y"], r["contact_count"]) for r in touch] == [
-        (0, 0, 0, 0, 1)
+        (0, 0, 0, 0, 0)
     ]
 
 
@@ -332,8 +344,8 @@ def test_usb_hold_interrupted_by_disconnect_releases_touch_early(usb_probe):
     touch = [parse_touch_report(r) for r in reports]
     assert [(r["tip"], r["contact_id"], r["x"], r["y"], r["contact_count"]) for r in touch] == [
         (1, 0, 4000, 5000, 1),
-        (0, 0, 4000, 5000, 1),
-        (0, 0, 4000, 5000, 1),
+        (0, 0, 4000, 5000, 0),
+        (0, 0, 4000, 5000, 0),
     ]
     assert touch[1]["at_ms"] - touch[0]["at_ms"] < 200
 
@@ -347,7 +359,7 @@ def test_usb_swipe_interrupted_by_disconnect_releases_touch_early(usb_probe):
     assert any(r["tip"] == 1 and 100 < r["x"] < 10000 and 200 < r["y"] < 12000 for r in touch)
     assert max(r["x"] for r in touch) < 10000
     assert max(r["y"] for r in touch) < 12000
-    assert touch[-1]["tip"] == 0 and touch[-1]["contact_count"] == 1
+    assert touch[-1]["tip"] == 0 and touch[-1]["contact_count"] == 0
     assert touch[-1]["at_ms"] - touch[0]["at_ms"] < 500
 
 
@@ -366,7 +378,7 @@ def test_usb_suspend_releases_contact_on_wakeup_and_guards_pending_auth(usb_prob
     touch = [parse_touch_report(r) for r in reports]
     assert len(touch) == 2
     assert touch[0]["tip"] == 1 and touch[0]["contact_id"] == 0 and touch[0]["contact_count"] == 1
-    assert touch[1]["tip"] == 0 and (touch[1]["x"], touch[1]["y"], touch[1]["contact_count"]) == (0, 0, 1)
+    assert touch[1]["tip"] == 0 and (touch[1]["x"], touch[1]["y"], touch[1]["contact_count"]) == (0, 0, 0)
     assert touch[1]["at_ms"] >= int(meta["wake_at_ms"])
 
 
@@ -378,7 +390,7 @@ def test_usb_mode_switch_releases_active_contact(usb_probe):
     touch = [parse_touch_report(r) for r in reports]
     assert len(touch) == 2
     assert touch[0]["tip"] == 1
-    assert touch[1]["tip"] == 0 and (touch[1]["x"], touch[1]["y"], touch[1]["contact_count"]) == (0, 0, 1)
+    assert touch[1]["tip"] == 0 and (touch[1]["x"], touch[1]["y"], touch[1]["contact_count"]) == (0, 0, 0)
     assert touch[1]["at_ms"] >= int(meta["wake_at_ms"])
 
 

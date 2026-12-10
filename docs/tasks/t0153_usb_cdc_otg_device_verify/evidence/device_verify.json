@@ -1,0 +1,22 @@
+{
+  "wiring": "board USB-tethered to Mac (/dev/cu.usbmodem84C7BB5B12482, t0148 tokenless generic image), phone Meizu 20 wireless ADB; phone-side USB-OTG and BLE links to the board are both unreachable in this wiring",
+  "cdc_session_real_board": {
+    "hello": "ok hello (bare, tokenless)",
+    "tap": "1 ok (tap 16384 16384)",
+    "swipe": "2 ok (swipe 8000 16000 24000 16000 400)",
+    "status": "mode=usb_abs transport=usb_cdc usb=ok ble=unavailable ble_abs=true path_guard=true mic=absent ble_paired=false fw 0.5.0 ota_slot=app0",
+    "observation_limit": "HID reports land on the Mac host; phone testapp cannot observe them in this wiring"
+  },
+  "phone_api_readback": {
+    "GET /v1/peripheral": {"connected": false, "transport": "none", "mode": "unknown", "link_summary": "外设未连接"},
+    "POST /v1/actions/tap (testapp foreground)": {"ok": false, "error_code": "PERIPHERAL_DISCONNECTED", "detail": "外设未连接，无法执行指针操作"},
+    "consistency": "phone honestly reports no link; no fabricated usb_cdc/ble_gatt transport state"
+  },
+  "ble_fallback_segments": {
+    "broadcast_recovery": "CDC unpair reopened the 180s window (ble_paired=false, window=true), Mac scan 45s found 0 AI Fei advertisements (17 devices seen) — wired suppression while USB mounted, same conclusion as t0152/t0155",
+    "unplug_trigger": "not tested: no unattended physical unplug means available; board stays on Mac USB per task constraints",
+    "auto_reconnect": "partially locked by JVM UsbCdcDualModeHostTest (14 tests) + UsbPeripheralWatcherTest (3 tests), double-flavor targeted green; coverage is detach cleanup, restore hooks and bonded-branch attempt/failure handling — no assertion of a successful reconnect landing on ble_gatt; not claimed as device-verified"
+  },
+  "host_tests_targeted": {"UsbCdcTransportTest": 16, "UsbCdcDualModeHostTest": 14, "UsbPeripheralWatcherTest": 3, "failures": 0},
+  "single_control_channel": "at test time exactly one control session existed (the Mac CDC session); phone reported transport=none, so no concurrent dual-write was possible or observed. Residual-press: firmware releases via releaseAll on detach (serviceUsbControl path) and host endpoint-close is JVM-locked, but post-close report frames were not directly observed"
+}

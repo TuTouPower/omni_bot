@@ -78,8 +78,10 @@ internal object ObservationIndexer {
         for (win in appWindows) {
             val isOverlay = win !== active
             for (node in win.nodes) {
-                val passwordMasked = node.password && !allowPasswordTargets
-                val safeLabel = if (node.password && !allowPasswordTargets) "***" else node.label.trim()
+                // 自身窗口可编辑字段一律脱敏（t0113）：设置/密钥值不进入模型观察，与密码框掩码同源。
+                val selfSensitive = AgentPackages.isSelfPackage(win.packageName) && node.editable
+                val passwordMasked = selfSensitive || (node.password && !allowPasswordTargets)
+                val safeLabel = if (passwordMasked) "***" else node.label.trim()
                 val isScrollableContainer = node.scrollable && !node.password
                 val hasIdentity = safeLabel.isNotEmpty() || node.editable || node.password ||
                     (node.clickable && node.viewId.isNotBlank()) || isScrollableContainer

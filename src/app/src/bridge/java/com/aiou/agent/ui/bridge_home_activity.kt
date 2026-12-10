@@ -118,6 +118,9 @@ class BridgeHomeActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnBridgeScanBoard).setOnClickListener { launchPairingQrScan() }
         findViewById<Button>(R.id.btnBridgePickBoard).setOnClickListener { offerBoardCandidates() }
         findViewById<Button>(R.id.btnBridgeFirmwareUpgrade).setOnClickListener { upgradeBundledFirmware() }
+        findViewById<Button>(R.id.btnBridgeNotificationAccess).setOnClickListener {
+            runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+        }
         findViewById<SwitchMaterial>(R.id.swBridgeComputerControl).setOnCheckedChangeListener { _, checked ->
             if (!syncingControlSwitch) applyComputerControl(checked)
         }

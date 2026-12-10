@@ -1,0 +1,16 @@
+{
+  "tid": "t0156",
+  "attempt": 1,
+  "execution_id": "efc6bc1dbb3741eba914c961c7cd7264",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0156_lan_file_upload",
+  "base_sha": "dfcf7d0b3af04bbc5e1273ad67f6e6e85daafb74",
+  "spec_source_sha": "aec93e2e1d8f6996eacfeafac56cc6e9f8573f75",
+  "tests": "全量门禁最终代码复跑 exit 0：Python 476 passed；双变体 JVM 单测零失败（含新增文件上传控制器/宿主/时限用例）；lint、双变体 assemble 与 packageBridgeRelease、模板 contract 416 passed/1 skipped 通过。",
+  "blackbox": "真机上传 PDF/ZIP/无扩展名/60MiB 大文件回读 SHA 一致且系统下载可见；中断无残缺、并发第二传 409 且 health 可达；验后测试文件清理。证据见 `evidence/device_verify.json`。",
+  "review": "五轮双审 PASS（Round 1 code/test 双 FAIL 与 Round 2 code 残留 important 全部修复闭环；Round 5 双 PASS 零新 finding）。",
+  "review_scope": "6b892a546ab375ee",
+  "follow_up_tasks": [],
+  "findings": []
+}

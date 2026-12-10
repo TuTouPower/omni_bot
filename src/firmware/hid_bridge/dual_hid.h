@@ -59,6 +59,23 @@ class DualMouse {
     ble_.press(MOUSE_LEFT);
   }
 
+  // Pinch frames exist only on the absolute touch paths; callers gate ble_rel
+  // before dispatch (firmware protocol rejects pinch there outright).
+  void pressTwo(long x0, long y0, long x1, long y1) {
+    if (usb()) abs_.pressTwo(x0, y0, x1, y1);
+    else if (bleAbs()) bleTouch_.pressTwo(x0, y0, x1, y1);
+  }
+
+  void moveTwo(long x0, long y0, long x1, long y1) {
+    if (usb()) abs_.moveTwo(x0, y0, x1, y1);
+    else if (bleAbs()) bleTouch_.moveTwo(x0, y0, x1, y1);
+  }
+
+  void releaseTwo() {
+    if (usb()) abs_.releaseTwo();
+    else if (bleAbs()) bleTouch_.releaseTwo();
+  }
+
   void releaseAtPosition() {
     if (usb()) {
       abs_.release();

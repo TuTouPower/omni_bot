@@ -1,0 +1,4 @@
+{
+  "blackbox_scope": "standalone APK 装机存活确认（health edition=standalone，risk_guard/api 设置回读正常）；不可逆确认闭环（停手询问→确认放行/拒绝终止）由 JVM 链级测试锁定（假模型驱动 LocalAgentRuntime 全链），真机任务循环需模型端点连通，未以伪造回执冒充",
+  "bridge_restored": true
+}

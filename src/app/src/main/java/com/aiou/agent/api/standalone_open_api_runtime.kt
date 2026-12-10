@@ -63,6 +63,9 @@ internal class StandaloneOpenApiRuntime(
             onFinished = { onFinished(it.toApiResult()) },
         )
 
+    override fun wasIrreversibleConfirmationExpired(): Boolean =
+        StandaloneAgentHost.wasIrreversibleConfirmationExpired()
+
     override fun stopAll(): Long = StandaloneAgentHost.hardStop()
 
     override fun observation(includeScreenshot: Boolean): JSONObject {
@@ -93,6 +96,13 @@ internal class StandaloneOpenApiRuntime(
 
     override fun execute(action: AgentAction): ExecutionResult =
         StandaloneAgentHost.executeAtomicAction(action, store.loadConfig().riskGuardEnabled)
+
+    override fun executeBatchStep(action: AgentAction, resetStop: Boolean): ExecutionResult =
+        StandaloneAgentHost.executeAtomicAction(
+            action,
+            store.loadConfig().riskGuardEnabled,
+            resetStop = resetStop,
+        )
 
     override fun peripheralJson(): JSONObject {
         val snap = StandaloneAgentHost.peripheralState.value
@@ -242,12 +252,78 @@ internal class StandaloneOpenApiRuntime(
     override fun runtimeLogReader(): RuntimeLogReader =
         StandaloneAgentHost.runtimeLogReader(context, store)
 
+    override fun uploadMedia(
+        input: java.io.InputStream,
+        declaredBytes: Long,
+        contentType: String?,
+        fileName: String?,
+    ): ApiMediaUploadResult =
+        StandaloneAgentHost.uploadMedia(context, input, declaredBytes, contentType, fileName)
+
+    override fun listMedia(limit: Int): JSONObject =
+        StandaloneAgentHost.listMedia(context, limit)
+
+    override fun downloadMedia(mediaId: Long): ApiMediaDownload? =
+        StandaloneAgentHost.downloadMedia(context, mediaId)
+
+    override fun deleteMedia(mediaId: Long): Boolean =
+        StandaloneAgentHost.deleteMedia(context, mediaId)
+
+    override fun notificationsJson(packageName: String?, sinceMs: Long?, limit: Int): JSONObject {
+        val granted = com.aiou.agent.service.AiOuNotificationListenerService.isConnected()
+        val items = JSONArray()
+        if (granted) {
+            com.aiou.agent.service.AiOuNotificationCache.query(packageName, sinceMs, limit).forEach { record ->
+                items.put(
+                    JSONObject()
+                        .put("id", record.id)
+                        .put("package", record.packageName)
+                        .put("title", record.title)
+                        .put("text", record.text)
+                        .put("posted_at_ms", record.postedAtMs),
+                )
+            }
+        }
+        return JSONObject()
+            .put("ok", true)
+            .put("permission_granted", granted)
+            .put("notifications", items)
+            .put(
+                "guidance",
+                if (granted) {
+                    JSONObject.NULL
+                } else {
+                    "请在系统设置 → 通知使用权中授予「附近设备」读取权限，或使用首屏「通知使用权（可选）」按钮跳转授权"
+                },
+            )
+    }
+
+    override fun clearNotificationsCache() =
+        com.aiou.agent.service.AiOuNotificationCache.clear()
+
+    override fun screenJson(): JSONObject =
+        StandaloneAgentHost.screenJson(context, store.loadConfig().keepAwakeEnabled)
+
+    override fun setKeepAwake(enabled: Boolean): Boolean =
+        StandaloneAgentHost.setKeepAwake(context, enabled)
+
+    override fun wakeScreen(dismissSwipe: Boolean): ApiScreenWakeResult =
+        StandaloneAgentHost.wakeScreen(context, dismissSwipe)
+
+    override fun uploadFile(
+        input: java.io.InputStream,
+        declaredBytes: Long,
+        contentType: String?,
+        fileName: String?,
+    ): ApiFileUploadResult =
+        StandaloneAgentHost.uploadFile(context, input, declaredBytes, contentType, fileName)
+
     override fun captureScreenshot(maxShortSide: Int, quality: Int): ApiScreenshot {
         val service = AiOuAccessibilityService.instance
             ?: return ApiScreenshot.Failed("无障碍服务未就绪")
         if (service.isDeviceLocked()) return ApiScreenshot.Locked
         val observer = AccessibilityUiObserver(serviceProvider = { service })
-        fun protectedWindow(): Boolean = store.loadConfig().riskGuardEnabled && observer.snapshot().passwordField
+        val protectedWindow = { store.loadConfig().riskGuardEnabled && observer.snapshot().passwordField }
         if (protectedWindow()) return ApiScreenshot.SecureFrame
         return when (val shot = service.captureOnDemandShot(maxShortSidePx = maxShortSide, jpegQuality = quality)) {
             is CaptureShotResult.Success -> when {
@@ -343,7 +419,12 @@ internal class StandaloneOpenApiRuntime(
     override fun executeElement(element: ApiElementResolution.Resolved): ExecutionResult =
         StandaloneAgentHost.executeAtomicAction(element.action, store.loadConfig().riskGuardEnabled, element.observedSignature)
 
-    override fun openUrl(uri: String): ApiOpenUrlResult {
+    override fun openUrl(uri: String): ApiOpenUrlResult = openUrlInternal(uri, resetStop = true)
+
+    override fun openUrlForBatch(uri: String, resetStop: Boolean): ApiOpenUrlResult =
+        openUrlInternal(uri, resetStop)
+
+    private fun openUrlInternal(uri: String, resetStop: Boolean): ApiOpenUrlResult {
         val clean = uri.trim()
         val scope = runCatching { store.loadConfig().scopeMode }.getOrDefault(AgentScopeMode.DEV_TEST)
         if (!clean.startsWith("aiou://", ignoreCase = true) || !isLaunchTargetAllowed(clean, scope)) {
@@ -364,6 +445,7 @@ internal class StandaloneOpenApiRuntime(
                 AgentPackages.isPackageAllowed(receiver.packageName, store.loadConfig().scopeMode) &&
                     runCatching { context.startActivity(intent) }.isSuccess
             },
+            resetStop = resetStop,
         )
         if (!launched.ok) {
             return ApiOpenUrlResult(ok = false, reason = launched.reason, errorCode = launched.error?.code)
@@ -475,18 +557,18 @@ internal class StandaloneOpenApiRuntime(
         runCatching { SharedPrefsBlePointerPreferenceStore(context).loadPolicy().storageValue }
             .getOrDefault(BlePointerPolicy.AUTO.storageValue)
 
-    override fun savePointerPolicy(value: String): Boolean = runCatching {
-        SharedPrefsBlePointerPreferenceStore(context).savePolicy(BlePointerPolicy.fromStorage(value))
-        true
-    }.getOrDefault(false)
+    override fun replacePointerPolicy(value: String): String? = runCatching {
+        SharedPrefsBlePointerPreferenceStore(context)
+            .replacePolicy(BlePointerPolicy.fromStorage(value))
+            .storageValue
+    }.getOrNull()
 
     override fun themeMode(): String =
         runCatching { ThemePreferences.load(context).storageValue }.getOrDefault(ThemeMode.SYSTEM.storageValue)
 
-    override fun saveThemeMode(value: String): Boolean = runCatching {
-        ThemePreferences.saveAndApply(context, ThemeMode.fromStorage(value))
-        true
-    }.getOrDefault(false)
+    override fun replaceThemeMode(value: String): String? = runCatching {
+        ThemePreferences.replaceAndApply(context, ThemeMode.fromStorage(value)).storageValue
+    }.getOrNull()
 
     override fun applyVoiceSourceMode() {
         runCatching { StandaloneAgentHost.syncVoiceSourceMode(store.loadConfig().voiceSourceMode) }

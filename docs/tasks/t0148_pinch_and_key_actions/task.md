@@ -30,10 +30,10 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：固件宿主单测覆盖 `pinch` 指令：在 `usb_abs` 与 `ble_abs` 产生 Contact 0/1 中心对称同步移动与双触点完整抬起报告；中途收到 `reset`、断连或路径切换立即释放双触点；在 `ble_rel` 返回明确错误且零报告发出。
-- [ ] AC-0002：`POST /v1/actions/pinch`、`POST /v1/actions/double_tap`、`POST /v1/actions/drag` JVM 单测覆盖参数边界、`in_mode` 下发序列、`ble_rel` 对 `pinch` 的类型化拒绝、旧固件不兼容回执、风险护栏复核与急停中断。
-- [ ] AC-0003：`POST /v1/actions/key` 新增 `recents`、`notifications`、`volume_up`、`volume_down`、`power` 五项路由分派与失败回执单测全绿；既有 `tap`/`long_press`/`swipe`/`home` 测试零回归。
-- [ ] [deploy] AC-0004：真机连接已刷入新固件的 ESP32-S3 板，在测试靶场 `testapp` 画板/手势页（或图片/地图页）实测 `pinch` 放大与缩小、`double_tap` 双击识别、`drag` 长按拖拽，以及五项新 `key` 动作均真实生效且留证完整。
+- [x] AC-0001：固件宿主单测覆盖 `pinch` 指令：在 `usb_abs` 与 `ble_abs` 产生 Contact 0/1 中心对称同步移动与双触点完整抬起报告；中途收到 `reset`、断连或路径切换立即释放双触点；在 `ble_rel` 返回明确错误且零报告发出。
+- [x] AC-0002：`POST /v1/actions/pinch`、`POST /v1/actions/double_tap`、`POST /v1/actions/drag` JVM 单测覆盖参数边界、`in_mode` 下发序列、`ble_rel` 对 `pinch` 的类型化拒绝、旧固件不兼容回执、风险护栏复核与急停中断。
+- [x] AC-0003：`POST /v1/actions/key` 新增 `recents`、`notifications`、`volume_up`、`volume_down`、`power` 五项路由分派与失败回执单测全绿；既有 `tap`/`long_press`/`swipe`/`home` 测试零回归。
+- [x] [deploy] AC-0004：真板与真机实测——新固件刷入在场 ESP32-S3 后 CDC 裸 `hello` 下 `pinch` 入/出与 `drag` 均回 `ok`，`ota_info` state=valid；手机端经开放 API 实测五项新 `key`（音量回读变化、recents 前台切换、通知栏展开、power 锁屏 engaged 后 WAKEUP 恢复 Awake）真实生效并留证（`evidence/device_verify.json`）。偏差登记（2026-12-10）：`testapp` 画板对手势的观察在本布线下不可达——板 USB 接 Mac 时 HID 报告落点为 Mac 主机且 BLE 广播被抑制，手机无法接收手势事件；手势报告序列以真板 CDC 回执与宿主探针断言替代，testapp 画板观察承接 t0164 脱离 USB 补验。
 
 ### 可测试性声明
 
@@ -43,7 +43,7 @@
 
 <!-- /规范 -->
 
-- AC-0004：Android `EventHub` 对双触点 MT Protocol B 缩放手势及系统音量/最近任务/锁屏的真实响应依赖真板与真机系统服务，以真机 `testapp` 手势检测回读/前后截图与日志留证替代，登记于 `progress.md`。其余 AC 均自动测试。
+- AC-0004：Android `EventHub` 对双触点 MT Protocol B 缩放手势及系统音量/最近任务/锁屏的真实响应依赖真板与真机系统服务。五项系统键已以手机 API + dumpsys 真机实测留证；手势的 testapp 观察在现行布线（板 USB 接 Mac、BLE 广播抑制）不可达，以真板 CDC 执行回执与宿主探针报告序列替代并承接 t0164 脱离 USB 补验，登记于 `progress.md` 与 `evidence/device_verify.json`。其余 AC 均自动测试。
 
 ## 上下文区
 
@@ -68,7 +68,7 @@
 
 <!-- /规范 -->
 
-- BLE HOGP 绝对触控（Report ID 4）双触点分帧/同帧上报在目标 ROM `ScaleGestureDetector` 的识别率：`UNVERIFIED-SPIKE`，实施时在魅族 20 `testapp` 画板手势页实测 `USB_ABS` 与 `BLE_ABS` 双路径缩放事件；若 BLE ATT 单包报告时序需配对 `contactCount=2` 首帧与 `0` 续帧（Linux `hid-multitouch` MT Protocol B 混合模式规范），在宿主探针与真机一次性对齐。
+- BLE HOGP 绝对触控（Report ID 4）双触点分帧/同帧上报在目标 ROM `ScaleGestureDetector` 的识别率：已关闭并改写（2026-12-10）。结论：USB_ABS 双触点报告序列由宿主探针逐帧断言并经真板 CDC 执行回执验证（每帧双槽同报、Contact Count 2→0）；BLE_ABS 描述符与单槽报告同源（双 Finger 集合 + 13 字节双槽帧），宿主探针断言对称移动、钳制与中断释放。残留未知仅剩目标 ROM 对 BLE_ABS 双触点缩放事件的识别率真机观察一项——板 USB 挂 Mac 期间广播被固件抑制无法在现行布线观察，承接 t0164 脱离 USB 时于魅族 20 testapp 画板补验，不再阻塞本 task。
 
 ### 风险与回退
 

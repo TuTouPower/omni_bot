@@ -1,0 +1,14 @@
+CDC verification on tokenless generic-4M image (USB CDC, bare hello, 2026-12-10 +08:00)
+
+<< ok hello
+<< 1 ok {"version":"0.5.0","slot":"app0","next_slot":"app1","state":"valid","max_bytes":2031616,"rollback_possible":true,"rollback_detected":false,"last_invalid":null,"running_sha256":"1f9fd9529787a9b85def5e39db7e872c8cf4c6cd3fb503cb05d03b778f05bf16"}
+<< 2 ok {"up":676068,"heap":168156,"mode":"usb_abs","transport":"usb_cdc","usb":"ok","ble":"unavailable","ble_abs":true,"path_guard":true,"keyboard":false,"mic":"absent","ble_paired":false,"pairing_window_open":true,"pairing_window_remaining_sec":105,"fw_version":"0.5.0","ota_slot":"app0","ota_active":false}
+
+Note: ota_info running_sha256 (1f9fd952...) is the NVS-persisted OTA-tracked digest from the
+pre-flash OTA image; segmented direct write does not update NVS running_sha, so it differs
+from the flashed app .bin host SHA-256 by construction. Flash integrity is evidenced by the
+four 'Hash of data verified' segment results (see flash_and_backup.json).
+
+Pre-flash state (16M token firmware, CDC token hello):
+<< 1 ok {"up":57850527,"heap":92236,"mode":"usb_abs","transport":"usb_cdc","usb":"ok","ble":"unavailable","ble_abs":true,"path_guard":true,"keyboard":false,"mic":"absent","ble_paired":true,"pairing_window_open":false,"pairing_window_remaining_sec":0,"fw_version":"0.5.0","ota_slot":"app0","ota_active":false}
+After CDC unpair (pre-flash): ble_paired=false, pairing_window_open=true, remaining 180.

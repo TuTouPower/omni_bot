@@ -85,6 +85,9 @@ internal object ActionChaining {
                 "swipe(${action.x1}, ${action.y1} -> ${action.x2}, ${action.y2})"
             }
         }
+        is AgentAction.Pinch -> "pinch(${action.x}, ${action.y}, ${if (action.directionIn) "in" else "out"} ${action.magnitude})"
+        is AgentAction.DoubleTap -> "double_tap(${action.x}, ${action.y})"
+        is AgentAction.Drag -> "drag(${action.x1}, ${action.y1} -> ${action.x2}, ${action.y2})"
         is AgentAction.Type -> "type(${action.text.take(20)})"
         is AgentAction.Key -> "key(${action.combo})"
         is AgentAction.Launch -> "launch(${action.packageName})"

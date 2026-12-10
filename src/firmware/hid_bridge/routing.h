@@ -41,6 +41,8 @@ inline bool commandAllowed(ActivePath path, Kind kind) {
     case Kind::kTap:
     case Kind::kHold:
     case Kind::kSwipe:
+    case Kind::kPinch:
+    case Kind::kDrag:
       return false;
     default:
       return true;

@@ -24,6 +24,9 @@ internal object ThemePreferences {
     private const val PREFS_NAME = "omni_ui_prefs"
     private const val KEY_THEME_MODE = "theme_mode"
 
+    /** 主题读-改-写临界区：本机 UI 保存与开放 API PATCH 共用，旧值在锁内取得。 */
+    private val lock = Any()
+
     fun load(context: Context): ThemeMode {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_THEME_MODE, ThemeMode.SYSTEM.storageValue)
@@ -39,12 +42,22 @@ internal object ThemePreferences {
     }
 
     fun saveAndApply(context: Context, mode: ThemeMode) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_THEME_MODE, mode.storageValue)
-            .apply()
-        if (AppCompatDelegate.getDefaultNightMode() != mode.toNightMode()) {
-            AppCompatDelegate.setDefaultNightMode(mode.toNightMode())
+        synchronized(lock) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_THEME_MODE, mode.storageValue)
+                .apply()
+            if (AppCompatDelegate.getDefaultNightMode() != mode.toNightMode()) {
+                AppCompatDelegate.setDefaultNightMode(mode.toNightMode())
+            }
         }
     }
+
+    /** 锁内读旧值并写入新值，返回真实旧值（t0158：杜绝锁外快照审计竞态）。 */
+    fun replaceAndApply(context: Context, mode: ThemeMode): ThemeMode =
+        synchronized(lock) {
+            val previous = load(context)
+            saveAndApply(context, mode)
+            previous
+        }
 }

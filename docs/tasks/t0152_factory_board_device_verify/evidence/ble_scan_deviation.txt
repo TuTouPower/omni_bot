@@ -1,0 +1,25 @@
+BLE scan deviation evidence (2026-12-10 +08:00, board on Mac USB via VIA Labs hub, /dev/cu.usbmodem84C7BB5B12482)
+
+Finding: the board does not advertise while its native USB is mounted by the Mac.
+Firmware wiredAdvertisingSuppressed() returns true whenever tud_mounted() && !tud_suspended()
+(dual-mode wired priority, active path usb_abs wins over BLE). Pairing-window/other
+conditions were satisfied during the attempts below (owner empty, window reopened by
+CDC unpair or by boot), so suppression is the sole blocker.
+
+Attempts (all with bleak on macOS, CDC port closed during scans):
+1. Post-boot scan 165s within the 180s pairing window (board just hard-reset): TARGET NOT SEEN.
+2. CDC unpair reopened window, then USBDeviceSuspend(true) via IOKit (returned success,
+   ioreg DevicePowerState dropped 2->1), scan 150s: TARGET NOT SEEN.
+3. Same suspend setup, all-device scan 60s: no AI Fei-* and no strong unnamed 0x1812
+   device (board at ~2m from Mac previously scanned RSSI -40..-54 in t0144).
+
+Conclusion: host-side suspend does not put the ESP32 TinyUSB stack into tud_suspended()
+state on this hub/port, so BLE advertising stays suppressed while tethered to the Mac.
+Phone-side scan and SMP-encrypted owner-link bare hello are therefore not observable
+in this wiring; AC-0002/AC-0003 register this deviation explicitly. The identical
+bare-hello/session semantics were verified over USB CDC (see cdc_verify.txt):
+tokenless hello -> ok hello, ota_info state=valid.
+
+Board final state: tokenless generic-4M image running, NVS unpaired (ble_paired=false,
+factory-unpaired), PAIRED window closed after 180s — subsequent pairing requires
+CDC unpair (reopen) or reboot while AC-0002's scan clause remains pending off-USB retest.
