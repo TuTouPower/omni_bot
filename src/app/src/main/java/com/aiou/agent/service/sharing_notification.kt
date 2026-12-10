@@ -8,7 +8,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.aiou.agent.agent.AgentStopHub
-import com.aiou.agent.ui.MainActivity
 import java.util.concurrent.Executors
 
 internal class SharingNotification(private val context: Context) {
@@ -44,12 +43,17 @@ internal class SharingNotification(private val context: Context) {
             .build()
     }
 
-    private fun openIntent(): PendingIntent = PendingIntent.getActivity(
-        context,
-        0,
-        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
-        PendingIntent.FLAG_IMMUTABLE
-    )
+    /** 打开当前变体声明的 launcher Activity：bridge 是受控首屏，standalone 是单聊主页。 */
+    private fun openIntent(): PendingIntent {
+        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
+            ?: Intent(Intent.ACTION_MAIN).setPackage(context.packageName)
+        return PendingIntent.getActivity(
+            context,
+            0,
+            launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
 
     private fun stopIntent(): PendingIntent = PendingIntent.getBroadcast(
         context, 0, Intent(context, StopSharingReceiver::class.java), PendingIntent.FLAG_IMMUTABLE

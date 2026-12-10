@@ -177,7 +177,7 @@ internal class StandaloneOpenApiRuntime(
             .put(OpenApiController.DEVICE_ID, config.deviceId)
             .put(OpenApiController.DEVICE_NAME, config.deviceName)
             .put(OpenApiController.DEVICE_GROUP, config.deviceGroup)
-            .put(OpenApiController.DEVICE_EDITION, LanDiscoveryTxt.EDITION_STANDALONE)
+            .put(OpenApiController.DEVICE_EDITION, ApiEdition.current().wireName)
             .put("peripheral_link", peripheralLinkOf(peripheral))
     }
 
@@ -261,6 +261,7 @@ internal object OpenApiServiceHost {
         val currentController = controller ?: OpenApiController(
             runtime = currentRuntime,
             auditLog = currentAudit,
+            edition = ApiEdition.current(),
         ).also { controller = it }
         val running = manager.apply(
             enabled = true,
@@ -334,7 +335,7 @@ internal object OpenApiServiceHost {
             deviceName = config.deviceName,
             port = config.apiPort,
             deviceGroup = config.deviceGroup,
-            edition = LanDiscoveryTxt.EDITION_STANDALONE,
+            edition = ApiEdition.current().wireName,
             peripheral = peripheralIdentityOf(snapshot) { bondedPeripheralLabel() },
             link = peripheralLinkOf(snapshot),
         )

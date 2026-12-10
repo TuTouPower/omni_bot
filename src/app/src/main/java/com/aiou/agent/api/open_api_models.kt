@@ -35,6 +35,7 @@ internal data class ApiHttpResponse(
         413 -> "Payload Too Large"
         429 -> "Too Many Requests"
         500 -> "Internal Server Error"
+        501 -> "Not Implemented"
         else -> "Error"
     }
 

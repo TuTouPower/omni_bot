@@ -76,6 +76,7 @@ internal class OpenApiController(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val idFactory: () -> String = { "api-" + UUID.randomUUID().toString() },
     private val auditLog: ApiAuditLog? = null,
+    private val edition: ApiEdition = ApiEdition.current(),
 ) {
     private val gate = ApiExecutionGate()
     private val lock = Any()
@@ -95,6 +96,9 @@ internal class OpenApiController(
         val segments = request.path.trim('/').split('/').filter { it.isNotEmpty() }
         if (segments.firstOrNull() != "v1") return ApiHttpResponse.error(404, "未知接口路径")
         val v1 = segments.drop(1)
+        if (edition == ApiEdition.BRIDGE && BridgeUnsupportedRoutes.matches(v1)) {
+            return unsupportedInBridge()
+        }
         if (v1.isNotEmpty()) {
             // 已删除的运行日志清空端点显式 404（t0135 AC-0006），不落入 GET-only 路由的 405。
             if ((v1 == listOf("runtime-logs") && request.method == "DELETE") || v1 == listOf("runtime-logs", "clear")) {
@@ -180,6 +184,15 @@ internal class OpenApiController(
         }
     }
 
+    private fun unsupportedInBridge(): ApiHttpResponse = ApiHttpResponse.json(
+        501,
+        JSONObject()
+            .put("ok", false)
+            .put("error_code", BridgeUnsupportedRoutes.ERROR_CODE)
+            .put("error", BridgeUnsupportedRoutes.MESSAGE)
+            .put("edition", edition.wireName),
+    )
+
     private fun health(): ApiHttpResponse {
         val device = runtime.deviceJson()
         val peripheral = runtime.peripheralJson()
@@ -192,7 +205,7 @@ internal class OpenApiController(
                 .put("device_id", device.optString(DEVICE_ID))
                 .put("device_name", device.optString(DEVICE_NAME))
                 .put("device_group", device.optString(DEVICE_GROUP))
-                .put("edition", device.optString(DEVICE_EDITION))
+                .put("edition", edition.wireName)
                 .put("peripheral_link", peripheral.optString("transport", LanDiscoveryTxt.LINK_NONE))
                 .put("peripheral_connected", peripheral.optBoolean("connected", false))
                 .put("peripheral_summary", peripheral.optString("link_summary")),

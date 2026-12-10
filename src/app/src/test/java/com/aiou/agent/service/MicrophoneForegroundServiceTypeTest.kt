@@ -18,6 +18,22 @@ import org.robolectric.util.ReflectionHelpers
 class MicrophoneForegroundServiceTypeTest {
 
     @Test
+    fun `service connection publishes bound state for bridge readiness`() {
+        val controller = Robolectric.buildService(AiOuAccessibilityService::class.java).create()
+        try {
+            val service = controller.get()
+            // 先落到断开态：断言的是「连接动作自身」必须广播 connected=true，
+            // 而不是复用任何连接前残值，也不是依赖重复赋值。
+            service.stopSharing()
+            assertFalse(AiOuAccessibilityService.state.value.connected)
+            ReflectionHelpers.callInstanceMethod<Void>(service, "onServiceConnected")
+            assertTrue(AiOuAccessibilityService.state.value.connected)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
     fun `microphone type is applied in the same startForeground call`() {
         val controller = Robolectric.buildService(AiOuAccessibilityService::class.java).create()
         val service = controller.get()

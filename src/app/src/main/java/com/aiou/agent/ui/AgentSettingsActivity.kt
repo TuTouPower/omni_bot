@@ -1,12 +1,10 @@
 package com.aiou.agent.ui
 
-import android.Manifest
 import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -167,15 +165,27 @@ class AgentSettingsActivity : AppCompatActivity() {
     ) { uri ->
         uri?.let { exportRuntimeLogsTo(it) }
     }
-    private val bluetoothConnectPermission = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
+    private val bluetoothPermissions = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
         val action = pendingConnectAction
         pendingConnectAction = null
-        if (granted) {
+        if (results.values.all { it }) {
             action?.invoke()
         } else {
-            findViewById<TextView>(R.id.tvConfigStatus)?.text = "请允许「附近设备」蓝牙权限以连接外设。"
+            val status = findViewById<TextView>(R.id.tvConfigStatus)
+            val denied = results.filterValues { !it }.keys
+            if (BlePermissions.permanentlyDenied(this, denied)) {
+                status?.text = "蓝牙权限已被永久拒绝：请在应用权限设置中授予「${BlePermissions.scanPermissionLabel()}」权限。"
+                val hint = ReadinessNavigator.launchWithFallback(
+                    this,
+                    ReadinessNavigator.buildBluetoothPermissionSettingsIntents(packageName),
+                    "请在系统设置 → 应用 → 欧宝 中授予附近设备权限。",
+                )
+                if (hint != null) status?.text = hint
+            } else {
+                status?.text = BlePermissions.deniedMessage("连接外设")
+            }
         }
     }
     private val scanPairingQr = registerForActivityResult(
@@ -217,11 +227,18 @@ class AgentSettingsActivity : AppCompatActivity() {
     internal var accessibilityBoundProvider: () -> Boolean = {
         AiOuAccessibilityService.state.value.connected
     }
-    private val boardScanner = BoardBleScanner()
+    private val boardScanner = BoardBleScanner(this)
 
-    private fun hasBluetoothConnectPermission(): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+    /** 蓝牙运行时授权门面：扫描与连接是两组独立权限，缺任一组都会得到空列表或 SecurityException。 */
+    private fun withBluetoothPermissions(permissions: List<String>, action: () -> Unit) {
+        val missing = BlePermissions.missing(this, permissions)
+        if (missing.isEmpty()) {
+            action()
+            return
+        }
+        pendingConnectAction = action
+        bluetoothPermissions.launch(missing.toTypedArray())
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val activeTheme = ThemePreferences.applySaved(this)
@@ -578,12 +595,7 @@ class AgentSettingsActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btnConnectPeripheral).setOnClickListener {
-            if (!hasBluetoothConnectPermission()) {
-                pendingConnectAction = ::doConnectPeripheral
-                bluetoothConnectPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
-            } else {
-                doConnectPeripheral()
-            }
+            withBluetoothPermissions(BlePermissions.connect(), ::doConnectPeripheral)
         }
 
         unpairButton.setOnClickListener {
@@ -998,39 +1010,35 @@ class AgentSettingsActivity : AppCompatActivity() {
     }
 
     private fun launchPairingQrScan() {
-        val status = findViewById<TextView>(R.id.tvComputerControlStatus)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBluetoothConnectPermission()) {
-            pendingConnectAction = { launchPairingQrScan() }
-            bluetoothConnectPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
-            return
+        withBluetoothPermissions(BlePermissions.connect()) {
+            val status = findViewById<TextView>(R.id.tvComputerControlStatus)
+            status.text = "打开相机扫码…"
+            scanPairingQr.launch(Intent(this, QrScanActivity::class.java))
         }
-        status.text = "打开相机扫码…"
-        scanPairingQr.launch(Intent(this, QrScanActivity::class.java))
     }
 
     /** 扫码不可用（取消/无相机权限）时的尾号选板：短扫 `AI Fei-*` 并按 RSSI 由强到弱列出。 */
     internal fun offerBoardCandidates(hint: String = "正在扫描附近的 AI Fei 设备…") {
-        val status = findViewById<TextView>(R.id.tvComputerControlStatus)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBluetoothConnectPermission()) {
-            pendingConnectAction = { offerBoardCandidates(hint) }
-            bluetoothConnectPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
-            return
-        }
-        status.text = hint
-        boardScanner.scan { candidates ->
-            if (isDestroyed) return@scan
-            if (candidates.isEmpty()) {
-                status.text = "未发现 AI Fei 设备：请让设备通电并保持 3 分钟配对窗开启后重试。"
-                return@scan
-            }
-            val labels = candidates.map { "${it.name}（信号 ${it.rssi} dBm）" }.toTypedArray()
-            AlertDialog.Builder(this)
-                .setTitle("选择要配对的设备")
-                .setItems(labels) { _, index ->
-                    startBoardBonding(candidates[index].address)
+        withBluetoothPermissions(BlePermissions.bonding()) {
+            val status = findViewById<TextView>(R.id.tvComputerControlStatus)
+            status.text = hint
+            boardScanner.scan(
+                onFailure = { failure -> if (!isDestroyed) status.text = failure.userMessage() },
+            ) { candidates ->
+                if (isDestroyed) return@scan
+                if (candidates.isEmpty()) {
+                    status.text = "未发现 AI Fei 设备：请让设备通电并保持 3 分钟配对窗开启后重试。"
+                    return@scan
                 }
-                .setNegativeButton("取消", null)
-                .show()
+                val labels = candidates.map { "${it.name}（信号 ${it.rssi} dBm）" }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle("选择要配对的设备")
+                    .setItems(labels) { _, index ->
+                        startBoardBonding(candidates[index].address)
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
         }
     }
 

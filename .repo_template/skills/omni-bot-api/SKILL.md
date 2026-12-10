@@ -17,6 +17,8 @@ disable-model-invocation: true
 
 局域网内零鉴权：开启电脑控制后，同一网段的任何主机都能调用这些接口。请只在受控网络内开启，用完即关。
 
+`bridge` 变体（轻量电脑控制端）：首屏直接提供设备身份、三项就绪与电脑控制开关。`GET /v1/health` 返回 `"edition": "bridge"`；`/v1/tasks*`、`/v1/vlm-profiles*`、`/v1/voice/listen`、`/v1/voice/transcript`、`/v1/wake-words*` 返回 HTTP `501` 与 `error_code=UNSUPPORTED_IN_BRIDGE`，观测、原子动作、外设、`/v1/speech`、设置与运行日志接口照常可用。调用方应先读 `edition` 再选择任务级或原子级工作流。
+
 ## 鉴权与传输
 
 - 基地址：`http://<手机地址>:<端口>`，所有接口位于 `/v1`。

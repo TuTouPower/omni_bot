@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- t0150：电脑控制端不录音、不提供语音助手，物理移除麦克风权限。 -->
+    <uses-permission
+        android:name="android.permission.RECORD_AUDIO"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"
+        tools:node="remove" />
+    <!-- 首屏「扫码绑板 / 选板连接」继承 main 的 BLUETOOTH_SCAN、BLUETOOTH_CONNECT
+         与 API 30 的 ACCESS_FINE_LOCATION，并在运行时逐组申请。 -->
+
+    <application>
+        <!-- bridge 首屏取代单聊对话流，不注册独立助手主界面。 -->
+        <activity
+            android:name=".ui.MainActivity"
+            tools:node="remove" />
+        <!-- 无麦端不需要录音授权承载页与端侧模型设置页。 -->
+        <activity
+            android:name=".voice.RecordPermissionActivity"
+            tools:node="remove" />
+        <activity
+            android:name=".ui.AgentSettingsActivity"
+            tools:node="remove" />
+
+        <activity
+            android:name=".ui.BridgeHomeActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/usb_device_filter" />
+        </activity>
+
+        <!-- 无障碍服务在 bridge 只承担取屏待命保活，声明类型收敛为 specialUse。 -->
+        <service
+            android:name=".service.AiOuAccessibilityService"
+            android:foregroundServiceType="specialUse"
+            tools:replace="android:foregroundServiceType" />
+    </application>
+</manifest>

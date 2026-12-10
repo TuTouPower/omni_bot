@@ -2,7 +2,24 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APK_PATH="$ROOT_DIR/src/app/build/outputs/apk/debug/app-debug.apk"
+VARIANT="${1:-standalone}"
+
+case "$VARIANT" in
+  standalone)
+    APK_PATH="$ROOT_DIR/src/app/build/outputs/apk/standalone/debug/app-standalone-debug.apk"
+    ASSEMBLE_TASK="assembleStandaloneDebug"
+    LAUNCHER="com.aiou.agent/.ui.MainActivity"
+    ;;
+  bridge)
+    APK_PATH="$ROOT_DIR/src/app/build/outputs/apk/bridge/debug/app-bridge-debug.apk"
+    ASSEMBLE_TASK="assembleBridgeDebug"
+    LAUNCHER="com.aiou.agent/.ui.BridgeHomeActivity"
+    ;;
+  *)
+    echo "未知变体：$VARIANT（可选 standalone | bridge）"
+    exit 2
+    ;;
+esac
 
 if ! adb get-state >/dev/null 2>&1; then
   echo "请通过 USB 或无线 ADB 连接一台已授权的安卓设备。"
@@ -10,7 +27,7 @@ if ! adb get-state >/dev/null 2>&1; then
 fi
 
 if [ ! -f "$APK_PATH" ]; then
-  echo "请先运行 cd src && ./gradlew assembleDebug 构建 Debug APK。"
+  echo "请先运行 ./src/gradlew -p src :app:$ASSEMBLE_TASK 构建 $VARIANT Debug APK。"
   exit 1
 fi
 
@@ -23,4 +40,4 @@ if ! install_result=$(adb install -r "$APK_PATH" 2>&1); then
 fi
 
 echo "$install_result"
-adb shell am start -n com.aiou.agent/.ui.MainActivity
+adb shell am start -n "$LAUNCHER"

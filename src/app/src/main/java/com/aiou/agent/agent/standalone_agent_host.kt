@@ -1671,6 +1671,11 @@ internal object StandaloneAgentHost {
         }
     }
 
+    /** 首屏 UI 单测只需发布外设快照，无需伪造控制客户端。 */
+    internal fun installTestPeripheralSnapshot(snapshot: PeripheralStatusSnapshot) {
+        synchronized(lock) { peripheralFlow.value = snapshot }
+    }
+
     internal fun installTestVoiceRuntime(runtime: StandaloneVoiceRuntime) {
         synchronized(lock) {
             voiceRuntime?.speech?.hostSpeakingObserver = null

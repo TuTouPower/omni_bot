@@ -114,20 +114,23 @@ class OpenApiSettingsUiTest {
     }
 
     @Test
-    fun `candidate fallback reports no device when bluetooth is unavailable`() {
+    fun `candidate fallback surfaces a real scan failure when bluetooth is unavailable`() {
         val secrets = InMemorySecretStore()
         AgentSettingsActivity.secretStoreFactory = { secrets }
-        shadowOf(app()).grantPermissions(android.Manifest.permission.BLUETOOTH_CONNECT)
+        shadowOf(app()).grantPermissions(
+            android.Manifest.permission.BLUETOOTH_CONNECT,
+            android.Manifest.permission.BLUETOOTH_SCAN,
+        )
         Robolectric.buildActivity(AgentSettingsActivity::class.java).setup().use { controller ->
             val activity = controller.get()
             activity.openSheet(SettingsSheetKind.OPEN_API_SECURITY)
             activity.offerBoardCandidates()
             shadowOf(Looper.getMainLooper()).idle()
             val status = activity.findViewById<TextView>(R.id.tvComputerControlStatus).text.toString()
-            // 无蓝牙适配器时扫描回调必须已到达并给出空结果，而不是停在初始「正在扫描」提示。
+            // 扫描失败时必须如实回显真实原因，不能伪装成「未发现设备」的空列表。
             assertTrue(
-                "扫描完成后应精确提示未发现设备，实际为：$status",
-                status.startsWith("未发现 AI Fei 设备："),
+                "扫描失败应精确提示蓝牙不可用，实际为：$status",
+                status.startsWith("手机蓝牙未开启："),
             )
             assertFalse(
                 "不得停留在扫描中的初始提示（回调丢失时这里会命中）：$status",

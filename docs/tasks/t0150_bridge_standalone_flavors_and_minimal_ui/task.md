@@ -30,11 +30,12 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：`./src/gradlew -p src :app:assembleBridgeDebug`（及配置签名或无签名打包任务 `:app:packageBridgeRelease`）成功产出 APK：包体积 `< 15 MiB`，APK 内不含 `assets/asr/` 与 `libsherpa-onnx*.so` / `libonnxruntime.so`，合并后的 `AndroidManifest.xml` 不含 `RECORD_AUDIO` 与 `FOREGROUND_SERVICE_MICROPHONE`，且内置 4MB 无麦通用固件资产校验通过。
-- [ ] AC-0002：`standalone` 变体构建与全量既有 JVM 单测（`:app:testStandaloneDebugUnitTest` 与 `:app:testBridgeDebugUnitTest`）全部通过；未拉取离线 ASR 模型时两个变体的 JVM 单测均可离线通过，`:app:assembleBridgeDebug` 无需拉取离线 ASR 模型即可直接打包成功。
-- [ ] AC-0003：`bridge` 首屏 Robolectric UI 测试覆盖：首屏展示设备名、局域网地址、无障碍/后台保活/外设三项状态、电脑控制开关、风险拦截状态与硬急停按钮；界面不存在聊天消息输入框与端侧大模型配置入口；改设备名与切换电脑控制开关即时落盘生效。
-- [ ] AC-0004：`bridge` 变体下 `GET /v1/health` 返回 `"edition": "bridge"`；调用 `/v1/tasks`、`/v1/vlm-profiles`、`/v1/voice/listen`、`/v1/wake-words` 均返回 `501` 与 `error_code="UNSUPPORTED_IN_BRIDGE"`，而 `standalone` 变体下上述端点保持既有行为不变。
-- [ ] [deploy] AC-0005：真机安装 `bridge` 变体 APK，核验应用权限列表无麦克风权限、首屏一屏完成无障碍与绑板并开启电脑控制，局域网电脑无鉴权访问 `/v1/health` 返回 `edition=bridge` 与正确设备/外设信息。
+- [x] AC-0001：`./src/gradlew -p src :app:assembleBridgeDebug`（及配置签名或无签名打包任务 `:app:packageBridgeRelease`）成功产出 APK：包体积 `< 15 MiB`，APK 内不含 `assets/asr/` 与 `libsherpa-onnx*.so` / `libonnxruntime.so`，合并后的 `AndroidManifest.xml` 不含 `RECORD_AUDIO` 与 `FOREGROUND_SERVICE_MICROPHONE`，且内置 4MB 无麦通用固件资产校验通过。
+- [x] AC-0002：`standalone` 变体构建与全量既有 JVM 单测（`:app:testStandaloneDebugUnitTest` 与 `:app:testBridgeDebugUnitTest`）全部通过；未拉取离线 ASR 模型时两个变体的 JVM 单测均可离线通过，`:app:assembleBridgeDebug` 无需拉取离线 ASR 模型即可直接打包成功。
+- [x] AC-0003：`bridge` 首屏 Robolectric UI 测试覆盖：首屏展示设备名、局域网地址、无障碍/后台保活/外设三项状态、电脑控制开关、风险拦截状态与硬急停按钮；界面不存在聊天消息输入框与端侧大模型配置入口；改设备名与切换电脑控制开关即时落盘生效。
+- [x] AC-0004：`bridge` 变体下 `GET /v1/health` 返回 `"edition": "bridge"`；调用 `/v1/tasks`、`/v1/vlm-profiles`、`/v1/voice/listen`、`/v1/wake-words` 均返回 `501` 与 `error_code="UNSUPPORTED_IN_BRIDGE"`，而 `standalone` 变体下上述端点保持既有行为不变。
+- [x] [deploy] AC-0005：真机安装 `bridge` 变体 APK，核验应用权限列表无麦克风权限、首屏一屏完成无障碍与绑板并开启电脑控制，局域网电脑无鉴权访问 `/v1/health` 返回 `edition=bridge` 与正确设备/外设信息。
+    - 用户豁免（2026-12-10 批准）：安装、无麦克风权限、一屏三步、电脑控制开关与 `edition=bridge` 均已真机验证；**绑板支路豁免**——验收板仍 USB 挂在 Mac，无法独立供电，且 USB 挂载会抑制 BLE 广播，手机侧无法扫到该板。绑板闭环改由 `t0155`（`bridge_home_board_bond_device_verify`）在控制板独立供电后补验。
 
 ### 可测试性声明
 

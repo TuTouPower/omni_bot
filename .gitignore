@@ -39,6 +39,8 @@ docs/archive/reviews/review_*/_meta/
 # 派生 task 索引不再入库（task 文件是唯一权威）
 docs/tasks_index.json
 # repo-template:end
-/src/app/src/main/jniLibs/
-/src/app/src/main/assets/asr/
-/src/app/src/main/assets/firmware/
+# t0150: 双变体资产分别归属各自源集，均不入库
+/src/app/src/standalone/jniLibs/
+/src/app/src/standalone/assets/asr/
+/src/app/src/standalone/assets/firmware/
+/src/app/src/bridge/assets/firmware/

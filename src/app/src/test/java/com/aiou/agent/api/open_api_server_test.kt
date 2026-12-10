@@ -240,7 +240,7 @@ class OpenApiServerTest {
             File(file.parentFile, file.name + "-dir")
         }
         val audit = ApiAuditLog(auditRoot)
-        val controller = OpenApiController(runtime, auditLog = audit)
+        val controller = OpenApiController(runtime, auditLog = audit, edition = ApiEdition.STANDALONE)
         val created = OpenApiHttpServer(
             controller = controller,
             auditLog = audit,
@@ -639,7 +639,7 @@ class OpenApiServerTest {
         val firstPort = freePort()
         val secondPort = freePort()
         val runtime = FakeRuntime()
-        val controller = OpenApiController(runtime)
+        val controller = OpenApiController(runtime, edition = ApiEdition.STANDALONE)
         manager = OpenApiServerManager()
         auditRoot = File.createTempFile("aiou-api-rotate", "").also { it.delete(); it.mkdirs() }
 
@@ -659,7 +659,7 @@ class OpenApiServerTest {
     fun `disabled manager never listens and enabling binds then frees the port`() {
         val port = freePort()
         val runtime = FakeRuntime()
-        val controller = OpenApiController(runtime)
+        val controller = OpenApiController(runtime, edition = ApiEdition.STANDALONE)
         manager = OpenApiServerManager()
         auditRoot = File.createTempFile("aiou-api-manager", "").also { it.delete(); it.mkdirs() }
         assertTrue(manager!!.apply(false, port, controller, auditRoot))
@@ -1097,7 +1097,7 @@ class OpenApiServerTest {
             file.delete()
             File(file.parentFile, file.name + "-dir")
         }
-        val controller = OpenApiController(FakeRuntime())
+        val controller = OpenApiController(FakeRuntime(), edition = ApiEdition.STANDALONE)
         val created = OpenApiHttpServer(
             controller = controller,
             auditLog = ApiAuditLog(auditRoot),
@@ -1123,7 +1123,7 @@ class OpenApiServerTest {
         }
         val socket = ScriptedAcceptServerSocket()
         val created = OpenApiHttpServer(
-            controller = OpenApiController(FakeRuntime()),
+            controller = OpenApiController(FakeRuntime(), edition = ApiEdition.STANDALONE),
             auditLog = ApiAuditLog(auditRoot),
             rateLimiter = ApiRateLimiter(maxRequests = 1_000),
             serverSocketProvider = { socket },
