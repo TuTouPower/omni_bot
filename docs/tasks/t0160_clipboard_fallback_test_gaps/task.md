@@ -27,9 +27,9 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：新增用例驱动瞬态页未聚焦并推进时钟越过 fallback 延迟，断言 fallback 提交分支执行且剪贴内容已落盘可读回。
-- [ ] AC-0002：新增用例构造主线程读回 null，断言 `clearSensitiveResidual` 返回 false 且不冒称已清空。
-- [ ] AC-0003：既有 `SelfUiIsolationTest`/`AndroidTextSinksTest` 与全量 JVM 单测不回归。
+- [x] AC-0001：新增用例驱动瞬态页未聚焦并推进时钟越过 fallback 延迟，断言 fallback 提交分支执行且剪贴内容已落盘可读回。
+- [x] AC-0002：新增用例构造主线程读回 null，断言 `clearSensitiveResidual` 返回 false 且不冒称已清空。
+- [x] AC-0003：既有 `SelfUiIsolationTest`/`AndroidTextSinksTest` 与全量 JVM 单测不回归。
 
 ### 可测试性声明
 

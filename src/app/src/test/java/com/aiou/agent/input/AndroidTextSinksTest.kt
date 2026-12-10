@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Rect
+import android.os.Looper
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.aiou.agent.service.AiOuAccessibilityService
@@ -23,6 +24,7 @@ import org.robolectric.Shadows
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 
@@ -378,6 +380,37 @@ class AndroidTextSinksTest {
         } finally {
             executor.shutdownNow()
         }
+    }
+
+    @Test
+    fun `transient clipboard activity commits via unfocused fallback after delay`() {
+        // t0160：仅 create/resume 不触发窗口焦点，推进 looper 时钟越过 150ms fallback 后提交落盘
+        val app = RuntimeEnvironment.getApplication()
+        var callbackFired = false
+        val requestId = PasteCallbackRegistry.register { callbackFired = true }
+        TransientClipboardActivity.stageText(requestId, "fallback落盘文本")
+
+        val intent = Intent(app, TransientClipboardActivity::class.java)
+            .putExtra(TransientClipboardActivity.EXTRA_REQUEST_ID, requestId)
+        val controller = Robolectric.buildActivity(TransientClipboardActivity::class.java, intent)
+            .create()
+            .start()
+            .visible()
+            .resume()
+        assertFalse("未聚焦前不应已提交（区分焦点路径与 fallback 路径）", controller.get().isFinishing)
+        // 钉住 150ms 时窗：未达延迟不提交，越过后 fallback 提交（防焦点路径假绿）
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(149))
+        assertFalse("fallback 延迟未达不应提交", controller.get().isFinishing)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2))
+        assertTrue(controller.get().isFinishing)
+        controller.destroy()
+
+        assertTrue(callbackFired)
+        assertTrue(TransientClipboardActivity.consumeResult(requestId))
+        val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        assertEquals("fallback落盘文本", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        assertEquals(0, TransientClipboardActivity.pendingStagedCount())
+        assertEquals(0, TransientClipboardActivity.pendingResultCount())
     }
 
     @Test

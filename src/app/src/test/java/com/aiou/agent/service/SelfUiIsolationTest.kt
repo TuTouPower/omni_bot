@@ -24,6 +24,7 @@ import com.aiou.agent.input.TransientClipboardActivity
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,6 +32,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 
 /** t0113：自身敏感界面脱敏、触控隔离既有护栏锁定、剪贴板敏感标记与残留清空。 */
 @RunWith(RobolectricTestRunner::class)
@@ -302,6 +305,18 @@ class SelfUiIsolationTest {
     }
 
     @Test
+    @Config(shadows = [NullReadbackClipboardShadow::class])
+    fun `android clipboard writer main thread clear fails closed when readback is null`() {
+        // t0160：主线程分支读回 null 按未验证 fail-closed（t0113 f0005），不得冒称已清空
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        manager.setPrimaryClip(ClipData.newPlainText("seed", "残留敏感文本"))
+        assertNull(manager.primaryClip)
+        val writer = AndroidClipboardWriter(app)
+        assertFalse(writer.clearSensitiveResidual())
+    }
+
+    @Test
     fun `transient clipboard write marks clip sensitive on API33 plus`() {
         val app = RuntimeEnvironment.getApplication()
         val requestId = PasteCallbackRegistry.register {}
@@ -322,4 +337,11 @@ class SelfUiIsolationTest {
             assertEquals("剪贴板写入须带敏感标记", true, sensitive)
         }
     }
+}
+
+/** t0160：读回恒 null 的 ClipboardManager 影子，构造主线程清空 fail-closed 场景。 */
+@Implements(ClipboardManager::class)
+class NullReadbackClipboardShadow {
+    @Implementation
+    fun getPrimaryClip(): ClipData? = null
 }

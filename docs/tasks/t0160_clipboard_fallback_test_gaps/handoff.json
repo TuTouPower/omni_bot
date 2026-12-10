@@ -1,0 +1,16 @@
+{
+  "tid": "t0160",
+  "attempt": 1,
+  "execution_id": "4450d19420f34816b7a42c090fefea4a",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0160_clipboard_fallback_test_gaps",
+  "base_sha": "317417c5b74256ac06fb7e5d0bbc7f5ddba44b6d",
+  "spec_source_sha": "6d4b63c65384af76eeb21a83504cd48c2f606253",
+  "tests": "新增两用例定向通过（`AndroidTextSinksTest` + `SelfUiIsolationTest`，含区分断言）；全量 `test_cmd` 收尾复跑",
+  "blackbox": "不适用（Robolectric 夹具补测，离线可测）",
+  "review": "single 级 Round 1 PASS（1 minor 已修：fallback 149ms/越界两段断言），Round 2 指纹刷新后 finish",
+  "review_scope": "1cee8d01b5fde810",
+  "follow_up_tasks": [],
+  "findings": []
+}
