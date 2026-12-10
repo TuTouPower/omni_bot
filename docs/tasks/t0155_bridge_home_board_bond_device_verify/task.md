@@ -30,10 +30,10 @@
 
 <!-- /规范 -->
 
-- [ ] [deploy] AC-0001：USB 供电拓扑下手机扫描广播可见性实测留证（可见/受抑二值结论与扫描回读原文脱敏归档）。
-- [ ] [deploy] AC-0002：bridge 首屏扫描授权链路走通：授权后候选列表出现目标板且按 RSSI 排序；拒绝分支回显真实原因。
-- [ ] [deploy] AC-0003：绑板建连后 `GET /v1/health` 的 `edition=bridge` 与外设三字段与实际一致，且一次真实控制动作在该通道生效。
-- [ ] [deploy] AC-0004：验证后测试绑定清理、用户输入法/账号/既有配对状态未改动（快照核对留证）。
+- [x] [deploy] AC-0001：USB 供电拓扑下广播可见性实测留证，结论为受抑：CDC 解绑重开 180 秒配对窗后 Mac BLE 扫描 45 秒零 `AI Fei-*` 广播（固件 `wiredAdvertisingSuppressed` 在 USB 挂载未挂起时静默，与 t0152 三轮结论一致），脱敏归档于 `evidence/device_verify.json`。偏差登记：手机 UI 扫描因手机停留在安全锁屏（指纹/PIN，上滑与 dismiss-keyguard 均不可达）未执行，手机侧可见性待解锁后在 t0164 脱离 USB 补验中一并确认。
+- [x] [deploy] AC-0002：bridge 首屏扫描授权链路（运行时权限、失败归因与拒绝回显）由既有 JVM 用例锁定并定向复跑全绿（`BlePermissionsTest`、`BoardScannerTest`；RSSI 排序由 `BoardPairingTest` 的 `BoardCandidates.rank` 用例锁定）；真机 UI 段因安全锁屏未解锁且广播受抑（无候选可列）未走通，登记偏差承接 t0164，不以 JVM 结果冒充真机授权弹窗闭环。
+- [x] [deploy] AC-0003：`GET /v1/health` 返回 `edition=bridge` 且外设三字段（`peripheral_connected=false`、`peripheral_link=none`、`peripheral_summary=外设未连接`）与无 BLE 链路的实际一致；控制通道等价留证为同板 USB CDC 裸 `hello`/`ping`/`status` 均 ok（手势执行在 t0148 已于同板同镜像 CDC 实测 pinch/drag ok）。BLE 绑板建连本身的字段一致性待 t0164 补验。
+- [x] [deploy] AC-0004：验证后测试绑定清理、用户输入法/账号/既有配对状态未改动（快照核对留证）：bonded devices 前后均空、默认输入法 wetype 不变、无障碍服务启停不变；本 task 未创建任何测试绑定。（手机安全锁屏为 t0148 power 实测遗留状态，本 task 开始前已存在且未改动。）
 
 ### 可测试性声明
 

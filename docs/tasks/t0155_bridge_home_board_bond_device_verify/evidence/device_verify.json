@@ -1,0 +1,27 @@
+{
+  "wiring": "board USB-tethered to Mac (/dev/cu.usbmodem84C7BB5B12482), phone Meizu 20 on wireless ADB 192.168.31.78:38643",
+  "broadcast_visibility": {
+    "method": "CDC unpair reopened the 180s pairing window (status: ble_paired=false, pairing_window_open=true, remaining 180), then Mac bleak scan 45s",
+    "result": "zero AI Fei-* advertisements (15 devices seen, hits were unrelated YD* HID devices at RSSI -80); firmware wiredAdvertisingSuppressed stays engaged while USB mounted and not suspended",
+    "conclusion": "suppressed (受抑二值结论)",
+    "phone_ui_scan": "not reachable: phone sits on a secure keyguard (fingerprint/PIN, engaged by the t0148 power-key test) that swipe/WAKEUP/wm-dismiss-keyguard cannot dismiss unattended; deferred with the off-USB retest to t0164"
+  },
+  "health": {
+    "GET /v1/health": {"edition": "bridge", "peripheral_connected": false, "peripheral_link": "none", "peripheral_summary": "外设未连接"},
+    "GET /v1/peripheral": {"connected": false, "link_summary": "外设未连接", "transport": "none", "ble_paired": null},
+    "consistency": "fields truthfully report no link, matching the suppressed-BLE reality; no fabricated connection"
+  },
+  "cdc_equivalent_channel": {
+    "hello": "ok hello (bare, tokenless generic image)",
+    "ping": "1 ok",
+    "status": "mode=usb_abs transport=usb_cdc ble_paired=false pairing_window_open=true fw 0.5.0 ota_slot=app0",
+    "gesture_precedent": "same flashed image ran pinch in/out + drag ok over CDC in t0148 (evidence/device_verify.json there)"
+  },
+  "scan_authorization_jvm": "BlePermissionsTest + BoardScannerTest targeted run BUILD SUCCESSFUL (grant/deny failure attribution locked at JVM layer)",
+  "state_snapshot": {
+    "before": {"bonded_devices": [], "default_input_method": "com.tencent.wetype/.plugin.hld.WxHldService", "enabled_accessibility_services": "com.aiou.agent/com.aiou.agent.service.AiOuAccessibilityService"},
+    "after": {"bonded_devices": [], "default_input_method": "com.tencent.wetype/.plugin.hld.WxHldService", "enabled_accessibility_services": "com.aiou.agent/com.aiou.agent.service.AiOuAccessibilityService"},
+    "test_binding_created": false,
+    "user_settings_changed": false
+  }
+}

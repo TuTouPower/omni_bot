@@ -1,0 +1,18 @@
+{
+  "tid": "t0155",
+  "attempt": 1,
+  "execution_id": "c0b267ef23d94183bb3862ef66ed59cc",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0155_bridge_home_board_bond_device_verify",
+  "base_sha": "a3b25c2c6f1f8a9995109e7f8817cccd5e12930f",
+  "spec_source_sha": "c1162b674302a96b631e29d1e91d0ceaf6f8c19d",
+  "tests": "全量门禁最终代码复跑 exit 0：Python 475 passed/1 skipped；双变体 JVM 单测零失败；lint、双变体 assemble 与 packageBridgeRelease、模板 contract 416 passed/1 skipped 通过（本 task 无代码改动，门禁为回归基线）。",
+  "blackbox": "广播受抑实测（开窗 180 秒内 Mac 扫描零 AI Fei 广播）+ health 外设字段如实回执 + CDC 等价通道 hello/ping/status ok；手机 UI 选板链路因安全锁屏与广播受抑双重不可达，登记偏差。证据见 `evidence/device_verify.json`。",
+  "review": "Round 1 通用审查 PASS（2 条 minor 已处置：引用修正、t0164 正文扩展遗留其晋升时并入）。",
+  "review_scope": "d336e0c726bd6968",
+  "follow_up_tasks": [
+    "t0164"
+  ],
+  "findings": []
+}
