@@ -301,7 +301,7 @@ internal class ActionGuardrailState(
 
         internal fun isAllowedOnSelfApp(action: AgentAction): Boolean = when (action) {
             AgentAction.Home, is AgentAction.Finish, AgentAction.ReadScreen, AgentAction.RequestImage -> true
-            is AgentAction.ListApps, is AgentAction.Remember -> true
+            is AgentAction.ListApps, is AgentAction.Remember, is AgentAction.Wait -> true
             is AgentAction.Launch -> !AgentPackages.isSelfLaunchTarget(action.packageName)
             else -> false
         }

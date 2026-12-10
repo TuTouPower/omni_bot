@@ -186,8 +186,7 @@ internal class AccessibilityUiObserver(
 
     override fun contentSignature(): String? {
         val indexed = observeIndexed() ?: return null
-        val summary = indexed.elements.take(MAX_SUMMARY_ELEMENTS).joinToString("\n") { it.formatCompactLine() }
-        return "${indexed.foregroundPackage}|$summary"
+        return indexed.contentSignature()
     }
 
     /** 完整读取当前活动应用窗口与顶层弹窗可见文本与控件（用于 read_screen 技能，密码框严格排除）。 */
@@ -237,10 +236,12 @@ internal class AccessibilityUiObserver(
             allowPasswordTargets = protectedFieldsAllowed(),
         )
         val cached = latestIndexed
+        // 同包内页面跳变时 @编号 语义已改变：只有缓存与实时结构树内容签名一致才可复用缓存，
+        // 否则一律以最新结构树为准，避免旧 @编号 误点新控件（A20）。
         val pool = if (query.startsWith("@") &&
             cached != null &&
-            cached.foregroundPackage == live.foregroundPackage &&
-            cached.elements.isNotEmpty()
+            cached.elements.isNotEmpty() &&
+            cached.referenceSignature() == live.referenceSignature()
         ) {
             cached.elements
         } else {

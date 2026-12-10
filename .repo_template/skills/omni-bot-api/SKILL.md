@@ -17,7 +17,7 @@ disable-model-invocation: true
 
 局域网内零鉴权：开启电脑控制后，同一网段的任何主机都能调用这些接口。请只在受控网络内开启，用完即关。
 
-`bridge` 变体（轻量电脑控制端）：首屏直接提供设备身份、三项就绪与电脑控制开关。`GET /v1/health` 返回 `"edition": "bridge"`；`/v1/tasks*`、`/v1/vlm-profiles*`、`/v1/voice/listen`、`/v1/voice/transcript`、`/v1/wake-words*` 返回 HTTP `501` 与 `error_code=UNSUPPORTED_IN_BRIDGE`，观测、原子动作、外设、`/v1/speech`、设置与运行日志接口照常可用。调用方应先读 `edition` 再选择任务级或原子级工作流。
+`bridge` 变体（轻量电脑控制端）：首屏直接提供设备身份、三项就绪与电脑控制开关。`GET /v1/health` 返回 `"edition": "bridge"`；`/v1/tasks*`、`/v1/vlm-profiles*`、`POST /v1/voice/listen`、`GET /v1/voice/transcript`、`/v1/wake-words*` 返回 HTTP `501` 与 `error_code=UNSUPPORTED_IN_BRIDGE`，观测、截图、应用枚举、就绪诊断、审计、原子动作、剪贴板、偏好记忆、口令备份、外设、`/v1/speech`、设置与运行日志接口照常可用。调用方应先读 `edition` 再选择任务级或原子级工作流。
 
 ## 鉴权与传输
 
@@ -133,6 +133,36 @@ Mac 侧可用 `dns-sd -B _aiou._tcp` 或任意 mDNS 客户端枚举。组播受�
 
 - `elements` 中每个元素都带归一化坐标（如 `(500,420)`），把目标元素坐标作为动作的 `x`/`y` 传入。
 - `include_screenshot` 缺省为 false。截图受系统限频或受保护窗口时 `screenshot_error` 给出原因，其它字段仍返回。
+- `content_signature` 是当屏结构树内容签名；`POST /v1/actions/tap_element` 用它判定旧 `@编号` 是否已失效。
+
+### 二进制直出截图
+
+`GET /v1/screenshot?max_short_side=720&quality=78`
+
+成功返回 `200` 与 `Content-Type: image/jpeg` 原始字节，直接用单条 `curl -o` 落盘，不包 Base64 JSON：
+
+```bash
+curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=720&quality=78"
+```
+
+- `max_short_side`：`480..1080`，缺省沿用手机当前截图短边配置；`quality`：`40..95`，缺省 `78`。越界返回 `400`。
+- 锁屏返回 `403 SCREENSHOT_LOCKED`；风险拦截开启且命中 `FLAG_SECURE` 受保护窗口返回 `403 SCREENSHOT_SECURE_BLOCKED`；系统限频或捕获失败返回 `503 SCREENSHOT_FAILED`。所有错误均为 JSON，响应中不包含任何图像字节。
+
+### 查询类
+
+- `GET /v1/apps?query=微信` → 已安装可启动应用名称与包名，`query` 为子串过滤（可空）。`DEV_TEST` 模式下严格只返回测试靶场与许可系统界面。
+- `GET /v1/readiness` → 与手机端体检同源的四灯与条目：无障碍看屏、待命与急停通知、蓝牙外设、离线语音/大模型。`bridge` 返回 `vlm_applicable=false` 且 VLM 条目标记为不适用。
+- `GET /v1/audit?limit=50` → `limit` 为 `1..500`；返回最近审计条目（方法、路径、状态、来源、体积、耗时），不含请求体正文。
+- `GET /v1/device` 在 `device_id`/`device_name`/`device_group`/`edition` 外补齐 `model`、`android_version`、`screen_width`、`screen_height`、`battery_percent` 与 `charging`；不可得字段为 `null`。
+
+### 语义点击、等待与深链
+
+- `POST /v1/actions/tap_element` `{"target":"@2","signature":"<content_signature>"}` 或 `{"target":"搜索"}`：按当屏最新结构树解析中心点并经外设点击。
+    - 支持 `@编号`、精确/折叠等值、剥离标准无障碍状态词缀后的等值（`"价格最低"` 命中 `"价格最低，未选中"`）与长度 ≥2 的唯一前缀匹配（`"消息"` 命中 `"消息(3)"`）；查询 `"选中"` 不会命中 `"未选中"`。
+    - 可交互候选 ≥2 返回 `400 TARGET_AMBIGUOUS` 并在 `candidates` 给出候选 `@编号`，绝不静默点击首项；未命中返回 `400 TARGET_NOT_FOUND`。
+    - 编号缺少同次观察签名、签名已过期或点击前画面已变化时返回 `409 STALE_TARGET`，请重新 `GET /v1/observation` 后再点。
+- `POST /v1/actions/wait` `{"ms":800}`：`ms` 为 `100..15000`，自适应等待（页面内容变化即提前结束），急停立即中断。
+- `POST /v1/actions/open_url` `{"uri":"aiou://..."}`：受作用域围栏约束打开深链并回读最新前台包名（`foreground_package`）；围栏拒绝返回 `403 URL_NOT_ALLOWED`。
 
 ### 点击与长按
 
@@ -193,7 +223,15 @@ Mac 侧可用 `dns-sd -B _aiou._tcp` 或任意 mDNS 客户端枚举。组播受�
 |GET|`/v1/wake-words`|—|板载唤醒词与当前词|
 |POST|`/v1/wake-words/select`|`{"word_id":"…"}`|切换板载唤醒词|
 |POST|`/v1/speech`|`{"text":"…"}`|本机离线中文 TTS 播报|
-|POST|`/v1/voice/listen`|—|触发外设免唤醒收音（追问态保留上下文）|
+|POST|`/v1/voice/listen`|`{"timeout_ms":8000}` 可省略|触发一轮收音并有界等待识别终态（`transcript`/`final`/`timed_out`）；`timeout_ms` 为 `1000..15000`|
+|GET|`/v1/voice/transcript`|—|最近一次语音转录与时间戳（`at_ms`），无记录时 `final=false`|
+|GET|`/v1/clipboard`|—|读取系统纯文本剪贴板|
+|POST|`/v1/clipboard`|`{"text":"…"}`|写入剪贴板；API 33+ 附敏感标记，审计只记动作不记正文|
+|GET|`/v1/memory`|—|读取加密键值偏好|
+|PUT|`/v1/memory`|`{"key":"…","value":"…"}`|写入记忆；键名非空且 ≤64 字符、值 ≤4096 字符、条目 ≤256|
+|DELETE|`/v1/memory?key=…`|—|删除键；不存在时 `deleted=false`|
+|POST|`/v1/backup/export`|`{"passphrase":"…"}`|导出普通配置与偏好的口令加密 `backup` 文本，口令至少 12 字符|
+|POST|`/v1/backup/import`|`{"backup":"…","passphrase":"…"}`|验证后原子恢复普通配置与偏好，保留本机凭据、任务历史、身份、安全和监听设置。口令错误或载荷无效返回 `400 BACKUP_REJECTED`|
 |GET|`/v1/history`|—|任务历史与小账本|
 |DELETE|`/v1/history`|—|清空任务历史，保留密钥与外设配置|
 |GET|`/v1/device`|—|读取 `device_id`、`device_name`、`device_group`、`edition` 与外设链路|
@@ -206,17 +244,16 @@ Mac 侧可用 `dns-sd -B _aiou._tcp` 或任意 mDNS 客户端枚举。组播受�
 |POST|`/v1/vlm-profiles/{id}/probe`|—|执行多模态真值探测，返回 `passed`/`status`/`message`|
 |DELETE|`/v1/vlm-profiles/{id}`|—|删除模型配置；删除激活项自动回退首个|
 
-`PATCH /v1/settings` 可修改：`scope_mode`（`DAILY|DEV_TEST`）、`announce_steps`、`execution_limit_mode`（`STEPS|TIME|BOTH`）、`max_steps`、`max_duration_sec`、`stuck_threshold`、`capture_short_side`、`max_history`、`history_max_age_days`、`runtime_log_quota_mb`、`risk_guard_enabled`（布尔）。电脑控制开关与端口只能由手机持有人在本机设置页修改；`risk_guard_enabled` 双端可写，每次变更都写审计日志（来源、旧值→新值）。非布尔输入返回 `400` 且原值不变。
+`PATCH /v1/settings` 可修改：`scope_mode`（`DAILY|DEV_TEST`）、`announce_steps`、`execution_limit_mode`（`STEPS|TIME|BOTH`）、`max_steps`、`max_duration_sec`、`stuck_threshold`、`capture_short_side`、`max_history`、`history_max_age_days`、`runtime_log_quota_mb`、`risk_guard_enabled`（布尔）、`pointer_policy`（`auto|ble_abs|ble_rel`）、`theme_mode`（`system|light|dark`）、`api_port`（`1024..65535`，改后热重启监听至新端口）、`api_enabled`（布尔）与 `standalone` 变体的 `voice_source_mode`（`AUTO|PERIPHERAL|PHONE`）。非法枚举或类型返回 `400` 且原配置不变。`api_enabled=false` 会先返回 `200` 与审计再停止监听——**这是自锁操作**，之后只能在手机屏幕上重新开启；`bridge` 变体不支持 `voice_source_mode`。`risk_guard_enabled` 双端可写，每次变更都写审计日志（来源、旧值→新值）。
 
 ## 运行日志与步骤截图（只读）
 
 - `GET /v1/runtime-logs` → `{"used_bytes","quota_bytes","tasks":[{task_id,goal,status,model,started_at_ms,ended_at_ms,step_count,bytes}]}`
 - `GET /v1/runtime-logs/{task_id}` → `{"task":{…},"steps_jsonl":"…","screenshot_steps":[1,2,3]}`
 - `GET /v1/runtime-logs/{task_id}/screenshots/{step}` → JPEG 字节，`Content-Type: image/jpeg`
+- `DELETE /v1/runtime-logs` → 无在途任务/动作时清空运行日志与截图并归零配额统计；忙碌时返回 `409 BUSY`
 
-运行日志只读拉取，不提供远程清空；清理留存日志只能在手机设置页操作。
-
-日志按任务与步骤原样留存；密码框、支付页与高风险拦截步的截图同样保留，不做打码。请把日志视为敏感数据。
+清空是破坏性操作，只建议在任务结束后调用。日志按任务与步骤原样留存；密码框、支付页与高风险拦截步的截图同样保留，不做打码。请把日志视为敏感数据。
 
 ## 健康检查
 

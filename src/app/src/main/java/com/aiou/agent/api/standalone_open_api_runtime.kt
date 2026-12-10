@@ -1,18 +1,41 @@
 package com.aiou.agent.api
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
+import android.os.BatteryManager
+import android.os.Build
+import android.os.PersistableBundle
+import android.util.Base64
 import com.aiou.agent.agent.AgentAction
 import com.aiou.agent.agent.AgentConfig
+import com.aiou.agent.agent.AgentPackages
+import com.aiou.agent.agent.AgentScopeMode
+import com.aiou.agent.agent.ElementTargetResolver
 import com.aiou.agent.agent.ExecutionResult
+import com.aiou.agent.agent.InstalledAppResolver
 import com.aiou.agent.agent.LocalAgentStore
 import com.aiou.agent.agent.RuntimeLogReader
 import com.aiou.agent.agent.StandaloneAgentHost
+import com.aiou.agent.agent.TargetResolution
 import com.aiou.agent.agent.VlmMultimodalProbe
 import com.aiou.agent.agent.VlmProbeOutcome
 import com.aiou.agent.agent.VlmProfile
+import com.aiou.agent.agent.isLaunchTargetAllowed
 import com.aiou.agent.bridge.BundledFirmwareComparator
 import com.aiou.agent.bridge.FirmwareUpdateAvailability
+import com.aiou.agent.executor.BlePointerPolicy
+import com.aiou.agent.executor.SharedPrefsBlePointerPreferenceStore
+import com.aiou.agent.service.AccessibilityUiObserver
 import com.aiou.agent.service.AiOuAccessibilityService
+import com.aiou.agent.service.CaptureShotResult
+import com.aiou.agent.ui.AndroidTtsHealthProbe
+import com.aiou.agent.ui.CheckupReport
+import com.aiou.agent.ui.ReadinessCollector
+import com.aiou.agent.ui.ReadinessDiagnostics
+import com.aiou.agent.ui.ThemeMode
+import com.aiou.agent.ui.ThemePreferences
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
@@ -65,6 +88,7 @@ internal class StandaloneOpenApiRuntime(
             .put("screenshot_error", observation.screenshotError ?: JSONObject.NULL)
             .put("width", observation.width)
             .put("height", observation.height)
+            .put("content_signature", observation.contentSignature)
     }
 
     override fun execute(action: AgentAction): ExecutionResult =
@@ -173,12 +197,38 @@ internal class StandaloneOpenApiRuntime(
     override fun deviceJson(): JSONObject {
         val config = store.deviceConfig()
         val peripheral = StandaloneAgentHost.peripheralState.value
+        val metrics = context.resources.displayMetrics
+        val battery = batteryStatus()
         return JSONObject()
             .put(OpenApiController.DEVICE_ID, config.deviceId)
             .put(OpenApiController.DEVICE_NAME, config.deviceName)
             .put(OpenApiController.DEVICE_GROUP, config.deviceGroup)
             .put(OpenApiController.DEVICE_EDITION, ApiEdition.current().wireName)
             .put("peripheral_link", peripheralLinkOf(peripheral))
+            .put("model", deviceModel())
+            .put("android_version", Build.VERSION.RELEASE ?: JSONObject.NULL)
+            .put("screen_width", metrics.widthPixels)
+            .put("screen_height", metrics.heightPixels)
+            .put("battery_percent", battery.first ?: JSONObject.NULL)
+            .put("charging", battery.second ?: JSONObject.NULL)
+    }
+
+    private fun deviceModel(): String =
+        listOf(Build.MANUFACTURER.orEmpty().trim(), Build.MODEL.orEmpty().trim())
+            .filter { it.isNotEmpty() }
+            .joinToString(" ")
+            .ifBlank { "unknown" }
+
+    /** 电量与充电状态：系统不提供时返回 null，绝不伪造 0。 */
+    private fun batteryStatus(): Pair<Int?, Boolean?> {
+        val manager = runCatching {
+            context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        }.getOrNull() ?: return null to null
+        val percent = runCatching { manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) }
+            .getOrNull()
+            ?.takeIf { it in 0..100 }
+        val charging = runCatching { manager.isCharging }.getOrNull()
+        return percent to charging
     }
 
     override fun saveDeviceIdentity(transform: (AgentConfig) -> AgentConfig?): AgentConfig? = runCatching {
@@ -192,6 +242,267 @@ internal class StandaloneOpenApiRuntime(
     override fun runtimeLogReader(): RuntimeLogReader =
         StandaloneAgentHost.runtimeLogReader(context, store)
 
+    override fun captureScreenshot(maxShortSide: Int, quality: Int): ApiScreenshot {
+        val service = AiOuAccessibilityService.instance
+            ?: return ApiScreenshot.Failed("无障碍服务未就绪")
+        if (service.isDeviceLocked()) return ApiScreenshot.Locked
+        val observer = AccessibilityUiObserver(serviceProvider = { service })
+        fun protectedWindow(): Boolean = store.loadConfig().riskGuardEnabled && observer.snapshot().passwordField
+        if (protectedWindow()) return ApiScreenshot.SecureFrame
+        return when (val shot = service.captureOnDemandShot(maxShortSidePx = maxShortSide, jpegQuality = quality)) {
+            is CaptureShotResult.Success -> when {
+                service.isDeviceLocked() -> ApiScreenshot.Locked
+                protectedWindow() -> ApiScreenshot.SecureFrame
+                else -> ApiScreenshot.Jpeg(
+                    bytes = Base64.decode(shot.jpegBase64, Base64.DEFAULT),
+                    width = shot.width,
+                    height = shot.height,
+                )
+            }
+            CaptureShotResult.SecureBlocked -> ApiScreenshot.SecureFrame
+            CaptureShotResult.RateLimited -> ApiScreenshot.Failed("截图被系统限频，请稍后重试")
+            is CaptureShotResult.Failed -> ApiScreenshot.Failed(shot.reason)
+        }
+    }
+
+    override fun installedApps(query: String): List<Pair<String, String>> {
+        val scope = store.loadConfig().scopeMode
+        return ApiApps.byScope(InstalledAppResolver.listInstalledApps(context, query)) { pkg ->
+            AgentPackages.isPackageAllowed(pkg, scope)
+        }
+    }
+
+    override fun readinessJson(): JSONObject {
+        val service = AiOuAccessibilityService.instance
+        val config = runCatching { store.loadConfig() }.getOrNull()
+        val probe = AndroidTtsHealthProbe(context) {}
+        val report: CheckupReport = try {
+            ReadinessDiagnostics.evaluate(
+                ReadinessCollector.collect(
+                    context = context,
+                    serviceState = com.aiou.agent.service.SharingState(connected = service != null),
+                    peripheral = StandaloneAgentHost.peripheralState.value,
+                    config = config,
+                    localDataError = null,
+                    ttsProbe = probe,
+                ),
+            )
+        } catch (error: Exception) {
+            ReadinessDiagnostics.evaluate(com.aiou.agent.ui.ReadinessInput())
+        } finally {
+            probe.shutdown()
+        }
+        return ApiReadiness.toJson(
+            report = report,
+            edition = ApiEdition.current(),
+            vlmApplicable = ApiEdition.current() != ApiEdition.BRIDGE,
+        )
+    }
+
+    override fun auditEntries(limit: Int): JSONArray =
+        ApiAuditLog(File(context.filesDir, ApiAuditLog.DIRECTORY)).recent(limit)
+
+    override fun resolveElement(target: String, signature: String?): ApiElementResolution {
+        val query = target.trim()
+        if (query.isEmpty()) return ApiElementResolution.NotFound("", "目标标识为空")
+        val service = AiOuAccessibilityService.instance
+            ?: return ApiElementResolution.NotFound(query, "无障碍服务未就绪")
+        val allowProtected = !store.loadConfig().riskGuardEnabled
+        val observer = AccessibilityUiObserver(
+            serviceProvider = { service },
+            protectedFieldsAllowed = { allowProtected },
+        )
+        val live = observer.observeIndexed()
+            ?: return ApiElementResolution.NotFound(query, "当前无可读应用窗口")
+        // A20：@编号 只在客户端看到的签名与当屏最新结构树一致时才可信；
+        // 页面同包跳变后拒绝执行，要求重新观测，绝不把旧编号落到新控件。
+        val liveSignature = live.referenceSignature()
+        if (com.aiou.agent.agent.ElementRefSignature.isStale(query, signature, liveSignature)) {
+            return ApiElementResolution.Stale(query)
+        }
+        return when (val resolution = ElementTargetResolver.resolve(query, live.elements, allowProtected, requireInteractive = true)) {
+            is TargetResolution.Matched -> ApiElementResolution.Resolved(
+                action = AgentAction.Tap(resolution.centerX, resolution.centerY),
+                ref = resolution.element.ref.takeIf { it != "@0" },
+                label = resolution.element.label.takeUnless { resolution.element.password },
+                matchedBy = resolution.matchedBy,
+                observedSignature = liveSignature,
+            )
+            is TargetResolution.Ambiguous -> ApiElementResolution.Ambiguous(
+                target = query,
+                candidates = resolution.candidateDescriptions(),
+            )
+            is TargetResolution.NotFound -> ApiElementResolution.NotFound(
+                target = query,
+                hint = resolution.diagnosticHint,
+                candidates = resolution.candidates.map { "${it.ref} ${it.label}".trim() },
+            )
+        }
+    }
+
+    override fun executeElement(element: ApiElementResolution.Resolved): ExecutionResult =
+        StandaloneAgentHost.executeAtomicAction(element.action, store.loadConfig().riskGuardEnabled, element.observedSignature)
+
+    override fun openUrl(uri: String): ApiOpenUrlResult {
+        val clean = uri.trim()
+        val scope = runCatching { store.loadConfig().scopeMode }.getOrDefault(AgentScopeMode.DEV_TEST)
+        if (!clean.startsWith("aiou://", ignoreCase = true) || !isLaunchTargetAllowed(clean, scope)) {
+            return ApiOpenUrlResult(ok = false, allowed = false, reason = "深链不在当前作用域允许范围")
+        }
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(clean))
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        val receiver = context.packageManager.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+            ?.activityInfo ?: return ApiOpenUrlResult(ok = false, reason = "没有可打开目标深链的应用")
+        if (!AgentPackages.isPackageAllowed(receiver.packageName, scope)) {
+            return ApiOpenUrlResult(ok = false, allowed = false, reason = "接收应用不在当前作用域允许范围")
+        }
+        intent.setClassName(receiver.packageName, receiver.name)
+        val launched = StandaloneAgentHost.executeAtomicAction(
+            AgentAction.Launch(clean),
+            store.loadConfig().riskGuardEnabled,
+            launch = {
+                AgentPackages.isPackageAllowed(receiver.packageName, store.loadConfig().scopeMode) &&
+                    runCatching { context.startActivity(intent) }.isSuccess
+            },
+        )
+        if (!launched.ok) {
+            return ApiOpenUrlResult(ok = false, reason = launched.reason, errorCode = launched.error?.code)
+        }
+        if (!awaitForegroundPackage(receiver.packageName)) {
+            return ApiOpenUrlResult(ok = false, reason = "深链已发出，未确认接收应用进入前台")
+        }
+        return ApiOpenUrlResult(ok = true, foregroundPackage = receiver.packageName)
+    }
+
+    private fun awaitForegroundPackage(expectedPackage: String, timeoutMs: Long = 1_200L): Boolean {
+        val service = AiOuAccessibilityService.instance ?: return false
+        val observer = AccessibilityUiObserver(serviceProvider = { service }, transitionRetries = 0)
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        while (System.nanoTime() < deadline) {
+            if (observer.snapshot().foregroundPackage == expectedPackage) return true
+            try {
+                Thread.sleep(100L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
+            }
+        }
+        return false
+    }
+
+    override fun clipboardRead(): String? = runCatching {
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: return null
+        val clip = manager.primaryClip ?: return null
+        if (clip.itemCount == 0) return null
+        clip.getItemAt(0).coerceToText(context)?.toString()
+    }.getOrNull()
+
+    override fun clipboardWrite(text: String): Boolean = runCatching {
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: return false
+        val clip = ClipData.newPlainText(CLIPBOARD_LABEL, text)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        manager.setPrimaryClip(clip)
+        true
+    }.getOrDefault(false)
+
+    override fun memoryJson(): JSONObject = JSONObject().apply {
+        runCatching { store.loadMemory() }.getOrDefault(emptyMap()).forEach { (key, value) -> put(key, value) }
+    }
+
+    override fun putMemory(key: String, value: String): Boolean =
+        store.putMemory(key, value, maxEntries = ApiMemoryPolicy.MAX_ENTRIES)
+
+    override fun deleteMemory(key: String): Boolean =
+        runCatching { store.removeMemory(key) }.getOrDefault(false)
+
+    override fun exportBackup(passphrase: String): String? = runCatching {
+        store.exportBackup(passphrase.toCharArray()) { state ->
+            val defaults = AgentConfig()
+            state.copy(
+                config = state.config.copy(
+                    vlmProfiles = emptyList(), activeVlmProfileId = null, hidToken = "", apiToken = "",
+                    apiEnabled = defaults.apiEnabled, apiPort = defaults.apiPort,
+                    riskGuardEnabled = defaults.riskGuardEnabled,
+                    deviceId = "", deviceName = "", deviceGroup = "",
+                ),
+                records = emptyList(),
+            )
+        }
+    }.getOrNull()
+
+    override fun importBackup(backup: String, passphrase: String): ApiBackupImportResult = try {
+        store.restoreBackup(backup, passphrase.toCharArray()) { current, replacement ->
+            val config = current.config
+            require(replacement.config.settingsValidationError() == null)
+            require(replacement.memory.size <= ApiMemoryPolicy.MAX_ENTRIES)
+            require(replacement.memory.all { (key, value) -> ApiMemoryPolicy.putError(key, value) == null })
+            replacement.copy(
+                config = replacement.config.copy(
+                    vlmProfiles = config.vlmProfiles, activeVlmProfileId = config.activeVlmProfileId,
+                    hidToken = config.hidToken, apiToken = config.apiToken,
+                    apiEnabled = config.apiEnabled, apiPort = config.apiPort,
+                    riskGuardEnabled = config.riskGuardEnabled,
+                    deviceId = config.deviceId, deviceName = config.deviceName, deviceGroup = config.deviceGroup,
+                ),
+                records = current.records,
+            )
+        }
+        ApiBackupImportResult.OK
+    } catch (_: Exception) {
+        ApiBackupImportResult.REJECTED
+    }
+
+    override fun clearRuntimeLogs(): Boolean? = StandaloneAgentHost.clearRuntimeLogsForApi(context, store)
+
+    override fun voiceTranscript(): ApiVoiceTranscript =
+        StandaloneAgentHost.latestVoiceTranscript()?.let {
+            ApiVoiceTranscript(text = it.text, final = true, atMs = it.atMs)
+        } ?: ApiVoiceTranscript()
+
+    override fun listenForTranscript(timeoutMs: Long): ApiVoiceTranscript {
+        val record = StandaloneAgentHost.captureVoiceTranscript(context, store, timeoutMs)
+            ?: return ApiVoiceTranscript(timedOut = true)
+        return ApiVoiceTranscript(text = record.text, final = true, atMs = record.atMs)
+    }
+
+    override fun pointerPolicy(): String =
+        runCatching { SharedPrefsBlePointerPreferenceStore(context).loadPolicy().storageValue }
+            .getOrDefault(BlePointerPolicy.AUTO.storageValue)
+
+    override fun savePointerPolicy(value: String): Boolean = runCatching {
+        SharedPrefsBlePointerPreferenceStore(context).savePolicy(BlePointerPolicy.fromStorage(value))
+        true
+    }.getOrDefault(false)
+
+    override fun themeMode(): String =
+        runCatching { ThemePreferences.load(context).storageValue }.getOrDefault(ThemeMode.SYSTEM.storageValue)
+
+    override fun saveThemeMode(value: String): Boolean = runCatching {
+        ThemePreferences.saveAndApply(context, ThemeMode.fromStorage(value))
+        true
+    }.getOrDefault(false)
+
+    override fun applyVoiceSourceMode() {
+        runCatching { StandaloneAgentHost.syncVoiceSourceMode(store.loadConfig().voiceSourceMode) }
+    }
+
+    /**
+     * 监听热切换在响应写出后异步执行：关闭或改端口时不能让当前工作线程在响应 flush 前自杀。
+     */
+    override fun syncApiListener(expected: AgentConfig, reservedSocket: java.net.ServerSocket?) {
+        val appContext = context.applicationContext
+        Thread({
+            runCatching { OpenApiServiceHost.sync(appContext, store, reservedSocket, expected) }
+                .onFailure { runCatching { reservedSocket?.close() } }
+        }, "aiou-api-listener-sync").apply { isDaemon = true }.start()
+    }
+
     private fun com.aiou.agent.agent.RunResult.toApiResult(): ApiTaskResult = ApiTaskResult(
         status = status,
         steps = stepsExecuted,
@@ -204,6 +515,7 @@ internal class StandaloneOpenApiRuntime(
 
     private companion object {
         const val MAX_HISTORY = 200
+        const val CLIPBOARD_LABEL = "欧宝剪贴板"
     }
 }
 
@@ -243,12 +555,31 @@ internal object OpenApiServiceHost {
     )
 
     @Synchronized
-    fun sync(context: Context, store: LocalAgentStore): Boolean {
-        val config = runCatching { store.loadConfig() }.getOrNull() ?: return stop()
-        if (!config.apiEnabled) {
+    fun sync(
+        context: Context,
+        store: LocalAgentStore,
+        reservedSocket: java.net.ServerSocket? = null,
+        expected: AgentConfig? = null,
+    ): Boolean {
+        val config = runCatching { store.loadConfig() }.getOrNull()
+        if (config == null) {
+            reservedSocket?.close()
             return stop()
         }
+        if (expected != null && (config.apiEnabled != expected.apiEnabled || config.apiPort != expected.apiPort)) {
+            reservedSocket?.close()
+            return manager.isRunning()
+        }
+        if (!config.apiEnabled) {
+            reservedSocket?.close()
+            return stop()
+        }
+        if (reservedSocket != null && reservedSocket.localPort != config.apiPort) {
+            reservedSocket.close()
+            return manager.isRunning()
+        }
         if (!accessibilityBoundProbe()) {
+            reservedSocket?.close()
             manager.stop()
             stopDiscovery()
             return false
@@ -268,6 +599,7 @@ internal object OpenApiServiceHost {
             port = config.apiPort,
             controller = currentController,
             auditRoot = auditRoot,
+            reservedSocket = reservedSocket,
         )
         if (running) startDiscovery(context, store) else stopDiscovery()
         return running

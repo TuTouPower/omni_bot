@@ -152,6 +152,7 @@ internal object StandaloneAgentHost {
     @Volatile private var pointerExecutor: PointerExecutor? = null
     @Volatile private var textRouter: TextInputRouter? = null
     @Volatile private var voiceRuntime: StandaloneVoiceRuntime? = null
+    private val voiceTranscriptTracker = VoiceTranscriptTracker()
     @Volatile private var uiVoiceStatusObserver: ((String) -> Unit)? = null
     @Volatile internal var testVlmHttpClient: OkHttpClient? = null
     @Volatile internal var autoReconnectConnector: ((Context, String) -> PeripheralStatusSnapshot)? = null
@@ -678,6 +679,7 @@ internal object StandaloneAgentHost {
     fun triggerManualVoiceListen(
         context: Context,
         store: LocalAgentStore,
+        onCaptureStarted: ((Long) -> Unit)? = null,
         onStatus: ((String) -> Unit)? = null,
     ): Boolean {
         val peripheral = peripheralFlow.value
@@ -692,9 +694,9 @@ internal object StandaloneAgentHost {
         val question = snap.pendingQuestion
         return if (snap.phase == CapsulePhase.ASKING && !question.isNullOrBlank()) {
             val baseGoal = snap.activeGoal.ifBlank { snap.displayGoal }
-            runCatching { runtime.reopenFollowUpListen(baseGoal, question) }.getOrDefault(false)
+            runCatching { runtime.reopenFollowUpListen(baseGoal, question, onCaptureStarted) }.getOrDefault(false)
         } else {
-            runCatching { runtime.openManualVoiceListen() }.getOrDefault(false)
+            runCatching { runtime.openManualVoiceListen(onCaptureStarted) }.getOrDefault(false)
         }
     }
 
@@ -721,6 +723,21 @@ internal object StandaloneAgentHost {
 
     fun clearRuntimeLogs(context: Context, store: LocalAgentStore) {
         runtimeLogStore(context, store).clearAll()
+    }
+
+    internal fun clearRuntimeLogsForApi(context: Context, store: LocalAgentStore): Boolean? {
+        synchronized(executionLock) {
+            if (isExecutionBusy()) return null
+            atomicRunning.set(true)
+        }
+        return try {
+            clearRuntimeLogs(context, store)
+            true
+        } catch (error: Exception) {
+            false
+        } finally {
+            releaseExecutionClaim(task = false)
+        }
     }
 
     /** 后续开放 API（t0125）只读查询入口。 */
@@ -796,7 +813,12 @@ internal object StandaloneAgentHost {
     }
 
     /** 开放 API 原子操作：与本地任务共用全机执行槽，动作统一走 PeripheralActuator 外设边界。 */
-    internal fun executeAtomicAction(action: AgentAction, riskGuardEnabled: Boolean): ExecutionResult {
+    internal fun executeAtomicAction(
+        action: AgentAction,
+        riskGuardEnabled: Boolean,
+        observedSignature: String? = null,
+        launch: ((String) -> Boolean)? = null,
+    ): ExecutionResult {
         ensureInitialized()
         synchronized(executionLock) {
             if (otaRunning.get() || taskRunning.get() || atomicRunning.get()) {
@@ -864,10 +886,29 @@ internal object StandaloneAgentHost {
             clientProvider = { activeClient() },
             pointerProvider = { pointerExecutor },
             textRouterProvider = { textRouter },
-            launcher = { target -> appContext != null && launchAllowedTarget(appContext, target, scopeMode) },
+            launcher = launch ?: { target -> appContext != null && launchAllowedTarget(appContext, target, scopeMode) },
             stop = stop,
+            // 原子 wait 复用同一自适应语义：应用窗内容变化即提前结束，急停立即中断。
+            uiSignatureProvider = service?.let { svc ->
+                {
+                    AccessibilityUiObserver(
+                        serviceProvider = { svc },
+                        packageAllowed = { pkg -> AgentPackages.isPackageAllowed(pkg, scopeMode) },
+                    ).contentSignature()
+                }
+            },
         )
         return try {
+            if (observedSignature != null) {
+                val live = AccessibilityUiObserver(
+                    serviceProvider = { service },
+                    protectedFieldsAllowed = { !riskGuardEnabled },
+                ).observeIndexed()?.referenceSignature()
+                if (live != observedSignature) {
+                    val reason = "页面内容已变化，请重新观测后再点击"
+                    return ExecutionResult(false, reason, error = ActionError(ActionErrorCode.STALE_TARGET, reason))
+                }
+            }
             actuator.execute(action)
         } finally {
             releaseExecutionClaim(task = false)
@@ -920,6 +961,7 @@ internal object StandaloneAgentHost {
             screenshotError = screenshotError,
             width = width.takeIf { it > 0 } ?: metrics.widthPixels,
             height = height.takeIf { it > 0 } ?: metrics.heightPixels,
+            contentSignature = indexed.referenceSignature(),
         )
     }
 
@@ -1767,8 +1809,18 @@ internal object StandaloneAgentHost {
             sourceMode = { store.loadConfig().voiceSourceMode },
             peripheralMicState = { peripheralFlow.value.micState },
             peripheralConnected = { peripheralFlow.value.connected },
+            onTranscript = voiceTranscriptTracker::record,
         ).also { voiceRuntime = it }
     }
+
+    /** 最近一次语音识别终态（standalone 语音回读）。 */
+    internal fun latestVoiceTranscript(): VoiceTranscriptRecord? = voiceTranscriptTracker.latest()
+
+    /** 等待下一次语音识别终态；超时返回 null。 */
+    internal fun captureVoiceTranscript(context: Context, store: LocalAgentStore, timeoutMs: Long): VoiceTranscriptRecord? =
+        voiceTranscriptTracker.awaitNext(timeoutMs) { onCaptureStarted ->
+            triggerManualVoiceListen(context, store, onCaptureStarted = onCaptureStarted)
+        }
 
     internal fun runSpokenGoal(appContext: Context, spokenGoal: String, store: LocalAgentStore): RunResult {
         val observerSnapshot = uiVoiceStatusObserver

@@ -54,6 +54,7 @@ internal enum class SwipeMagnitude(val wireValue: String) {
 
 /** 机器可读的类型化动作错误码，替代基于字符串包含关键字的脆弱判错。 */
 enum class ActionErrorCode {
+    STALE_TARGET,
     MISSING_ACTION,
     UNKNOWN_ACTION,
     INVALID_RESPONSE,

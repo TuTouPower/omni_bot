@@ -32,7 +32,9 @@ internal data class JpegFrame(
 
 /** 端侧模型按需截图的分辨率缩放与 JPEG 编码策略（只缩不放，保持原始屏幕宽高元数据）。 */
 internal object ScreenshotScalePolicy {
-    private const val JPEG_QUALITY = 75
+    const val DEFAULT_JPEG_QUALITY = 75
+    const val MIN_JPEG_QUALITY = 40
+    const val MAX_JPEG_QUALITY = 95
     private const val SAMPLE_COLS = 8
     private const val SAMPLE_ROWS = 12
     private const val CONTENT_LEFT_FRAC = 0.05f
@@ -43,9 +45,13 @@ internal object ScreenshotScalePolicy {
     fun scaleByShortSide(width: Int, height: Int, maxShortSidePx: Int): Pair<Int, Int> =
         scaleByReferenceEdge(width, height, minOf(width, height), maxShortSidePx)
 
-    fun encodeByShortSide(bitmap: Bitmap, maxShortSidePx: Int): JpegFrame? {
+    fun encodeByShortSide(
+        bitmap: Bitmap,
+        maxShortSidePx: Int,
+        jpegQuality: Int = DEFAULT_JPEG_QUALITY,
+    ): JpegFrame? {
         val (targetWidth, targetHeight) = scaleByShortSide(bitmap.width, bitmap.height, maxShortSidePx)
-        return encodeWithTargetSize(bitmap, targetWidth, targetHeight)
+        return encodeWithTargetSize(bitmap, targetWidth, targetHeight, jpegQuality)
     }
 
     fun sha256Hex(bytes: ByteArray): String =
@@ -75,15 +81,21 @@ internal object ScreenshotScalePolicy {
         return out
     }
 
-    private fun encodeWithTargetSize(bitmap: Bitmap, targetWidth: Int, targetHeight: Int): JpegFrame? {
+    private fun encodeWithTargetSize(
+        bitmap: Bitmap,
+        targetWidth: Int,
+        targetHeight: Int,
+        jpegQuality: Int,
+    ): JpegFrame? {
         val scaled = if (targetWidth != bitmap.width || targetHeight != bitmap.height) {
             Bitmap.createScaledBitmap(bitmap, targetWidth, targetHeight, true)
         } else {
             bitmap
         }
+        val quality = jpegQuality.coerceIn(MIN_JPEG_QUALITY, MAX_JPEG_QUALITY)
         return try {
             val jpeg = ByteArrayOutputStream()
-            if (!scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, jpeg)) return null
+            if (!scaled.compress(Bitmap.CompressFormat.JPEG, quality, jpeg)) return null
             val contentSample = computeContentSample(scaled)
             JpegFrame(jpeg.toByteArray(), bitmap.width, bitmap.height, contentSample)
         } finally {

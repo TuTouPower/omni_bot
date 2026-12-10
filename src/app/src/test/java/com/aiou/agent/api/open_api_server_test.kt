@@ -174,6 +174,124 @@ class OpenApiServerTest {
 
         override fun runtimeLogReader(): RuntimeLogReader = logReader
 
+        var screenshotResult: ApiScreenshot = ApiScreenshot.Jpeg(byteArrayOf(1, 2, 3), 1080, 2400)
+        var lastScreenshotMaxShortSide = 0
+        var lastScreenshotQuality = 0
+        var elementResolution: ApiElementResolution =
+            ApiElementResolution.Resolved(AgentAction.Tap(500, 800), "@1", "提交", "exact")
+        var openUrlResult = ApiOpenUrlResult(ok = true, foregroundPackage = "com.aiou.testapp")
+        var clipboardText: String? = "初始剪贴板"
+        var clipboardWrites = mutableListOf<String>()
+        val memory = mutableMapOf<String, String>()
+        var backupExport: String? = "{\"format\":\"aiou-agent-backup-v1\"}"
+        var backupImportResult = ApiBackupImportResult.OK
+        var importedBackups = mutableListOf<String>()
+        var clearLogsCalls = 0
+        var voiceTranscriptResult = ApiVoiceTranscript(text = "打开设置", final = true, atMs = 1000L)
+        var listenResult = ApiVoiceTranscript(text = "开始任务", final = true, atMs = 2000L)
+        var listenCalls = 0
+        var lastListenTimeoutMs = 0L
+        var pointer = "auto"
+        var theme = "system"
+        var voiceModeApplied = 0
+        var listenerSyncs = 0
+
+        override fun captureScreenshot(maxShortSide: Int, quality: Int): ApiScreenshot {
+            lastScreenshotMaxShortSide = maxShortSide
+            lastScreenshotQuality = quality
+            return screenshotResult
+        }
+
+        override fun installedApps(query: String): List<Pair<String, String>> {
+            val all = listOf(
+                "com.aiou.testapp" to "测试应用",
+                "com.android.settings" to "设置",
+                "com.tencent.mm" to "微信",
+            )
+            return all.filter { query.isEmpty() || it.first.contains(query) || it.second.contains(query) }
+        }
+
+        override fun readinessJson(): JSONObject = JSONObject()
+            .put("ok", true)
+            .put("edition", "standalone")
+            .put("vlm_applicable", true)
+            .put("all_ready", true)
+
+        override fun auditEntries(limit: Int): JSONArray = JSONArray().apply {
+            repeat(limit.coerceAtMost(2)) { put(JSONObject().put("path", "/v1/health")) }
+        }
+
+        override fun resolveElement(target: String, signature: String?): ApiElementResolution {
+            lastTapElementSignature = signature
+            return elementResolution
+        }
+
+        var lastTapElementSignature: String? = null
+
+        override fun openUrl(uri: String): ApiOpenUrlResult = openUrlResult
+
+        override fun clipboardRead(): String? = clipboardText
+
+        override fun clipboardWrite(text: String): Boolean {
+            clipboardWrites += text
+            clipboardText = text
+            return true
+        }
+
+        override fun memoryJson(): JSONObject = JSONObject().apply {
+            memory.forEach { (key, value) -> put(key, value) }
+        }
+
+        override fun putMemory(key: String, value: String): Boolean {
+            memory[key] = value
+            return true
+        }
+
+        override fun deleteMemory(key: String): Boolean = memory.remove(key) != null
+
+        override fun exportBackup(passphrase: String): String? = backupExport
+
+        override fun importBackup(backup: String, passphrase: String): ApiBackupImportResult {
+            importedBackups += backup
+            return backupImportResult
+        }
+
+        override fun clearRuntimeLogs(): Boolean {
+            clearLogsCalls++
+            return true
+        }
+
+        override fun voiceTranscript(): ApiVoiceTranscript = voiceTranscriptResult
+
+        override fun listenForTranscript(timeoutMs: Long): ApiVoiceTranscript {
+            listenCalls++
+            lastListenTimeoutMs = timeoutMs
+            return listenResult
+        }
+
+        override fun pointerPolicy(): String = pointer
+
+        override fun savePointerPolicy(value: String): Boolean {
+            pointer = value
+            return true
+        }
+
+        override fun themeMode(): String = theme
+
+        override fun saveThemeMode(value: String): Boolean {
+            theme = value
+            return true
+        }
+
+        override fun applyVoiceSourceMode() {
+            voiceModeApplied++
+        }
+
+        override fun syncApiListener(expected: AgentConfig, reservedSocket: ServerSocket?) {
+            reservedSocket?.close()
+            listenerSyncs++
+        }
+
         fun finish(status: String = "finished", reply: String = "完成") {
             busy = false
             onFinished?.invoke(ApiTaskResult(status, 2, reply, runtimeLogId = "log-1"))
@@ -531,6 +649,11 @@ class OpenApiServerTest {
             "history_max_age_days" to 7,
             "runtime_log_quota_mb" to 250,
             "risk_guard_enabled" to false,
+            "pointer_policy" to "ble_abs",
+            "theme_mode" to "dark",
+            "api_port" to 9876,
+            "api_enabled" to false,
+            "voice_source_mode" to "PHONE",
         )
         assertEquals("路由表参数与断言表必须一一对应", documented.sorted(), targets.keys.sorted())
 
@@ -609,14 +732,20 @@ class OpenApiServerTest {
     }
 
     @Test
-    fun `runtime log clearing endpoints are removed and retained logs stay intact`() {
+    fun `busy runtime log clear is rejected and legacy aliases remain absent`() {
         val runtime = FakeRuntime()
         val (port, _) = startServer(runtime)
         assertEquals(200, request(port, "GET", "/v1/runtime-logs/log-1").first)
 
-        assertEquals(404, request(port, "DELETE", "/v1/runtime-logs").first)
-        assertEquals(404, request(port, "POST", "/v1/runtime-logs/clear", "{}").first)
-        assertEquals(404, request(port, "DELETE", "/v1/runtime-logs/clear").first)
+        runtime.busy = true
+        val blocked = rawRequest(port, "DELETE", "/v1/runtime-logs")
+        assertEquals(409, blocked.first)
+        assertEquals("BUSY", JSONObject(blocked.second).getString("error_code"))
+        assertEquals(0, runtime.clearLogsCalls)
+
+        // 非法子路径仍不登记（清空只走 DELETE /v1/runtime-logs）。
+        assertEquals(404, rawRequest(port, "POST", "/v1/runtime-logs/clear", "{}").first)
+        assertEquals(404, rawRequest(port, "DELETE", "/v1/runtime-logs/clear").first)
 
         val after = request(port, "GET", "/v1/runtime-logs/log-1")
         assertEquals(200, after.first)
@@ -628,8 +757,10 @@ class OpenApiServerTest {
         val (port, _) = startServer()
         OpenApiController.ROUTE_SPECS.forEach { spec ->
             val concrete = spec.template.replace("{task_id}", "log-1").replace("{id}", "p1").replace("{step}", "1")
-            val response = request(port, "PUT", concrete, "{}")
-            assertEquals("PUT $concrete 应为 405，实际 ${response.first}", 405, response.first)
+            // 路由表允许 PUT 的端点（/v1/memory）改用 PATCH 探针，仍验证「未登记方法一律 405」。
+            val method = if ("PUT" !in spec.methods) "PUT" else "PATCH"
+            val response = rawRequest(port, method, concrete, "{}")
+            assertEquals("$method $concrete 应为 405，实际 ${response.first}", 405, response.first)
         }
         assertEquals(200, request(port, "GET", "/v1/tasks/current").first)
     }

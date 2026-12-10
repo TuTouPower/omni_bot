@@ -38,6 +38,98 @@ import java.util.concurrent.atomic.AtomicLong
 class OnDemandCaptureTest {
 
     @Test
+    fun `api screenshot never encodes an ordinary password window with guard enabled`() {
+        val controller = Robolectric.buildService(AiOuAccessibilityService::class.java).create()
+        val service = controller.get()
+        try {
+            ReflectionHelpers.callInstanceMethod<Void>(service, "onServiceConnected")
+            shadowOf(Looper.getMainLooper()).idle()
+            service.observedWindowsHook = {
+                listOf(ObservedWindow(
+                    type = AccessibilityWindowInfo.TYPE_APPLICATION,
+                    isActive = true,
+                    packageName = AgentPackages.TEST_APP,
+                    nodes = listOf(ObservedNode(
+                        label = "密码",
+                        bounds = Rect(100, 200, 400, 320),
+                        clickable = true,
+                        editable = true,
+                        password = true,
+                    )),
+                ))
+            }
+            var captures = 0
+            service.onDemandShotHook = { cb ->
+                captures++
+                cb(CaptureShotResult.Success("ZmFrZQ==", "hash", 1L, 1080, 2400))
+            }
+            val app = org.robolectric.RuntimeEnvironment.getApplication()
+            val store = com.aiou.agent.agent.LocalAgentStore(app, com.aiou.agent.agent.InMemorySecretStore())
+            val api = com.aiou.agent.api.OpenApiController(com.aiou.agent.api.StandaloneOpenApiRuntime(app, store))
+            val response = api.handle(com.aiou.agent.api.ApiHttpRequest(
+                "GET", "/v1/screenshot", emptyMap(), emptyMap(), byteArrayOf(), "127.0.0.1",
+            ))
+            assertEquals(403, response.status)
+            assertNull(response.bytes)
+            assertEquals(0, captures)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun `production API checks resolved deep link package and waits for its foreground`() {
+        val controller = Robolectric.buildService(AiOuAccessibilityService::class.java).create()
+        val service = controller.get()
+        try {
+            ReflectionHelpers.callInstanceMethod<Void>(service, "onServiceConnected")
+            shadowOf(Looper.getMainLooper()).idle()
+            val app = org.robolectric.RuntimeEnvironment.getApplication()
+            val store = com.aiou.agent.agent.LocalAgentStore(app, com.aiou.agent.agent.InMemorySecretStore())
+            store.saveConfig(com.aiou.agent.agent.AgentConfig(scopeMode = com.aiou.agent.agent.AgentScopeMode.DEV_TEST))
+            val runtime = com.aiou.agent.api.StandaloneOpenApiRuntime(app, store)
+            val manager = shadowOf(app.packageManager)
+            fun register(uri: String, target: String) {
+                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri))
+                val info = android.content.pm.ResolveInfo().apply {
+                    activityInfo = android.content.pm.ActivityInfo().apply {
+                        packageName = target
+                        name = "$target.TestReceiver"
+                    }
+                    isDefault = true
+                }
+                manager.addResolveInfoForIntent(intent, info)
+            }
+            val shadowApp = shadowOf(app)
+            while (shadowApp.nextStartedActivity != null) Unit
+            var postLaunchReads = 0
+            service.observedWindowsHook = {
+                val started = shadowApp.peekNextStartedActivity()
+                val front = if (started != null && ++postLaunchReads >= 2) AgentPackages.TEST_APP else AgentPackages.SETTINGS
+                listOf(ObservedWindow(
+                    type = AccessibilityWindowInfo.TYPE_APPLICATION,
+                    isActive = true,
+                    packageName = front,
+                    nodes = emptyList(),
+                ))
+            }
+            register("aiou://outside", "com.example.outside")
+            val rejected = runtime.openUrl("aiou://outside")
+            assertFalse(rejected.allowed)
+            assertNull(shadowApp.peekNextStartedActivity())
+
+            register("aiou://inside", AgentPackages.TEST_APP)
+            val accepted = runtime.openUrl("aiou://inside")
+            assertTrue(accepted.reason, accepted.ok)
+            assertEquals(AgentPackages.TEST_APP, accepted.foregroundPackage)
+            assertEquals(AgentPackages.TEST_APP, shadowApp.peekNextStartedActivity().component?.packageName)
+            assertTrue(postLaunchReads >= 2)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
     fun `on-demand frame source captures zero frames while idle, paces shots, and returns to zero after stop`() {
         var shotCalls = 0
         val clock = AtomicLong(1_000L)

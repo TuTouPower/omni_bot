@@ -1,0 +1,1 @@
+screenshot status=200 type=image/jpeg bytes=103086

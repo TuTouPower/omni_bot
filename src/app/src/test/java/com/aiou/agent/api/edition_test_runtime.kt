@@ -78,6 +78,67 @@ internal class EditionTestRuntime : OpenApiRuntime {
         VlmProbeOutcome(VlmProbeStatus.PASSED, "unused")
 
     override fun runtimeLogReader(): RuntimeLogReader = EmptyRuntimeLogReader
+
+    var lastScreenshotMaxShortSide: Int = 0
+    var lastScreenshotQuality: Int = 0
+    var lastListenTimeoutMs: Long = 0
+
+    override fun captureScreenshot(maxShortSide: Int, quality: Int): ApiScreenshot {
+        lastScreenshotMaxShortSide = maxShortSide
+        lastScreenshotQuality = quality
+        return ApiScreenshot.Jpeg(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte()), 1080, 2400)
+    }
+
+    override fun installedApps(query: String): List<Pair<String, String>> =
+        listOf("com.aiou.testapp" to "测试应用")
+            .filter { query.isEmpty() || it.first.contains(query) || it.second.contains(query) }
+
+    override fun readinessJson(): JSONObject = JSONObject()
+        .put("ok", true)
+        .put("edition", ApiEdition.STANDALONE.wireName)
+        .put("vlm_applicable", true)
+        .put("all_ready", true)
+
+    override fun auditEntries(limit: Int): JSONArray = JSONArray()
+
+    override fun resolveElement(target: String, signature: String?): ApiElementResolution =
+        ApiElementResolution.Resolved(
+            action = AgentAction.Tap(500, 500),
+            ref = "@1",
+            label = target,
+            matchedBy = "exact",
+        )
+
+    override fun openUrl(uri: String): ApiOpenUrlResult =
+        if (uri.startsWith("aiou://")) {
+            ApiOpenUrlResult(ok = true, foregroundPackage = "com.aiou.agent")
+        } else {
+            ApiOpenUrlResult(ok = false, allowed = false, reason = "不允许")
+        }
+
+    override fun clipboardRead(): String? = ""
+    override fun clipboardWrite(text: String): Boolean = true
+    override fun memoryJson(): JSONObject = JSONObject()
+    override fun putMemory(key: String, value: String): Boolean = true
+    override fun deleteMemory(key: String): Boolean = true
+    override fun exportBackup(passphrase: String): String? = "{}"
+    override fun importBackup(backup: String, passphrase: String): ApiBackupImportResult =
+        ApiBackupImportResult.OK
+    override fun clearRuntimeLogs(): Boolean = true
+    override fun voiceTranscript(): ApiVoiceTranscript = ApiVoiceTranscript()
+    override fun listenForTranscript(timeoutMs: Long): ApiVoiceTranscript {
+        lastListenTimeoutMs = timeoutMs
+        return ApiVoiceTranscript(text = "完成", final = true, atMs = 1L)
+    }
+
+    override fun pointerPolicy(): String = "auto"
+    override fun savePointerPolicy(value: String): Boolean = true
+    override fun themeMode(): String = "system"
+    override fun saveThemeMode(value: String): Boolean = true
+    override fun applyVoiceSourceMode() = Unit
+    override fun syncApiListener(expected: AgentConfig, reservedSocket: java.net.ServerSocket?) {
+        reservedSocket?.close()
+    }
 }
 
 private object EmptyRuntimeLogReader : RuntimeLogReader {

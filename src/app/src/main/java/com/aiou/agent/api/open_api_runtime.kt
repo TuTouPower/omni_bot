@@ -66,10 +66,73 @@ internal interface OpenApiRuntime {
     /** 持久设备身份：`device_id` / `device_name` / `device_group` 与版本身份。 */
     fun deviceJson(): JSONObject
 
+    /** 二进制直出截图：只返回 JPEG 字节或类型化失败，绝不在错误分支携带图像正文。 */
+    fun captureScreenshot(maxShortSide: Int, quality: Int): ApiScreenshot
+
+    /** 可启动应用结构化列表；由实现按当前作用域模式追加 `DEV_TEST` 包名围栏。 */
+    fun installedApps(query: String): List<Pair<String, String>>
+
+    /** 与端侧体检同源的就绪状态；`bridge` 变体标记端侧 VLM 不适用。 */
+    fun readinessJson(): JSONObject
+
+    /** 最近审计记录（方法/路径/状态/来源/体积/耗时），不含请求体正文。 */
+    fun auditEntries(limit: Int): JSONArray
+
+    /**
+     * 按当屏最新结构树解析点击目标；`signature` 为观测接口回传的内容签名，
+     * 缺失时对 `@编号` 采用最近一次观测签名，页面已变化则返回 `Stale`。
+     */
+    fun resolveElement(target: String, signature: String?): ApiElementResolution
+
+    fun executeElement(element: ApiElementResolution.Resolved): ExecutionResult = execute(element.action)
+
+    /** 打开深链并按当屏回读前台包名；作用域围栏由实现执行。 */
+    fun openUrl(uri: String): ApiOpenUrlResult
+
+    fun clipboardRead(): String?
+
+    /** 写系统纯文本剪贴板；API 33+ 附敏感标记，审计只记动作不记正文。 */
+    fun clipboardWrite(text: String): Boolean
+
+    fun memoryJson(): JSONObject
+
+    fun putMemory(key: String, value: String): Boolean
+
+    fun deleteMemory(key: String): Boolean
+
+    /** 口令加密备份导出；失败返回 null。 */
+    fun exportBackup(passphrase: String): String?
+
+    /** 全量校验通过后原子替换；口令错误或载荷损坏返回 `REJECTED` 且现状零损坏。 */
+    fun importBackup(backup: String, passphrase: String): ApiBackupImportResult
+
+    /** 空闲态清空运行日志与截图并归零配额统计；忙碌判定由调用方负责。 */
+    /** null 表示本机执行槽被占用。 */
+    fun clearRuntimeLogs(): Boolean?
+
+    /** 最近一次语音转录（standalone 专用；bridge 路由在控制层前被 501 拦截）。 */
+    fun voiceTranscript(): ApiVoiceTranscript
+
+    /** 触发一轮收音并在有界时间内等待识别终态。 */
+    fun listenForTranscript(timeoutMs: Long): ApiVoiceTranscript
+
+    fun pointerPolicy(): String
+
+    fun savePointerPolicy(value: String): Boolean
+
+    fun themeMode(): String
+
+    fun saveThemeMode(value: String): Boolean
+
+    /** 收音源策略落盘后同步给语音运行时与固件。 */
+    fun applyVoiceSourceMode()
+
+    /** 配置落盘后按最新配置同步 HTTP 监听（端口热切换 / `api_enabled=false` 停服）。 */
+    fun syncApiListener(expected: AgentConfig, reservedSocket: java.net.ServerSocket?)
+
     /**
      * 远程改名与编组：transform 在存储锁内基于最新快照执行，端点只表达字段增量，
      * 避免锁外旧快照把并发写入的同组字段回滚；落盘成功后刷新 mDNS 广播。
-     * 返回 null 表示 transform 拒绝写入（参数不合法）或落盘失败。
      */
     fun saveDeviceIdentity(transform: (AgentConfig) -> AgentConfig?): AgentConfig?
 

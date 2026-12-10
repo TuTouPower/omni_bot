@@ -38,6 +38,7 @@ internal class StandaloneVoiceRuntime(
     sourceMode: () -> VoiceSourceMode = { VoiceSourceMode.AUTO },
     peripheralMicState: () -> HidMicState = { HidMicState.UNKNOWN },
     peripheralConnected: () -> Boolean = { true },
+    onTranscript: (String, Long) -> Unit = { _, _ -> },
 ) {
     private val bleControlExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "aiou-voice-ble").apply { isDaemon = true }
@@ -97,6 +98,7 @@ internal class StandaloneVoiceRuntime(
         sourceMode = sourceMode,
         peripheralMicState = peripheralMicState,
         peripheralConnected = peripheralConnected,
+        onTranscript = onTranscript,
     )
 
     fun onBleAudioPacket(raw: ByteArray) {
@@ -108,8 +110,8 @@ internal class StandaloneVoiceRuntime(
 
     fun onGoalFinished(goal: String, result: RunResult) = coordinator.onGoalFinished(goal, result)
 
-    fun openManualVoiceListen(): Boolean =
-        coordinator.openManualVoiceListen()
+    fun openManualVoiceListen(onCaptureStarted: ((Long) -> Unit)? = null): Boolean =
+        coordinator.openManualVoiceListen(onCaptureStarted)
 
     fun onPeripheralEvent(event: PeripheralControlEvent) = coordinator.onPeripheralEvent(event)
 
@@ -129,8 +131,8 @@ internal class StandaloneVoiceRuntime(
         }
     }
 
-    fun reopenFollowUpListen(accumulatedGoal: String, question: String): Boolean =
-        coordinator.reopenFollowUpListen(accumulatedGoal, question)
+    fun reopenFollowUpListen(accumulatedGoal: String, question: String, onCaptureStarted: ((Long) -> Unit)? = null): Boolean =
+        coordinator.reopenFollowUpListen(accumulatedGoal, question, onCaptureStarted)
 
     /**
      * 把端侧收音源策略同步给固件：强制手机麦下发 `p`，自动/强制外设下发 `a`。

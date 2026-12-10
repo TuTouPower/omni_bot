@@ -50,10 +50,8 @@ class ApiEditionStandaloneRoutingTest {
     }
 
     @Test
-    fun `standalone voice transcript remains outside the bridge 501 gate`() {
+    fun `registered standalone transcript route rejects POST`() {
         val response = controller().handle(request("POST", "/v1/voice/transcript"))
-        // standalone 未实现该端点时走既有 404 语义，而不是 bridge 的类型化 501。
-        assertEquals(404, response.status)
-        assertTrue(!JSONObject(response.json.toString()).has("error_code"))
+        assertEquals(405, response.status)
     }
 }

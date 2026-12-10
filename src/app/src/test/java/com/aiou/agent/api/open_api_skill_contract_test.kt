@@ -78,9 +78,13 @@ class OpenApiSkillContractTest {
         // 零鉴权后不得再出现 Bearer Token 前置要求与 401 语义。
         assertFalse(doc.contains("Authorization: Bearer <token>"))
         assertFalse(doc.contains("Bearer Token 鉴权"))
-        // 已删除的远程日志清空端点不得在契约中出现。
         assertFalse(doc.contains("/v1/runtime-logs/clear"))
-        assertFalse(doc.contains("DELETE /v1/runtime-logs"))
+    }
+
+    @Test
+    fun `skill documents the DELETE method for clearing runtime logs`() {
+        val doc = skillDoc()
+        assertTrue(doc.contains("DELETE /v1/runtime-logs"))
     }
 
     @Test

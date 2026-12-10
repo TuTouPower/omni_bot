@@ -2,6 +2,7 @@ package com.aiou.agent.api
 
 import java.io.File
 import java.time.Instant
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -67,6 +68,31 @@ internal class ApiAuditLog(
                 .put("new", newValue)
                 .put("source", source),
         )
+    }
+
+    /**
+     * 读取最近 [limit] 条审计记录（含轮转前的 `audit.jsonl.1`，按时间先后拼接后取尾部）。
+     * 只回传既有审计字段，不含任何请求体正文；解析失败的损坏行直接跳过。
+     */
+    fun recent(limit: Int): JSONArray {
+        val dir = root ?: return JSONArray()
+        if (limit <= 0) return JSONArray()
+        val recentLines = ArrayDeque<String>()
+        synchronized(lock) {
+            listOf(File(dir, "$FILE_NAME.1"), File(dir, FILE_NAME)).forEach { file ->
+                if (file.isFile) runCatching {
+                    file.useLines { lines ->
+                        lines.filter { it.isNotBlank() }.forEach { line ->
+                            if (recentLines.size == limit) recentLines.removeFirst()
+                            recentLines.addLast(line)
+                        }
+                    }
+                }
+            }
+        }
+        return JSONArray().apply {
+            recentLines.forEach { line -> runCatching { JSONObject(line) }.getOrNull()?.let(::put) }
+        }
     }
 
     private fun sanitizePath(path: String): String =

@@ -80,7 +80,9 @@ internal data class AgentConfig(
         return profile.validationError()
     }
 
-    fun validationError(): String? = vlmValidationError() ?: when {
+    fun validationError(): String? = vlmValidationError() ?: settingsValidationError()
+
+    fun settingsValidationError(): String? = when {
         maxSteps !in 1..MAX_STEPS_LIMIT -> "步数上限需在 1..$MAX_STEPS_LIMIT"
         maxDurationSec !in MIN_DURATION_SEC..MAX_DURATION_SEC ->
             "时间上限需在 ${MIN_DURATION_SEC / 60}..${MAX_DURATION_SEC / 60} 分钟（${MIN_DURATION_SEC}..${MAX_DURATION_SEC} 秒）"

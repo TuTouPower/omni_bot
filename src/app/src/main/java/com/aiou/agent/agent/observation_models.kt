@@ -1,5 +1,6 @@
 package com.aiou.agent.agent
 
+import java.security.MessageDigest
 import java.util.Locale
 
 internal enum class ScreenZone(val title: String) {
@@ -105,6 +106,29 @@ internal data class IndexedObservation(
     val hasScrollableContainer: Boolean = false,
 ) {
     fun hasScrollableArea(): Boolean = hasScrollableContainer || elements.any { it.scrollable }
+
+    fun contentSignature(maxElements: Int = 48): String =
+        foregroundPackage + "|" + elements.take(maxElements).joinToString("\n") { it.formatCompactLine() }
+
+    /**
+     * 摘要覆盖全部编号与目标属性，客户端持有的观察可在执行前同当屏结构树比对。
+     */
+    fun referenceSignature(): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        fun add(value: String) {
+            val bytes = value.toByteArray(Charsets.UTF_8)
+            digest.update("${bytes.size}:".toByteArray(Charsets.US_ASCII))
+            digest.update(bytes)
+        }
+        add(foregroundPackage)
+        for (element in elements) {
+            add(element.copy(label = "", viewId = "").toString())
+            add(if (element.password) "" else element.label)
+            add(element.viewId)
+        }
+        return digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it) }
+    }
+
     fun windowSummary(): String = buildString {
         append("活动应用窗")
         if (overlayWindowPresent) {
@@ -114,6 +138,13 @@ internal data class IndexedObservation(
             append("，输入法已弹出(已滤除键盘噪声)")
         }
     }
+
+}
+
+/** `@编号` 陈旧判定：客户端看到的签名与当屏最新结构树不一致时不得复用旧编号。 */
+internal object ElementRefSignature {
+    fun isStale(query: String, expectedSignature: String?, liveSignature: String): Boolean =
+        query.trim().startsWith("@") && expectedSignature != liveSignature
 }
 
 internal sealed class TargetResolution {
@@ -164,9 +195,13 @@ internal object ElementTargetResolver {
         target: String,
         elements: List<IndexedElement>,
         allowPasswordFields: Boolean = false,
+        requireInteractive: Boolean = false,
     ): TargetResolution {
         val query = target.trim()
-        val usable = elements.filter { (allowPasswordFields || !it.password) && it.enabled }
+        val usable = elements.filter {
+            (allowPasswordFields || !it.password) && it.enabled &&
+                (!requireInteractive || it.clickable || it.editable)
+        }
         val interactive = usable.filter { it.clickable || it.editable }
         if (query.isEmpty()) {
             val top = interactive.take(MAX_CANDIDATES)
@@ -180,7 +215,7 @@ internal object ElementTargetResolver {
         REF_REGEX.matchEntire(query)?.let { m ->
             val refNum = m.groupValues[1].toIntOrNull()
             val byRef = if (refNum != null) elements.firstOrNull { it.index == refNum } else null
-            if (byRef != null && (allowPasswordFields || !byRef.password) && byRef.enabled) {
+            if (byRef != null && byRef in usable) {
                 return TargetResolution.Matched(byRef, byRef.centerX, byRef.centerY, matchedBy = "ref")
             }
             val top = interactive.take(MAX_CANDIDATES)
@@ -192,7 +227,7 @@ internal object ElementTargetResolver {
             val reason = when {
                 byRef == null -> "未找到编号 $query（$rangeNote）"
                 byRef.password -> "编号 $query 为密码框，禁止自动点击或读取"
-                else -> "编号 $query 当前处于禁用态"
+                else -> "编号 $query 当前不可交互"
             }
             return TargetResolution.NotFound(
                 query = query,
@@ -202,6 +237,21 @@ internal object ElementTargetResolver {
         }
 
         val foldedQuery = foldText(query)
+        if (requireInteractive && foldedQuery.isNotEmpty()) {
+            val matches = interactive.mapNotNull { element ->
+                val label = foldText(element.label)
+                val method = when {
+                    element.label == query || matchesViewIdExact(element.viewId, query) -> "exact"
+                    label == foldedQuery || matchesViewIdFolded(element.viewId, foldedQuery) -> "folded"
+                    foldedQuery.length >= MIN_PREFIX_QUERY_CHARS && stripStateSuffix(label) == foldedQuery -> "suffix"
+                    isUniquePrefixCandidate(label, foldedQuery) -> "prefix"
+                    else -> return@mapNotNull null
+                }
+                TargetResolution.Matched(element, matchedBy = method)
+            }.distinctBy { it.element.index }
+            if (matches.size > 1) return TargetResolution.Ambiguous(query, matches.map { it.element })
+            matches.singleOrNull()?.let { return it }
+        }
         val matchingLabels = interactive.filter { foldText(it.label) == foldedQuery }
         if (matchingLabels.size > 1) return TargetResolution.Ambiguous(query, matchingLabels)
 
@@ -223,6 +273,26 @@ internal object ElementTargetResolver {
             if (foldedMatch != null) {
                 return TargetResolution.Matched(foldedMatch, foldedMatch.centerX, foldedMatch.centerY, matchedBy = "folded")
             }
+
+            // 3b) 剥离标准无障碍状态词缀后等值匹配（如「价格最低，未选中」←→「价格最低」）。
+            // 同一屏有多个剥离后同值控件时按歧义处理，绝不默认点击首项。
+            if (foldedQuery.length >= MIN_PREFIX_QUERY_CHARS) {
+                val suffixMatches = interactive.filter { el ->
+                    stripStateSuffix(foldText(el.label)) == foldedQuery
+                }
+                if (suffixMatches.size > 1) return TargetResolution.Ambiguous(query, suffixMatches)
+                suffixMatches.firstOrNull()?.let { el ->
+                    return TargetResolution.Matched(el, el.centerX, el.centerY, matchedBy = "suffix")
+                }
+
+                // 3c) 有界唯一前缀匹配：仅「标签以查询开头」，长度 ≥2，且排除否定/反义前缀误命中
+                // （查询「选中」不得命中「未选中」）；候选 ≥2 时同样按歧义返回。
+                val prefixMatches = interactive.filter { el -> isUniquePrefixCandidate(foldText(el.label), foldedQuery) }
+                if (prefixMatches.size > 1) return TargetResolution.Ambiguous(query, prefixMatches)
+                prefixMatches.firstOrNull()?.let { el ->
+                    return TargetResolution.Matched(el, el.centerX, el.centerY, matchedBy = "prefix")
+                }
+            }
         }
 
         // 4) 精确与折叠等值均未命中：计算折叠后相似度并返回最相近候选提示供模型用 @编号 纠偏
@@ -238,6 +308,40 @@ internal object ElementTargetResolver {
             candidates = candidates,
             diagnosticHint = formatCandidateHint(query, candidates),
         )
+    }
+
+    /** 标准无障碍状态词缀：出现在标签尾部时剥离后再做等值比较。 */
+    private val STATE_SUFFIXES = setOf(
+        "未选中", "已选中", "已勾选", "未勾选", "已展开", "已折叠", "已禁用", "已启用",
+        "可点击", "按钮", "复选框", "单选框", "开关", "选项", "当前", "已激活", "已锁定",
+        "已聚焦", "已开启", "已关闭",
+    )
+    private val STATE_INDEX_SEGMENT = Regex("""^第\d+项$""")
+
+    /** 剥离标签尾部逗号分隔的标准状态词缀；全部剥离后为空时保持原文，避免空查询误命中。 */
+    internal fun stripStateSuffix(foldedLabel: String): String {
+        if (foldedLabel.isEmpty()) return foldedLabel
+        val segments = foldedLabel.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        if (segments.size <= 1) return foldedLabel
+        var end = segments.size
+        while (end > 1) {
+            val last = segments[end - 1]
+            if (last in STATE_SUFFIXES || STATE_INDEX_SEGMENT.matches(last)) end-- else break
+        }
+        return segments.subList(0, end).joinToString(",")
+    }
+
+    /**
+     * 有界唯一前缀候选：标签以查询开头、查询长度 ≥2，且排除否定/反义前缀误命中。
+     * 标签以「未」「不」开头而查询没有同一否定前缀时（如查询「选中」对标签「未选中」）不算命中。
+     */
+    private fun isUniquePrefixCandidate(foldedLabel: String, foldedQuery: String): Boolean {
+        if (foldedQuery.length < MIN_PREFIX_QUERY_CHARS) return false
+        if (foldedLabel.length <= foldedQuery.length) return false
+        if (!foldedLabel.startsWith(foldedQuery)) return false
+        if (foldedLabel.startsWith("未") && !foldedQuery.startsWith("未")) return false
+        if (foldedLabel.startsWith("不") && !foldedQuery.startsWith("不")) return false
+        return true
     }
 
     private fun matchesViewIdExact(viewId: String, query: String): Boolean {
@@ -314,4 +418,5 @@ internal object ElementTargetResolver {
 
     private const val MAX_CANDIDATES = 4
     private const val MIN_FUZZY_SCORE = 0.18
+    private const val MIN_PREFIX_QUERY_CHARS = 2
 }

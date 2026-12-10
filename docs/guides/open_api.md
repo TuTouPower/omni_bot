@@ -44,6 +44,46 @@ curl -s -X PATCH -H "Content-Type: application/json" \
 
 名称不能为空且不超过 32 字符；分组可为空但不超过 32 字符。保存后立即落盘并刷新 mDNS 实例名。
 
+## 实时截图与基础查询
+
+`GET /v1/screenshot` 直接返回 `image/jpeg` 原始字节，单条命令落盘：
+
+```bash
+curl -s -o screen.jpg "http://<手机IP>:8765/v1/screenshot?max_short_side=720&quality=78"
+```
+
+`max_short_side` 为 `480..1080`（缺省沿用手机当前截图短边配置），`quality` 为 `40..95`（缺省 `78`）。锁屏返回 `403 SCREENSHOT_LOCKED`，启用风险拦截时密码页和 `FLAG_SECURE` 画面返回 `403 SCREENSHOT_SECURE_BLOCKED`。系统限频或捕获失败返回 `503 SCREENSHOT_FAILED`。错误响应只含 JSON。
+
+- `GET /v1/apps?query=微信`：已安装可启动应用名称与包名；`DEV_TEST` 模式下只返回测试靶场与许可系统界面。
+- `GET /v1/readiness`：与手机端体检同源的四灯与条目（无障碍、通知保活、蓝牙外设、离线语音/大模型）；`bridge` 返回 `vlm_applicable=false`。
+- `GET /v1/device`：在身份与 `edition` 外补齐机型、Android 版本、屏幕分辨率、电量百分比与充电态，不可得字段为 `null`。
+- `GET /v1/audit?limit=50`：最近审计条目，只含方法、路径、状态、来源、体积与耗时。
+
+## 语义点击、等待与深链
+
+```bash
+curl -s -X POST -H "Content-Type: application/json" \
+  -d '{"target":"@2","signature":"<content_signature>"}' http://<手机IP>:8765/v1/actions/tap_element
+```
+
+`tap_element` 按当屏结构树解析控件。`@编号` 须携带同次 `GET /v1/observation` 返回的 `content_signature`，缺少、失效或点击前界面变化均返回 `409 STALE_TARGET`。文本匹配支持精确或折叠等值、剥离状态词缀后等值，以及长度至少为 2 的有界前缀。多种匹配方式合计发现多个可交互控件时，返回 `400 TARGET_AMBIGUOUS` 和候选编号。
+
+- `POST /v1/actions/wait` `{"ms":800}`：`100..15000` 有界自适应等待，页面变化提前结束，急停立即中断。
+- `POST /v1/actions/open_url` `{"uri":"aiou://..."}`：受作用域围栏打开深链并回读 `foreground_package`。
+
+## 剪贴板、偏好记忆与备份
+
+- `GET/POST /v1/clipboard`：纯文本剪贴板读写；API 33+ 写入附 `ClipDescription.EXTRA_IS_SENSITIVE` 敏感标记，审计只记动作不记正文。
+- `GET/PUT/DELETE /v1/memory`：加密键值偏好。键名非空且 ≤64 字符，值 ≤4096 字符，条目 ≤256；`DELETE` 用 `?key=`。
+- `POST /v1/backup/export` 与 `POST /v1/backup/import` 以口令加密格式迁移普通配置与偏好，导出口令至少 12 字符。导入保留目标机凭据、任务历史、设备身份、安全和监听设置。手机本机设置页提供完整备份。导入请求上限约 16 MiB，口令错误或载荷无效返回 `400 BACKUP_REJECTED`，原有状态保持完整。
+- `DELETE /v1/runtime-logs`：空闲态清空运行日志与截图并归零配额统计；忙碌时返回 `409 BUSY`。
+
+## 语音回读（仅 standalone）
+
+- `POST /v1/voice/listen` `{"timeout_ms":8000}`：触发一轮收音并有界等待识别终态，返回 `transcript` 与 `final`/`timed_out`。
+- `GET /v1/voice/transcript`：最近一次转录与 `at_ms`；无记录时 `final=false`。
+- `bridge` 变体对两者返回 `501 UNSUPPORTED_IN_BRIDGE`。
+
 ## 风险拦截
 
 设置同一弹窗内的「风险拦截」默认开启，会拦截密码框、支付/转账/付款/删除、来电界面、`FLAG_SECURE` 与自身界面操作。开启时，收银台、待付款与待最终本人确认提交等常规交接点由模型生成自然中文提示并以「待本人确认」停手；密码框、防截屏、来电、删除等真实风险以「安全风险已停手」展示具体原因。
@@ -89,4 +129,4 @@ curl -s "$BASE/v1/tasks/$TASK"
 - 审计日志：App 私有目录 `filesDir/api_audit/audit.jsonl`，记录方法、路径、状态、来源、体积与耗时；设置变更额外记录字段与旧值→新值，均不含请求体正文。
 - 开启后若无法连接：先确认无障碍服务在运行、手机与客户端同网段、端口未被其他应用占用。
 - 返回 `403`：风险拦截或密码框受限，先让持有人确认；`409`：等待当前任务结束或调用 `POST /v1/tasks/stop`；`413`：请求体过大；`429`：降低请求频率（急停除外）。
-- 运行日志与步骤截图可通过 `/v1/runtime-logs` 系列接口读取，属于敏感数据。
+- 运行日志与步骤截图可通过 `/v1/runtime-logs` 系列接口读取，属于敏感数据；`DELETE /v1/runtime-logs` 可在空闲态清空。

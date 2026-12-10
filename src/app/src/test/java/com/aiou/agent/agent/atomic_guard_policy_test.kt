@@ -102,6 +102,13 @@ class AtomicGuardPolicyTest {
     }
 
     @Test
+    fun `self app guard still allows non effectful wait and reads`() {
+        assertTrue(ActionGuardrailState.isAllowedOnSelfApp(AgentAction.Wait(100)))
+        assertTrue(ActionGuardrailState.isAllowedOnSelfApp(AgentAction.ReadScreen))
+        assertFalse(ActionGuardrailState.isAllowedOnSelfApp(AgentAction.Tap(1, 2)))
+    }
+
+    @Test
     fun `effectful action classification excludes read only and terminal actions`() {
         assertTrue(RiskGuard.isEffectfulAction(AgentAction.Tap(1, 2)))
         assertTrue(RiskGuard.isEffectfulAction(AgentAction.TapElement("提交")))

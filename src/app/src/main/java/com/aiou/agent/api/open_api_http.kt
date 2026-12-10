@@ -29,6 +29,8 @@ internal class OpenApiHttpServer(
     private val auditLog: ApiAuditLog,
     private val rateLimiter: ApiRateLimiter = ApiRateLimiter(),
     private val maxBodyBytes: Int = DEFAULT_MAX_BODY_BYTES,
+    /** 备份导入有独立请求体上限：完整加密备份可达十余 MiB，普通端点仍受 64 KiB 约束。 */
+    private val importMaxBodyBytes: Int = DEFAULT_MAX_IMPORT_BODY_BYTES,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val maxWorkers: Int = DEFAULT_MAX_WORKERS,
     private val maxQueuedConnections: Int = DEFAULT_MAX_QUEUED_CONNECTIONS,
@@ -51,16 +53,18 @@ internal class OpenApiHttpServer(
 
     fun isRunning(): Boolean = running.get()
 
-    fun start(port: Int, bindAddress: String = "0.0.0.0"): Boolean {
+    fun start(port: Int, bindAddress: String = "0.0.0.0", reservedSocket: ServerSocket? = null): Boolean {
         synchronized(lock) {
             if (running.get()) return true
             return try {
-                val socket = serverSocketProvider()
-                socket.reuseAddress = true
-                socket.bind(InetSocketAddress(InetAddress.getByName(bindAddress), port), DEFAULT_BACKLOG)
+                val socket = reservedSocket ?: serverSocketProvider().also { serverSocket = it }
+                serverSocket = socket
+                if (reservedSocket == null) {
+                    socket.reuseAddress = true
+                    socket.bind(InetSocketAddress(InetAddress.getByName(bindAddress), port), DEFAULT_BACKLOG)
+                }
                 socket.soTimeout = ACCEPT_TIMEOUT_MS
                 val pool = buildWorkerPool()
-                serverSocket = socket
                 executor = pool
                 boundPort = socket.localPort
                 running.set(true)
@@ -206,6 +210,7 @@ internal class OpenApiHttpServer(
         var method = ""
         var path = ""
         var requestBytes = 0
+        var afterSend: (() -> Unit)? = null
         var response: ApiHttpResponse = ApiHttpResponse.error(400, "请求解析失败")
         try {
             client.soTimeout = clientTimeoutMs
@@ -229,9 +234,10 @@ internal class OpenApiHttpServer(
                     } else {
                         val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
                         requestBytes = contentLength
+                        val bodyLimit = if (path == BACKUP_IMPORT_PATH) importMaxBodyBytes else maxBodyBytes
                         when {
                             headers["transfer-encoding"] != null -> response = ApiHttpResponse.error(400, "不支持分块请求体")
-                            contentLength < 0 || contentLength > maxBodyBytes ->
+                            contentLength < 0 || contentLength > bodyLimit ->
                                 response = ApiHttpResponse.error(413, "请求体超出上限")
                             else -> {
                                 val body = readBody(input, contentLength)
@@ -247,6 +253,7 @@ internal class OpenApiHttpServer(
                                         remoteAddress = client.inetAddress?.hostAddress.orEmpty(),
                                     )
                                     response = controller.handle(request)
+                                    afterSend = response.afterSend
                                 }
                             }
                         }
@@ -258,6 +265,8 @@ internal class OpenApiHttpServer(
             response = ApiHttpResponse.error(400, "连接处理失败")
         } finally {
             runCatching { client.close() }
+            // 请求已提交的配置在本连接结束后生效，客户端中途断开也不跳过同步。
+            afterSend?.let { action -> runCatching(action) }
             auditLog.append(
                 remoteAddress = client.inetAddress?.hostAddress.orEmpty(),
                 method = method,
@@ -353,7 +362,20 @@ internal class OpenApiHttpServer(
     }
 
     companion object {
+        fun reservePort(port: Int): ServerSocket {
+            val socket = ServerSocket()
+            try {
+                socket.reuseAddress = true
+                socket.bind(InetSocketAddress(port), DEFAULT_BACKLOG)
+                return socket
+            } catch (error: Exception) {
+                runCatching { socket.close() }
+                throw error
+            }
+        }
         const val DEFAULT_MAX_BODY_BYTES = 64 * 1024
+        const val DEFAULT_MAX_IMPORT_BODY_BYTES = 16 * 1024 * 1024 + 64 * 1024
+        const val BACKUP_IMPORT_PATH = "/v1/backup/import"
         const val DEFAULT_MAX_WORKERS = 4
         const val DEFAULT_MAX_QUEUED_CONNECTIONS = 8
         const val DEFAULT_CLIENT_TIMEOUT_MS = 5_000
@@ -386,29 +408,33 @@ internal class OpenApiServerManager(
         port: Int,
         controller: OpenApiController?,
         auditRoot: java.io.File?,
+        reservedSocket: ServerSocket? = null,
     ): Boolean = synchronized(lock) {
         val existing = server
         if (!enabled) {
+            reservedSocket?.close()
             existing?.stop()
             server = null
             activePort = 0
             return true
         }
-        if (controller == null) return false
+        if (controller == null) {
+            reservedSocket?.close()
+            return false
+        }
         if (existing != null && existing.isRunning() && activePort == port) {
+            reservedSocket?.close()
             return true
         }
-        existing?.stop()
-        server = null
-        activePort = 0
         val created = OpenApiHttpServer(
             controller = controller,
             auditLog = auditLog?.invoke() ?: ApiAuditLog(auditRoot),
         )
-        val started = created.start(port)
+        val started = created.start(port, reservedSocket = reservedSocket)
         if (started) {
             server = created
             activePort = port
+            existing?.stop()
         }
         started
     }

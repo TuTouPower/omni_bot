@@ -81,7 +81,6 @@ internal class OpenApiController(
     private val gate = ApiExecutionGate()
     private val lock = Any()
     private val tasks = LinkedHashMap<String, ApiTaskView>()
-
     fun handle(request: ApiHttpRequest): ApiHttpResponse = try {
         route(request)
     } catch (error: ApiBadRequest) {
@@ -100,8 +99,9 @@ internal class OpenApiController(
             return unsupportedInBridge()
         }
         if (v1.isNotEmpty()) {
-            // 已删除的运行日志清空端点显式 404（t0135 AC-0006），不落入 GET-only 路由的 405。
-            if ((v1 == listOf("runtime-logs") && request.method == "DELETE") || v1 == listOf("runtime-logs", "clear")) {
+            // `/v1/runtime-logs/clear` 不登记为清空入口（清空走 `DELETE /v1/runtime-logs`），
+            // 避免把任务 id "clear" 误当合法任务详情。
+            if (v1 == listOf("runtime-logs", "clear")) {
                 return ApiHttpResponse.error(404, "未知接口路径")
             }
             // 路由表是端点存在性与方法许可的单一事实来源：未登记路径 404，方法不符 405，
@@ -115,6 +115,10 @@ internal class OpenApiController(
         return when (v1) {
             emptyList<String>(), listOf("health") -> health()
             listOf("device") -> device(request)
+            listOf("screenshot") -> screenshot(request)
+            listOf("apps") -> apps(request)
+            listOf("readiness") -> readOnly(request) { ApiHttpResponse.ok(runtime.readinessJson()) }
+            listOf("audit") -> audit(request)
             listOf("tasks") -> when (request.method) {
                 "GET" -> listTasks()
                 "POST" -> createTask(request.bodyJson())
@@ -138,6 +142,9 @@ internal class OpenApiController(
                 if (combo.isEmpty()) throw ApiBadRequest("缺少 combo")
                 AgentAction.Key(combo)
             }
+            listOf("actions", "tap_element") -> tapElement(request)
+            listOf("actions", "wait") -> waitAction(request)
+            listOf("actions", "open_url") -> openUrl(request)
             listOf("actions", "launch") -> atomic(request) { body ->
                 val pkg = body.optString("package", "").trim()
                 if (pkg.isEmpty()) throw ApiBadRequest("缺少 package")
@@ -166,11 +173,21 @@ internal class OpenApiController(
                 if (text.length > MAX_TEXT_CHARS) throw ApiBadRequest("text 过长")
                 runtime.speak(text)
             }
-            listOf("voice", "listen") -> writeAction(request) { runtime.triggerListen() }
+            listOf("voice", "listen") -> voiceListen(request)
+            listOf("voice", "transcript") -> readOnly(request) {
+                ApiHttpResponse.ok(runtime.voiceTranscript().toJson())
+            }
+            listOf("clipboard") -> clipboard(request)
+            listOf("memory") -> memory(request)
+            listOf("backup", "export") -> backupExport(request)
+            listOf("backup", "import") -> backupImport(request)
             listOf("history") -> history(request)
             listOf("settings") -> settings(request)
             listOf("vlm-profiles") -> vlmProfiles(request)
-            listOf("runtime-logs") -> runtimeLogs(request, emptyList())
+            listOf("runtime-logs") -> when (request.method) {
+                "DELETE" -> clearRuntimeLogs()
+                else -> runtimeLogs(request, emptyList())
+            }
             else -> when {
                 v1.size == 2 && v1[0] == "tasks" -> taskStatus(v1[1])
                 v1.size == 3 && v1[0] == "tasks" && v1[2] == "reply" -> replyTask(request, v1[1])
@@ -391,18 +408,25 @@ internal class OpenApiController(
     private fun atomic(request: ApiHttpRequest, build: (JSONObject) -> AgentAction): ApiHttpResponse {
         if (request.method != "POST") return methodNotAllowed()
         val action = build(request.bodyJson())
+        return withAtomicGate {
+            toActionResponse(action, runtime.execute(action))
+        }
+    }
+
+    private fun withAtomicGate(block: () -> ApiHttpResponse): ApiHttpResponse {
         val owner = "atomic"
         // tryAcquire 失败表示已有他人持有门闩，绝不能替对方释放。
         if (!gate.tryAcquire(owner)) {
-            return ApiHttpResponse.error(409, "已有任务或原子操作在执行，请先等待或急停")
+            return typedError(409, "BUSY", "已有任务或原子操作在执行，请先等待或急停")
         }
         if (runtime.isExecutionBusy()) {
             gate.release(owner)
-            return ApiHttpResponse.error(409, "已有任务或原子操作在执行，请先等待或急停")
+            return typedError(409, "BUSY", "已有任务或原子操作在执行，请先等待或急停")
         }
         return try {
-            val result = runtime.execute(action)
-            toActionResponse(action, result)
+            block()
+        } catch (error: ApiBadRequest) {
+            throw error
         } catch (error: Exception) {
             ApiHttpResponse.error(500, "原子操作执行异常：${error.message ?: error.javaClass.simpleName}")
         } finally {
@@ -429,7 +453,8 @@ internal class OpenApiController(
         } else {
             // 状态码由类型化错误码决定，不再匹配 reason 中文文案：文案调整不会把 403/409 降级为 400。
             val status = when (result.error?.code) {
-                com.aiou.agent.agent.ActionErrorCode.BUSY -> 409
+                com.aiou.agent.agent.ActionErrorCode.BUSY,
+                com.aiou.agent.agent.ActionErrorCode.STALE_TARGET -> 409
                 com.aiou.agent.agent.ActionErrorCode.RISK_BLOCKED,
                 com.aiou.agent.agent.ActionErrorCode.PASSWORD_FIELD_RESTRICTED,
                 -> 403
@@ -492,71 +517,161 @@ internal class OpenApiController(
 
     private fun settings(request: ApiHttpRequest): ApiHttpResponse {
         return when (request.method) {
-            "GET" -> ApiHttpResponse.ok(
-                JSONObject().put("ok", true).put("settings", configJson(runtime.currentConfig())),
-            )
-            "PATCH", "POST" -> {
-                val body = request.bodyJson()
-                // 读-改-写在存储锁内完成：端点只表达字段增量，避免锁外快照整份写回回滚并发写入。
-                var rejection: String? = null
-                var previousRiskGuard: Boolean? = null
-                val updated = runtime.updateConfig { config ->
-                    val riskGuard = when {
-                        !body.has("risk_guard_enabled") -> config.riskGuardEnabled
-                        body.opt("risk_guard_enabled") !is Boolean -> {
-                            rejection = "risk_guard_enabled 必须是布尔值"
-                            return@updateConfig null
-                        }
-                        else -> body.optBoolean("risk_guard_enabled")
-                    }
-                    val candidate = config.copy(
-                        scopeMode = body.optString("scope_mode").takeIf { it.isNotBlank() }?.let {
-                            runCatching { com.aiou.agent.agent.AgentScopeMode.valueOf(it.uppercase()) }.getOrNull()
-                                ?: run {
-                                    rejection = "scope_mode 仅支持 DAILY/DEV_TEST"
-                                    return@updateConfig null
-                                }
-                        } ?: config.scopeMode,
-                        announceSteps = body.optBoolean("announce_steps", config.announceSteps),
-                        executionLimitMode = body.optString("execution_limit_mode").takeIf { it.isNotBlank() }?.let {
-                            runCatching { ExecutionLimitMode.valueOf(it.uppercase()) }.getOrNull()
-                                ?: run {
-                                    rejection = "execution_limit_mode 仅支持 STEPS/TIME/BOTH"
-                                    return@updateConfig null
-                                }
-                        } ?: config.executionLimitMode,
-                        maxSteps = body.optInt("max_steps", config.maxSteps),
-                        maxDurationSec = body.optInt("max_duration_sec", config.maxDurationSec),
-                        stuckThreshold = body.optInt("stuck_threshold", config.stuckThreshold),
-                        captureMaxShortSide = body.optInt("capture_short_side", config.captureMaxShortSide),
-                        maxHistory = body.optInt("max_history", config.maxHistory),
-                        historyMaxAgeDays = body.optInt("history_max_age_days", config.historyMaxAgeDays),
-                        runtimeLogQuotaMb = body.optInt("runtime_log_quota_mb", config.runtimeLogQuotaMb),
-                        riskGuardEnabled = riskGuard,
-                    )
-                    candidate.validationError()?.let { error ->
-                        rejection = error
-                        return@updateConfig null
-                    }
-                    previousRiskGuard = config.riskGuardEnabled
-                    candidate
-                } ?: return ApiHttpResponse.error(
-                    if (rejection != null) 400 else 500,
-                    rejection ?: "保存设置失败",
-                )
-                val before = previousRiskGuard
-                if (before != null && before != updated.riskGuardEnabled) {
-                    auditLog?.appendSettingChange(
-                        field = "risk_guard_enabled",
-                        oldValue = before.toString(),
-                        newValue = updated.riskGuardEnabled.toString(),
-                        source = "api:${request.remoteAddress}",
-                    )
-                }
-                ApiHttpResponse.ok(JSONObject().put("ok", true).put("settings", configJson(updated)))
-            }
+            "GET" -> ApiHttpResponse.ok(JSONObject().put("ok", true).put("settings", settingsJson()))
+            "PATCH", "POST" -> patchSettings(request)
             else -> methodNotAllowed()
         }
+    }
+
+    private fun settingsJson(): JSONObject = configJson(runtime.currentConfig())
+        .put("pointer_policy", runtime.pointerPolicy())
+        .put("theme_mode", runtime.themeMode())
+
+    private fun patchSettings(request: ApiHttpRequest): ApiHttpResponse {
+        val body = request.bodyJson()
+        val pointerPolicy = body.optionalString("pointer_policy")?.let { value ->
+            if (value !in ApiSettingsValues.POINTER_POLICIES) {
+                throw ApiBadRequest("pointer_policy 仅支持 auto/ble_abs/ble_rel")
+            }
+            value
+        }
+        val themeMode = body.optionalString("theme_mode")?.let { value ->
+            if (value !in ApiSettingsValues.THEME_MODES) {
+                throw ApiBadRequest("theme_mode 仅支持 system/light/dark")
+            }
+            value
+        }
+        val voiceSourceMode = body.optionalString("voice_source_mode")?.let { raw ->
+            if (edition == ApiEdition.BRIDGE) throw ApiBadRequest("bridge 变体不支持 voice_source_mode")
+            val parsed = runCatching { com.aiou.agent.agent.VoiceSourceMode.valueOf(raw.uppercase()) }.getOrNull()
+                ?: throw ApiBadRequest("voice_source_mode 仅支持 AUTO/PERIPHERAL/PHONE")
+            parsed
+        }
+        val requestedPort = if (body.has("api_port")) {
+            when (val raw = body.opt("api_port")) {
+                is Int -> raw
+                else -> throw ApiBadRequest("api_port 必须是整数")
+            }
+        } else null
+        val previousPointer = runtime.pointerPolicy()
+        val previousTheme = runtime.themeMode()
+
+        // 读-改-写在存储锁内完成：端点只表达字段增量，避免锁外快照整份写回回滚并发写入。
+        var rejection: String? = null
+        var portUnavailable = false
+        var reservedSocket: java.net.ServerSocket? = null
+        lateinit var previous: AgentConfig
+        val updated = runtime.updateConfig { config ->
+            previous = config
+            val riskGuard = when {
+                !body.has("risk_guard_enabled") -> config.riskGuardEnabled
+                body.opt("risk_guard_enabled") !is Boolean -> {
+                    rejection = "risk_guard_enabled 必须是布尔值"
+                    return@updateConfig null
+                }
+                else -> body.optBoolean("risk_guard_enabled")
+            }
+            val apiEnabled = when {
+                !body.has("api_enabled") -> config.apiEnabled
+                body.opt("api_enabled") !is Boolean -> {
+                    rejection = "api_enabled 必须是布尔值"
+                    return@updateConfig null
+                }
+                else -> body.optBoolean("api_enabled")
+            }
+            val candidate = config.copy(
+                scopeMode = body.optString("scope_mode").takeIf { it.isNotBlank() }?.let {
+                    runCatching { com.aiou.agent.agent.AgentScopeMode.valueOf(it.uppercase()) }.getOrNull()
+                        ?: run {
+                            rejection = "scope_mode 仅支持 DAILY/DEV_TEST"
+                            return@updateConfig null
+                        }
+                } ?: config.scopeMode,
+                announceSteps = body.optBoolean("announce_steps", config.announceSteps),
+                executionLimitMode = body.optString("execution_limit_mode").takeIf { it.isNotBlank() }?.let {
+                    runCatching { ExecutionLimitMode.valueOf(it.uppercase()) }.getOrNull()
+                        ?: run {
+                            rejection = "execution_limit_mode 仅支持 STEPS/TIME/BOTH"
+                            return@updateConfig null
+                        }
+                } ?: config.executionLimitMode,
+                maxSteps = body.optInt("max_steps", config.maxSteps),
+                maxDurationSec = body.optInt("max_duration_sec", config.maxDurationSec),
+                stuckThreshold = body.optInt("stuck_threshold", config.stuckThreshold),
+                captureMaxShortSide = body.optInt("capture_short_side", config.captureMaxShortSide),
+                maxHistory = body.optInt("max_history", config.maxHistory),
+                historyMaxAgeDays = body.optInt("history_max_age_days", config.historyMaxAgeDays),
+                runtimeLogQuotaMb = body.optInt("runtime_log_quota_mb", config.runtimeLogQuotaMb),
+                apiPort = requestedPort ?: config.apiPort,
+                riskGuardEnabled = riskGuard,
+                apiEnabled = apiEnabled,
+                voiceSourceMode = voiceSourceMode ?: config.voiceSourceMode,
+            )
+            candidate.settingsValidationError()?.let { error ->
+                rejection = error
+                return@updateConfig null
+            }
+            if (candidate.apiEnabled && (!config.apiEnabled || candidate.apiPort != config.apiPort)) {
+                try {
+                    reservedSocket = OpenApiHttpServer.reservePort(candidate.apiPort)
+                } catch (_: java.io.IOException) {
+                    portUnavailable = true
+                    return@updateConfig null
+                }
+            }
+            candidate
+        }
+        if (updated == null) {
+            reservedSocket?.close()
+            if (portUnavailable) return typedError(409, "API_PORT_UNAVAILABLE", "目标端口不可用")
+            return ApiHttpResponse.error(if (rejection != null) 400 else 500, rejection ?: "保存设置失败")
+        }
+        val afterSend: (() -> Unit)? = if (updated.apiEnabled != previous.apiEnabled || updated.apiPort != previous.apiPort) {
+            { runtime.syncApiListener(updated, reservedSocket) }
+        } else null
+
+        if (pointerPolicy != null && pointerPolicy != previousPointer) {
+            if (!runtime.savePointerPolicy(pointerPolicy)) {
+                return ApiHttpResponse.error(500, "保存 pointer_policy 失败").copy(afterSend = afterSend)
+            }
+        }
+        if (themeMode != null && themeMode != previousTheme) {
+            if (!runtime.saveThemeMode(themeMode)) {
+                return ApiHttpResponse.error(500, "保存 theme_mode 失败").copy(afterSend = afterSend)
+            }
+        }
+
+        val source = "api:${request.remoteAddress}"
+        listOf(
+            Triple("risk_guard_enabled", previous.riskGuardEnabled.toString(), updated.riskGuardEnabled.toString()),
+            Triple("scope_mode", previous.scopeMode.name, updated.scopeMode.name),
+            Triple("api_port", previous.apiPort.toString(), updated.apiPort.toString()),
+            Triple("api_enabled", previous.apiEnabled.toString(), updated.apiEnabled.toString()),
+            Triple("voice_source_mode", previous.voiceSourceMode.name, updated.voiceSourceMode.name),
+            Triple("pointer_policy", previousPointer, pointerPolicy ?: previousPointer),
+            Triple("theme_mode", previousTheme, themeMode ?: previousTheme),
+        ).forEach { (field, oldValue, newValue) ->
+            if (oldValue != newValue) {
+                auditLog?.appendSettingChange(field, oldValue, newValue, source)
+            }
+        }
+
+        if (updated.voiceSourceMode != previous.voiceSourceMode) {
+            runtime.applyVoiceSourceMode()
+        }
+
+        val bodyAfterUpdate = configJson(updated)
+            .put("pointer_policy", runtime.pointerPolicy())
+            .put("theme_mode", runtime.themeMode())
+        return ApiHttpResponse.ok(JSONObject().put("ok", true).put("settings", bodyAfterUpdate))
+            .copy(afterSend = afterSend)
+    }
+
+    private fun JSONObject.optionalString(key: String): String? {
+        if (!has(key)) return null
+        val raw = opt(key)
+        if (raw !is String) throw ApiBadRequest("$key 必须是字符串")
+        return raw
     }
 
     private fun vlmProfiles(request: ApiHttpRequest): ApiHttpResponse {
@@ -647,6 +762,250 @@ internal class OpenApiController(
         }
     }
 
+    private fun screenshot(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "GET") return methodNotAllowed()
+        val config = runtime.currentConfig()
+        val maxShortSide = ApiQuery.int(
+            request.query, "max_short_side", config.captureMaxShortSide,
+            ApiLimits.MIN_MAX_SHORT_SIDE..ApiLimits.MAX_MAX_SHORT_SIDE,
+        ) { throw ApiBadRequest(it) }
+        val quality = ApiQuery.int(
+            request.query, "quality", ApiLimits.DEFAULT_JPEG_QUALITY,
+            ApiLimits.MIN_JPEG_QUALITY..ApiLimits.MAX_JPEG_QUALITY,
+        ) { throw ApiBadRequest(it) }
+        return when (val shot = runtime.captureScreenshot(maxShortSide, quality)) {
+            is ApiScreenshot.Jpeg -> ApiHttpResponse.jpeg(shot.bytes)
+            ApiScreenshot.Locked -> typedError(403, "SCREENSHOT_LOCKED", "手机已锁定，请解锁后重试")
+            ApiScreenshot.SecureFrame -> if (config.riskGuardEnabled) {
+                typedError(403, "SCREENSHOT_SECURE_BLOCKED", "受保护窗口禁止截图")
+            } else {
+                typedError(503, "SCREENSHOT_FAILED", "受保护窗口禁止截图")
+            }
+            is ApiScreenshot.Failed -> typedError(503, "SCREENSHOT_FAILED", "截图失败：${shot.reason}")
+        }
+    }
+
+    private fun apps(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "GET") return methodNotAllowed()
+        val query = request.query["query"].orEmpty().trim()
+        if (query.length > ApiLimits.MAX_QUERY_CHARS) throw ApiBadRequest("query 过长")
+        val apps = runtime.installedApps(query)
+        return ApiHttpResponse.ok(
+            JSONObject()
+                .put("ok", true)
+                .put("query", query)
+                .put("count", apps.size)
+                .put("apps", JSONArray().apply {
+                    apps.forEach { (pkg, label) ->
+                        put(JSONObject().put("name", label).put("package", pkg))
+                    }
+                }),
+        )
+    }
+
+    private fun audit(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "GET") return methodNotAllowed()
+        val limit = ApiQuery.int(
+            request.query, "limit", ApiLimits.DEFAULT_AUDIT_LIMIT,
+            ApiLimits.MIN_AUDIT_LIMIT..ApiLimits.MAX_AUDIT_LIMIT,
+        ) { throw ApiBadRequest(it) }
+        return ApiHttpResponse.ok(JSONObject().put("ok", true).put("entries", runtime.auditEntries(limit)))
+    }
+
+    private fun tapElement(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        val body = request.bodyJson()
+        val target = body.optString("target", "").trim()
+        if (target.isEmpty()) throw ApiBadRequest("缺少 target")
+        if (target.length > ApiLimits.MAX_TARGET_CHARS) throw ApiBadRequest("target 过长")
+        val signature = body.opt("signature").let { raw ->
+            if (raw == null || raw == JSONObject.NULL) return@let null
+            if (raw !is String) throw ApiBadRequest("signature 必须是字符串")
+            raw.trim().takeIf { it.isNotEmpty() }
+        }
+        if ((signature?.length ?: 0) > ApiLimits.MAX_SIGNATURE_CHARS) throw ApiBadRequest("signature 过长")
+        return withAtomicGate {
+            when (val resolution = runtime.resolveElement(target, signature)) {
+                is ApiElementResolution.Resolved -> {
+                    val response = toActionResponse(resolution.action, runtime.executeElement(resolution))
+                    response.json
+                        ?.put("target", target)
+                        ?.put("ref", resolution.ref ?: JSONObject.NULL)
+                        ?.put("label", resolution.label ?: JSONObject.NULL)
+                        ?.put("matched_by", resolution.matchedBy)
+                    response
+                }
+                is ApiElementResolution.Ambiguous -> typedError(
+                    400,
+                    "TARGET_AMBIGUOUS",
+                    "当前画面有多个匹配「${resolution.target}」的控件，请用 @编号 指定",
+                    JSONObject().put("candidates", JSONArray(resolution.candidates)),
+                )
+                is ApiElementResolution.NotFound -> typedError(
+                    400,
+                    "TARGET_NOT_FOUND",
+                    resolution.hint,
+                    JSONObject().put("candidates", JSONArray(resolution.candidates)),
+                )
+                is ApiElementResolution.Stale -> typedError(
+                    409,
+                    "STALE_TARGET",
+                    "页面内容已变化，旧 @编号 已不可信，请重新观测后再点击",
+                )
+            }
+        }
+    }
+
+    private fun waitAction(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        val body = request.bodyJson()
+        if (!body.has("ms")) throw ApiBadRequest("缺少 ms")
+        val ms = body.optInt("ms", Int.MIN_VALUE)
+        if (ms !in ApiLimits.MIN_WAIT_MS..ApiLimits.MAX_WAIT_MS) {
+            throw ApiBadRequest("ms 需在 ${ApiLimits.MIN_WAIT_MS}..${ApiLimits.MAX_WAIT_MS}")
+        }
+        val action = AgentAction.Wait(ms)
+        return withAtomicGate {
+            toActionResponse(action, runtime.execute(action))
+        }
+    }
+
+    private fun openUrl(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        val body = request.bodyJson()
+        val uri = body.optString("uri", "").trim()
+        if (uri.isEmpty()) throw ApiBadRequest("缺少 uri")
+        if (uri.length > ApiLimits.MAX_URI_CHARS) throw ApiBadRequest("uri 过长")
+        return withAtomicGate {
+            val result = runtime.openUrl(uri)
+            when {
+                !result.allowed -> typedError(403, "URL_NOT_ALLOWED", result.reason.ifBlank { "深链不在当前作用域允许范围" })
+                result.errorCode == com.aiou.agent.agent.ActionErrorCode.BUSY -> typedError(409, "BUSY", result.reason)
+                result.errorCode == com.aiou.agent.agent.ActionErrorCode.RISK_BLOCKED -> typedError(403, "RISK_BLOCKED", result.reason)
+                !result.ok -> typedError(400, "OPEN_URL_FAILED", result.reason.ifBlank { "无法打开深链" })
+                else -> ApiHttpResponse.ok(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("uri", uri)
+                        .put("foreground_package", result.foregroundPackage),
+                )
+            }
+        }
+    }
+
+    private fun clipboard(request: ApiHttpRequest): ApiHttpResponse {
+        return when (request.method) {
+            "GET" -> ApiHttpResponse.ok(
+                JSONObject().put("ok", true).put("text", runtime.clipboardRead() ?: JSONObject.NULL),
+            )
+            "POST" -> {
+                val body = request.bodyJson()
+                val text = body.opt("text")
+                if (text !is String) throw ApiBadRequest("text 必须是字符串")
+                if (text.length > ApiLimits.MAX_CLIPBOARD_CHARS) throw ApiBadRequest("text 过长")
+                if (!runtime.clipboardWrite(text)) return ApiHttpResponse.error(500, "写入剪贴板失败")
+                // 审计只记动作，不记剪贴板正文。
+                auditLog?.append(
+                    remoteAddress = request.remoteAddress,
+                    method = request.method,
+                    path = request.path,
+                    status = 200,
+                    requestBytes = request.body.size,
+                    elapsedMs = 0,
+                    extra = JSONObject().put("action", "clipboard_write"),
+                )
+                ApiHttpResponse.ok(JSONObject().put("ok", true).put("written", true))
+            }
+            else -> methodNotAllowed()
+        }
+    }
+
+    private fun memory(request: ApiHttpRequest): ApiHttpResponse {
+        return when (request.method) {
+            "GET" -> ApiHttpResponse.ok(JSONObject().put("ok", true).put("memory", runtime.memoryJson()))
+            "PUT" -> {
+                val body = request.bodyJson()
+                val key = body.optString("key", "").trim()
+                val value = body.opt("value")
+                if (value !is String) throw ApiBadRequest("value 必须是字符串")
+                ApiMemoryPolicy.putError(key, value)?.let { throw ApiBadRequest(it) }
+                if (!runtime.putMemory(key, value)) throw ApiBadRequest("记忆条目已达上限 ${ApiMemoryPolicy.MAX_ENTRIES}")
+                ApiHttpResponse.ok(JSONObject().put("ok", true).put("key", key))
+            }
+            "DELETE" -> {
+                val key = (request.query["key"] ?: bodyOrNull(request)?.optString("key").orEmpty()).trim()
+                ApiMemoryPolicy.keyError(key)?.let { throw ApiBadRequest(it) }
+                val deleted = runtime.deleteMemory(key)
+                ApiHttpResponse.ok(JSONObject().put("ok", true).put("deleted", deleted))
+            }
+            else -> methodNotAllowed()
+        }
+    }
+
+    private fun backupExport(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        val passphrase = request.bodyJson().optString("passphrase", "")
+        if (passphrase.length < com.aiou.agent.agent.AgentBackup.MIN_PASSPHRASE_LENGTH) {
+            throw ApiBadRequest("passphrase 至少 ${com.aiou.agent.agent.AgentBackup.MIN_PASSPHRASE_LENGTH} 个字符")
+        }
+        val backup = runtime.exportBackup(passphrase)
+            ?: return ApiHttpResponse.error(500, "导出加密备份失败")
+        return ApiHttpResponse.ok(JSONObject().put("ok", true).put("backup", backup))
+    }
+
+    private fun backupImport(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        val body = request.bodyJson()
+        val backup = body.opt("backup")
+        if (backup !is String || backup.isBlank()) throw ApiBadRequest("缺少 backup")
+        if (backup.length > ApiLimits.MAX_BACKUP_BODY_BYTES) throw ApiBadRequest("backup 过大")
+        val passphrase = body.optString("passphrase", "")
+        if (passphrase.isEmpty()) throw ApiBadRequest("缺少 passphrase")
+        return when (runtime.importBackup(backup, passphrase)) {
+            ApiBackupImportResult.OK -> ApiHttpResponse.ok(JSONObject().put("ok", true).put("imported", true))
+            ApiBackupImportResult.REJECTED -> typedError(
+                400,
+                "BACKUP_REJECTED",
+                "备份口令错误或文件已损坏，当前配置与偏好保持不变",
+            )
+        }
+    }
+
+    private fun voiceListen(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        val timeoutMs = request.bodyJson().optInt(
+            "timeout_ms",
+            ApiLimits.DEFAULT_VOICE_LISTEN_TIMEOUT_MS,
+        ).coerceIn(ApiLimits.MIN_VOICE_LISTEN_TIMEOUT_MS, ApiLimits.MAX_VOICE_LISTEN_TIMEOUT_MS)
+        return ApiHttpResponse.ok(runtime.listenForTranscript(timeoutMs.toLong()).toJson())
+    }
+
+    private fun clearRuntimeLogs(): ApiHttpResponse = withAtomicGate {
+        when (runtime.clearRuntimeLogs()) {
+            null -> typedError(409, "BUSY", "已有任务或原子操作在执行，请先等待或急停")
+            false -> ApiHttpResponse.error(500, "清空运行日志失败")
+            true -> ApiHttpResponse.ok(JSONObject().put("ok", true).put("cleared", true))
+        }
+    }
+
+    private fun typedError(
+        status: Int,
+        code: String,
+        message: String,
+        extra: JSONObject? = null,
+    ): ApiHttpResponse {
+        val json = JSONObject().put("ok", false).put("error_code", code).put("error", message)
+        extra?.keys()?.forEach { key -> json.put(key, extra.get(key)) }
+        return ApiHttpResponse.json(status, json)
+    }
+
+    private fun ApiVoiceTranscript.toJson(): JSONObject = JSONObject()
+        .put("ok", true)
+        .put("transcript", text)
+        .put("final", final)
+        .put("timed_out", timedOut)
+        .put("at_ms", atMs ?: JSONObject.NULL)
+
     private fun writeAction(request: ApiHttpRequest, block: () -> Boolean): ApiHttpResponse {
         if (request.method != "POST") return methodNotAllowed()
         val ok = block()
@@ -704,8 +1063,10 @@ internal class OpenApiController(
         .put("history_max_age_days", config.historyMaxAgeDays)
         .put("runtime_log_quota_mb", config.runtimeLogQuotaMb)
         .put("computer_control_enabled", config.apiEnabled)
+        .put("api_enabled", config.apiEnabled)
         .put("api_port", config.apiPort)
         .put("risk_guard_enabled", config.riskGuardEnabled)
+        .put("voice_source_mode", config.voiceSourceMode.name)
         .put("device_id", config.deviceId)
         .put("device_name", config.deviceName)
         .put("device_group", config.deviceGroup)
@@ -749,6 +1110,8 @@ internal class OpenApiController(
         is AgentAction.Type -> "type"
         is AgentAction.Key -> "key"
         is AgentAction.Launch -> "launch"
+        is AgentAction.TapElement -> "tap_element"
+        is AgentAction.Wait -> "wait"
         AgentAction.Back -> "back"
         AgentAction.Home -> "home"
         else -> "other"
@@ -795,8 +1158,15 @@ internal class OpenApiController(
             ApiRouteSpec(setOf("GET"), "/v1/tasks/{task_id}"),
             ApiRouteSpec(setOf("POST"), "/v1/tasks/{task_id}/reply", listOf("answer"), successStatus = 202),
             ApiRouteSpec(setOf("POST"), "/v1/tasks/{task_id}/stop"),
+            ApiRouteSpec(setOf("GET"), "/v1/screenshot", listOf("max_short_side", "quality")),
+            ApiRouteSpec(setOf("GET"), "/v1/apps", listOf("query")),
+            ApiRouteSpec(setOf("GET"), "/v1/readiness"),
+            ApiRouteSpec(setOf("GET"), "/v1/audit", listOf("limit")),
             ApiRouteSpec(setOf("GET"), "/v1/observation", listOf("include_screenshot")),
             ApiRouteSpec(setOf("POST"), "/v1/actions/tap", listOf("x", "y")),
+            ApiRouteSpec(setOf("POST"), "/v1/actions/tap_element", listOf("target", "signature")),
+            ApiRouteSpec(setOf("POST"), "/v1/actions/wait", listOf("ms")),
+            ApiRouteSpec(setOf("POST"), "/v1/actions/open_url", listOf("uri")),
             ApiRouteSpec(setOf("POST"), "/v1/actions/long_press", listOf("x", "y", "duration_ms")),
             ApiRouteSpec(
                 setOf("POST"), "/v1/actions/swipe",
@@ -815,14 +1185,20 @@ internal class OpenApiController(
             ApiRouteSpec(setOf("GET"), "/v1/wake-words"),
             ApiRouteSpec(setOf("POST"), "/v1/wake-words/select", listOf("word_id")),
             ApiRouteSpec(setOf("POST"), "/v1/speech", listOf("text")),
-            ApiRouteSpec(setOf("POST"), "/v1/voice/listen"),
+            ApiRouteSpec(setOf("POST"), "/v1/voice/listen", listOf("timeout_ms")),
+            ApiRouteSpec(setOf("GET"), "/v1/voice/transcript"),
+            ApiRouteSpec(setOf("GET", "POST"), "/v1/clipboard", listOf("text")),
+            ApiRouteSpec(setOf("GET", "PUT", "DELETE"), "/v1/memory", listOf("key", "value")),
+            ApiRouteSpec(setOf("POST"), "/v1/backup/export", listOf("passphrase")),
+            ApiRouteSpec(setOf("POST"), "/v1/backup/import", listOf("backup", "passphrase")),
             ApiRouteSpec(setOf("GET", "DELETE"), "/v1/history"),
             ApiRouteSpec(
                 setOf("GET", "PATCH", "POST"), "/v1/settings",
                 listOf(
                     "scope_mode", "announce_steps", "execution_limit_mode", "max_steps", "max_duration_sec",
                     "stuck_threshold", "capture_short_side", "max_history", "history_max_age_days",
-                    "runtime_log_quota_mb", "risk_guard_enabled",
+                    "runtime_log_quota_mb", "risk_guard_enabled", "pointer_policy", "theme_mode",
+                    "api_port", "api_enabled", "voice_source_mode",
                 ),
             ),
             ApiRouteSpec(
@@ -832,7 +1208,7 @@ internal class OpenApiController(
             ApiRouteSpec(setOf("DELETE"), "/v1/vlm-profiles/{id}"),
             ApiRouteSpec(setOf("POST"), "/v1/vlm-profiles/{id}/activate"),
             ApiRouteSpec(setOf("POST"), "/v1/vlm-profiles/{id}/probe"),
-            ApiRouteSpec(setOf("GET"), "/v1/runtime-logs"),
+            ApiRouteSpec(setOf("GET", "DELETE"), "/v1/runtime-logs"),
             ApiRouteSpec(setOf("GET"), "/v1/runtime-logs/{task_id}"),
             ApiRouteSpec(setOf("GET"), "/v1/runtime-logs/{task_id}/screenshots/{step}"),
         )

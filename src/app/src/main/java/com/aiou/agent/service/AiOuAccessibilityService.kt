@@ -199,8 +199,9 @@ class AiOuAccessibilityService : AccessibilityService() {
     internal fun captureOnDemandShot(
         timeoutMs: Long = CAPTURE_TIMEOUT_MS,
         maxShortSidePx: Int = AgentConfig.DEFAULT_CAPTURE_SHORT_SIDE,
+        jpegQuality: Int = ScreenshotScalePolicy.DEFAULT_JPEG_QUALITY,
     ): CaptureShotResult {
-        val result = captureOnDemandShotInternal(timeoutMs, maxShortSidePx)
+        val result = captureOnDemandShotInternal(timeoutMs, maxShortSidePx, jpegQuality)
         when (result) {
             is CaptureShotResult.Success -> {
                 lastCaptureSecure = false
@@ -218,6 +219,7 @@ class AiOuAccessibilityService : AccessibilityService() {
     private fun captureOnDemandShotInternal(
         timeoutMs: Long = CAPTURE_TIMEOUT_MS,
         maxShortSidePx: Int = AgentConfig.DEFAULT_CAPTURE_SHORT_SIDE,
+        jpegQuality: Int = ScreenshotScalePolicy.DEFAULT_JPEG_QUALITY,
     ): CaptureShotResult {
         if (!canCapture()) return CaptureShotResult.Failed("屏幕已锁定或熄屏")
         val latch = CountDownLatch(1)
@@ -242,6 +244,7 @@ class AiOuAccessibilityService : AccessibilityService() {
                 outcome = completeOnDemandBitmapShot(
                     bitmap = bitmapHook(),
                     maxShortSidePx = maxShortSidePx,
+                    jpegQuality = jpegQuality,
                     active = !timedOut.get(),
                 )
                 latch.countDown()
@@ -257,6 +260,7 @@ class AiOuAccessibilityService : AccessibilityService() {
                                 outcome = completeOnDemandBitmapShot(
                                     bitmap = captured,
                                     maxShortSidePx = maxShortSidePx,
+                                    jpegQuality = jpegQuality,
                                     active = !timedOut.get(),
                                 )
                                 latch.countDown()
@@ -289,11 +293,12 @@ class AiOuAccessibilityService : AccessibilityService() {
     private fun completeOnDemandBitmapShot(
         bitmap: Bitmap?,
         maxShortSidePx: Int,
+        jpegQuality: Int,
         active: Boolean,
     ): CaptureShotResult {
         if (bitmap == null) return CaptureShotResult.Failed("当前画面无法解码")
         return try {
-            val encoded = encodeBitmapForOnDemand(bitmap, maxShortSidePx)
+            val encoded = encodeBitmapForOnDemand(bitmap, maxShortSidePx, jpegQuality)
                 ?: return CaptureShotResult.Failed("当前画面编码失败")
             if (!active) return CaptureShotResult.Failed("截图超时")
             val count = onDemandCaptureCounter.incrementAndGet()
@@ -375,7 +380,8 @@ class AiOuAccessibilityService : AccessibilityService() {
     internal fun encodeBitmapForOnDemand(
         bitmap: Bitmap,
         maxShortSidePx: Int = AgentConfig.DEFAULT_CAPTURE_SHORT_SIDE,
-    ): JpegFrame? = ScreenshotScalePolicy.encodeByShortSide(bitmap, maxShortSidePx)
+        jpegQuality: Int = ScreenshotScalePolicy.DEFAULT_JPEG_QUALITY,
+    ): JpegFrame? = ScreenshotScalePolicy.encodeByShortSide(bitmap, maxShortSidePx, jpegQuality)
 
     companion object {
         private const val TAG = "AiOuScreen"

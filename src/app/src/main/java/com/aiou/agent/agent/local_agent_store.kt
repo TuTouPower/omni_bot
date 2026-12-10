@@ -64,21 +64,37 @@ internal class LocalAgentStore(
 
     fun loadMemory(): Map<String, String> = synchronized(lock) { load().memory }
 
-    fun putMemory(key: String, value: String) = update { it.copy(memory = it.memory + (key to value)) }
+    fun putMemory(key: String, value: String, maxEntries: Int = Int.MAX_VALUE): Boolean = synchronized(lock) {
+        val state = load()
+        if (key !in state.memory && state.memory.size >= maxEntries) return@synchronized false
+        persist(state.copy(memory = state.memory + (key to value)))
+        true
+    }
 
-    fun exportBackup(passphrase: CharArray): String {
+    fun removeMemory(key: String): Boolean = synchronized(lock) {
+        val state = load()
+        if (key !in state.memory) return@synchronized false
+        persist(state.copy(memory = state.memory - key))
+        true
+    }
+
+    fun exportBackup(passphrase: CharArray, filter: (AgentState) -> AgentState = { it }): String {
         val state = synchronized(lock) { load() }
-        return AgentBackup.seal(state.encode(), passphrase)
+        return AgentBackup.seal(filter(state).encode(), passphrase)
     }
 
     fun verifyBackup(backup: String, passphrase: CharArray) {
         decodedBackup(backup, passphrase)
     }
 
-    fun restoreBackup(backup: String, passphrase: CharArray) {
+    fun restoreBackup(
+        backup: String,
+        passphrase: CharArray,
+        merge: ((current: AgentState, replacement: AgentState) -> AgentState)? = null,
+    ) {
         val replacement = decodedBackup(backup, passphrase)
         synchronized(lock) {
-            persist(replacement)
+            persist(merge?.invoke(load(), replacement) ?: replacement)
             retireLegacy()
         }
     }
