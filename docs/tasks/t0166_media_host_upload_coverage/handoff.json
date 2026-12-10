@@ -1,0 +1,16 @@
+{
+  "tid": "t0166",
+  "attempt": 1,
+  "execution_id": "c9909f634cef4c92b52a210972a3963e",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0166_media_host_upload_coverage",
+  "base_sha": "c3c233a7b86db2aff28a2e3895413a7af5ec6da4",
+  "spec_source_sha": "6d4b63c65384af76eeb21a83504cd48c2f606253",
+  "tests": "新增媒体宿主 5 例定向通过（`FileUploadMediaStoreTest` 全类）；全量 `test_cmd` 收尾复跑",
+  "blackbox": "不适用（宿主 MediaStore 执行面离线夹具，真机相册归 t0151 证据）",
+  "review": "single 级 Round 1 PASS 零 finding",
+  "review_scope": "484902c31a290d27",
+  "follow_up_tasks": [],
+  "findings": []
+}

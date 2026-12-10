@@ -336,4 +336,120 @@ class FileUploadMediaStoreTest {
         }
         assertFalse(downloadNames().contains("host_slow.zip"))
     }
+
+    // ---- t0166：媒体宿主路径（uploadMedia 相册表）直达 ----
+
+    private fun mediaRows(collection: Uri): Map<String, Int> {
+        val rows = linkedMapOf<String, Int>()
+        context.contentResolver.query(
+            collection,
+            arrayOf(
+                android.provider.MediaStore.MediaColumns.DISPLAY_NAME,
+                android.provider.MediaStore.MediaColumns.IS_PENDING,
+            ),
+            null, null, null,
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                rows[cursor.getString(0).orEmpty()] = cursor.getInt(1)
+            }
+        }
+        return rows
+    }
+
+    @Test
+    fun `media upload lands png webp mp4 in kind tables published and readable`() {
+        val cases = listOf(
+            Triple("image/png", "kind_probe.png", android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI),
+            Triple("image/webp", "kind_probe.webp", android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI),
+            Triple("video/mp4", "kind_probe.mp4", android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI),
+        )
+        for ((mime, name, collection) in cases) {
+            val bytes = byteArrayOf(1, 2, 3, 4)
+            val result = StandaloneAgentHost.uploadMedia(
+                context, ByteArrayInputStream(bytes), bytes.size.toLong(), mime, name,
+            )
+            assertTrue("媒体上传应成功: $mime -> $result", result.ok)
+            assertEquals(mime, result.mimeType)
+            assertEquals(bytes.size.toLong(), result.sizeBytes)
+            assertTrue(result.mediaId > 0)
+            assertEquals(name, result.displayName)
+            val rows = mediaRows(collection)
+            assertEquals("发布后 IS_PENDING 应清零: $name", 0, rows[name])
+            val roundTripped = context.contentResolver.openInputStream(Uri.parse(result.contentUri))!!.readBytes()
+            assertTrue(roundTripped.contentEquals(bytes))
+        }
+    }
+
+    @Test
+    fun `interrupted media upload deletes pending row`() {
+        val result = StandaloneAgentHost.uploadMedia(
+            context, ExplodingStream(byteArrayOf(1, 2, 3)), 100L, "image/png", "media_orphan.png",
+        )
+        assertFalse(result.ok)
+        assertFalse(
+            "中断媒体残留行应已清理",
+            mediaRows(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI).containsKey("media_orphan.png"),
+        )
+    }
+
+    @Test
+    fun `oversize media stream deletes pending row`() {
+        // 无分配超限流：持续产出零字节直至 copyMediaBounded 触发 TOO_LARGE
+        val endless = object : InputStream() {
+            override fun read(buffer: ByteArray, off: Int, len: Int): Int {
+                buffer.fill(0, off, off + len)
+                return len
+            }
+
+            override fun read(): Int = 0
+        }
+        val result = StandaloneAgentHost.uploadMedia(
+            context, endless, 100L, "image/png", "media_oversize.png",
+        )
+        assertFalse(result.ok)
+        assertEquals("TOO_LARGE", result.errorCode)
+        assertFalse(
+            "超限媒体残留行应已清理",
+            mediaRows(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI).containsKey("media_oversize.png"),
+        )
+    }
+
+    @Test
+    fun `short read media upload deletes pending row`() {
+        val result = StandaloneAgentHost.uploadMedia(
+            context, ByteArrayInputStream(byteArrayOf(1, 2, 3)), 100L, "image/webp", "media_short.webp",
+        )
+        assertFalse(result.ok)
+        assertEquals("MEDIA_WRITE_FAILED", result.errorCode)
+        assertFalse(
+            mediaRows(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI).containsKey("media_short.webp"),
+        )
+    }
+
+    @Test
+    fun `second concurrent media upload is rejected busy while first holds the slot`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val first = Thread {
+            StandaloneAgentHost.uploadMedia(
+                context, BlockingStream(entered, release), 1024L, "image/png", "media_slow.png",
+            )
+        }
+        first.start()
+        try {
+            assertTrue("首个媒体上传应进入拷贝", entered.await(5, TimeUnit.SECONDS))
+            val second = StandaloneAgentHost.uploadMedia(
+                context, ByteArrayInputStream(byteArrayOf(1)), 1L, "image/png", "media_second.png",
+            )
+            assertFalse(second.ok)
+            assertEquals("BUSY", second.errorCode)
+        } finally {
+            release.countDown()
+            first.join(5_000)
+        }
+        // 首路释放后以空流收尾（written=0 走 EMPTY_MEDIA 删除），相册表不留两行
+        val rows = mediaRows(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+        assertFalse(rows.containsKey("media_slow.png"))
+        assertFalse(rows.containsKey("media_second.png"))
+    }
 }
