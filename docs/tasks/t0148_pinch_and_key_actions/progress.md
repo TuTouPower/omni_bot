@@ -14,7 +14,7 @@ review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
-depends_on: "t0147"
+depends_on: "t0147,t0152"
 conflicts_with: ""
 note: ""
 ---

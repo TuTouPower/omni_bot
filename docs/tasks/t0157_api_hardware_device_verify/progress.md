@@ -4,17 +4,17 @@ slug: "api_hardware_device_verify"
 title: "开放 API 外设物理点击、真机语音与停服恢复补验"
 kind: "entry"
 created_at: "2026-12-10T16:53:14+08:00"
-status: "draft"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "single"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
-depends_on: ""
+depends_on: "t0153"
 conflicts_with: ""
 note: ""
 ---
@@ -29,7 +29,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-10T18:12:43+08:00 | promoted: draft -> todo (review_level=single)
 
 ## Review 处置
 

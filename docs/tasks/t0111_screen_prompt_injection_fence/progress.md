@@ -5,19 +5,19 @@ title: "屏幕不可信文字围栏与恶意越狱指令注入防护"
 kind: "entry"
 created_at: "2026-12-07T20:24:49+08:00"
 created_at_source: "git-backfill"
-status: "parked"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "full"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
-note: "用户明确暂搁：当前未上线无外部用户，安全相关加固暂搁，优先推进核心 Phone-Use Harness 升级"
+note: ""
 ---
 
 # Task 进展
@@ -33,6 +33,8 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 - 处理：不办
 - 暂搁：用户明确暂搁：当前未上线无外部用户，安全相关加固暂搁，优先推进核心 Phone-Use Harness 升级
 - 迁移来源：原 p050
+- 2026-12-10T18:11:10+08:00 | revived: parked -> draft
+- 2026-12-10T18:12:39+08:00 | promoted: draft -> todo (review_level=full)
 
 ## Review 处置
 

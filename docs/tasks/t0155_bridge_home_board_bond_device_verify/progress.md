@@ -4,17 +4,17 @@ slug: "bridge_home_board_bond_device_verify"
 title: "bridge 首屏选板绑板真机验证（AC-0005）"
 kind: "entry"
 created_at: "2026-12-10T10:31:55+08:00"
-status: "draft"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "single"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
-depends_on: ""
+depends_on: "t0152"
 conflicts_with: ""
 note: ""
 ---
@@ -29,7 +29,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-10T18:12:42+08:00 | promoted: draft -> todo (review_level=single)
 
 ## Review 处置
 
