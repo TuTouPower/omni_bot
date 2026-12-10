@@ -68,6 +68,8 @@ python3 scripts/sync_firmware_asset.py --source src/firmware/hid_bridge/build/un
 
 该同步仍要求非空口令已烘焙进镜像；出厂免口令镜像不走此入库路径，只按上文回读校验出厂。
 
+注记（t0152 真板验证，2026-12-10）：验收板为 16MiB 闪存而非 4MB 板；4M 通用镜像经分段直写（bootloader `0x0` + 分区表 `0x8000` + app 双槽 `0x10000`/`0x200000`，跳过 NVS 区保留/置空主人）刷入前 4MiB 并回读 `Hash verified`，布局与单槽上限成立，超出 4MiB 的原模型分区残留不被新分区表引用。另：双模固件在 USB 挂载且未挂起时抑制 BLE 广播（有线优先），Mac 侧 `USBDeviceSuspend` 强制挂起在 VIA Hub 后未使设备进入 suspend 态，三轮扫描均未见广播；扫描可见性与加密主人链路核验须在脱离 USB 或总线真正挂起时进行，USB CDC 同会话语义可先行验证空口令裸 `hello` 与 `ota_info`。
+
 ## 板面标识：QR 与尾号标签
 
 - QR 内容：完整蓝牙 MAC，标准格式 `AA:BB:CC:DD:EE:FF`（大写十六进制、冒号分隔），例如 `24:6F:28:A1:B2:C3`。手机/产测机以该完整地址精确锁定单板。

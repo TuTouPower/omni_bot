@@ -1,0 +1,18 @@
+{
+  "tid": "t0152",
+  "attempt": 1,
+  "execution_id": "df044ba42e7b4920b63cf86a2fcb4201",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0152_factory_board_device_verify",
+  "base_sha": "9a941b7f8807e437ea1b19e89c0e359355d34ac1",
+  "spec_source_sha": "0bedd6cedb63ec4f40e66c0e9331bf1e03fd4a42",
+  "tests": "全量门禁最终代码复跑 exit 0：Python 466 passed/1 skipped；双变体 JVM 单测零失败；lint、双变体 assemble 与 packageBridgeRelease、模板 contract 416 passed/1 skipped 通过（本 task 无代码改动，门禁为回归基线）。",
+  "blackbox": "真板全链实测——16MiB 全盘备份 verify 通过、分段直写四段 Hash verified、刷后 CDC 空口令裸 hello ok、`ota_info` state=valid；BLE 广播/手机扫描在 Mac USB 挂载布线下物理不可达，三轮扫描实证后按偏差修订登记（证据见 `evidence/`）。",
+  "review": "Round 2 双审 PASS（code/test 均零新 finding；Round 1 code 轴关于 AC-0002/0003 偏差承接的 2 条 important 已以 t0164 立项挂接修复闭环，test 轴 2 条 minor 同轮修复）。",
+  "review_scope": "c891d65c744278c3",
+  "follow_up_tasks": [
+    "t0164"
+  ],
+  "findings": []
+}
