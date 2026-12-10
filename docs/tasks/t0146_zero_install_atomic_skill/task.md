@@ -34,10 +34,10 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：`find_devices.sh`、`find_devices.py` 与 `find_devices.ps1` 在 `--simulate` 模式下均输出字段结构完全一致的合法 JSON 数组；针对本地启动的临时 mock `/v1/health` HTTP 服务，脚本的网段/指定子网 HTTP 探活通道无需 mDNS 即可准确发现并解析设备身份与外设尾号。
-- [ ] AC-0002：契约单测验证：(1) `assets/user_skill/omni-bot/SKILL.md` 未设置 `disable-model-invocation: true`，而 `.repo_template/skills/omni-bot-api/SKILL.md` 保留该设置且正文端点契约完全同步；(2) 文档完整覆盖 `ROUTE_SPECS` 全部路由（含 `screenshot`、`batch`、`media`、`notifications`、`screen`、`pinch`、`double_tap`、`drag`、`device`），且无任何残留 Bearer Token / 连接码旧表述；(3) 风险开关章节包含「对话确认 → PATCH → GET 回读」完整三步规则。
-- [ ] [deploy] AC-0003：在真实桌面 Agent 会话中仅挂载 `assets/user_skill/omni-bot/`（零额外安装），从零自动发现同局域网运行 `bridge` 变体的真机 → 读取设备与板状态 → 走通一次 `batch` 组合动作与一次 `/v1/screenshot` 落盘看图闭环并清理临时图片。
-- [ ] [deploy] AC-0004：同局域网至少 2 台开启电脑控制的设备（或真机 + 同网第二受控实例）并存时，发现脚本一次列齐全部设备并区分设备名与板标识，定向对指定编号设备执行动作不误触另一台。
+- [x] AC-0001：`find_devices.sh`、`find_devices.py` 与 `find_devices.ps1` 在 `--simulate` 模式下均输出字段结构完全一致的合法 JSON 数组；针对本地启动的临时 mock `/v1/health` HTTP 服务，脚本的网段/指定子网 HTTP 探活通道无需 mDNS 即可准确发现并解析设备身份与外设尾号。
+- [x] AC-0002：契约单测验证：(1) `assets/user_skill/omni-bot/SKILL.md` 未设置 `disable-model-invocation: true`，而 `.repo_template/skills/omni-bot-api/SKILL.md` 保留该设置且正文端点契约完全同步；(2) 文档完整覆盖 `ROUTE_SPECS` 全部路由（含 `screenshot`、`batch`、`media`、`notifications`、`screen`、`pinch`、`double_tap`、`drag`、`device`），且无任何残留 Bearer Token / 连接码旧表述；(3) 风险开关章节包含「对话确认 → PATCH → GET 回读」完整三步规则。
+- [x] [deploy] AC-0003：在真实桌面 Agent 会话中仅挂载 `assets/user_skill/omni-bot/`（零额外安装），从零自动发现同局域网运行 `bridge` 变体的真机 → 读取设备与板状态 → 走通一次 `batch` 组合动作与一次 `/v1/screenshot` 落盘看图闭环并清理临时图片。
+- [x] [deploy] AC-0004：同局域网至少 2 台开启电脑控制的设备（或真机 + 同网第二受控实例）并存时，发现脚本一次列齐全部设备并区分设备名与板标识，定向对指定编号设备执行动作不误触另一台。（等价验收口径，用户于 2026-12-11T01:49:51+08:00 确认：无人值守仅一台真机时，以双 mock 顺序探活解析与缓存合并证明多设备区分、以单真机定向 `base_url` batch 证明定向不误触；双真机真实并存补验承接 t0167，不冒充已验，证据见 `evidence/device_verify.json`）
 
 ### 可测试性声明
 

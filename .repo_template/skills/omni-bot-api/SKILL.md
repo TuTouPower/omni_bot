@@ -248,6 +248,16 @@ curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=7
 
 执行器拒绝时 `ok=false`，`detail` 给出原因，`error_code` 给出类型化错误码：占用中为 `BUSY`/`409`，动作不支持（相对路径 pinch、旧固件）为 `ACTION_UNSUPPORTED`/`409`，风险拦截与密码框受限为 `RISK_BLOCKED`/`PASSWORD_FIELD_RESTRICTED`/`403`，其余参数或执行失败为 `400`。
 
+## 零安装发现与多机群控规范（10～20 台）
+
+用户分发包随附零依赖发现脚本（`scripts/find_devices.sh` / `find_devices.py` / `find_devices.ps1`，系统自带工具即可）：mDNS `_aiou._tcp` 与同网段 `/24` 并发 `GET :8765/v1/health` 双通道合并去重，输出含 `device_id`/`device_name`/`device_group`/`base_url`/`edition`/`busy`/`peripheral_link`/`board_name`/`discovery_source` 的 JSON 数组并更新 `~/.omni-bot/devices.json` 缓存；路由器隔离组播时探活通道兜底。`--simulate` 输出契约样例自检。电脑侧前置仅同局域网 + 手机已开电脑控制 + 系统自带命令行（macOS Bash/zsh 或 Windows PowerShell）与 `curl`，无任何额外安装。
+
+1. **发现与批量编组**：首次发现或连接失败时运行对应系统发现脚本；用 `PATCH /v1/device` 给每台机改名/分组（机号 + 分组标签与 `device_id` 一并写入缓存核对），群控期逐台 `POST /v1/screen/keep_awake {"enabled": true}` 防闲置息屏。
+2. **结构树优先、截图按需直拉**：常规步骤先 `GET /v1/observation`（默认不含截图）读 `@编号` 控件树决策；仅空树、Canvas 自绘或异常核验时 `curl -s "http://<host>:8765/v1/screenshot" -o <tmp.jpg>` 落盘后用看图工具读本地文件、用完即删，严禁把 Base64 塞进对话上下文。
+3. **多机并发与微批**：同构流程优先按文本定位 `tap_element` 与单请求多步 `POST /v1/actions/batch` 跨机并发下发，附随机短抖动错峰；单台 `409 BUSY` 独立退避不影响其余手机；不同手机的坐标与 `@编号` 严禁跨机混用。
+4. **媒体、通知与亮屏**：发图片/视频走 `POST /v1/media` 流式入相册（大规格明细走 `POST /v1/files` 入下载目录），收验证码/新消息走 `GET /v1/notifications`，无密码息屏走 `POST /v1/screen/wake`；`bridge` 变体不支持 `/v1/tasks` 端侧模型循环（`501 UNSUPPORTED_IN_BRIDGE`）。
+5. **风险安全红线**：调用 `PATCH /v1/settings {"risk_guard_enabled": false}` 前必须在对话中向用户明示关闭密码/支付拦截的后果并获得明确同意，写入后 `GET /v1/settings` 回读确认；遇安全锁屏 `LOCKED_SECURITY_REQUIRED` 或风险拦截 `403 RISK_BLOCKED` 如实请持有人处理，严禁绕行盲点。
+
 ## App 自身能力
 
 |方法|路径|请求|说明|

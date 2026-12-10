@@ -104,7 +104,7 @@ curl -s -X POST -H "Content-Type: application/json" \
 
 ## 客户端挂载
 
-外部 Agent 直接读取仓库根 `.agents/skills/omni-bot-api/SKILL.md`。该文档含全部端点、请求/返回格式、`403/409/413/429` 处理与任务级/原子级选择指南。
+外部 Agent 直接读取仓库根 `.agents/skills/omni-bot-api/SKILL.md`。该文档含全部端点、请求/返回格式、`403/409/413/429` 处理与任务级/原子级选择指南。终端用户零安装分发拷贝 `assets/user_skill/omni-bot/`（与仓内副本除触发开关外正文一致，含 `scripts/find_devices.sh|py|ps1` 双通道发现脚本与 10～20 台并发规范），仅需同局域网 + 手机已开电脑控制 + 系统自带命令行与 `curl` + Agent 看图工具。
 
 最小检查：
 

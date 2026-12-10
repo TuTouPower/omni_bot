@@ -1,0 +1,19 @@
+{
+  "tid": "t0146",
+  "attempt": 1,
+  "execution_id": "7ae0debc9edf41ac97c7361abf07ef02",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0146_zero_install_atomic_skill",
+  "base_sha": "11c1d33c3b96747aa3a7893c32976326cf54d9dc",
+  "spec_source_sha": "aec93e2e1d8f6996eacfeafac56cc6e9f8573f75",
+  "tests": "`pytest tests/unit/test_user_skill_contract.py` 5 passed（simulate 同构、ps1 静态契约、py/sh mock 子网探活双载荷、SKILL 同步与 58 路由覆盖）；全量 `test_cmd` 通过（Round 3 PASS 后复跑）：`pytest tests/unit` 481 passed、Gradle 双变体 assemble/package/JVM 单测/lint `BUILD SUCCESSFUL`、模板 contract 416 passed/1 skipped",
+  "blackbox": "AC-0003 真机发现/device/peripheral/batch/screenshot 闭环与 AC-0004 偏差登记见 [`evidence/device_verify.json`](evidence/device_verify.json)；AC-0004 第二真机补验承接 t0167",
+  "review": "single 级 3 轮，Round 3 PASS（`review_general.md`，Round 1 FAIL 6 条已修/遗留处置，Round 2 仅 AC-0004 门禁项，用户确认等价口径后 Round 3 全消除、零新 finding）",
+  "review_scope": "35d435edd33da710",
+  "follow_up_tasks": [
+    "t0167",
+    "t0168"
+  ],
+  "findings": []
+}

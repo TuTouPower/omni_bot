@@ -1,0 +1,51 @@
+{
+  "task": "t0146",
+  "verified_at": "2026-12-11T01:30:55+08:00",
+  "ac0003": {
+    "status": "pass",
+    "package": "assets/user_skill/omni-bot/ (SKILL.md + scripts/find_devices.sh|py|ps1, zero install)",
+    "real_discovery": {
+      "find_devices.sh": [
+        {
+          "device_id": "1b538e483da5da4a3cbdc1b23c1b96e3",
+          "device_name": "MEIZU20-96E3",
+          "device_group": "",
+          "base_url": "http://192.168.31.78:8765",
+          "edition": "bridge",
+          "busy": false,
+          "peripheral_link": "none",
+          "board_name": "",
+          "discovery_source": "probe"
+        }
+      ],
+      "find_devices.py": "same single device, same fields (default-route /24 derivation, no mDNS required)",
+      "note": "board_name empty because peripheral_link=none at verify time (board on Mac USB, phone-side link down); health payload carries no board_name then."
+    },
+    "device_status": "GET /v1/device 200: MEIZU20-96E3, edition=bridge, model=meizu MEIZU 20, android 16, 1080x2400, battery 100% charging",
+    "peripheral_status": "GET /v1/peripheral 200: connected=false, transport=none, bundled_firmware_version=0.5.0 sha256=ba15d77be7d945ee2751196285482694d09afbb00393fdb1bd89a38d537e7889 (board physically on Mac USB during unattended run; phone-side link honestly reported down)",
+    "batch": "POST /v1/actions/batch {wait 300ms, wait 200ms} -> 200 ok=true completed_steps=2 stopped_at_index=null (wait steps need no peripheral touch; touch steps would require board link)",
+    "screenshot": {
+      "bytes": 193121,
+      "sha256": "bf4ea72133d86762b41d073fa20e70b6b485e945f8c09515ef4ead0b1c23ee3c",
+      "jpeg_magic": "ffd8",
+      "dimensions": "720x1600",
+      "viewed_with_image_tool": true,
+      "deleted_after_view": true,
+      "note": "curl -s http://192.168.31.78:8765/v1/screenshot -o <tmp.jpg>; image tool showed phone home screen; temp file deleted after view"
+    }
+  },
+  "ac0004": {
+    "status": "satisfied_under_user_confirmed_equivalent_criteria",
+    "user_confirmation": "2026-12-11T01:49:51+08:00 user explicitly confirmed equivalent acceptance criteria at Round 2 review gate (option: 接受等价口径并打勾); AC-0004 text formally amended to equivalent criteria and ticked",
+    "deviation": "Unattended run has exactly one real controlled device (MEIZU 20 bridge); sequential loopback mocks + single-device targeted batch do NOT constitute two-device coexistence proof and are not claimed as such. Under the user-confirmed equivalent criteria: unit mock discovery parses two distinct device_name/board_name payloads sequentially and py cache merge holds both (distinguishing), batch dispatched only to discovered base_url http://192.168.31.78:8765 (targeting). Two-real-device coexistence reverify remains carried by follow-up draft t0167.",
+    "follow_up": "t0167"
+  },
+  "ps1_evidence": {
+    "runtime": "pwsh 7.5.3 portable (official powershell-7.5.3-osx-arm64 tarball) on macOS dev machine",
+    "parser": "System.Management.Automation.Language.Parser::ParseFile pass (test_ps1_static_contract_without_pwsh)",
+    "simulate": "-Simulate output parsed as JSON list, nine-field isomorphic",
+    "single_device_probe": "-Subnet 127.0.0.0/24 against loopback mock: stdout JSON array [mock-dev-001] (single-object regression lock for t0146_gen_f0002)",
+    "windows_native": "not run; Windows PowerShell 5.1/7+ native verification carried by follow-up draft t0168"
+  },
+  "unit_evidence": "pytest tests/unit/test_user_skill_contract.py: 5 passed (simulate isomorphism py/sh, ps1 parser+simulate+single-device probe real run, py+sh mock subnet probe two payloads, user/repo SKILL sync + 58 ROUTE_SPECS templates covered + zero Bearer/连接码 + risk three-step segment order)"
+}
