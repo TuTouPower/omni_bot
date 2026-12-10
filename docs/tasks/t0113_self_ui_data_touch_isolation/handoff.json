@@ -1,0 +1,18 @@
+{
+  "tid": "t0113",
+  "attempt": 1,
+  "execution_id": "b726430ac5f340d286e61a249ad52da3",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0113_self_ui_data_touch_isolation",
+  "base_sha": "95a14eeb4f6e204e03f2f3505fd7ddc1934b5e06",
+  "spec_source_sha": "443fff93d373bef0d6ee75f52921582b28255143",
+  "tests": "全量门禁通过（exit 0，两轮：首轮完整 + Round 2 修复后复跑）：Python 467 passed；双变体 JVM 单测 bridge 704 / standalone 691（含新增 SelfUiIsolationTest 14 例）/ testapp 19 零失败；lint、双变体 assemble 与 packageBridgeRelease、模板 contract 416 passed/1 skipped 通过。",
+  "blackbox": "魅族 20 无线 ADB 安装 worktree bridge APK，打开自身 bridge 首屏后经 `/v1/observation` 回读：前台 `com.aiou.agent`，可编辑元素 `@5/@6 输入框:***` 掩码呈现、无明文值；脱敏证据见 `evidence/self_settings_observation.json`。AC-0002 触控隔离以既有护栏单测锁定（bridge 变体无任务循环入口，真机任务级复验受变体限制）；AC-0003 以 JVM/Robolectric 生产路径测试锁定。验后已返回桌面。",
+  "review": "Round 3 双审 PASS（code 前轮 f0004/f0005 已消除、零新 finding；test 零新阻断，两条 minor 测试缺口遗留 t0160）。",
+  "review_scope": "e7f57f3b01c45e30",
+  "follow_up_tasks": [
+    "t0160"
+  ],
+  "findings": []
+}

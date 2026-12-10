@@ -69,6 +69,9 @@ interface NodeTextWriter {
 /** 写入系统剪贴板并交还焦点至原前台应用。 */
 interface ClipboardWriter {
     fun writeAndReturnFocus(text: String): Boolean
+
+    /** 清空本次粘贴写入的剪贴板残留并复核为空；默认 false，未知实现不冒称已清空。 */
+    fun clearSensitiveResidual(): Boolean = false
 }
 
 /** 定位长按唤出的系统/网页「粘贴」气泡或输入法剪贴板入口。 */
@@ -76,9 +79,9 @@ interface PasteMenuLocator {
     fun findPasteButton(): NormalizedPoint?
 }
 
-/** 第 2 级剪贴板 + 鼠标粘贴菜单执行结果；`cleared` 表示实际执行过替换清空。 */
+/** 第 2 级剪贴板 + 鼠标粘贴菜单执行结果；`cleared` 表示实际执行过替换清空，`residualCleared` 表示粘贴残留已清空复核。 */
 sealed class PasteAttemptResult {
-    data class Pasted(val cleared: Boolean = false) : PasteAttemptResult()
+    data class Pasted(val cleared: Boolean = false, val residualCleared: Boolean = true) : PasteAttemptResult()
     data class NotPasted(val reason: String) : PasteAttemptResult()
 }
 
@@ -108,20 +111,43 @@ class MouseMenuClipboardPaster(
             ?: return PasteAttemptResult.NotPasted("无法定位目标输入框坐标")
 
         if (!clipboardWriter.writeAndReturnFocus(text)) {
-            return PasteAttemptResult.NotPasted("系统剪贴板写入或焦点交还失败")
+            // false 可能是已落盘未复核而非未写入（t0113 f0004）：同样尝试清残留并拼告警。
+            val residualCleared = runCatching { clipboardWriter.clearSensitiveResidual() }.getOrDefault(false)
+            return PasteAttemptResult.NotPasted(
+                "系统剪贴板写入或焦点交还失败" +
+                    if (residualCleared) "" else "；剪贴板残留清空失败",
+            )
         }
-        if (postFocusSettleMs > 0) sleeper(postFocusSettleMs)
+        val attempt = try {
+            run {
+                if (postFocusSettleMs > 0) sleeper(postFocusSettleMs)
 
-        if (target.ensureFocusTap) {
-            pointer.tap(preCheckAnchor.x, preCheckAnchor.y)
-            if (imeSettleMs > 0) sleeper(imeSettleMs)
+                if (target.ensureFocusTap) {
+                    pointer.tap(preCheckAnchor.x, preCheckAnchor.y)
+                    if (imeSettleMs > 0) sleeper(imeSettleMs)
+                }
+
+                val freshAnchor = inputAnchorProvider() ?: target.point
+                if (freshAnchor == null) {
+                    PasteAttemptResult.NotPasted("无法定位目标输入框坐标")
+                } else {
+                    pointer.longPress(freshAnchor.x, freshAnchor.y, longPressMs)
+                    pollAndTapPasteMenu(target.clearFirst)
+                }
+            }
+        } catch (error: Exception) {
+            // 写入后异常出口（急停中止等）同样先清残留再上抛，不留敏感文本（t0113）。
+            runCatching { clipboardWriter.clearSensitiveResidual() }
+            throw error
         }
-
-        val freshAnchor = inputAnchorProvider() ?: target.point
-            ?: return PasteAttemptResult.NotPasted("无法定位目标输入框坐标")
-
-        pointer.longPress(freshAnchor.x, freshAnchor.y, longPressMs)
-        return pollAndTapPasteMenu(target.clearFirst)
+        // 写入已发生即清残留（t0113）：粘贴成功或未命中菜单都不得把敏感文本留在系统剪贴板。
+        val residualCleared = runCatching { clipboardWriter.clearSensitiveResidual() }.getOrDefault(false)
+        return when (attempt) {
+            is PasteAttemptResult.Pasted -> attempt.copy(residualCleared = residualCleared)
+            is PasteAttemptResult.NotPasted ->
+                if (residualCleared) attempt
+                else attempt.copy(reason = attempt.reason + "；剪贴板残留清空失败")
+        }
     }
 
     private fun pollAndTapPasteMenu(clearFirst: Boolean): PasteAttemptResult {
@@ -351,7 +377,11 @@ class TextInputRouter(
         var lastPreview: String? = null
         var lastMismatchNote = ""
         var clearConfirmed = false
+        var pasteResidualNote = ""
         val failures = mutableListOf<String>()
+
+        fun combinedNote(primary: String): String =
+            listOf(primary, pasteResidualNote).filter { it.isNotBlank() }.distinct().joinToString("；")
 
         fun settle(route: InputRoute): CascadeResult? {
             return when (val outcome = evaluateReadback(text, clearFirst, focusedTarget)) {
@@ -359,13 +389,14 @@ class TextInputRouter(
                     route = route,
                     verified = true,
                     preview = outcome.preview,
+                    note = combinedNote(""),
                     clearedFirst = clearConfirmed,
                 )
                 is RouteReadback.Unobservable -> CascadeResult(
                     route = route,
                     verified = false,
                     preview = null,
-                    note = outcome.note,
+                    note = combinedNote(outcome.note),
                     unobservable = true,
                     clearedFirst = clearConfirmed,
                 )
@@ -373,7 +404,7 @@ class TextInputRouter(
                     route = route,
                     verified = false,
                     preview = null,
-                    note = "掩码仅确认非空、未核验内容",
+                    note = combinedNote("掩码仅确认非空、未核验内容"),
                     clearedFirst = clearConfirmed,
                     maskedUnverified = true,
                 )
@@ -418,9 +449,18 @@ class TextInputRouter(
             when (val paste = activePaster.paste(text, focusedTarget.copy(clearFirst = clearFirst))) {
                 is PasteAttemptResult.Pasted -> {
                     clearConfirmed = paste.cleared
+                    if (!paste.residualCleared) {
+                        pasteResidualNote = "剪贴板残留清空失败，请本人检查剪贴板"
+                        failures += pasteResidualNote
+                    }
                     settle(InputRoute.MOUSE_PASTE_MENU)?.let { return it }
                 }
-                is PasteAttemptResult.NotPasted -> failures += "粘贴失败（${paste.reason}）"
+                is PasteAttemptResult.NotPasted -> {
+                    failures += "粘贴失败（${paste.reason}）"
+                    if (paste.reason.contains("剪贴板残留清空失败")) {
+                        pasteResidualNote = "剪贴板残留清空失败，请本人检查剪贴板"
+                    }
+                }
             }
         } else {
             failures += "未配置鼠标粘贴菜单路径"
@@ -449,8 +489,10 @@ class TextInputRouter(
                 route = route,
                 verified = false,
                 preview = lastPreview,
-                note = lastMismatchNote.takeIf { it.isNotBlank() }
-                    ?: "所有输入通道均未确认上屏：${failures.joinToString("；")}",
+                note = combinedNote(
+                    lastMismatchNote.takeIf { it.isNotBlank() }
+                        ?: "所有输入通道均未确认上屏：${failures.joinToString("；")}",
+                ),
                 clearedFirst = clearConfirmed,
             )
         }

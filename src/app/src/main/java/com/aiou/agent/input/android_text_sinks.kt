@@ -3,12 +3,15 @@ package com.aiou.agent.input
 import android.accessibilityservice.AccessibilityService
 import android.app.Activity
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import android.os.PersistableBundle
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import java.util.concurrent.ConcurrentHashMap
@@ -410,6 +413,17 @@ class AccessibilitySubmitActionLocator(
     }
 }
 
+/** 第 2 级粘贴通道剪贴：API 33+ 附敏感标记防系统浮层外泄（t0113），与开放 API 剪贴板写入同源。 */
+internal fun sensitivePlainClip(text: String): ClipData {
+    val clip = ClipData.newPlainText("aiou_input", text)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+    }
+    return clip
+}
+
 /** 写系统剪贴板并经 1px 透明瞬态页立即交还焦点；全程不发送任何外设键盘或 Ctrl+V 指令。 */
 class AndroidClipboardWriter(
     private val context: Context,
@@ -440,13 +454,30 @@ class AndroidClipboardWriter(
         }
         return TransientClipboardActivity.consumeResult(requestId)
     }
+
+    override fun clearSensitiveResidual(): Boolean {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            // 前台直查路径（测试与前台调用）：读回有效，写入后立即复核为空。
+            return runCatching {
+                val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    ?: return false
+                manager.setPrimaryClip(sensitivePlainClip(""))
+                // 读回 null 按未验证 fail-closed（t0113 f0005）：仅显式空文本判已清空。
+                val clip = manager.primaryClip ?: return false
+                clip.itemCount > 0 &&
+                    clip.getItemAt(0)?.coerceToText(context)?.toString().isNullOrEmpty()
+            }.getOrDefault(false)
+        }
+        // 后台路径：直读 primaryClip 在非聚焦下恒空不可信，经瞬态页聚焦写入并读回比对（t0113）。
+        return runCatching { writeAndReturnFocus("") }.getOrDefault(false)
+    }
 }
 
 /** 1px 透明瞬态页：短暂取得窗口焦点写入系统剪贴板后立即关闭，将焦点交还原前台应用。 */
 class TransientClipboardActivity : Activity() {
     private val written = AtomicBoolean(false)
     private var requestId: Int = 0
-    private val fallbackCommit = Runnable { commitAndFinish() }
+    private val fallbackCommit = Runnable { commitAndFinish(fromFocus = false) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -467,7 +498,7 @@ class TransientClipboardActivity : Activity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && hasStagedText(requestId)) {
-            commitAndFinish()
+            commitAndFinish(fromFocus = true)
         }
     }
 
@@ -478,7 +509,7 @@ class TransientClipboardActivity : Activity() {
         PasteCallbackRegistry.fire(requestId)
     }
 
-    private fun commitAndFinish() {
+    private fun commitAndFinish(fromFocus: Boolean) {
         if (!written.compareAndSet(false, true)) return
         window?.decorView?.removeCallbacks(fallbackCommit)
         val text = stagedTexts.remove(requestId)
@@ -486,8 +517,15 @@ class TransientClipboardActivity : Activity() {
             val ok = runCatching {
                 val manager = applicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     ?: return@runCatching false
-                manager.setPrimaryClip(ClipData.newPlainText("aiou_input", text))
-                true
+                manager.setPrimaryClip(sensitivePlainClip(text))
+                if (fromFocus) {
+                    // 聚焦提交：窗口内读回比对，杜绝后台直读恒空假阳性（t0113）。
+                    manager.primaryClip?.getItemAt(0)?.coerceToText(applicationContext)?.toString() == text
+                } else {
+                    // 未聚焦 fallback 只落盘不冒称已复核（t0113 f0004）：读回在无焦点时不可信，
+                    // 以写入无异常为准；残留清理由调用方后续清空路径兜底。
+                    true
+                }
             }.getOrDefault(false)
             writeResults[requestId] = ok
         }

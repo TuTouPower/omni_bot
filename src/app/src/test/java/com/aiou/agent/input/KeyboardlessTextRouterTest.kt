@@ -39,6 +39,7 @@ class KeyboardlessTextRouterTest {
             written.add(text)
             return succeeds
         }
+        override fun clearSensitiveResidual(): Boolean = true
     }
 
     private class FakePasteMenuLocator(
