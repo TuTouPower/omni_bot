@@ -382,10 +382,18 @@ def test_usb_mode_switch_releases_active_contact(usb_probe):
     assert touch[1]["at_ms"] >= int(meta["wake_at_ms"])
 
 
+def test_usb_touch_swipe_rejects_duration_above_contract_max(usb_probe):
+    # 上限与 /v1/actions/swipe（100..5000）一致：5001ms 仍必须被拒绝且不发出任何报告。
+    replies, reports, _ = run_probe(usb_probe, "swipe_over_max_duration")
+    assert replies == ["ok hello", "1 err usage: swipe X1 Y1 X2 Y2 [duration]"]
+    assert reports == []
+
+
 @pytest.mark.parametrize(
     ("scenario", "duration", "start", "target", "minimum_pressed", "has_interior"),
     [
         ("swipe_long_slow", 2000, (0, 0), (1000, 0), 2, True),
+        ("swipe_max_duration", 5000, (0, 0), (1000, 0), 2, True),
         ("swipe_zero_distance", 300, (500, 500), (500, 500), 1, False),
         ("swipe_min_duration", 100, (0, 0), (100, 0), 1, True),
         ("swipe_far_max_duration", 2000, (0, 0), (32767, 0), 2, True),

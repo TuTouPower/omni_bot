@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""t0150 双变体 APK 结构门禁。
+
+在 Gradle 打包后检查真实产物，而不是只看源码目录：
+- bridge：体积 `< 15 MiB`；无 `assets/asr/`；无 sherpa-onnx / onnxruntime JNI；
+  内置 t0144 无麦 4MB 通用固件（清单 + 镜像，单槽上限 `0x1F0000`）；
+  合并 Manifest 不含 `RECORD_AUDIO` 与 `FOREGROUND_SERVICE_MICROPHONE`，
+  无障碍前台服务只声明 `specialUse`。
+- standalone：保留离线 ASR 模型与 JNI、16M 带麦固件，并保留麦克风权限与
+  `specialUse|microphone` 前台服务类型。
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+import xml.etree.ElementTree as ET
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
+BRIDGE_MAX_BYTES = 15 * 1024 * 1024
+FLASH_4M_SLOT_BYTES = 0x1F0000
+FLASH_16M_SLOT_BYTES = 3 * 1024 * 1024
+RECORD_AUDIO = "android.permission.RECORD_AUDIO"
+FOREGROUND_SERVICE_MICROPHONE = "android.permission.FOREGROUND_SERVICE_MICROPHONE"
+LEGACY_BLUETOOTH = "android.permission.BLUETOOTH"
+LEGACY_BLUETOOTH_ADMIN = "android.permission.BLUETOOTH_ADMIN"
+MODERN_BLUETOOTH_SCAN = "android.permission.BLUETOOTH_SCAN"
+MODERN_BLUETOOTH_CONNECT = "android.permission.BLUETOOTH_CONNECT"
+BRIDGE_FORBIDDEN_PREFIXES = ("assets/asr/",)
+JNI_FORBIDDEN_SUFFIXES = (
+    "/libsherpa-onnx-jni.so",
+    "/libsherpa-onnx-c-api.so",
+    "/libsherpa-onnx-cxx-api.so",
+    "/libonnxruntime.so",
+)
+STANDALONE_JNI_FILES = (
+    "lib/arm64-v8a/libonnxruntime.so",
+    "lib/arm64-v8a/libsherpa-onnx-jni.so",
+    "lib/arm64-v8a/libsherpa-onnx-c-api.so",
+    "lib/arm64-v8a/libsherpa-onnx-cxx-api.so",
+)
+FIRMWARE_BIN = "assets/firmware/firmware.bin"
+FIRMWARE_MANIFEST = "assets/firmware/manifest.json"
+ASR_FILES = (
+    "assets/asr/model.int8.onnx",
+    "assets/asr/tokens.txt",
+)
+
+
+@dataclass
+class CheckReport:
+    edition: str
+    apk: str
+    checks: list[str] = field(default_factory=list)
+    failures: list[str] = field(default_factory=list)
+
+    def add(self, label: str, ok: bool, detail: str = "") -> None:
+        line = f"{'PASS' if ok else 'FAIL'} {label}" + (f"：{detail}" if detail else "")
+        (self.checks if ok else self.failures).append(line)
+
+    @property
+    def ok(self) -> bool:
+        return not self.failures
+
+
+def permissions_from_manifest(manifest_text: str) -> set[str]:
+    root = ET.fromstring(manifest_text)
+    return {
+        element.get(f"{ANDROID_NS}name", "")
+        for element in root.findall("uses-permission")
+    }
+
+
+def max_sdk_versions(manifest_text: str) -> dict[str, str]:
+    root = ET.fromstring(manifest_text)
+    return {
+        element.get(f"{ANDROID_NS}name", ""): element.get(f"{ANDROID_NS}maxSdkVersion", "")
+        for element in root.findall("uses-permission")
+    }
+
+
+def bluetooth_permission_checks(report: CheckReport, manifest_text: str) -> None:
+    """minSdk=30 双栈：API 30 需 legacy 蓝牙权限，API 31+ 需 BLUETOOTH_SCAN/CONNECT。"""
+    bounded = max_sdk_versions(manifest_text)
+    legacy = {
+        name: bounded.get(name)
+        for name in (LEGACY_BLUETOOTH, LEGACY_BLUETOOTH_ADMIN)
+    }
+    report.add(
+        "Manifest 声明 Android 11 legacy BLUETOOTH/BLUETOOTH_ADMIN 且 maxSdkVersion=30",
+        all(value == "30" for value in legacy.values()),
+        " / ".join(f"{name.split('.')[-1]}={value!r}" for name, value in legacy.items()),
+    )
+    permissions = permissions_from_manifest(manifest_text)
+    report.add(
+        "Manifest 声明 Android 12+ BLUETOOTH_SCAN/BLUETOOTH_CONNECT",
+        {MODERN_BLUETOOTH_SCAN, MODERN_BLUETOOTH_CONNECT}.issubset(permissions),
+    )
+
+
+def foreground_service_types(manifest_text: str, service_name: str) -> set[str]:
+    root = ET.fromstring(manifest_text)
+    for service in root.findall(".//service"):
+        if service.get(f"{ANDROID_NS}name", "") == service_name:
+            raw = service.get(f"{ANDROID_NS}foregroundServiceType", "")
+            return {part.strip() for part in raw.split("|") if part.strip()}
+    return set()
+
+
+def firmware_checks(report: CheckReport, entries: dict[str, bytes], slot_limit: int) -> None:
+    manifest_raw = entries.get(FIRMWARE_MANIFEST)
+    binary = entries.get(FIRMWARE_BIN)
+    report.add("内置固件清单存在", manifest_raw is not None, FIRMWARE_MANIFEST)
+    report.add("内置固件镜像存在", binary is not None, FIRMWARE_BIN)
+    if manifest_raw is None or binary is None:
+        return
+    try:
+        manifest = json.loads(manifest_raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        report.add("内置固件清单可解析", False, str(error))
+        return
+    report.add("内置固件清单可解析", True)
+    report.add(
+        "内置固件符合单槽上限",
+        len(binary) <= slot_limit,
+        f"{len(binary)} <= {slot_limit} 字节",
+    )
+    report.add(
+        "内置固件字节数与清单一致",
+        manifest.get("sizeBytes") == len(binary),
+        f"清单 {manifest.get('sizeBytes')} / 实际 {len(binary)}",
+    )
+    report.add(
+        "内置固件 SHA-256 与清单一致",
+        str(manifest.get("sha256", "")).lower() == hashlib.sha256(binary).hexdigest(),
+    )
+
+
+def evaluate_bridge(
+    entries: dict[str, bytes],
+    apk_size: int,
+    manifest_text: str,
+) -> CheckReport:
+    report = CheckReport("bridge", "")
+    report.add("APK 体积 < 15 MiB", apk_size < BRIDGE_MAX_BYTES, f"{apk_size} 字节")
+    asr_entries = [name for name in entries if name.startswith(BRIDGE_FORBIDDEN_PREFIXES)]
+    report.add("不含 assets/asr/", not asr_entries, ", ".join(asr_entries[:3]))
+    jni_entries = [
+        name for name in entries
+        if name.startswith("lib/arm64-v8a/") and name.endswith(JNI_FORBIDDEN_SUFFIXES)
+    ]
+    report.add("不含 sherpa-onnx / onnxruntime JNI", not jni_entries, ", ".join(jni_entries[:3]))
+    firmware_checks(report, entries, FLASH_4M_SLOT_BYTES)
+    permissions = permissions_from_manifest(manifest_text)
+    report.add("Manifest 不含 RECORD_AUDIO", RECORD_AUDIO not in permissions)
+    report.add(
+        "Manifest 不含 FOREGROUND_SERVICE_MICROPHONE",
+        FOREGROUND_SERVICE_MICROPHONE not in permissions,
+    )
+    bluetooth_permission_checks(report, manifest_text)
+    service_types = foreground_service_types(
+        manifest_text, "com.aiou.agent.service.AiOuAccessibilityService",
+    )
+    report.add(
+        "无障碍前台服务仅 specialUse",
+        service_types == {"specialUse"},
+        "|".join(sorted(service_types)),
+    )
+    return report
+
+
+def evaluate_standalone(
+    entries: dict[str, bytes],
+    apk_size: int,
+    manifest_text: str,
+) -> CheckReport:
+    report = CheckReport("standalone", "")
+    missing_asr = [name for name in ASR_FILES if name not in entries]
+    report.add("保留离线 ASR 模型", not missing_asr, ", ".join(missing_asr))
+    missing_jni = [name for name in STANDALONE_JNI_FILES if name not in entries]
+    report.add("保留 sherpa-onnx / onnxruntime JNI", not missing_jni, ", ".join(missing_jni))
+    firmware_checks(report, entries, FLASH_16M_SLOT_BYTES)
+    permissions = permissions_from_manifest(manifest_text)
+    report.add("Manifest 保留 RECORD_AUDIO", RECORD_AUDIO in permissions)
+    report.add(
+        "Manifest 保留 FOREGROUND_SERVICE_MICROPHONE",
+        FOREGROUND_SERVICE_MICROPHONE in permissions,
+    )
+    bluetooth_permission_checks(report, manifest_text)
+    service_types = foreground_service_types(
+        manifest_text, "com.aiou.agent.service.AiOuAccessibilityService",
+    )
+    report.add(
+        "无障碍前台服务叠加 microphone",
+        service_types == {"specialUse", "microphone"},
+        "|".join(sorted(service_types)),
+    )
+    report.add("APK 体积为正", apk_size > 0, f"{apk_size} 字节")
+    return report
+
+
+def find_apk(build_dir: Path, variant: str) -> Path:
+    wanted = [part.lower() for part in ("bridge", "standalone") if part in variant.lower()]
+    debug = variant.lower().endswith("debug")
+    release = variant.lower().endswith("release")
+    candidates = []
+    for apk in (build_dir / "outputs" / "apk").rglob("*.apk"):
+        text = str(apk).lower()
+        if wanted and not all(part in text for part in wanted):
+            continue
+        if debug and "debug" not in text:
+            continue
+        if release and "release" not in text:
+            continue
+        candidates.append(apk)
+    if not candidates:
+        raise FileNotFoundError(f"未找到 {variant} APK：{build_dir / 'outputs' / 'apk'}")
+    return max(candidates, key=lambda path: path.stat().st_mtime)
+
+
+def find_merged_manifest(build_dir: Path, variant: str) -> Path:
+    matches = [
+        path for path in (build_dir / "intermediates").rglob("AndroidManifest.xml")
+        if "merged" in str(path).lower() and variant.lower() in str(path).lower()
+    ]
+    if not matches:
+        raise FileNotFoundError(f"未找到 {variant} 合并 Manifest：{build_dir / 'intermediates'}")
+    return max(matches, key=lambda path: path.stat().st_mtime)
+
+
+def read_entries(apk: Path) -> dict[str, bytes]:
+    """返回全部 zip 条目名；只为小体积清单/镜像读取内容，避免把 80MB 模型读进内存。"""
+    entries: dict[str, bytes] = {}
+    with zipfile.ZipFile(apk) as archive:
+        for info in archive.infolist():
+            if info.is_dir():
+                continue
+            should_read = (
+                info.filename.startswith("assets/firmware/")
+                or info.file_size <= 4 * 1024 * 1024
+            )
+            entries[info.filename] = archive.read(info.filename) if should_read else b""
+    return entries
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build-dir", type=Path, required=True, help="`:app` 模块 build 目录")
+    parser.add_argument("--variant", required=True, help="例如 bridgeDebug / standaloneDebug")
+    parser.add_argument("--edition", choices=("bridge", "standalone"), required=True)
+    args = parser.parse_args(argv)
+    try:
+        apk = find_apk(args.build_dir, args.variant)
+        manifest = find_merged_manifest(args.build_dir, args.variant)
+    except FileNotFoundError as error:
+        print(f"APK 结构门禁失败：{error}", file=sys.stderr)
+        return 2
+    entries = read_entries(apk)
+    manifest_text = manifest.read_text(encoding="utf-8")
+    report = (
+        evaluate_bridge(entries, apk.stat().st_size, manifest_text)
+        if args.edition == "bridge"
+        else evaluate_standalone(entries, apk.stat().st_size, manifest_text)
+    )
+    report.apk = str(apk)
+    for line in report.checks:
+        print(line)
+    for line in report.failures:
+        print(line, file=sys.stderr)
+    print(
+        f"{args.edition} APK 结构门禁{'通过' if report.ok else '失败'}：{apk.name} "
+        f"{apk.stat().st_size} 字节（{apk.stat().st_size / 1024 / 1024:.2f} MiB）",
+    )
+    return 0 if report.ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

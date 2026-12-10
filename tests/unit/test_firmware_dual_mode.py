@@ -106,10 +106,10 @@ def test_unauthenticated_input_command_is_rejected_without_command(probe):
     out = session_lines(probe, [(100, "1 ping"), (110, "2 move 40 0")])
     lines = out.strip().splitlines()
     assert lines[0] == (
-        f"kind=rejected release=0 reply={b'err auth'.hex()} id= cmd=unknown auth=0 epoch=0"
+        f"kind=rejected release=0 reply={b'err auth'.hex()} id={b'1'.hex()} cmd=unknown auth=0 epoch=0"
     )
     assert lines[1] == (
-        f"kind=rejected release=0 reply={b'err auth'.hex()} id= cmd=unknown auth=0 epoch=0"
+        f"kind=rejected release=0 reply={b'err auth'.hex()} id={b'2'.hex()} cmd=unknown auth=0 epoch=0"
     )
 
 
@@ -142,7 +142,7 @@ def test_oversized_frame_is_rejected_and_keeps_session(probe):
     lines = out.strip().splitlines()
     assert lines[1] == (
         f"kind=rejected release=0 reply={b'err line too long'.hex()} "
-        "id= cmd=unknown auth=1 epoch=1"
+        f"id={b'1'.hex()} cmd=unknown auth=1 epoch=1"
     )
     assert lines[2].startswith("kind=command")
     assert "cmd=ping" in lines[2]
@@ -176,7 +176,8 @@ def test_session_timeout_releases_and_deauthenticates(probe):
     lines = out.strip().splitlines()
     assert lines[1].startswith("kind=command")
     assert lines[2] == (
-        f"kind=timed_out release=1 reply={b'err auth'.hex()} id= cmd=unknown auth=0 epoch=1"
+        f"kind=timed_out release=1 reply={b'err auth'.hex()} id={b'2'.hex()} "
+        "cmd=unknown auth=0 epoch=1"
     )
 
 
@@ -200,6 +201,99 @@ def test_disconnect_arms_one_release_and_deauthenticates(probe):
     assert run_probe(probe, "disconnect", "tok3n") == "release=1 second=0 auth=0"
 
 
+def session_lines_auth(probe, frames, token, authorized):
+    payload = "".join(f"{ms}|{frame}\n" for ms, frame in frames)
+    return run_probe(probe, "session", token, "60000", "1" if authorized else "0", payload=payload.encode())
+
+
+def test_empty_token_bare_hello_accepted_only_on_authorized_link(probe):
+    out = session_lines_auth(
+        probe,
+        [(100, "hello"), (110, "1 status"), (120, "2 tap 100 200")],
+        token="",
+        authorized=True,
+    )
+    lines = out.strip().splitlines()
+    assert lines[0] == (
+        f"kind=hello release=0 reply={b'ok hello'.hex()} id= cmd=unknown auth=1 epoch=1"
+    )
+    assert lines[1] == (
+        f"kind=command release=0 reply= id={b'1'.hex()} cmd=status auth=1 epoch=1"
+    )
+    assert lines[2] == (
+        f"kind=command release=0 reply= id={b'2'.hex()} cmd=tap auth=1 epoch=1"
+    )
+
+
+def test_empty_token_bare_hello_rejected_on_unauthorized_link(probe):
+    out = session_lines_auth(
+        probe,
+        [(100, "hello"), (110, "1 status")],
+        token="",
+        authorized=False,
+    )
+    lines = out.strip().splitlines()
+    assert lines[0] == (
+        f"kind=auth_fail release=0 reply={b'err auth'.hex()} id= cmd=unknown auth=0 epoch=1"
+    )
+    assert lines[1] == (
+        f"kind=rejected release=0 reply={b'err auth'.hex()} id={b'1'.hex()} "
+        "cmd=unknown auth=0 epoch=1"
+    )
+
+
+def test_nonempty_token_still_requires_exact_token(probe):
+    out = session_lines_auth(
+        probe,
+        [(100, "hello"), (110, "hello wrong"), (120, "hello tok3n"), (130, "1 ping")],
+        token="tok3n",
+        authorized=True,
+    )
+    lines = out.strip().splitlines()
+    assert lines[0] == (
+        f"kind=auth_fail release=0 reply={b'err auth'.hex()} id= cmd=unknown auth=0 epoch=1"
+    )
+    assert lines[1] == (
+        f"kind=auth_fail release=0 reply={b'err auth'.hex()} id= cmd=unknown auth=0 epoch=2"
+    )
+    assert lines[2] == (
+        f"kind=hello release=0 reply={b'ok hello'.hex()} id= cmd=unknown auth=1 epoch=3"
+    )
+    assert lines[3] == (
+        f"kind=command release=0 reply= id={b'1'.hex()} cmd=ping auth=1 epoch=3"
+    )
+
+
+def test_empty_token_hello_with_junk_rejected_even_when_authorized(probe):
+    # Production semantics (control_session.h): empty-token ok requires
+    # frame == "hello" exactly; "hello junk" / "hello " are rejected.
+    out = session_lines_auth(
+        probe,
+        [(100, "hello junk"), (110, "hello "), (120, "hello")],
+        token="",
+        authorized=True,
+    )
+    lines = out.strip().splitlines()
+    assert lines[0] == (
+        f"kind=auth_fail release=0 reply={b'err auth'.hex()} id= cmd=unknown auth=0 epoch=1"
+    )
+    assert lines[1] == (
+        f"kind=auth_fail release=0 reply={b'err auth'.hex()} id= cmd=unknown auth=0 epoch=2"
+    )
+    assert lines[2] == (
+        f"kind=hello release=0 reply={b'ok hello'.hex()} id= cmd=unknown auth=1 epoch=3"
+    )
+
+
+def test_disconnect_clears_link_authorized_for_empty_token(probe):
+    out = run_probe(probe, "session_disconnect", "")
+    assert out.strip().splitlines() == [
+        "kind=hello auth=1 link=1",
+        "after_disconnect auth=0 link=0",
+        f"kind=auth_fail reply={b'err auth'.hex()} auth=0 link=0",
+    ]
+
+
 def test_unpair_requires_authenticated_gatt_session(probe):
     out = session_lines(
         probe,
@@ -207,7 +301,8 @@ def test_unpair_requires_authenticated_gatt_session(probe):
     )
     lines = out.strip().splitlines()
     assert lines[0] == (
-        f"kind=rejected release=0 reply={b'err auth'.hex()} id= cmd=unknown auth=0 epoch=0"
+        f"kind=rejected release=0 reply={b'err auth'.hex()} id={b'1'.hex()} "
+        "cmd=unknown auth=0 epoch=0"
     )
     assert lines[2] == (
         f"kind=command release=0 reply= id={b'2'.hex()} cmd=unpair auth=1 epoch=1"

@@ -5,6 +5,7 @@
 #include "control_session.h"
 #include "pairing_window.h"
 #include "voice_session.h"
+#include "wake_commands.h"
 #include "wake_selection.h"
 
 using namespace aiou::audio;
@@ -71,6 +72,34 @@ int main() {
   fallback.add(wakeIndex("nihaoxiaozhi"));
   fallback.start(-1, load, activate);
   assert(fallback.active() == wakeIndex("nihaoxiaozhi"));
+
+  // 所有控制通道共用同一套 wake 回答（t0149 Round 3 真机缺陷）：目录就绪时返回
+  // catalog，未就绪（ENABLE_VOICE=0 或模型未加载）返回同一 unavailability，
+  // 不会落到指针指令表的 err unknown command。
+  WakeSelection catalog;
+  catalog.add(wakeIndex("nihaoxiaozhi"));
+  catalog.add(wakeIndex("hiandy"));
+  int catalogActive = -1;
+  catalog.start(wakeIndex("nihaoxiaozhi"), [](int) { return true; },
+                [&](int index) { catalogActive = index; });
+  assert(catalogActive == wakeIndex("nihaoxiaozhi"));
+  assert(wakeCatalogReply(nullptr) == "err voice unavailable");
+  assert(wakeCatalogReply(&catalog) ==
+         R"(ok {"active":"nihaoxiaozhi","words":["nihaoxiaozhi","hiandy"]})");
+
+  // wake_set：目录缺失优先于未知词，未知词优先于已有在途切换；校验通过才下发索引。
+  int switchIndex = -1;
+  assert(planWakeSwitch(nullptr, "hiandy", false, &switchIndex) == "err voice unavailable");
+  assert(switchIndex == -1);
+  assert(planWakeSwitch(&catalog, "hilexin", false, &switchIndex) == "err unknown wake word");
+  assert(switchIndex == -1);
+  assert(planWakeSwitch(&catalog, "hiandy", true, &switchIndex) == "err wake switch busy");
+  assert(switchIndex == -1);
+  assert(planWakeSwitch(&catalog, "hiandy", false, &switchIndex).empty());
+  assert(switchIndex == wakeIndex("hiandy"));
+  switchIndex = -1;
+  assert(planWakeSwitch(&catalog, "nihaoxiaozhi", false, &switchIndex).empty());
+  assert(switchIndex == wakeIndex("nihaoxiaozhi"));
 
   VoiceSession voice;
   std::vector<std::vector<uint8_t>> packets;

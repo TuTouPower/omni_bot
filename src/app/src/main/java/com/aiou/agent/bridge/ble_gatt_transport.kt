@@ -93,6 +93,21 @@ class BleDeviceDiscovery(private val context: Context) {
         val address = lastAddress() ?: return null
         return bondedCandidates().firstOrNull { it.address == address }
     }
+
+    /**
+     * 按 MAC 解析已绑定设备：优先已配对列表，其次 `getRemoteDevice`（配对完成瞬间列表可能尚未刷新），
+     * 非绑定态一律不返回，避免把目标板解析成另一块板。
+     */
+    @SuppressLint("MissingPermission")
+    fun resolveDevice(address: String): BluetoothDevice? = runCatching {
+        val normalized = address.trim()
+        if (normalized.isEmpty()) return@runCatching null
+        bondedCandidates().firstOrNull { it.address.equals(normalized, ignoreCase = true) }?.let {
+            return@runCatching it
+        }
+        val adapter = BluetoothAdapter.getDefaultAdapter() ?: return@runCatching null
+        adapter.getRemoteDevice(normalized).takeIf { it.bondState == BluetoothDevice.BOND_BONDED }
+    }.getOrNull()
 }
 
 /** GATT 控制特征同时承载写入与回复通知，断连回调驱动复位重连。 */

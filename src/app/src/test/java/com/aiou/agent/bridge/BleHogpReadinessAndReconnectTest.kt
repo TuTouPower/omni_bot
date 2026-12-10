@@ -22,6 +22,7 @@ import com.aiou.agent.agent.LocalAgentRuntime
 import com.aiou.agent.agent.LocalAgentStore
 import com.aiou.agent.agent.PeripheralStatusSnapshot
 import com.aiou.agent.agent.canApplyReconnectedRefresh
+import com.aiou.agent.agent.connectFailedPeripheralSnapshot
 import com.aiou.agent.agent.disconnectedPeripheralSnapshot
 import com.aiou.agent.agent.reconnectedPendingSnapshot
 import com.aiou.agent.agent.RunResult
@@ -429,6 +430,7 @@ class BleHogpReadinessAndReconnectTest {
             mode = HidMode.BLE_ABS,
             hidReady = true,
             bleHidReady = true,
+            transport = ControlTransport.BLE_GATT,
             lastError = null,
         )
         val pending = reconnectedPendingSnapshot(stale)
@@ -441,6 +443,26 @@ class BleHogpReadinessAndReconnectTest {
         assertFalse(dropped.connected)
         assertFalse(dropped.hidReady)
         assertFalse(dropped.bleHidReady)
+        assertEquals(ControlTransport.NONE, dropped.transport)
+    }
+
+    @Test
+    fun `gatt connect failure clears the previous transport instead of keeping ble_gatt`() {
+        val stale = PeripheralStatusSnapshot(
+            connected = true,
+            hidReady = true,
+            bleHidReady = true,
+            transport = ControlTransport.BLE_GATT,
+        )
+
+        val failed = connectFailedPeripheralSnapshot(stale, "外设连接失败：timeout")
+
+        assertFalse(failed.connected)
+        assertFalse(failed.hidReady)
+        assertFalse(failed.bleHidReady)
+        assertEquals(ControlTransport.NONE, failed.transport)
+        assertEquals("未连接到外设", failed.linkSummary)
+        assertEquals("外设连接失败：timeout", failed.lastError)
     }
 
     @Test

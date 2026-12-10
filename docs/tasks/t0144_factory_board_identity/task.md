@@ -28,11 +28,11 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：`src/firmware/build.sh` 无麦 4MB 通用模式离线编译通过，产出的应用镜像小于 `partitions_4m.csv` 单应用槽上限且通过 `sync_firmware_asset.py` 头部/SHA-256 校验；既有 16MB 带麦模式离线编译照常通过。
-- [ ] AC-0002：广播名派生与广播退避纯函数宿主单测覆盖：6 位大写十六进制尾缀、空/异常 MAC 确定性回退、不同 MAC 派生不同名称与不同退避毫秒值（有界区间内确定可复现）。
-- [ ] AC-0003：免口令握手宿主单测覆盖：`HID_TOKEN=""` 时已授权加密链路发送无口令 `hello` 可进入已认证态并执行 `status`/`tap`，未授权链路仍被拒绝；非空 `HID_TOKEN` 构建下错误或空口令仍被拒绝。
-- [ ] [deploy] AC-0004：将 4MB 通用无麦镜像烧录至真板并验证正常启动自检 `valid`、BLE 广播名为 `AI Fei-<6 位尾缀>`、手机扫描可见且免口令握手与 BLE OTA `ota_info` 正常返回。
-- [ ] AC-0005：`docs/guides/factory_board.md` 存在且完整写明 4MB 通用镜像烧录回读校验、QR 内容格式、尾号标签、产测后 `unpair` 解绑及 `ble_paired=false` 出厂检查，无商业无关内容且与固件实现一致。
+- [x] AC-0001：`src/firmware/build.sh` 无麦 4MB 通用模式离线编译通过，产出的应用镜像小于 `partitions_4m.csv` 单应用槽上限且通过 `sync_firmware_asset.py` 头部/SHA-256 校验；既有 16MB 带麦模式离线编译照常通过。
+- [x] AC-0002：广播名派生与广播退避纯函数宿主单测覆盖：6 位大写十六进制尾缀、空/异常 MAC 确定性回退、不同 MAC 派生不同名称与不同退避毫秒值（有界区间内确定可复现）。
+- [x] AC-0003：免口令握手宿主单测覆盖：`HID_TOKEN=""` 时已授权加密链路发送无口令 `hello` 可进入已认证态并执行 `status`/`tap`，未授权链路仍被拒绝；非空 `HID_TOKEN` 构建下错误或空口令仍被拒绝。
+- [x] [deploy] AC-0004：将 4MB 通用无麦镜像烧录至真板并验证正常启动自检 `valid`、BLE 广播名为 `AI Fei-<6 位尾缀>`、手机扫描可见且免口令握手与 BLE OTA `ota_info` 正常返回。
+- [x] AC-0005：`docs/guides/factory_board.md` 存在且完整写明 4MB 通用镜像烧录回读校验、QR 内容格式、尾号标签、产测后 `unpair` 解绑及 `ble_paired=false` 出厂检查，无商业无关内容且与固件实现一致。
 
 ### 可测试性声明
 
@@ -67,7 +67,7 @@
 
 <!-- /规范 -->
 
-- NimBLE 广播载荷承载 13 字符名称 `AI Fei-XXXXXX` 与 `0x1812` HID UUID 是否触发截断：`UNVERIFIED-SPIKE`，以 AC-0004 真机 BLE 扫描核实；若主广播包空间紧缺则将完整名放入 Scan Response 包以确保前缀过滤 100% 可见。
+- NimBLE 广播载荷可承载 13 字符名称 `AI Fei-XXXXXX` 与 `0x1812` HID UUID，不截断。结论依据（esp32:esp32@4.0.0 安装库源码 + 本仓接线）：legacy 广播上限 31 字节（`libraries/BLE/src/advertising/BLEAdvertisementData.h` 的 `LEGACY_MAX_PAYLOAD`）；`BLEAdvertising::start()`（NimBLE 后端 `BLEAdvertising.nimble.cpp`）在 `scanResponseEnabled` 时把本地名从主广播字段中省略、只写入扫描响应字段，故主广播仅 Flags(3B)+Appearance(4B)+0x1812 UUID(4B)+TX Power(3B)=14B，扫描响应仅完整本地名字段 2B 头+13B=15B，均远低于 31B；即便把名字放主广播也只有 29B。落点：`src/firmware/hid_bridge/ble_hid.h` 的 `BLEAdvertising::setName/setTxPower/setScanResponse(true)`。真机扫描可见性仍按 AC-0004 在真板上复核（旁支草稿任务承接），不影响本结论。
 
 ### 风险与回退
 

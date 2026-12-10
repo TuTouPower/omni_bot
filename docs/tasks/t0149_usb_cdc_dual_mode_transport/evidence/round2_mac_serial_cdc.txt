@@ -1,0 +1,14 @@
+# t0149 Round 2 serial verification (Mac direct, DTR+RTS)
+time: 2026-12-10T04:48:02+08:00
+port: /dev/cu.usbmodem84C7BB5B12482
+firmware token configured: True (value redacted)
+>>> hello (bare)
+<<< err auth
+>>> hello <token>
+<<< ok hello
+>>> 1 status
+<<< 1 ok {"up":44762,"heap":94384,"mode":"usb_abs","transport":"usb_cdc","usb":"ok","ble":"unavailable","ble_abs":true,"path_guard":true,"keyboard":false,"mic":"absent","ble_paired":true,"pairing_window_open":false,"pairing_window_remaining_sec":0,"fw_version":"0.5.0","ota_slot":"app0","ota_active":false}
+>>> 2 frobnicate
+<<< 2 err unknown command
+>>> 3 reset
+<<< 3 ok

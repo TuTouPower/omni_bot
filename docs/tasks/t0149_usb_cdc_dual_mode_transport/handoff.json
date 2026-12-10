@@ -1,0 +1,20 @@
+{
+  "tid": "t0149",
+  "attempt": 1,
+  "execution_id": "12ed7eaef2694bc599728c45649bee79",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0149_usb_cdc_dual_mode_transport",
+  "base_sha": "671ead5abbf4bc17ac4cee50bec452a90cf639d7",
+  "spec_source_sha": "7f4aad826040f00fa6d517f6314f3ca6425731cf",
+  "tests": "`pytest tests/unit -q` 459 passed（新增 `usb_cdc_hello_during_gesture`，去掉 f0012 修复后该用例转红）；`./src/gradlew -p src :app:testDebugUnitTest` BUILD SUCCESSFUL（80 suites / 574 tests，0 失败 0 跳过）；`:app:lintDebug` 与 `:app:assembleDebug` BUILD SUCCESSFUL；默认 16MB 固件重建通过（编译器 app 1,242,168 B / 镜像 bin 1,242,320 B + 13 套唤醒模型）；`git diff --check`（worktree 与 staged）无告警；`preflight t0149 --require-verified --owner-id ses_da44013e3ffeDXBBSwCJef0bpw` PASS（1 条警告为工作区混入旁支 t0153 目录，与本 task 无关）",
+  "blackbox": "备份 `/Users/karson/kar/code/omni_bot/local/esp32_backup_pre_t0144.bin` `verify-backup` 通过（`nvs_compatible=true`）；1200 bps 触摸复位切至 `/dev/cu.usbmodem2101` 后 `preserve-nvs` 刷入重建默认 16MB 镜像（app 1,242,320 B、模型镜像 3,783,700 B，各段 `Hash of data verified`）并重新枚举回 `/dev/cu.usbmodem84C7BB5B12482`；`sync_firmware_asset.py` 重生成内置镜像（1,242,320 B，SHA-256 `8dcc1b7c33adb3cf19fdd2f26f3f6547e6c0b668101a3ee5444f3739ae867ae7`），`:app:assembleDebug` 与 `adb -s 192.168.31.78:38643 install -r` 成功（未卸载，保留数据）。真板 CDC 复核（DTR+RTS，转录 `evidence/round3_review_mac_serial_hello_gesture.txt`）：`hello <token> -> ok hello`、裸 `hello -> err auth`；`1 wake_list -> 1 ok`（13 套，active=haixiaoou）；`2 hold 540 1200 4000` 在途补发 `hello <token>` 于 +2ms 收到第二条 `ok hello` 并立即 `2 err gesture interrupted`（f0012 真板闭环）；中断后 `4 swipe ... 800 -> 4 ok`、`6 ping -> 6 ok`、`status` 报 `mode=usb_abs, transport=usb_cdc, usb=ok, ble=unavailable`。本轮未触碰手机蓝牙开关与输入法/账号",
+  "review": "Round 1 双轴 FAIL（测试 4 条、代码 5 条）→ Round 2 测试轴 1 important + 2 minor、代码轴 3 minor → Round 3 真机缺陷 2 条（critical + important）+ 复核 4 条 minor → Round 4 证据时点 minor 1 条 → Round 5 双轴 PASS（`review_scope=ok`、`overall=PASS`、`round=5`）；AC-0005 拔线回退 BLE 分支经用户豁免、留 t0153",
+  "review_scope": "6c1399db87f3d884",
+  "follow_up_tasks": [
+    "t0153"
+  ],
+  "findings": [
+    "d0011"
+  ]
+}

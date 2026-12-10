@@ -13,6 +13,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_FLASH_SIZE = 16 * 1024 * 1024
+GENERIC_FLASH_SIZE = 4 * 1024 * 1024
+# partitions_4m.csv single app slot; esptool --flash-size label per capacity.
+GENERIC_APP_SIZE = 0x1F0000
+GENERIC_APP0_OFFSET = 0x10000
+GENERIC_APP1_OFFSET = 0x200000
+FLASH_SIZE_LABELS = {GENERIC_FLASH_SIZE: "4MB", DEFAULT_FLASH_SIZE: "16MB"}
 PARTITION_TABLE_OFFSET = 0x8000
 PARTITION_ENTRY_SIZE = 32
 PARTITION_TABLE_MAX_ENTRIES = 95
@@ -92,6 +98,32 @@ def has_expected_nvs_layout(entries: list[dict]) -> bool:
         ):
             return True
     return False
+
+
+def has_expected_generic_layout(entries: list[dict]) -> bool:
+    by_name = {entry["name"]: entry for entry in entries}
+    for name, offset in (("app0", GENERIC_APP0_OFFSET), ("app1", GENERIC_APP1_OFFSET)):
+        entry = by_name.get(name)
+        if (
+            entry is None
+            or entry["type"] != 0x00
+            or entry["offset"] != offset
+            or entry["size"] != GENERIC_APP_SIZE
+        ):
+            return False
+    return "model" not in by_name
+
+
+def parse_flash_size(value: str) -> int:
+    normalized = value.strip().upper().removesuffix("MB")
+    if normalized.isdigit():
+        normalized += "M"
+    sizes = {"4M": GENERIC_FLASH_SIZE, "16M": DEFAULT_FLASH_SIZE}
+    if normalized not in sizes:
+        raise argparse.ArgumentTypeError(
+            f"不支持的 Flash 容量: {value}（仅支持 4M / 16M）"
+        )
+    return sizes[normalized]
 
 
 def has_expected_model_layout(entries: list[dict]) -> bool:
@@ -227,23 +259,33 @@ def run_flash(
             raise FlashError(f"缺少合一镜像产物: {merged}")
         segments = [("0x0", merged)]
     else:
+        generic = flash_size == GENERIC_FLASH_SIZE
         segments = [
             ("0x0", build_dir / "hid_bridge.ino.bootloader.bin"),
             (hex(PARTITION_TABLE_OFFSET), build_dir / "hid_bridge.ino.partitions.bin"),
             (hex(APP_OFFSET), build_dir / "hid_bridge.ino.bin"),
-            (hex(MODEL_OFFSET), build_dir / "srmodels.bin"),
         ]
+        if not generic:
+            segments.append((hex(MODEL_OFFSET), build_dir / "srmodels.bin"))
         missing = [str(path) for _, path in segments if not path.is_file()]
         if missing:
             raise FlashError(f"缺少分段刷写产物: {', '.join(missing)}")
         target_partitions = parse_partition_table(
             (build_dir / "hid_bridge.ino.partitions.bin").read_bytes()
         )
-        if not has_expected_nvs_layout(target_partitions) or not has_expected_model_layout(
-            target_partitions
-        ):
+        if generic:
+            layout_ok = has_expected_nvs_layout(target_partitions) and has_expected_generic_layout(
+                target_partitions
+            )
+            expected = "nvs(0x9000/0x5000) 或无麦通用 app0/app1(0x10000/0x200000, 各 0x1F0000) 且无 model 分区"
+        else:
+            layout_ok = has_expected_nvs_layout(target_partitions) and has_expected_model_layout(
+                target_partitions
+            )
+            expected = "nvs(0x9000/0x5000) 或 model(0x9F0000) 分区"
+        if not layout_ok:
             raise FlashError(
-                "待刷写分区表缺少预期的 nvs(0x9000/0x5000) 或 model(0x9F0000) 分区，禁止 preserve-nvs 刷写"
+                f"待刷写分区表缺少预期的 {expected}，禁止 preserve-nvs 刷写"
             )
 
     cmd = [
@@ -261,7 +303,7 @@ def run_flash(
         "--flash-freq",
         "80m",
         "--flash-size",
-        "16MB",
+        FLASH_SIZE_LABELS.get(flash_size, "16MB"),
     ]
     for offset, path in segments:
         cmd.extend([offset, str(path)])
@@ -296,7 +338,7 @@ def run_rollback(
             "--flash-freq",
             "80m",
             "--flash-size",
-            "16MB",
+            FLASH_SIZE_LABELS.get(flash_size, "16MB"),
             "0x0",
             str(backup),
         ]
@@ -324,12 +366,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--baud", type=int, default=460800)
     sub = parser.add_subparsers(dest="action", required=True)
 
-    p_backup = sub.add_parser("backup", help="读取 16 MiB 完整 flash 并生成校验清单")
+    p_backup = sub.add_parser("backup", help="读取完整 flash 并生成校验清单（默认 16M，4M 无麦通用板用 --flash-size 4M）")
     p_backup.add_argument("--port", required=True)
     p_backup.add_argument("--output", type=Path, required=True)
+    p_backup.add_argument("--flash-size", type=parse_flash_size, default=DEFAULT_FLASH_SIZE)
 
     p_verify = sub.add_parser("verify-backup", help="校验全盘备份的大小、SHA-256 与分区表")
     p_verify.add_argument("--backup", type=Path, required=True)
+    p_verify.add_argument("--flash-size", type=parse_flash_size, default=DEFAULT_FLASH_SIZE)
 
     p_flash = sub.add_parser("flash", help="在满足备份/空白板前置条件后刷写合一镜像")
     p_flash.add_argument("--port", required=True)
@@ -341,10 +385,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_flash.add_argument("--mode", choices=("fresh", "preserve-nvs"), required=True)
     p_flash.add_argument("--backup", type=Path)
     p_flash.add_argument("--blank-board", action="store_true")
+    p_flash.add_argument("--flash-size", type=parse_flash_size, default=DEFAULT_FLASH_SIZE)
 
     p_rollback = sub.add_parser("rollback", help="校验备份后全盘回写并执行 verify-flash 核验")
     p_rollback.add_argument("--port", required=True)
     p_rollback.add_argument("--backup", type=Path, required=True)
+    p_rollback.add_argument("--flash-size", type=parse_flash_size, default=DEFAULT_FLASH_SIZE)
     return parser
 
 
@@ -352,9 +398,12 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         if args.action == "backup":
-            result = run_backup(args.port, args.output, baud=args.baud, esptool=args.esptool)
+            result = run_backup(
+                args.port, args.output, baud=args.baud,
+                flash_size=args.flash_size, esptool=args.esptool,
+            )
         elif args.action == "verify-backup":
-            result = verify_backup(args.backup)
+            result = verify_backup(args.backup, expected_size=args.flash_size)
         elif args.action == "flash":
             cmd = run_flash(
                 args.port,
@@ -363,11 +412,15 @@ def main(argv: list[str] | None = None) -> int:
                 backup=args.backup,
                 blank_board=args.blank_board,
                 baud=args.baud,
+                flash_size=args.flash_size,
                 esptool=args.esptool,
             )
             result = {"flashed": True, "command": cmd}
         else:
-            result = run_rollback(args.port, args.backup, baud=args.baud, esptool=args.esptool)
+            result = run_rollback(
+                args.port, args.backup, baud=args.baud,
+                flash_size=args.flash_size, esptool=args.esptool,
+            )
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except FlashError as error:

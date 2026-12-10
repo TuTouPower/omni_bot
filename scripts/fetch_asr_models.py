@@ -2,7 +2,7 @@
 """拉取并校验 t0119 内置离线 Paraformer 模型与 sherpa-onnx Android 运行库。
 
 模型与 JNI 二进制不进入 Git；脚本按固定 URL + SHA-256 拉取到 local/ 缓存，
-再复制到 APK 的 assets/ 与 jniLibs/ 目录。`--check` 只校验目标文件。
+再复制到 standalone 变体源集的 assets/ 与 jniLibs/ 目录（bridge 变体不打包）。`--check` 只校验目标文件。
 """
 from __future__ import annotations
 
@@ -39,8 +39,8 @@ ANDROID_SO_FILES = (
     "libsherpa-onnx-cxx-api.so",
 )
 
-ASSETS_DIR = ROOT / "src" / "app" / "src" / "main" / "assets" / "asr"
-JNI_DIR = ROOT / "src" / "app" / "src" / "main" / "jniLibs" / "arm64-v8a"
+ASSETS_DIR = ROOT / "src" / "app" / "src" / "standalone" / "assets" / "asr"
+JNI_DIR = ROOT / "src" / "app" / "src" / "standalone" / "jniLibs" / "arm64-v8a"
 
 
 def sha256_file(path: Path) -> str:

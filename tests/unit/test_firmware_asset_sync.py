@@ -178,6 +178,36 @@ def test_check_asset_detects_missing_tampered_image_and_manifest_mismatch(tmp_pa
         module.check_asset(output=output)
 
 
+def test_generic_4m_slot_capacity_bounds_image(tmp_path):
+    module = load_script()
+    slot = module.FLASH_SLOT_BYTES["4M"]
+    assert slot == 0x1F0000
+    # Exactly slot-sized image passes; one byte over is rejected for 4M
+    # but still passes the default 16M (3 MiB) bound.
+    fits = make_esp32s3_image(size=slot)
+    module.validate_app_image(fits, max_image_bytes=slot)
+    oversized = make_esp32s3_image(size=slot + 1)
+    module.validate_app_image(oversized)
+    with pytest.raises(module.FirmwareAssetError, match="超过 OTA 分区上限"):
+        module.validate_app_image(oversized, max_image_bytes=slot)
+    with pytest.raises(module.FirmwareAssetError, match="超过 OTA 分区上限"):
+        module.build_manifest(oversized, max_image_bytes=slot)
+
+
+def test_sync_and_check_with_generic_4m_capacity(tmp_path):
+    module = load_script()
+    install_test_secrets(module, tmp_path)
+    source = tmp_path / "hid_bridge.ino.bin"
+    source.write_bytes(make_esp32s3_image(version="0.5.0"))
+    output = tmp_path / "firmware"
+    manifest = module.sync_asset(
+        source=source, output=output, max_image_bytes=module.FLASH_SLOT_BYTES["4M"]
+    )
+    assert module.check_asset(
+        output=output, max_image_bytes=module.FLASH_SLOT_BYTES["4M"]
+    ) == manifest
+
+
 def test_check_asset_rejects_manifest_that_disagrees_with_header(tmp_path):
     module = load_script()
     install_test_secrets(module, tmp_path)

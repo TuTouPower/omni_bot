@@ -28,6 +28,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -105,7 +106,11 @@ class OpenApiServerTest {
             return nextExecuteResult ?: ExecutionResult(true, "已执行")
         }
 
-        override fun peripheralJson(): JSONObject = JSONObject().put("connected", true).put("mode", "usb_abs")
+        override fun peripheralJson(): JSONObject = JSONObject()
+            .put("connected", true)
+            .put("mode", "usb_abs")
+            .put("transport", "usb_cdc")
+            .put("link_summary", "有线控制 · usb_abs")
         override fun connectPeripheral(token: String?): Boolean = true
         override fun disconnectPeripheral(): Boolean = run { disconnectCalls++; true }
         override fun unpairPeripheral(): Boolean = run { unpairCalls++; true }
@@ -125,18 +130,167 @@ class OpenApiServerTest {
 
         override fun clearHistory() { historyCleared = true }
 
+        var deviceName = "Pixel-1234"
+        var deviceGroup = ""
+        var beforeDeviceCommit: (() -> Unit)? = null
+
         override fun currentConfig(): AgentConfig =
-            saved ?: testAgentConfig().copy(apiEnabled = true, apiToken = "x".repeat(43))
+            saved ?: testAgentConfig().copy(apiEnabled = true)
 
         override fun saveConfig(config: AgentConfig): Boolean {
             saved = config
             return true
         }
 
+        override fun updateConfig(transform: (AgentConfig) -> AgentConfig?): AgentConfig? {
+            val current = saved ?: testAgentConfig().copy(apiEnabled = true)
+            val updated = transform(current) ?: return null
+            saved = updated
+            return updated
+        }
+
+        override fun deviceJson(): JSONObject = JSONObject()
+            .put(OpenApiController.DEVICE_ID, "dev-fixture")
+            .put(OpenApiController.DEVICE_NAME, deviceName)
+            .put(OpenApiController.DEVICE_GROUP, deviceGroup)
+            .put(OpenApiController.DEVICE_EDITION, "standalone")
+
+        override fun saveDeviceIdentity(transform: (AgentConfig) -> AgentConfig?): AgentConfig? {
+            // 模拟「另一请求在本请求提交窗口内先写入」：hook 在读取锁内最新快照之前执行。
+            beforeDeviceCommit?.let { hook ->
+                beforeDeviceCommit = null
+                hook()
+            }
+            val current = saved ?: testAgentConfig().copy(apiEnabled = true)
+            val updated = transform(current) ?: return null
+            saved = updated
+            deviceName = updated.deviceName
+            deviceGroup = updated.deviceGroup
+            return updated
+        }
+
         override fun probeVlm(profile: VlmProfile): VlmProbeOutcome =
             VlmProbeOutcome(VlmProbeStatus.PASSED, "通过")
 
         override fun runtimeLogReader(): RuntimeLogReader = logReader
+
+        var screenshotResult: ApiScreenshot = ApiScreenshot.Jpeg(byteArrayOf(1, 2, 3), 1080, 2400)
+        var lastScreenshotMaxShortSide = 0
+        var lastScreenshotQuality = 0
+        var elementResolution: ApiElementResolution =
+            ApiElementResolution.Resolved(AgentAction.Tap(500, 800), "@1", "提交", "exact")
+        var openUrlResult = ApiOpenUrlResult(ok = true, foregroundPackage = "com.aiou.testapp")
+        var clipboardText: String? = "初始剪贴板"
+        var clipboardWrites = mutableListOf<String>()
+        val memory = mutableMapOf<String, String>()
+        var backupExport: String? = "{\"format\":\"aiou-agent-backup-v1\"}"
+        var backupImportResult = ApiBackupImportResult.OK
+        var importedBackups = mutableListOf<String>()
+        var clearLogsCalls = 0
+        var voiceTranscriptResult = ApiVoiceTranscript(text = "打开设置", final = true, atMs = 1000L)
+        var listenResult = ApiVoiceTranscript(text = "开始任务", final = true, atMs = 2000L)
+        var listenCalls = 0
+        var lastListenTimeoutMs = 0L
+        var pointer = "auto"
+        var theme = "system"
+        var voiceModeApplied = 0
+        var listenerSyncs = 0
+
+        override fun captureScreenshot(maxShortSide: Int, quality: Int): ApiScreenshot {
+            lastScreenshotMaxShortSide = maxShortSide
+            lastScreenshotQuality = quality
+            return screenshotResult
+        }
+
+        override fun installedApps(query: String): List<Pair<String, String>> {
+            val all = listOf(
+                "com.aiou.testapp" to "测试应用",
+                "com.android.settings" to "设置",
+                "com.tencent.mm" to "微信",
+            )
+            return all.filter { query.isEmpty() || it.first.contains(query) || it.second.contains(query) }
+        }
+
+        override fun readinessJson(): JSONObject = JSONObject()
+            .put("ok", true)
+            .put("edition", "standalone")
+            .put("vlm_applicable", true)
+            .put("all_ready", true)
+
+        override fun auditEntries(limit: Int): JSONArray = JSONArray().apply {
+            repeat(limit.coerceAtMost(2)) { put(JSONObject().put("path", "/v1/health")) }
+        }
+
+        override fun resolveElement(target: String, signature: String?): ApiElementResolution {
+            lastTapElementSignature = signature
+            return elementResolution
+        }
+
+        var lastTapElementSignature: String? = null
+
+        override fun openUrl(uri: String): ApiOpenUrlResult = openUrlResult
+
+        override fun clipboardRead(): String? = clipboardText
+
+        override fun clipboardWrite(text: String): Boolean {
+            clipboardWrites += text
+            clipboardText = text
+            return true
+        }
+
+        override fun memoryJson(): JSONObject = JSONObject().apply {
+            memory.forEach { (key, value) -> put(key, value) }
+        }
+
+        override fun putMemory(key: String, value: String): Boolean {
+            memory[key] = value
+            return true
+        }
+
+        override fun deleteMemory(key: String): Boolean = memory.remove(key) != null
+
+        override fun exportBackup(passphrase: String): String? = backupExport
+
+        override fun importBackup(backup: String, passphrase: String): ApiBackupImportResult {
+            importedBackups += backup
+            return backupImportResult
+        }
+
+        override fun clearRuntimeLogs(): Boolean {
+            clearLogsCalls++
+            return true
+        }
+
+        override fun voiceTranscript(): ApiVoiceTranscript = voiceTranscriptResult
+
+        override fun listenForTranscript(timeoutMs: Long): ApiVoiceTranscript {
+            listenCalls++
+            lastListenTimeoutMs = timeoutMs
+            return listenResult
+        }
+
+        override fun pointerPolicy(): String = pointer
+
+        override fun savePointerPolicy(value: String): Boolean {
+            pointer = value
+            return true
+        }
+
+        override fun themeMode(): String = theme
+
+        override fun saveThemeMode(value: String): Boolean {
+            theme = value
+            return true
+        }
+
+        override fun applyVoiceSourceMode() {
+            voiceModeApplied++
+        }
+
+        override fun syncApiListener(expected: AgentConfig, reservedSocket: ServerSocket?) {
+            reservedSocket?.close()
+            listenerSyncs++
+        }
 
         fun finish(status: String = "finished", reply: String = "完成") {
             busy = false
@@ -194,22 +348,20 @@ class OpenApiServerTest {
 
     private fun startServer(
         runtime: FakeRuntime = FakeRuntime(),
-        token: String = "t".repeat(43),
         maxBodyBytes: Int = OpenApiHttpServer.DEFAULT_MAX_BODY_BYTES,
         maxWorkers: Int = OpenApiHttpServer.DEFAULT_MAX_WORKERS,
         maxQueuedConnections: Int = OpenApiHttpServer.DEFAULT_MAX_QUEUED_CONNECTIONS,
         maxRequestsPerWindow: Int = 1_000,
-        tokenProvider: (() -> String)? = null,
     ): Pair<Int, OpenApiHttpServer> {
         auditRoot = File.createTempFile("aiou-api-audit", "").let { file ->
             file.delete()
             File(file.parentFile, file.name + "-dir")
         }
-        val controller = OpenApiController(runtime)
+        val audit = ApiAuditLog(auditRoot)
+        val controller = OpenApiController(runtime, auditLog = audit, edition = ApiEdition.STANDALONE)
         val created = OpenApiHttpServer(
             controller = controller,
-            tokenProvider = { tokenProvider?.invoke() ?: token },
-            auditLog = ApiAuditLog(auditRoot),
+            auditLog = audit,
             rateLimiter = ApiRateLimiter(maxRequests = maxRequestsPerWindow),
             maxBodyBytes = maxBodyBytes,
             maxWorkers = maxWorkers,
@@ -226,13 +378,13 @@ class OpenApiServerTest {
         method: String,
         path: String,
         body: String? = null,
-        token: String? = "t".repeat(43),
+        headers: Map<String, String> = emptyMap(),
     ): Triple<Int, String, String> {
         val connection = URL("http://127.0.0.1:$port$path").openConnection() as HttpURLConnection
         connection.requestMethod = method
         connection.connectTimeout = 2_000
         connection.readTimeout = 3_000
-        if (token != null) connection.setRequestProperty("Authorization", "Bearer $token")
+        headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
         if (body != null) {
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")
@@ -248,26 +400,293 @@ class OpenApiServerTest {
         return Triple(status, text, contentType)
     }
 
-    @Test
-    fun `missing and wrong tokens are rejected while the active token works`() {
-        val (port, _) = startServer()
-        assertEquals(401, request(port, "GET", "/v1/health", token = null).first)
-        assertEquals(401, request(port, "GET", "/v1/health", token = "bad").first)
-        val ok = request(port, "GET", "/v1/health")
-        assertEquals(200, ok.first)
-        assertTrue(ok.second.contains("aiou-open-api"))
+    /** HttpURLConnection 不允许 PATCH：用裸 socket 发送任意方法。 */
+    private fun rawRequest(
+        port: Int,
+        method: String,
+        path: String,
+        body: String? = null,
+    ): Triple<Int, String, String> {
+        Socket().use { socket ->
+            socket.connect(java.net.InetSocketAddress("127.0.0.1", port), 2_000)
+            socket.soTimeout = 3_000
+            val payload = body?.toByteArray(Charsets.UTF_8) ?: ByteArray(0)
+            val head = buildString {
+                append(method).append(' ').append(path).append(" HTTP/1.1\r\n")
+                append("Host: 127.0.0.1\r\n")
+                if (body != null) {
+                    append("Content-Type: application/json\r\n")
+                    append("Content-Length: ").append(payload.size).append("\r\n")
+                }
+                append("Connection: close\r\n\r\n")
+            }
+            socket.getOutputStream().apply {
+                write(head.toByteArray(Charsets.UTF_8))
+                if (payload.isNotEmpty()) write(payload)
+                flush()
+            }
+            val raw = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
+            val status = raw.substringBefore("\r\n").split(' ').getOrNull(1)?.toIntOrNull() ?: 0
+            val bodyText = raw.substringAfter("\r\n\r\n", "")
+            return Triple(status, bodyText, "")
+        }
     }
 
     @Test
-    fun `token rotation invalidates the old token at request level`() {
-        var currentToken = "a".repeat(43)
+    fun `zero auth request matrix serves headerless and arbitrary authorization headers`() {
         val runtime = FakeRuntime()
-        val (port, _) = startServer(runtime, tokenProvider = { currentToken })
-        assertEquals(200, request(port, "GET", "/v1/health", token = currentToken).first)
+        val (port, _) = startServer(runtime)
+        val authVariants = listOf(
+            emptyMap(),
+            mapOf("Authorization" to "Bearer anything"),
+            mapOf("Authorization" to "garbage"),
+            mapOf("Authorization" to ""),
+        )
+        authVariants.forEach { headers ->
+            val health = request(port, "GET", "/v1/health", headers = headers)
+            assertEquals("health 应零鉴权放行", 200, health.first)
+            assertTrue(health.second.contains("aiou-open-api"))
+            assertEquals(
+                "observation 应零鉴权放行",
+                200,
+                request(port, "GET", "/v1/observation", headers = headers).first,
+            )
+            assertEquals(
+                "settings 应零鉴权放行",
+                200,
+                request(port, "GET", "/v1/settings", headers = headers).first,
+            )
+            runtime.busy = false
+            assertEquals(
+                "原子动作应零鉴权放行",
+                200,
+                request(port, "POST", "/v1/actions/tap", """{"x":10,"y":20}""", headers = headers).first,
+            )
+        }
+        assertTrue(runtime.atomicCalls >= authVariants.size)
+        assertFalse(
+            "零鉴权后不得再返回 401",
+            request(port, "GET", "/v1/health", headers = mapOf("Authorization" to "Bearer nope")).first == 401,
+        )
+    }
 
-        currentToken = "b".repeat(43)
-        assertEquals(401, request(port, "GET", "/v1/health", token = "a".repeat(43)).first)
-        assertEquals(200, request(port, "GET", "/v1/health", token = currentToken).first)
+    @Test
+    fun `emergency stop bypasses exhausted inbound rate limit`() {
+        val runtime = FakeRuntime()
+        val (port, _) = startServer(runtime, maxRequestsPerWindow = 1)
+        assertEquals(200, request(port, "GET", "/v1/health").first)
+        assertEquals(429, request(port, "GET", "/v1/health").first)
+
+        val stop = request(port, "POST", "/v1/tasks/stop")
+        assertEquals(200, stop.first)
+        assertTrue(JSONObject(stop.second).getBoolean("stopped"))
+        assertEquals(1, runtime.stops)
+
+        assertEquals(429, request(port, "GET", "/v1/health").first)
+        val taskStop = request(port, "POST", "/v1/tasks/api-1/stop")
+        assertEquals(404, taskStop.first)
+        assertEquals(429, request(port, "GET", "/v1/health").first)
+        // 非 POST 与非法任务 id 不享受豁免，仍受限流约束。
+        assertEquals(429, request(port, "GET", "/v1/tasks/api-1/stop").first)
+        assertEquals(429, request(port, "POST", "/v1/tasks/-bad/stop").first)
+    }
+
+    @Test
+    fun `health reports device identity edition busy and peripheral link`() {
+        val runtime = FakeRuntime()
+        val (port, _) = startServer(runtime)
+        val body = JSONObject(request(port, "GET", "/v1/health").second)
+        assertEquals("dev-fixture", body.getString("device_id"))
+        assertEquals("Pixel-1234", body.getString("device_name"))
+        assertEquals("", body.getString("device_group"))
+        assertEquals("standalone", body.getString("edition"))
+        assertEquals("usb_cdc", body.getString("peripheral_link"))
+        assertTrue(body.getBoolean("peripheral_connected"))
+        assertFalse(body.getBoolean("busy"))
+    }
+
+    @Test
+    fun `device patch updates name and group and rejects invalid input`() {
+        val runtime = FakeRuntime()
+        val (port, _) = startServer(runtime)
+        val patched = rawRequest(port, "PATCH", "/v1/device", """{"device_name":"#01号机","device_group":"A"}""")
+        assertEquals(200, patched.first)
+        val device = JSONObject(patched.second).getJSONObject("device")
+        assertEquals("#01号机", device.getString("device_name"))
+        assertEquals("A", device.getString("device_group"))
+        assertEquals("#01号机", runtime.deviceName)
+        assertEquals("A", runtime.saved!!.deviceGroup)
+
+        val reread = JSONObject(request(port, "GET", "/v1/device").second).getJSONObject("device")
+        assertEquals("#01号机", reread.getString("device_name"))
+
+        assertEquals(400, rawRequest(port, "PATCH", "/v1/device", """{"device_name":"   "}""").first)
+        assertEquals(
+            400,
+            rawRequest(port, "PATCH", "/v1/device", """{"device_name":"${"x".repeat(33)}"}""").first,
+        )
+        assertEquals(400, rawRequest(port, "PATCH", "/v1/device", "{}").first)
+        // 非字符串 JSON 值必须 400 且不落盘：optString 会把 null/数字/对象/数组/布尔转成
+        // "null"/"1"/"{...}" 文本，曾作为设备名落盘并广播成 mDNS 实例名与 TXT。
+        listOf(
+            """{"device_name":null}""",
+            """{"device_name":1}""",
+            """{"device_name":{"a":1}}""",
+            """{"device_name":["a"]}""",
+            """{"device_name":true}""",
+            """{"device_group":null}""",
+            """{"device_group":1}""",
+            """{"device_group":{"a":1}}""",
+            """{"device_group":["a"]}""",
+            """{"device_group":false}""",
+        ).forEach { payload ->
+            val status = rawRequest(port, "PATCH", "/v1/device", payload).first
+            assertEquals("负载 $payload 必须 400", 400, status)
+        }
+        assertEquals("非字符串值的请求不得改写设备名", "#01号机", runtime.deviceName)
+        assertEquals("非字符串值的请求不得改写分组", "A", runtime.deviceGroup)
+        assertEquals("#01号机", runtime.saved!!.deviceName)
+        assertEquals("A", runtime.saved!!.deviceGroup)
+        assertEquals(
+            "#01号机",
+            JSONObject(request(port, "GET", "/v1/device").second).getJSONObject("device").getString("device_name"),
+        )
+        assertEquals("#01号机", runtime.deviceName)
+        // 只有 PATCH 是登记方法：POST /v1/device 必须 405，与 SKILL/路由表一致。
+        assertEquals(405, rawRequest(port, "POST", "/v1/device", "{}").first)
+    }
+
+    @Test
+    fun `device patch writes only supplied fields and cannot roll back a concurrent group write`() {
+        val runtime = FakeRuntime()
+        runtime.saved = testAgentConfig().copy(apiEnabled = true, deviceName = "N0", deviceGroup = "G0")
+        runtime.deviceName = "N0"
+        runtime.deviceGroup = "G0"
+        // 模拟 T2 `{"device_group":"G1"}` 在 T1 的提交窗口内先落盘：
+        // T1 只提交 device_name，缺省分组必须取锁内最新值（G1），不得写回旧值 G0。
+        runtime.beforeDeviceCommit = {
+            runtime.saved = runtime.saved!!.copy(deviceGroup = "G1")
+            runtime.deviceGroup = "G1"
+        }
+        val (port, _) = startServer(runtime)
+        val patched = rawRequest(port, "PATCH", "/v1/device", """{"device_name":"#01号机"}""")
+        assertEquals(200, patched.first)
+        assertEquals("#01号机", runtime.saved!!.deviceName)
+        assertEquals("并发写入的分组不得被单字段改名回滚", "G1", runtime.saved!!.deviceGroup)
+
+        val reread = JSONObject(request(port, "GET", "/v1/device").second).getJSONObject("device")
+        assertEquals("#01号机", reread.getString("device_name"))
+        assertEquals("G1", reread.getString("device_group"))
+        assertEquals("G1", JSONObject(request(port, "GET", "/v1/health").second).getString("device_group"))
+    }
+
+    @Test
+    fun `risk guard setting reads back and audits old to new values`() {
+        val runtime = FakeRuntime()
+        runtime.saved = testAgentConfig().copy(apiEnabled = true, riskGuardEnabled = true)
+        val (port, _) = startServer(runtime)
+        val off = rawRequest(port, "PATCH", "/v1/settings", """{"risk_guard_enabled":false}""")
+        assertEquals(200, off.first)
+        assertFalse(JSONObject(off.second).getJSONObject("settings").getBoolean("risk_guard_enabled"))
+        assertFalse(runtime.saved!!.riskGuardEnabled)
+        assertEquals(
+            false,
+            JSONObject(request(port, "GET", "/v1/settings").second)
+                .getJSONObject("settings")
+                .getBoolean("risk_guard_enabled"),
+        )
+
+        val on = rawRequest(port, "PATCH", "/v1/settings", """{"risk_guard_enabled":true}""")
+        assertEquals(200, on.first)
+        assertTrue(runtime.saved!!.riskGuardEnabled)
+        assertEquals(
+            "改回 true 后必须经 GET 回读为 true",
+            true,
+            JSONObject(request(port, "GET", "/v1/settings").second)
+                .getJSONObject("settings")
+                .getBoolean("risk_guard_enabled"),
+        )
+
+        val invalid = rawRequest(port, "PATCH", "/v1/settings", """{"risk_guard_enabled":"no"}""")
+        assertEquals(400, invalid.first)
+        assertTrue(runtime.saved!!.riskGuardEnabled)
+
+        val auditFile = File(auditRoot, ApiAuditLog.FILE_NAME)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (System.nanoTime() < deadline &&
+            (!auditFile.isFile || !auditFile.readText(Charsets.UTF_8).contains("\"old\""))
+        ) {
+            Thread.sleep(10)
+        }
+        val audit = auditFile.readText(Charsets.UTF_8)
+        assertTrue(audit.contains("\"change\":\"risk_guard_enabled\""))
+        assertTrue(audit.contains("\"old\":\"true\""))
+        assertTrue(audit.contains("\"new\":\"false\""))
+        assertTrue(audit.contains("\"old\":\"false\""))
+        assertTrue(audit.contains("\"new\":\"true\""))
+        assertTrue(audit.contains("api:127.0.0.1"))
+    }
+
+    @Test
+    fun `every documented settings parameter is writable and reads back`() {
+        val runtime = FakeRuntime()
+        runtime.saved = testAgentConfig().copy(apiEnabled = true)
+        val (port, _) = startServer(runtime)
+        // 文档参数集合取自路由表本身：新增或改名参数必须同时登记才能进入本断言，
+        // 避免出现「文档写了、实现读的是另一个键」的静默失配（f0018）。
+        val documented = OpenApiController.ROUTE_SPECS
+            .first { it.template == "/v1/settings" }
+            .params
+        val targets: Map<String, Any> = linkedMapOf(
+            "scope_mode" to "DEV_TEST",
+            "announce_steps" to true,
+            "execution_limit_mode" to "TIME",
+            "max_steps" to 128,
+            "max_duration_sec" to 600,
+            "stuck_threshold" to 5,
+            "capture_short_side" to 900,
+            "max_history" to 20,
+            "history_max_age_days" to 7,
+            "runtime_log_quota_mb" to 250,
+            "risk_guard_enabled" to false,
+            "pointer_policy" to "ble_abs",
+            "theme_mode" to "dark",
+            "api_port" to 9876,
+            "api_enabled" to false,
+            "voice_source_mode" to "PHONE",
+        )
+        assertEquals("路由表参数与断言表必须一一对应", documented.sorted(), targets.keys.sorted())
+
+        val initial = JSONObject(request(port, "GET", "/v1/settings").second).getJSONObject("settings")
+        targets.forEach { (key, value) ->
+            assertNotEquals("初始值不能等于目标值，否则断言恒真：$key", value, initial.get(key))
+        }
+
+        targets.forEach { (key, value) ->
+            val patched = rawRequest(port, "PATCH", "/v1/settings", JSONObject().put(key, value).toString())
+            assertEquals("$key 应返回 200：${patched.second}", 200, patched.first)
+            assertEquals(
+                "$key PATCH 响应回读",
+                value,
+                JSONObject(patched.second).getJSONObject("settings").get(key),
+            )
+            assertEquals(
+                "$key GET 回读",
+                value,
+                JSONObject(request(port, "GET", "/v1/settings").second).getJSONObject("settings").get(key),
+            )
+        }
+
+        // f0018 回归探针：未登记的旧别名不得再生效（文档键失配时正是它改了值）。
+        val alias = rawRequest(port, "PATCH", "/v1/settings", """{"max_history_age_days":3}""")
+        assertEquals(200, alias.first)
+        assertEquals(
+            "未登记的 max_history_age_days 不得改变历史留存天数",
+            7,
+            JSONObject(request(port, "GET", "/v1/settings").second)
+                .getJSONObject("settings")
+                .getInt("history_max_age_days"),
+        )
     }
 
     @Test
@@ -313,14 +732,20 @@ class OpenApiServerTest {
     }
 
     @Test
-    fun `runtime log clearing endpoints are removed and retained logs stay intact`() {
+    fun `busy runtime log clear is rejected and legacy aliases remain absent`() {
         val runtime = FakeRuntime()
         val (port, _) = startServer(runtime)
         assertEquals(200, request(port, "GET", "/v1/runtime-logs/log-1").first)
 
-        assertEquals(404, request(port, "DELETE", "/v1/runtime-logs").first)
-        assertEquals(404, request(port, "POST", "/v1/runtime-logs/clear", "{}").first)
-        assertEquals(404, request(port, "DELETE", "/v1/runtime-logs/clear").first)
+        runtime.busy = true
+        val blocked = rawRequest(port, "DELETE", "/v1/runtime-logs")
+        assertEquals(409, blocked.first)
+        assertEquals("BUSY", JSONObject(blocked.second).getString("error_code"))
+        assertEquals(0, runtime.clearLogsCalls)
+
+        // 非法子路径仍不登记（清空只走 DELETE /v1/runtime-logs）。
+        assertEquals(404, rawRequest(port, "POST", "/v1/runtime-logs/clear", "{}").first)
+        assertEquals(404, rawRequest(port, "DELETE", "/v1/runtime-logs/clear").first)
 
         val after = request(port, "GET", "/v1/runtime-logs/log-1")
         assertEquals(200, after.first)
@@ -332,46 +757,50 @@ class OpenApiServerTest {
         val (port, _) = startServer()
         OpenApiController.ROUTE_SPECS.forEach { spec ->
             val concrete = spec.template.replace("{task_id}", "log-1").replace("{id}", "p1").replace("{step}", "1")
-            val response = request(port, "PUT", concrete, "{}")
-            assertEquals("PUT $concrete 应为 405，实际 ${response.first}", 405, response.first)
+            // 路由表允许 PUT 的端点（/v1/memory）改用 PATCH 探针，仍验证「未登记方法一律 405」。
+            val method = if ("PUT" !in spec.methods) "PUT" else "PATCH"
+            val response = rawRequest(port, method, concrete, "{}")
+            assertEquals("$method $concrete 应为 405，实际 ${response.first}", 405, response.first)
         }
         assertEquals(200, request(port, "GET", "/v1/tasks/current").first)
     }
 
     @Test
-    fun `token rotation through the server manager rebuild invalidates the old token`() {
-        val port = freePort()
+    fun `server manager rebinds on port change and keeps zero auth`() {
+        val firstPort = freePort()
+        val secondPort = freePort()
         val runtime = FakeRuntime()
-        val controller = OpenApiController(runtime)
+        val controller = OpenApiController(runtime, edition = ApiEdition.STANDALONE)
         manager = OpenApiServerManager()
         auditRoot = File.createTempFile("aiou-api-rotate", "").also { it.delete(); it.mkdirs() }
-        val oldToken = "a".repeat(43)
-        val newToken = "b".repeat(43)
 
-        assertTrue(manager!!.apply(true, port, oldToken, controller, auditRoot))
-        assertEquals(200, request(port, "GET", "/v1/health", token = oldToken).first)
+        assertTrue(manager!!.apply(true, firstPort, controller, auditRoot))
+        assertEquals(200, request(firstPort, "GET", "/v1/health").first)
 
-        // 经生产链路 OpenApiServerManager.apply 轮换 Token（token 变化触发服务端重建）。
-        assertTrue(manager!!.apply(true, port, newToken, controller, auditRoot))
-        assertEquals(401, request(port, "GET", "/v1/health", token = oldToken).first)
-        assertEquals(200, request(port, "GET", "/v1/health", token = newToken).first)
+        // 端口变化触发服务端重建，新端口同样零鉴权。
+        assertTrue(manager!!.apply(true, secondPort, controller, auditRoot))
+        assertEquals(200, request(secondPort, "GET", "/v1/health").first)
+        val oldClosed = runCatching {
+            Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", firstPort), 200) }
+        }.isFailure
+        assertTrue(oldClosed)
     }
 
     @Test
     fun `disabled manager never listens and enabling binds then frees the port`() {
         val port = freePort()
         val runtime = FakeRuntime()
-        val controller = OpenApiController(runtime)
+        val controller = OpenApiController(runtime, edition = ApiEdition.STANDALONE)
         manager = OpenApiServerManager()
         auditRoot = File.createTempFile("aiou-api-manager", "").also { it.delete(); it.mkdirs() }
-        assertTrue(manager!!.apply(false, port, "t".repeat(43), controller, auditRoot))
+        assertTrue(manager!!.apply(false, port, controller, auditRoot))
         assertFalse(manager!!.isRunning())
         val refused = runCatching {
             Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", port), 200) }
         }.isFailure
         assertTrue(refused)
 
-        assertTrue(manager!!.apply(true, port, "t".repeat(43), controller, auditRoot))
+        assertTrue(manager!!.apply(true, port, controller, auditRoot))
         assertTrue(manager!!.isRunning())
         assertEquals(200, request(port, "GET", "/v1/health").first)
         manager!!.stop()
@@ -447,7 +876,18 @@ class OpenApiServerTest {
         assertEquals(200, request(port, "POST", "/v1/actions/launch", """{"package":"com.aiou.testapp"}""").first)
         assertEquals(200, request(port, "POST", "/v1/actions/back").first)
         assertEquals(200, request(port, "POST", "/v1/actions/home").first)
-        assertEquals(8, runtime.atomicCalls)
+        // duration_ms 上限与固件 kSwipeMsMax 一致：2500ms 属合法区间并原样下发，
+        // 5001ms 仍在 API 边界外被拒。
+        assertEquals(
+            200,
+            request(port, "POST", "/v1/actions/swipe", """{"x1":10,"y1":20,"x2":10,"y2":900,"duration_ms":2500}""").first,
+        )
+        assertEquals(2500, (runtime.actions.last() as AgentAction.Swipe).durationMs)
+        assertEquals(
+            400,
+            request(port, "POST", "/v1/actions/swipe", """{"x1":10,"y1":20,"x2":10,"y2":900,"duration_ms":5001}""").first,
+        )
+        assertEquals(9, runtime.atomicCalls)
         assertTrue(runtime.actions[3] is AgentAction.Type)
         val typed = runtime.actions[3] as AgentAction.Type
         assertEquals(500, typed.resolvedTargetX)
@@ -504,18 +944,16 @@ class OpenApiServerTest {
     }
 
     @Test
-    fun `oversized body is rejected and audit log never records the bearer token or body`() {
+    fun `oversized body is rejected and audit log never records the request body`() {
         val runtime = FakeRuntime()
-        val token = "secret-token-" + "x".repeat(44)
-        val (port, _) = startServer(runtime, token = token, maxBodyBytes = 64)
-        val response = request(port, "POST", "/v1/tasks", """{"goal":"${"a".repeat(200)}"}""", token = token)
+        val (port, _) = startServer(runtime, maxBodyBytes = 64)
+        val response = request(port, "POST", "/v1/tasks", """{"goal":"${"a".repeat(200)}"}""")
         assertEquals(413, response.first)
         val auditFile = File(auditRoot, ApiAuditLog.FILE_NAME)
         val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3)
         while (!auditFile.isFile && System.nanoTime() < deadline) Thread.sleep(10)
         val audit = auditFile.readText(Charsets.UTF_8)
         assertTrue(audit.contains("\"status\":413"))
-        assertFalse(audit.contains(token))
         assertFalse(audit.contains("aaaa"))
         assertTrue(audit.contains("tasks"))
     }
@@ -790,10 +1228,9 @@ class OpenApiServerTest {
             file.delete()
             File(file.parentFile, file.name + "-dir")
         }
-        val controller = OpenApiController(FakeRuntime())
+        val controller = OpenApiController(FakeRuntime(), edition = ApiEdition.STANDALONE)
         val created = OpenApiHttpServer(
             controller = controller,
-            tokenProvider = { "t".repeat(43) },
             auditLog = ApiAuditLog(auditRoot),
             rateLimiter = ApiRateLimiter(maxRequests = 1_000),
             serverSocketProvider = { FailingAcceptServerSocket() },
@@ -817,8 +1254,7 @@ class OpenApiServerTest {
         }
         val socket = ScriptedAcceptServerSocket()
         val created = OpenApiHttpServer(
-            controller = OpenApiController(FakeRuntime()),
-            tokenProvider = { "t".repeat(43) },
+            controller = OpenApiController(FakeRuntime(), edition = ApiEdition.STANDALONE),
             auditLog = ApiAuditLog(auditRoot),
             rateLimiter = ApiRateLimiter(maxRequests = 1_000),
             serverSocketProvider = { socket },

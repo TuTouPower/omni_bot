@@ -71,20 +71,29 @@ class OpenApiSkillContractTest {
             }
         }
         // 共享语义状态码必须齐全（含类型化 403 与方法不符 405）。
-        listOf("401", "403", "404", "405", "409", "413", "429", "Authorization: Bearer", "ask_user", "任务级 vs 原子级")
+        listOf("403", "404", "405", "409", "413", "429", "零鉴权", "无需 Authorization", "device_name", "ask_user", "任务级 vs 原子级")
             .forEach { fragment ->
                 assertTrue("Skill 缺少契约片段：$fragment", doc.contains(fragment))
             }
-        // 已删除的远程日志清空端点不得在契约中出现。
+        // 零鉴权后不得再出现 Bearer Token 前置要求与 401 语义。
+        assertFalse(doc.contains("Authorization: Bearer <token>"))
+        assertFalse(doc.contains("Bearer Token 鉴权"))
         assertFalse(doc.contains("/v1/runtime-logs/clear"))
-        assertFalse(doc.contains("DELETE /v1/runtime-logs"))
     }
 
     @Test
-    fun `skill never embeds a real bearer token`() {
+    fun `skill documents the DELETE method for clearing runtime logs`() {
         val doc = skillDoc()
-        val literal = Regex("""Bearer\s+(?!<token>|<HID Token>|\${'$'}TOKEN)([A-Za-z0-9_-]{32,})""")
+        assertTrue(doc.contains("DELETE /v1/runtime-logs"))
+    }
+
+    @Test
+    fun `skill documents zero auth discovery and never embeds a credential`() {
+        val doc = skillDoc()
+        val literal = Regex("""Bearer\s+([A-Za-z0-9_-]{32,})""")
         assertTrue(literal.find(doc) == null)
-        assertTrue(doc.contains("OMNI_BOT_API_TOKEN"))
+        assertTrue(doc.contains("零鉴权"))
+        assertTrue(doc.contains("_aiou._tcp"))
+        assertTrue(doc.contains("/v1/device"))
     }
 }

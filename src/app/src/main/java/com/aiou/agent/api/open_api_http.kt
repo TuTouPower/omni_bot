@@ -9,7 +9,6 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
-import java.security.MessageDigest
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.BlockingQueue
 import java.util.concurrent.ExecutorService
@@ -20,15 +19,18 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 应用内置极简 HTTP/1.1 服务：只支持每个连接一次请求，强制 Bearer 鉴权、
- * 请求体上限、固定窗口限流与 JSONL 审计；绝不记录 Token 或请求体。
+ * 应用内置极简 HTTP/1.1 服务：只支持每个连接一次请求。
+ * 「电脑控制」开启后局域网内零鉴权（不校验 `Authorization`，无头或任意头均放行），
+ * 边界控制收敛为请求体上限、按来源固定窗口限流、单机执行互斥与不含请求体的 JSONL 审计；
+ * 急停路由豁免入站限流。
  */
 internal class OpenApiHttpServer(
     private val controller: OpenApiController,
-    private val tokenProvider: () -> String,
     private val auditLog: ApiAuditLog,
     private val rateLimiter: ApiRateLimiter = ApiRateLimiter(),
     private val maxBodyBytes: Int = DEFAULT_MAX_BODY_BYTES,
+    /** 备份导入有独立请求体上限：完整加密备份可达十余 MiB，普通端点仍受 64 KiB 约束。 */
+    private val importMaxBodyBytes: Int = DEFAULT_MAX_IMPORT_BODY_BYTES,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val maxWorkers: Int = DEFAULT_MAX_WORKERS,
     private val maxQueuedConnections: Int = DEFAULT_MAX_QUEUED_CONNECTIONS,
@@ -51,16 +53,18 @@ internal class OpenApiHttpServer(
 
     fun isRunning(): Boolean = running.get()
 
-    fun start(port: Int, bindAddress: String = "0.0.0.0"): Boolean {
+    fun start(port: Int, bindAddress: String = "0.0.0.0", reservedSocket: ServerSocket? = null): Boolean {
         synchronized(lock) {
             if (running.get()) return true
             return try {
-                val socket = serverSocketProvider()
-                socket.reuseAddress = true
-                socket.bind(InetSocketAddress(InetAddress.getByName(bindAddress), port), DEFAULT_BACKLOG)
+                val socket = reservedSocket ?: serverSocketProvider().also { serverSocket = it }
+                serverSocket = socket
+                if (reservedSocket == null) {
+                    socket.reuseAddress = true
+                    socket.bind(InetSocketAddress(InetAddress.getByName(bindAddress), port), DEFAULT_BACKLOG)
+                }
                 socket.soTimeout = ACCEPT_TIMEOUT_MS
                 val pool = buildWorkerPool()
-                serverSocket = socket
                 executor = pool
                 boundPort = socket.localPort
                 running.set(true)
@@ -206,6 +210,7 @@ internal class OpenApiHttpServer(
         var method = ""
         var path = ""
         var requestBytes = 0
+        var afterSend: (() -> Unit)? = null
         var response: ApiHttpResponse = ApiHttpResponse.error(400, "请求解析失败")
         try {
             client.soTimeout = clientTimeoutMs
@@ -223,15 +228,16 @@ internal class OpenApiHttpServer(
                     val rawTarget = parts[1]
                     path = rawTarget.substringBefore('?')
                     val headers = readHeaders(input)
-                    val authFailure = authenticateHeaders(headers, client.inetAddress?.hostAddress.orEmpty())
-                    if (authFailure != null) {
-                        response = authFailure
+                    val inboundFailure = inboundGuard(method, path, client.inetAddress?.hostAddress.orEmpty())
+                    if (inboundFailure != null) {
+                        response = inboundFailure
                     } else {
                         val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
                         requestBytes = contentLength
+                        val bodyLimit = if (path == BACKUP_IMPORT_PATH) importMaxBodyBytes else maxBodyBytes
                         when {
                             headers["transfer-encoding"] != null -> response = ApiHttpResponse.error(400, "不支持分块请求体")
-                            contentLength < 0 || contentLength > maxBodyBytes ->
+                            contentLength < 0 || contentLength > bodyLimit ->
                                 response = ApiHttpResponse.error(413, "请求体超出上限")
                             else -> {
                                 val body = readBody(input, contentLength)
@@ -247,6 +253,7 @@ internal class OpenApiHttpServer(
                                         remoteAddress = client.inetAddress?.hostAddress.orEmpty(),
                                     )
                                     response = controller.handle(request)
+                                    afterSend = response.afterSend
                                 }
                             }
                         }
@@ -258,6 +265,8 @@ internal class OpenApiHttpServer(
             response = ApiHttpResponse.error(400, "连接处理失败")
         } finally {
             runCatching { client.close() }
+            // 请求已提交的配置在本连接结束后生效，客户端中途断开也不跳过同步。
+            afterSend?.let { action -> runCatching(action) }
             auditLog.append(
                 remoteAddress = client.inetAddress?.hostAddress.orEmpty(),
                 method = method,
@@ -269,19 +278,14 @@ internal class OpenApiHttpServer(
         }
     }
 
-    private fun authenticateHeaders(headers: Map<String, String>, remoteAddress: String): ApiHttpResponse? {
+    /**
+     * 入站门禁：零鉴权下不再校验 `Authorization`，只保留按来源限流；
+     * 急停路由豁免限流，确保配额耗尽时仍可立即停止。
+     */
+    private fun inboundGuard(method: String, path: String, remoteAddress: String): ApiHttpResponse? {
+        if (ApiRateLimiter.isEmergencyStopPath(method, path)) return null
         if (!rateLimiter.allow(remoteAddress)) {
             return ApiHttpResponse.error(429, "请求过于频繁，请稍后重试")
-        }
-        val token = tokenProvider()
-        if (token.isBlank()) return ApiHttpResponse.error(401, "开放 API 未就绪")
-        val header = headers["authorization"].orEmpty()
-        if (!header.startsWith("Bearer ", ignoreCase = true)) {
-            return ApiHttpResponse.error(401, "缺少 Authorization: Bearer <token>")
-        }
-        val provided = header.substring(7).trim()
-        if (provided.isEmpty() || !MessageDigest.isEqual(provided.toByteArray(), token.toByteArray())) {
-            return ApiHttpResponse.error(401, "Bearer Token 无效")
         }
         return null
     }
@@ -350,7 +354,6 @@ internal class OpenApiHttpServer(
             append("Connection: close\r\n")
             append("Cache-Control: no-store\r\n")
             append("X-Content-Type-Options: nosniff\r\n")
-            if (response.status == 401) append("WWW-Authenticate: Bearer\r\n")
             append("\r\n")
         }
         output.write(header.toByteArray(Charsets.UTF_8))
@@ -359,7 +362,20 @@ internal class OpenApiHttpServer(
     }
 
     companion object {
+        fun reservePort(port: Int): ServerSocket {
+            val socket = ServerSocket()
+            try {
+                socket.reuseAddress = true
+                socket.bind(InetSocketAddress(port), DEFAULT_BACKLOG)
+                return socket
+            } catch (error: Exception) {
+                runCatching { socket.close() }
+                throw error
+            }
+        }
         const val DEFAULT_MAX_BODY_BYTES = 64 * 1024
+        const val DEFAULT_MAX_IMPORT_BODY_BYTES = 16 * 1024 * 1024 + 64 * 1024
+        const val BACKUP_IMPORT_PATH = "/v1/backup/import"
         const val DEFAULT_MAX_WORKERS = 4
         const val DEFAULT_MAX_QUEUED_CONNECTIONS = 8
         const val DEFAULT_CLIENT_TIMEOUT_MS = 5_000
@@ -375,13 +391,13 @@ internal class OpenApiHttpServer(
     }
 }
 
-/** 端口监听生命周期：配置关闭时绝不占用端口。 */
+/** 端口监听生命周期：电脑控制关闭时绝不占用端口。 */
 internal class OpenApiServerManager(
-    private val auditLog: (() -> ApiAuditLog)? = null,
+    private val auditLog: (() -> ApiAuditLog?)? = null,
 ) {
     private val lock = Any()
     private var server: OpenApiHttpServer? = null
-    private var activeToken: String = ""
+    private var activePort: Int = 0
 
     fun isRunning(): Boolean = synchronized(lock) { server?.isRunning() == true }
 
@@ -390,33 +406,35 @@ internal class OpenApiServerManager(
     fun apply(
         enabled: Boolean,
         port: Int,
-        token: String,
         controller: OpenApiController?,
         auditRoot: java.io.File?,
+        reservedSocket: ServerSocket? = null,
     ): Boolean = synchronized(lock) {
         val existing = server
         if (!enabled) {
+            reservedSocket?.close()
             existing?.stop()
             server = null
-            activeToken = ""
+            activePort = 0
             return true
         }
-        if (controller == null) return false
-        if (existing != null && existing.isRunning() && activeToken == token && existing.boundPort == port) {
+        if (controller == null) {
+            reservedSocket?.close()
+            return false
+        }
+        if (existing != null && existing.isRunning() && activePort == port) {
+            reservedSocket?.close()
             return true
         }
-        existing?.stop()
-        server = null
-        activeToken = ""
         val created = OpenApiHttpServer(
             controller = controller,
-            tokenProvider = { token },
             auditLog = auditLog?.invoke() ?: ApiAuditLog(auditRoot),
         )
-        val started = created.start(port)
+        val started = created.start(port, reservedSocket = reservedSocket)
         if (started) {
             server = created
-            activeToken = token
+            activePort = port
+            existing?.stop()
         }
         started
     }
@@ -424,6 +442,6 @@ internal class OpenApiServerManager(
     fun stop() = synchronized(lock) {
         server?.stop()
         server = null
-        activeToken = ""
+        activePort = 0
     }
 }

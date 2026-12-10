@@ -34,6 +34,9 @@ internal object OpenApiEndpoints {
         return lower.startsWith("rmnet") ||
             lower.startsWith("ccmni") ||
             lower.startsWith("wwan") ||
+            lower.startsWith("tun") ||
+            lower.startsWith("tap") ||
+            lower.startsWith("ppp") ||
             lower.startsWith("usb") ||
             lower.startsWith("bt-") ||
             lower == "bt-pan" ||

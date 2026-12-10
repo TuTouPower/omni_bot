@@ -344,6 +344,48 @@ class VoiceDialogCoordinatorTest {
     }
 
     @Test
+    fun `manual API wait receives only the BLE capture started in its own turn`() {
+        val voiceControl = FakeVoiceControl()
+        val scheduler = ManualScheduler()
+        val tracker = com.aiou.agent.agent.VoiceTranscriptTracker()
+        val transcriptions = mutableListOf<String>()
+        val coordinator = VoiceDialogCoordinator(
+            speech = SpeechCoordinator(
+                engine = FakeTts(), mute = voiceControl,
+                feedback = object : VoiceFeedback { override fun notify(message: String) = Unit },
+                scheduleAfter = scheduler::schedule,
+            ),
+            voiceControl = voiceControl,
+            transcribePcm = { _, _ ->
+                val text = "打开设置"
+                transcriptions += text
+                AsrResult.Success(text)
+            },
+            runGoal = { RunResult(LocalAgentRuntime.STATUS_FINISHED, 1) },
+            onHardStop = {},
+            asrExecutor = { it.run() },
+            taskExecutor = { it.run() },
+            scheduleFollowUpTimeout = scheduler::schedule,
+            onTranscript = tracker::record,
+        )
+        val audio = ByteArray(10) { 0x11 }
+        coordinator.onBleAudioPacket(buildPacket(BleVoiceGatt.FLAG_START, 0))
+        coordinator.onBleAudioPacket(buildPacket(BleVoiceGatt.FLAG_DATA, 1, audio))
+        val captured = tracker.awaitNext(1_000) { started ->
+            if (!coordinator.openManualVoiceListen(started)) return@awaitNext false
+            coordinator.onBleAudioPacket(buildPacket(BleVoiceGatt.FLAG_END, 2))
+            assertTrue(transcriptions.isEmpty())
+            coordinator.onBleAudioPacket(buildPacket(BleVoiceGatt.FLAG_START, 0))
+            coordinator.onBleAudioPacket(buildPacket(BleVoiceGatt.FLAG_DATA, 1, audio))
+            coordinator.onBleAudioPacket(buildPacket(BleVoiceGatt.FLAG_END, 2))
+            true
+        }
+        assertEquals("打开设置", captured?.text)
+        assertEquals(captured, tracker.latest())
+        assertEquals(listOf("打开设置"), transcriptions)
+    }
+
+    @Test
     fun `ask_user preserves multi-turn context across 2-3 turns, enforces max turns, and opens follow-up after 220ms tail guard`() {
         val tts = FakeTts()
         val voiceControl = FakeVoiceControl()

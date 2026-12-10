@@ -172,7 +172,8 @@ int main(int argc, char **argv) {
   }
 
   if (scenario == "hold_interrupted_by_disconnect") {
-    testConnect(authPrefix() + "1 hold 4000 5000 5000\n", 120);
+    // Close is relative: setup() now spends the MAC advertising backoff first.
+    testConnect(authPrefix() + "1 hold 4000 5000 5000\n", firmware_test::clock_ms + 120);
     pumpLoop();
     loop();
     printResults();
@@ -180,7 +181,7 @@ int main(int argc, char **argv) {
   }
 
   if (scenario == "swipe_interrupted_by_disconnect") {
-    testConnect(authPrefix() + "1 swipe 100 200 10000 12000 2000\n", 250);
+    testConnect(authPrefix() + "1 swipe 100 200 10000 12000 2000\n", firmware_test::clock_ms + 250);
     pumpLoop();
     loop();
     printResults();
@@ -252,6 +253,8 @@ int main(int argc, char **argv) {
     std::string cmd = "1 swipe 0 0 1000 0 2000\n";
     if (scenario == "swipe_zero_distance") cmd = "1 swipe 500 500 500 500 300\n";
     else if (scenario == "swipe_min_duration") cmd = "1 swipe 0 0 100 0 100\n";
+    else if (scenario == "swipe_max_duration") cmd = "1 swipe 0 0 1000 0 5000\n";
+    else if (scenario == "swipe_over_max_duration") cmd = "1 swipe 0 0 1000 0 5001\n";
     else if (scenario == "swipe_far_max_duration") cmd = "1 swipe 0 0 32767 0 2000\n";
     else if (scenario == "swipe_far_min_duration") cmd = "1 swipe 0 0 32767 0 100\n";
     else if (scenario == "swipe_short_distance_long_duration") cmd = "1 swipe 0 0 10 0 1500\n";

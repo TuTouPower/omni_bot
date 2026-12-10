@@ -7,6 +7,8 @@ from secrets import token_hex
 
 import pytest
 
+from firmware_harness import copy_firmware_sketch
+
 ROOT = Path(__file__).resolve().parents[2]
 HEADER_DIR = ROOT / "src" / "firmware" / "hid_bridge"
 PROBE = Path(__file__).with_name("dual_mode_probe.cpp")
@@ -91,23 +93,11 @@ def dual_touch_probe(tmp_path_factory):
     assert compiler is not None, "firmware host tests require a C++20 compiler"
 
     directory = tmp_path_factory.mktemp("hid_ble_touch")
-    for filename in (
-        "hid_bridge.ino",
-        "abs_mouse.h",
-        "audio.h",
-        "protocol.h",
-        "routing.h",
-        "control_session.h",
-        "ble_hid.h",
-        "dual_hid.h",
-        "gatt_control.h",
-        "ota_session.h",
-        "ota_service.h",
-        "pairing_window.h",
-    ):
-        shutil.copyfile(HEADER_DIR / filename, directory / filename)
+    # The sketch plus its own headers are staged from hid_bridge.ino's includes;
+    # only harness-owned stubs are written below.
+    copy_firmware_sketch(directory)
     stubs_dir = Path(__file__).with_name("firmware_stubs")
-    for ota_stub in ("esp_ota_ops.h", "esp_system.h"):
+    for ota_stub in ("esp_ota_ops.h", "esp_system.h", "esp_mac.h"):
         shutil.copyfile(stubs_dir / ota_stub, directory / ota_stub)
     (directory / "Preferences.h").write_text('#include "arduino_stubs.h"\n')
     (directory / "freertos").mkdir()

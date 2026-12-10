@@ -20,6 +20,11 @@ extern WiFiClient client;
 extern WiFiClient candidate;
 extern void setup();
 extern void loop();
+#ifdef AIOU_HOST_TEST
+extern bool testPointerHeld();
+#else
+bool testPointerHeld() { return false; }
+#endif
 
 namespace {
 
@@ -67,6 +72,7 @@ void resetLogs() {
   test_mouse_moves.clear();
   test_mouse_events.clear();
   test_mouse_wheels.clear();
+  Serial.testReset();
 }
 
 void initUsbAbs() {
@@ -90,6 +96,32 @@ void pump() {
   for (int i = 0; i < 200000; i++) {
     loop();
     if (client.testPending() == 0) break;
+  }
+}
+
+void pumpUsb() {
+  for (int i = 0; i < 200000; i++) {
+    loop();
+    if (Serial.available() <= 0) break;
+  }
+}
+
+void printUsbReplies() {
+  const std::string output = Serial.testOutput();
+  std::size_t begin = 0;
+  while (begin < output.size()) {
+    const std::size_t end = output.find('\n', begin);
+    const std::string line =
+        output.substr(begin, end == std::string::npos ? std::string::npos : end - begin);
+    std::printf("usbreply=%s\n", line.c_str());
+    if (end == std::string::npos) break;
+    begin = end + 1;
+  }
+}
+
+void printUsbReports() {
+  for (const TestHidReport &report : test_hid_reports) {
+    std::printf("usbreport=%d:%s\n", report.id, hex(report.data).c_str());
   }
 }
 
@@ -496,6 +528,117 @@ int main(int argc, char **argv) {
       const std::string msg(entry.second.begin(), entry.second.end());
       std::printf("gatt=%s|%s\n", entry.first == kOtaNotifyUuid ? "ota" : "ctrl", msg.c_str());
     }
+  } else if (scenario == "usb_cdc_session_and_framing") {
+    initUsbAbs();
+    // The physical cable is the trust boundary, but commands still need the
+    // numbered `hello` handshake before any HID action runs.
+    Serial.testFeed("1 ping\n");
+    pumpUsb();
+    pumpUsb();
+    Serial.testFeed("hello " + std::string(HID_TOKEN) + "\n");
+    // One request split across two USB packets.
+    Serial.testFeed("2 pi");
+    pumpUsb();
+    Serial.testFeed("ng\n");
+    pumpUsb();
+    // Two complete requests coalesced into a single USB packet.
+    Serial.testFeed("3 status\n4 tap 100 200\n");
+    pumpUsb();
+    // `in_mode` path guard shares the same `runCommand` as GATT/TCP.
+    Serial.testFeed("5 in_mode usb_abs tap 300 400\n");
+    pumpUsb();
+    Serial.testFeed("6 in_mode ble_rel click\n");
+    pumpUsb();
+    printUsbReplies();
+    printUsbReports();
+    std::printf("held=%d\n", testPointerHeld() ? 1 : 0);
+  } else if (scenario == "usb_cdc_overlong_rejected") {
+    initUsbAbs();
+    Serial.testFeed("hello " + std::string(HID_TOKEN) + "\n");
+    pumpUsb();
+    Serial.testFeed("7 tap 1 2" + std::string(600, 'x') + "\n");
+    pumpUsb();
+    Serial.testFeed("8 ping\n");
+    pumpUsb();
+    printUsbReplies();
+    printUsbReports();
+  } else if (scenario == "usb_cdc_reset_interrupts_gesture") {
+    initUsbAbs();
+    Serial.testFeed("hello " + std::string(HID_TOKEN) + "\n");
+    pumpUsb();
+    // The reset bytes stay queued while the swipe waits, so the in-gesture
+    // control pump must consume and honour them without a second loop turn.
+    Serial.testFeed("1 swipe 100 200 9000 10000 1200\n2 reset\n");
+    pumpUsb();
+    pumpUsb();
+    printUsbReplies();
+    printUsbReports();
+    std::printf("held=%d\n", testPointerHeld() ? 1 : 0);
+  } else if (scenario == "usb_cdc_hello_during_gesture") {
+    initUsbAbs();
+    Serial.testFeed("hello " + std::string(HID_TOKEN) + "\n");
+    pumpUsb();
+    // An authenticated host re-sends `hello` while a swipe is in flight. The
+    // in-gesture control pump must answer it (`ok hello`) and still release the
+    // held pointer, mirroring the idle `handleUsbLine()` ordering.
+    Serial.testFeed("1 swipe 100 200 9000 10000 1200\nhello " + std::string(HID_TOKEN) + "\n");
+    pumpUsb();
+    pumpUsb();
+    printUsbReplies();
+    printUsbReports();
+    std::printf("held=%d\n", testPointerHeld() ? 1 : 0);
+  } else if (scenario == "usb_cdc_detach_releases_and_deauths") {
+    initUsbAbs();
+    Serial.testFeed("hello " + std::string(HID_TOKEN) + "\n1 press\n");
+    pumpUsb();
+    const bool heldWhileWired = testPointerHeld();
+    firmware_test::usb_mounted = false;
+    loop();
+    const bool heldAfterUnplug = testPointerHeld();
+    firmware_test::usb_mounted = true;
+    loop();
+    loop();
+    // A fresh cable session must not inherit the previous host's authentication.
+    Serial.testFeed("2 ping\n");
+    pumpUsb();
+    printUsbReplies();
+    printUsbReports();
+    std::printf("held_wired=%d\n", heldWhileWired ? 1 : 0);
+    std::printf("held_unplug=%d\n", heldAfterUnplug ? 1 : 0);
+    std::printf("adv=%d\n", firmware_ble_stub::advertising ? 1 : 0);
+  } else if (scenario == "usb_cdc_wake_commands") {
+    initUsbAbs();
+    // wake 指令必须与 BLE 同源：本机镜像 ENABLE_VOICE=0，两个指令都必须得到
+    // `err voice unavailable`（而不是落到指针指令表的 `err unknown command`），
+    // 且后续普通指令仍照常执行。
+    Serial.testFeed("hello " + std::string(HID_TOKEN) + "\n1 wake_list\n2 wake_set hiandy\n3 ping\n");
+    pumpUsb();
+    printUsbReplies();
+    printUsbReports();
+  } else if (scenario == "usb_cdc_adv_silence_and_restore") {
+    firmware_test::usb_mounted = false;
+    firmware_test::usb_suspended = false;
+    firmware_ble_stub::reset();
+    Preferences::clearAll();
+    {
+      Preferences prefs;
+      prefs.begin("ble_hid", false);
+      prefs.putString("phone", "aa:bb:cc:dd:ee:01");
+    }
+    setup();
+    loop();
+    const bool advBleOnly = firmware_ble_stub::advertising;
+    firmware_test::usb_mounted = true;
+    loop();
+    const bool advWhileWired = firmware_ble_stub::advertising;
+    firmware_test::usb_mounted = false;
+    firmware_test::clock_ms += 300;
+    loop();
+    loop();
+    const bool advAfterUnplug = firmware_ble_stub::advertising;
+    std::printf("adv_ble_only=%d\n", advBleOnly ? 1 : 0);
+    std::printf("adv_wired=%d\n", advWhileWired ? 1 : 0);
+    std::printf("adv_unplug=%d\n", advAfterUnplug ? 1 : 0);
   } else {
     std::fprintf(stderr, "unknown scenario\n");
     return 2;

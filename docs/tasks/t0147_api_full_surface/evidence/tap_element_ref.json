@@ -1,0 +1,2 @@
+{"ok":false,"action":"tap","detail":"风险拦截：禁止对助手自身界面执行原子操作","text_committed":false,"error_code":"RISK_BLOCKED","target":"@1","ref":"@1","label":"欧宝 · 电脑控制端","matched_by":"ref"}
+status=403

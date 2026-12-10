@@ -574,6 +574,79 @@ class OtaSettingsUiTest {
     }
 
     @Test
+    fun `one click upgrade proceeds without hid token in passwordless session`() {
+        AgentSettingsActivity.secretStoreFactory = { MemorySecrets() }
+        val bundled = makeEsp32S3Binary(2048, version = "0.5.0")
+        val sha = sha256Hex(bundled)
+        StandaloneAgentHost.installTestBundledFirmware(
+            bundledManifestJson("0.5.0", bundled.size, sha),
+            bundled,
+        )
+        installFakePeripheral("0.4.0")
+        val requestedTokens = java.util.Collections.synchronizedList(mutableListOf<String?>())
+        StandaloneAgentHost.installTestOtaTransport { _, token ->
+            requestedTokens.add(token)
+            object : OtaTransport {
+                var reconnected = false
+                var expectedTotal = 0
+                var pending = 0
+                var rxTotal = 0
+                val acks = java.util.concurrent.LinkedBlockingQueue<String>()
+
+                override fun isConnected(): Boolean = true
+                override fun maxChunkPayloadBytes(): Int = 496
+                override fun sendControl(command: String): String = when {
+                    command == "ota_info" && !reconnected ->
+                        """{"version":"0.4.0","slot":"app0","next_slot":"app1","state":"valid","max_bytes":3145728,"rollback_possible":false,"rollback_detected":false,"last_invalid":null,"running_sha256":""}"""
+                    command == "ota_info" && reconnected ->
+                        """{"version":"0.5.0","slot":"app1","next_slot":"app0","state":"valid","max_bytes":3145728,"rollback_possible":true,"rollback_detected":false,"last_invalid":null,"running_sha256":"$sha"}"""
+                    command.startsWith("ota_begin ") -> {
+                        expectedTotal = command.split(' ')[1].toInt()
+                        """{"slot":"app1","chunk_max":496,"window_bytes":960}"""
+                    }
+                    command == "ota_end" -> """{"slot":"app1","reboot":true}"""
+                    else -> "ok"
+                }
+
+                override fun writeDataChunk(packet: ByteArray, withResponse: Boolean) {
+                    val payloadLen = packet.size - 4
+                    rxTotal += payloadLen
+                    pending += payloadLen
+                    if (rxTotal == expectedTotal || pending >= 960 || withResponse) {
+                        pending = 0
+                        acks.offer("ack $rxTotal")
+                    }
+                }
+
+                override fun flushAck(expectedTotal: Int, windowAckExpected: Boolean, timeoutMs: Long): String =
+                    acks.poll(timeoutMs, TimeUnit.MILLISECONDS) ?: throw HidLinkException("timeout")
+
+                override fun waitRebootAndReconnect(timeoutMs: Long): Boolean {
+                    reconnected = true
+                    return true
+                }
+            }
+        }
+
+        val controller = Robolectric.buildActivity(AgentSettingsActivity::class.java).setup()
+        val activity = controller.get()
+        // 免口令会话：口令输入框保持为空，按钮不得再以「请先填写外设鉴权口令」早退。
+        assertEquals("", activity.findViewById<EditText>(R.id.etHidToken).text.toString())
+        activity.findViewById<Button>(R.id.btnOneClickOta).performClick()
+
+        val progressText = activity.findViewById<TextView>(R.id.tvOtaProgress)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline && !progressText.text.toString().contains("升级成功")) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertTrue("免口令必须能发起一键升级，实际为：${progressText.text}", progressText.text.toString().contains("升级成功"))
+        assertFalse(progressText.text.toString().contains("请先填写外设鉴权口令"))
+        assertEquals("免口令会话以空串透传，下游回退裸 hello", listOf(""), requestedTokens)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
     fun `one click refuses corrupted bundled asset before any ota_begin is sent`() {
         AgentSettingsActivity.secretStoreFactory = { MemorySecrets() }
         val bundled = makeEsp32S3Binary(2048, version = "0.5.0")
@@ -615,37 +688,6 @@ class OtaSettingsUiTest {
         assertTrue(progressText.text.toString().contains("SHA-256"))
         assertFalse(transportCreated)
         assertTrue(commands.none { it.startsWith("ota_begin ") })
-        controller.pause().stop().destroy()
-    }
-
-    @Test
-    fun `startOta button shows token error on tvOtaProgress when no token is provided`() {
-        AgentSettingsActivity.secretStoreFactory = { MemorySecrets() }
-        val fakeClient = BleHidClient(object : HidTransport {
-            override fun write(line: String): String = "ok hello"
-            override fun state(): LinkState = LinkState.CONNECTED
-            override fun close() = Unit
-        }, "tok").apply { connect() }
-        StandaloneAgentHost.installTestPeripheral(
-            client = fakeClient,
-            snapshot = PeripheralStatusSnapshot(
-                connected = true,
-                fwVersion = "0.4.0",
-                otaSlot = "app0",
-                otaState = "valid",
-            ),
-        )
-        val bytes = makeEsp32S3Binary(1024, version = "0.4.1")
-        assertTrue(
-            StandaloneAgentHost.selectOtaFirmware("fw.bin", java.io.ByteArrayInputStream(bytes)).isSuccess
-        )
-        val controller = Robolectric.buildActivity(AgentSettingsActivity::class.java).setup()
-        val activity = controller.get()
-        activity.findViewById<EditText>(R.id.etHidToken).setText("")
-        activity.findViewById<Button>(R.id.btnStartOta).performClick()
-        assertTrue(
-            activity.findViewById<TextView>(R.id.tvOtaProgress).text.toString().contains("HID Token")
-        )
         controller.pause().stop().destroy()
     }
 

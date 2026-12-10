@@ -1,0 +1,19 @@
+{
+  "tid": "t0147",
+  "attempt": 1,
+  "execution_id": "6b868e84dfcb4fbcaf7897f6c0c084f2",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0147_api_full_surface",
+  "base_sha": "95f50b56dc3386e92919892787290da21c88281b",
+  "spec_source_sha": "7f4aad826040f00fa6d517f6314f3ca6425731cf",
+  "tests": "接管复验全量 `test_cmd` exit 0：Python 467 passed；`--no-build-cache` 强制执行 JVM 单测 bridge 704 / standalone 691 / testapp 19 全绿；lint、双变体 assemble 与 packageBridgeRelease 通过；模板 contract 416 passed、1 skipped。",
+  "blackbox": "复核已归档真机证据（`evidence/`，AC-0008 trust_prior）：截图直拉解码、查询、备份往返及陈旧签名回执齐备。最终候选 APK 实机复测、外设物理点击、真人语音、现场停服恢复与受保护画面补验登记至 `t0157`，本轮未重操作真机。",
+  "review": "Round 2 双审 PASS。code 前轮 13 条 12 条消除、`t0147_code_f0007` 残留 minor 子项与新 minor `t0147_code_f0014` 遗留登记 `t0158`；test 前轮 6 条全消除、零新 finding。",
+  "review_scope": "7bf4c97eb17eb05c",
+  "follow_up_tasks": [
+    "t0157",
+    "t0158"
+  ],
+  "findings": []
+}

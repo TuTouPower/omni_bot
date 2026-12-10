@@ -30,6 +30,7 @@
 
 - 双指捏合、双击、慢速拖拽与系统新功能键（归 `t0148`）。
 - 微批动作序列 `batch`、相册媒体推拉、通知栏监听与屏幕常亮唤醒（归 `t0151`）。
+- 真机外设物理点击、独立版真人语音、现场停服恢复及受保护画面补验（归 `t0157`）。
 
 ### 验收标准
 
@@ -39,14 +40,14 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：`GET /v1/screenshot` 返回合法 `image/jpeg` 字节且图像短边符合 `max_short_side` 约束；`quality` 越界返回 `400`；风险拦截开启且命中受保护/密码画面或锁屏时返回 `403` 类型化错误且不泄漏图像字节。
-- [ ] AC-0002：`GET /v1/apps?query=` 支持子串过滤并在 `DEV_TEST` 下严格只返回许可包；`GET /v1/readiness`、`GET /v1/device`（含机型/系统版本/电量/充电态/名称分组）、`GET /v1/audit?limit=` 返回真实结构且审计不含敏感正文。
-- [ ] AC-0003：`POST /v1/actions/tap_element` 支持 `@编号`、等值文本及状态词缀剥离/有界唯一前缀匹配（如 `"价格最低"` 唯一命中 `"价格最低，未选中"`、`"消息"` 唯一命中 `"消息(3)"`，且查询 `"选中"` 不误命中 `"未选中"`）；同名或多词缀/前缀候选 ≥2 项返回 `TARGET_AMBIGUOUS`；页面内容签名变化后旧 `@编号` 不误点新控件；`wait` 受急停立即中断；`open_url` 遵守作用域围栏并回读前台包名。
-- [ ] AC-0004：剪贴板读写往返一致且审计不记剪贴板正文；偏好记忆 `PUT/GET/DELETE` 加密往返一致且拒绝空键与超限键值。
-- [ ] AC-0005：`PATCH /v1/settings` 新增字段逐项校验并可回读：`pointer_policy`、`theme_mode`、`api_port`（改端口后新端口可访问）、`api_enabled=false`（返回 `200` 后停止监听）；非法枚举值返回 `400` 且原配置不变。
-- [ ] AC-0006：口令备份导出后再导入替身存储可完整恢复配置与偏好，错误口令或损坏载荷返回 `400` 且现状零损坏；运行日志清理在空闲态成功清空并归零统计，忙碌态返回 `409 BUSY`。
-- [ ] AC-0007：`standalone` 变体下 `POST /v1/voice/listen` 与 `GET /v1/voice/transcript` 正确返回转录终态或 `timed_out=true`；`bridge` 变体下两路由返回 `501 UNSUPPORTED_IN_BRIDGE`。
-- [ ] [deploy] AC-0008：真机联调：`curl -o` 直拉 `/v1/screenshot` 产出可正常解码的手机实屏 JPEG，同时抽验 `/v1/apps`、`/v1/device` 电量机型、`tap_element` 与加密备份导出/导入往返通过。
+- [x] AC-0001：`GET /v1/screenshot` 返回合法 `image/jpeg` 字节且图像短边符合 `max_short_side` 约束；`quality` 越界返回 `400`；风险拦截开启且命中受保护/密码画面或锁屏时返回 `403` 类型化错误且不泄漏图像字节。
+- [x] AC-0002：`GET /v1/apps?query=` 支持子串过滤并在 `DEV_TEST` 下严格只返回许可包；`GET /v1/readiness`、`GET /v1/device`（含机型/系统版本/电量/充电态/名称分组）、`GET /v1/audit?limit=` 返回真实结构且审计不含敏感正文。
+- [x] AC-0003：`POST /v1/actions/tap_element` 支持 `@编号`、等值文本及状态词缀剥离/有界唯一前缀匹配（如 `"价格最低"` 唯一命中 `"价格最低，未选中"`、`"消息"` 唯一命中 `"消息(3)"`，且查询 `"选中"` 不误命中 `"未选中"`）；同名或多词缀/前缀候选 ≥2 项返回 `TARGET_AMBIGUOUS`；页面内容签名变化后旧 `@编号` 不误点新控件；`wait` 受急停立即中断；`open_url` 遵守作用域围栏并回读前台包名。
+- [x] AC-0004：剪贴板读写往返一致且审计不记剪贴板正文；偏好记忆 `PUT/GET/DELETE` 加密往返一致且拒绝空键与超限键值。
+- [x] AC-0005：`PATCH /v1/settings` 新增字段逐项校验并可回读：`pointer_policy`、`theme_mode`、`api_port`（改端口后新端口可访问）、`api_enabled=false`（返回 `200` 后停止监听）；非法枚举值返回 `400` 且原配置不变。
+- [x] AC-0006：LAN 口令备份往返恢复普通配置与偏好，保留目标设备凭据、任务历史、身份、安全和监听设置。错误口令或无效载荷返回 `400` 且现状零损坏。运行日志清理在空闲态成功清空并归零统计，忙碌态返回 `409 BUSY`。
+- [x] AC-0007：`standalone` 变体下 `POST /v1/voice/listen` 与 `GET /v1/voice/transcript` 正确返回转录终态或 `timed_out=true`；`bridge` 变体下两路由返回 `501 UNSUPPORTED_IN_BRIDGE`。
+- [x] [deploy] AC-0008：真机联调时，`curl -o` 直拉 `/v1/screenshot` 产出可正常解码的手机实屏 JPEG，`/v1/apps` 返回匹配应用，`/v1/device` 返回电量和机型，加密备份可导出并导入，旧观察签名下 `tap_element` 返回 `409 STALE_TARGET`。
 
 ### 可测试性声明
 

@@ -47,6 +47,11 @@ inline std::string control_value;
 inline std::vector<std::string> control_replies;
 inline std::vector<std::string> status_notifications;
 inline std::vector<std::string> advertised_service_uuids;
+inline std::string advertised_name;
+inline std::string begin_name;
+inline bool begun = false;
+inline int tx_power_dbm = 127;
+inline bool advertised_tx_power = false;
 inline std::vector<std::vector<uint8_t>> voice_packets;
 inline std::vector<std::array<uint8_t, 5>> mouse_reports;
 inline std::function<void(BLEServer, const BLEConnInfo&)> connected;
@@ -213,6 +218,8 @@ struct BLESecurity {
 struct BLEAdvertising {
     void setAppearance(int value) { ble_sdk::appearance = value; }
     void addServiceUUID(const BLEUUID& uuid) { ble_sdk::advertised_service_uuids.push_back(uuid.value); }
+    void setName(const char* name) { ble_sdk::advertised_name = name ? name : ""; }
+    void setTxPower(bool include) { ble_sdk::advertised_tx_power = include; }
     void setScanResponse(bool) {}
     bool start() { ble_sdk::advertising = true; return true; }
     bool stop() { ble_sdk::advertising = false; return true; }
@@ -242,7 +249,8 @@ struct BLEHIDDevice {
 };
 
 inline struct {
-    bool begin(const char*) { return true; }
+    bool begin(const char* name) { ble_sdk::begin_name = name ? name : ""; ble_sdk::begun = true; return true; }
+    void setPower(int8_t dbm) { ble_sdk::tx_power_dbm = dbm; }
     bool setMTU(uint16_t) { return true; }
     BLESecurity getSecurity() { return {}; }
     BLEServer createServer() { return {}; }

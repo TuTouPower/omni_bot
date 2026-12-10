@@ -8,6 +8,9 @@ class HidProtocolException(message: String) : Exception(message)
 
 enum class HidMode { USB_ABS, BLE_ABS, BLE_REL, UNKNOWN }
 
+/** 当前活跃控制传输；旧固件不回报 `transport` 时为 null。 */
+enum class ControlTransport { NONE, USB_CDC, BLE_GATT }
+
 /** 外接 I2S 硅麦能力；旧固件不上报该字段时为 UNKNOWN（按带麦外设处理）。 */
 enum class HidMicState { UNKNOWN, READY, ABSENT }
 
@@ -63,6 +66,7 @@ object HidProtocol {
         }
         val bleHidReady = bleState == "ok"
         val hidReady = if (mode == HidMode.USB_ABS) usbState == "ok" else bleHidReady
+        val transport = parseControlTransport(json)
         return HidStatus(
             mode = mode,
             bleAbsCapable = bleAbs,
@@ -76,7 +80,24 @@ object HidProtocol {
             pairingWindowOpen = pairingWindowOpen,
             pairingWindowRemainingSec = pairingWindowRemainingSec,
             micState = micState,
+            transport = transport,
         )
+    }
+
+    /**
+     * `transport` 为可选附加字段（`usb_cdc` / `ble_gatt` / `none`）：旧固件不上报时
+     * 返回 null，由宿主按实际链路补充；一旦上报则严格校验取值。
+     */
+    private fun parseControlTransport(json: JSONObject): ControlTransport? {
+        if (!json.has("transport") || json.isNull("transport")) return null
+        val raw = json.opt("transport") as? String
+            ?: throw HidProtocolException("状态字段 transport 必须为字符串")
+        return when (raw) {
+            "usb_cdc" -> ControlTransport.USB_CDC
+            "ble_gatt" -> ControlTransport.BLE_GATT
+            "none" -> ControlTransport.NONE
+            else -> throw HidProtocolException("状态字段 transport 取值非法: $raw")
+        }
     }
 
     /** 解析外设主动事件；普通 status JSON 返回 null。 */
@@ -169,12 +190,22 @@ object HidProtocol {
 
     fun isReplyFor(line: String, id: Int): Boolean = line.startsWith("$id ")
 
-    fun replyPayload(line: String, id: Int): String? {
+    /** Reply body after `<id> `, or null when the line is not addressed to [id]. */
+    fun replyBody(line: String, id: Int): String? {
         if (!isReplyFor(line, id)) return null
-        val payload = line.substring(id.toString().length + 1)
-        if (payload == "ok") return "ok"
-        if (payload.startsWith("ok ")) return payload.substring(3)
-        if (payload.startsWith("err")) throw HidProtocolException("固件拒绝指令: $payload")
+        return line.substring(id.toString().length + 1)
+    }
+
+    /** Classifies one reply body into its payload, or throws for `err`/malformed bodies. */
+    fun payloadFrom(body: String, line: String): String {
+        if (body == "ok") return "ok"
+        if (body.startsWith("ok ")) return body.substring(3)
+        if (body.startsWith("err")) throw HidProtocolException("固件拒绝指令: $body")
         throw HidProtocolException("意外回复: $line")
+    }
+
+    fun replyPayload(line: String, id: Int): String? {
+        val body = replyBody(line, id) ?: return null
+        return payloadFrom(body, line)
     }
 }

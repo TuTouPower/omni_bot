@@ -10,11 +10,11 @@ project_configured
 
 固件协议改动还需用 `./src/firmware/build.sh` 构建 ESP32-S3 合一镜像（需 `arduino-cli`），该步在日常 `test_cmd` 外执行。验证范围包括 Android 模块（`:app` 与 `:testapp`）的 Debug 构建、lint 与 JVM 单测、Python 语法和离线单测、HID 固件协议头的 host 端 native 测试（`g++`）以及模板 contract 测试。真机黑盒需要设备解锁和 ADB 授权。设备不可用时执行 `test_cmd`，其中离线设备回归测试用控件树替身检查网页弹窗、媒体播放完成和画廊换页断言。测试 App 的调试广播（`SET_TEXT`、`DUMP_UI`）只在 debug 变体声明并校验进程可调试。`tests/unit/test_testapp_broadcast_access.py` 断言 `main` 与 `release` 源集清单不含任何 receiver、`debug` 源集声明这两个入口；`:testapp:processReleaseMainManifest` 生成合并清单供核对。debug APK 是测试专用产物，同机应用也可向其发广播，不随发布分发。
 
-手机端内置离线语音识别模型需先运行 `python3 scripts/fetch_asr_models.py`（固定 URL + SHA-256，缓存于 `local/sherpa`，产物写入 `src/app/src/main/assets/asr/` 与 `src/app/src/main/jniLibs/arm64-v8a/`）；未拉取模型时 JVM 单测仍可运行，`assembleDebug` 会显式报缺包。合一固件默认禁用 Wi-Fi 且不编译实体键盘。首次运行 `./src/firmware/build.sh --download-models` 获取固定版本模型，之后运行 `./src/firmware/build.sh` 验证离线构建及镜像分区。实机 BLE 控制需在本地提供 `HID_TOKEN`。Wi-Fi TCP 调试通道在同一合一镜像上通过显式 `ENABLE_WIFI_DEBUG=1` 启用。刷写已有数据的控制板前须先用 `scripts/firmware_flash.py backup` 与 `verify-backup` 完成全盘备份校验。
+手机端内置离线语音识别模型需先运行 `python3 scripts/fetch_asr_models.py`（固定 URL + SHA-256，缓存于 `local/sherpa`，产物写入 `src/app/src/standalone/assets/asr/` 与 `src/app/src/standalone/jniLibs/arm64-v8a/`，只进入 `standalone` 变体；未拉取模型时两变体 JVM 单测仍可运行，`:app:assembleStandaloneDebug` 会显式报缺包，而 `:app:assembleBridgeDebug` 不需要该模型。合一固件默认禁用 Wi-Fi 且不编译实体键盘。首次运行 `./src/firmware/build.sh --download-models` 获取固定版本模型，之后运行 `./src/firmware/build.sh` 验证离线构建及镜像分区。实机 BLE 控制需在本地提供 `HID_TOKEN`。Wi-Fi TCP 调试通道在同一合一镜像上通过显式 `ENABLE_WIFI_DEBUG=1` 启用。刷写已有数据的控制板前须先用 `scripts/firmware_flash.py backup` 与 `verify-backup` 完成全盘备份校验。
 
-手机端另内置当前配套 ESP32-S3 合一固件应用镜像：先运行 `./src/firmware/build.sh`，再运行 `python3 scripts/sync_firmware_asset.py` 生成被 `.gitignore` 忽略的 `src/app/src/main/assets/firmware/firmware.bin` 与 `manifest.json`（语义版本、芯片 ID、字节数、SHA-256）。`scripts/sync_firmware_asset.py --check` 由 Gradle `verifyBundledFirmware` 在 `packageDebug`/`packageRelease` 阶段执行，缺失、篡改或清单不符即阻断 APK；`:app:testDebugUnitTest` 不依赖该资产，仍可离线运行。设置页连接读取 `ota_info` 后自动比较外设与内置版本，低于内置版本时置顶提供「一键蓝牙无线升级」，一致或更高时显示已最新并允许重刷；手动选择本地 `.bin` 保留为高级调试入口。
+手机端另内置当前配套 ESP32-S3 合一固件应用镜像：先运行 `./src/firmware/build.sh`，再运行 `python3 scripts/sync_firmware_asset.py` 生成被 `.gitignore` 忽略的 `src/app/src/standalone/assets/firmware/firmware.bin` 与 `manifest.json`（语义版本、芯片 ID、字节数、SHA-256，按 16M 带麦单槽上限校验）。`bridge` 变体内置 `t0144` 无麦 4MB 通用镜像：`./src/firmware/build.sh --generic-4m` 后运行 `python3 scripts/sync_firmware_asset.py --source src/firmware/hid_bridge/build/unified_4m/hid_bridge.ino.bin --output src/app/src/bridge/assets/firmware --flash-size 4M`。Gradle `verifyStandaloneBundledFirmware` / `verifyBridgeBundledFirmware` 在各自 `package*` 阶段执行 `--check`，缺失、篡改或清单不符即阻断 APK；两变体 JVM 单测均不依赖固件资产，可离线运行。设置页连接读取 `ota_info` 后自动比较外设与内置版本，低于内置版本时置顶提供「一键蓝牙无线升级」，一致或更高时显示已最新并允许重刷；手动选择本地 `.bin` 保留为高级调试入口。
 
-`tests/unit/test_firmware_dual_mode.py`、`tests/unit/test_firmware_ble_touch.py` 与 `tests/unit/test_hid_session_firmware.py` 覆盖三路径模式路由（`usb_abs` / `ble_abs` / `ble_rel`）、`ble_mode` 动态切换、BLE 绝对触控报告构造、GATT 越界拒绝、未订阅触控时相对鼠标就绪、按住断连、手势中急停、跨路径点击拒绝及 BLE 配对安全窗超时/主人锁/受控解绑恢复边界；`tests/unit/test_firmware_pairing_window.py` 用可控时钟验证 `PairingWindow`（180s 边界、32 位 `millis()` 回绕、主人回连豁免）与 `PairingResetButton`（20ms 消抖、8s 阈值、录音/人声互斥与释放误触发防护）；`tests/unit/test_firmware_audio.py`、`tests/unit/test_firmware_wake.py` 和 `tests/unit/test_wake_model_package.py` 覆盖音频压缩、分包、VAD、静音、断链清理、模型选择和分区写入。`t0118` 在 `tests/unit/test_hid_session_firmware.py` 增补 `status` 的 `usb`/`ble` 字段、未订阅 HID 时 `ble=unavailable` 与订阅状态变化即时推送断言。`t0127` 在该套件与 `tests/unit/test_firmware_audio.py` 增补 I2S 有效抖动/全零/恒定 DC 的 `mic` 判定、无麦挂起与热恢复、`status.mic` 推送、BOOT 短按无麦请求手机麦、任务态急停释放与带麦启动板载收音；`test_firmware_pairing_window.py` 增补短按释放边沿与 8 秒长按互斥断言；`:app:testDebugUnitTest` 的 `VoiceDialogCoordinatorTest`、`PhoneMicCaptureTest`、`ReadinessCheckupTest`、`BleHogpReadinessAndReconnectTest` 覆盖双形态路由、手机麦 VAD/释放与预卷字节级裁剪、权限懒申请与待命态透明 Activity/通知引导、手机麦单飞与播报态守卫、无麦体检与徽章、状态通知事件分发；`StandaloneStandbyUiTest` 覆盖待命态 `microphone` 前台服务类型切换与启动期零录音权限索取。`t0119` 由 `tests/unit/test_asr_model_fetch.py` 覆盖模型 SHA 校验/缓存命中/缺包退出码，`:app:testDebugUnitTest` 覆盖 `OfflineAsrEngine` 的 PCM 转换、懒加载/预热、取消、空闲释放与重载及资产缺失诊断；真机离线语音链路见「语音交互闭环与日常/测试双模式验收」。
+`tests/unit/test_firmware_dual_mode.py`、`tests/unit/test_firmware_ble_touch.py` 与 `tests/unit/test_hid_session_firmware.py` 覆盖三路径模式路由（`usb_abs` / `ble_abs` / `ble_rel`）、`ble_mode` 动态切换、BLE 绝对触控报告构造、GATT 越界拒绝、未订阅触控时相对鼠标就绪、按住断连、手势中急停、跨路径点击拒绝及 BLE 配对安全窗超时/主人锁/受控解绑恢复边界；`tests/unit/test_firmware_pairing_window.py` 用可控时钟验证 `PairingWindow`（180s 边界、32 位 `millis()` 回绕、主人回连豁免）与 `PairingResetButton`（20ms 消抖、8s 阈值、录音/人声互斥与释放误触发防护）；`tests/unit/test_firmware_audio.py`、`tests/unit/test_firmware_wake.py` 和 `tests/unit/test_wake_model_package.py` 覆盖音频压缩、分包、VAD、静音、断链清理、模型选择和分区写入。`t0118` 在 `tests/unit/test_hid_session_firmware.py` 增补 `status` 的 `usb`/`ble` 字段、未订阅 HID 时 `ble=unavailable` 与订阅状态变化即时推送断言。`t0127` 在该套件与 `tests/unit/test_firmware_audio.py` 增补 I2S 有效抖动/全零/恒定 DC 的 `mic` 判定、无麦挂起与热恢复、`status.mic` 推送、BOOT 短按无麦请求手机麦、任务态急停释放与带麦启动板载收音；`test_firmware_pairing_window.py` 增补短按释放边沿与 8 秒长按互斥断言；`:app:testStandaloneDebugUnitTest` 的 `VoiceDialogCoordinatorTest`、`PhoneMicCaptureTest`、`ReadinessCheckupTest`、`BleHogpReadinessAndReconnectTest` 覆盖双形态路由、手机麦 VAD/释放与预卷字节级裁剪、权限懒申请与待命态透明 Activity/通知引导、手机麦单飞与播报态守卫、无麦体检与徽章、状态通知事件分发；`StandaloneStandbyUiTest` 覆盖待命态 `microphone` 前台服务类型切换与启动期零录音权限索取。`t0145` 在 `:app:testStandaloneDebugUnitTest` 增补 `LanDiscoveryTest`（TXT 键值/实例名/注册生命周期/RSSI 之外的外设标识三态、`OpenApiServiceHost.sync` 开关注册/注销接线、注销失败保留引用与迟到注册自撤销）、`BoardPairingTest`（QR 载荷大小写与分隔符变体、`aiou://` 参数、非法串拒绝、RSSI 降序与 `AI Fei` 前缀过滤、已绑定直连与 `createBond` 后自动建连）、`AtomicGuardPolicyTest` 与 `AtomicGuardWiringTest`（空快照 fail-closed、锁屏底线与风险开关解耦、`Wait`/`Home` 放行、生产原子入口接线）、`OpenApiServerTest`（零鉴权请求矩阵、`PATCH /v1/device` 改名与校验、`risk_guard_enabled` 读写与审计、限流耗尽下急停仍 200）、`OtaSettingsUiTest`（免口令会话空 Token 直接发起一键升级）与 `LocalAgentStoreTest`（端点级字段读-改-写不回滚并发字段）、`OpenApiRiskConfigTest`/`OpenApiSettingsUiTest`（设备身份往返、老快照惰性补齐、Token 入口移除、本机风险变更审计，电脑控制就绪文案精确到就绪/待处理分支）；`t0149` 在 `tests/unit/test_firmware_sketch.py` 增补 USB CDC 会话生命周期（分包/粘包行重组、512 字节超长拒绝、`in_mode usb_abs` 点击、`in_mode` 路径不匹配拒绝、`reset` 中断在途滑动、拔线 `releaseAll`、鉴权失败与超时拒绝回复带请求号、`wake_list`/`wake_set` 经 CDC 通道回答而非落到指针指令表）与有线期停广播/拔线恢复广播断言，`tests/unit/firmware_wake_probe.cpp` 与 `tests/unit/test_firmware_protocol.py` 覆盖 `wake_commands.h` 的目录应答与 `wake_set` 校验顺序及 `swipe` 100..5000ms 边界（5001 仍拒绝，探针含 5000ms 满时长轨迹），`test_firmware_sketch.py` 另有 `usb_cdc_hello_during_gesture` 断言手势在途补发 `hello` 仍回 `ok hello` 且手势被中断释放；`:app:testStandaloneDebugUnitTest` 的 `UsbCdcTransportTest` 以 `UsbSerialEndpoint` 假端点（`read` 按契约阻塞至超时）覆盖握手、`status`、无蓝牙下的 `USB_ABS` 点击滑动、超长/超时/短写/拔线异常、拒绝回复按请求号分派、会话失活后静默重鉴权重试、设备消失时链路自检断链与 `writeEmergency` 只做串行裸写不等待回复，`UsbCdcDualModeHostTest` 覆盖 `USB_DEVICE_ATTACHED` 广播经接收器自动接管、watcher 启动对账已插入设备、按 `EXTRA_DEVICE` 过滤的拔出热切（无关设备或缺失设备信息不断链）、无绑定引导与有绑定重连两条回退分支、握手失败恢复及有线期拒绝并行 GATT，`UsbPeripheralWatcherTest` 覆盖动态接收器注册、两个插拔 action 的交接与 `stop()` 注销，`HidProtocolTest` 覆盖 `status.transport` 可选严格解析。`t0119` 由 `tests/unit/test_asr_model_fetch.py` 覆盖模型 SHA 校验/缓存命中/缺包退出码，`:app:testStandaloneDebugUnitTest` 覆盖 `OfflineAsrEngine` 的 PCM 转换、懒加载/预热、取消、空闲释放与重载及资产缺失诊断；真机离线语音链路见「语音交互闭环与日常/测试双模式验收」。
 
 唤醒自愈真机验收前置：一次性通过 `adb shell pm grant com.aiou.agent android.permission.WRITE_SECURE_SETTINGS` 授权（重装机需重授）。该权限只用于刷新 `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES` 重绑 `AiOuAccessibilityService`，不授予手势能力。真机用例见「唤醒自愈真机验收」。
 
@@ -43,9 +43,11 @@ JVM 单测失败令 Gradle 返回非零并中断后续命令，门禁失败；�
 ```bash
 python3 -m py_compile scripts/*.py tests/e2e/*.py &&
 pytest tests/unit -q &&
-JAVA_HOME="/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" ANDROID_HOME="/opt/homebrew/share/android-commandlinetools" ./src/gradlew -p src :app:testDebugUnitTest :testapp:testDebugUnitTest :testapp:processReleaseMainManifest assembleDebug lintDebug --console=plain &&
+JAVA_HOME="/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" ANDROID_HOME="/opt/homebrew/share/android-commandlinetools" ./src/gradlew -p src :app:assembleBridgeDebug :app:assembleStandaloneDebug :app:packageBridgeRelease :app:testBridgeDebugUnitTest :app:testStandaloneDebugUnitTest :testapp:testDebugUnitTest :testapp:processReleaseMainManifest lintBridgeDebug lintStandaloneDebug --console=plain &&
 pytest .repo_template/tests -q -m contract
 ```
+
+`t0150` 双变体门禁：`bridge`/`standalone` 共享 `applicationId`，各自维护独立 assets/JNI/Manifest 与 JVM 单测。`assembleBridgeDebug` 与 `packageBridgeRelease` 由 `scripts/verify_apk_flavors.py` 在打包后复核 APK zip 条目、合并 Manifest 权限与体积（bridge `< 15 MiB`、无 `assets/asr/`、无 sherpa-onnx/onnxruntime JNI、内置 4MB 无麦固件、无 `RECORD_AUDIO`/`FOREGROUND_SERVICE_MICROPHONE`、无障碍服务仅 `specialUse`，两变体都要求 `BLUETOOTH`/`BLUETOOTH_ADMIN` 带 `maxSdkVersion=30` 且声明 `BLUETOOTH_SCAN`/`BLUETOOTH_CONNECT`）；`assembleStandaloneDebug` 反向复核 ASR/JNI 与麦克风权限仍在。`tests/unit/test_verify_apk_flavors.py` 离线覆盖该脚本判定分支（含 API 30 legacy 蓝牙权限缺失/未限版本会失败）与真实 zip/合并 Manifest 选路；`BridgeHomeUiTest`（`src/testBridge`）覆盖一屏三步首屏（身份回填、三项就绪双向精确取值、风险双分支、USB/BLE 已连分支与固件升级入口互斥）与改名/开关落盘，`BoardScannerTest` 锁定异步 `onScanFailed`、扫描窗口结束复查（蓝牙开关/扫描权限/定位服务）、启动侧 `START_FAILED`/`PERMISSION_DENIED` 归因与无硬件/无定位服务的真实失败原因，`BlePermissionsTest` 锁定 BLE 扫描/连接按 API 分组的运行时权限与 API 分级文案，`ApiEditionStandaloneRoutingTest`（共享）与 `BridgeApiEditionRoutingTest`（`src/testBridge`）分别锁定 standalone 原行为、bridge 从 `ROUTE_SPECS` 派生的 `501 UNSUPPORTED_IN_BRIDGE` 矩阵与真实 socket 状态行。Release 签名只从环境变量或 `local.properties` 注入，缺失时输出明确诊断并产出未签名 APK。
 
 ## blackbox_verify
 
@@ -83,7 +85,7 @@ python3 tests/e2e/test_testapp.py
 
 ## 唤醒自愈与独立待命按需取屏真机验收
 
-设备占用时本用例不跑，登记 pending，待设备空闲后补验；离线侧以 `:app:testDebugUnitTest` 覆盖 Intent 路由、自愈判定、免电脑独立待命状态机、空闲零截图门控、按需取帧冷却退避与通知停止/急停状态机。
+设备占用时本用例不跑，登记 pending，待设备空闲后补验；离线侧以 `:app:testStandaloneDebugUnitTest` 覆盖 Intent 路由、自愈判定、免电脑独立待命状态机、空闲零截图门控、按需取帧冷却退避与通知停止/急停状态机。
 
 1. `adb shell pm grant com.aiou.agent android.permission.WRITE_SECURE_SETTINGS`，确认无障碍服务已开启并在「端侧 Agent 设置」填好本地多模态模型配置与外设口令；无需任何电脑侧接收端或配对文件。
 2. 将 App 从最近任务划掉或执行 `adb shell am force-stop com.aiou.agent`，贴近 `NTAG215` 标签拉起；`adb shell dumpsys accessibility` 应显示 `AiOuAccessibilityService` 已绑定，App 自动进入 `StandbyMode.STANDALONE` 并退回后台，通知栏显示「暂停/停止待命」与「急停释放」。
@@ -93,7 +95,7 @@ python3 tests/e2e/test_testapp.py
 
 ## BLE 桥接与中文输入真机验收
 
-设备占用时本用例不跑，登记 pending（p036），待设备空闲后补验；离线侧以 `:app:testDebugUnitTest` 覆盖协议编码、鉴权与队列上限、断连复位、双模分发、相对步进/校准上限和免实体键盘四级文字输入路由（零 `type`/`Ctrl+V`）。
+设备占用时本用例不跑，登记 pending（p036），待设备空闲后补验；离线侧以 `:app:testStandaloneDebugUnitTest` 覆盖协议编码、鉴权与队列上限、断连复位、双模分发、相对步进/校准上限和免实体键盘四级文字输入路由（零 `type`/`Ctrl+V`）。
 
 1. 魅族 20 插线连接 N16R8，`status.mode` 应为 `usb_abs`；在测试 App 表单、画板、WebView 上逐项验证点击、长按、拖动落点。
 2. 拔线后手机配对 `AI Fei Bluetooth HID`，`status.mode` 默认 `ble_abs`（支持直驱触控）并可切 `ble_rel`；重复相同用例，核对直驱与归零分段移动落点及步数上限中止行为。
@@ -110,7 +112,7 @@ python3 tests/e2e/test_testapp.py
 
 ## 语音交互闭环与日常/测试双模式验收
 
-1. 离线单测（`:app:testDebugUnitTest` 与 `pytest tests/unit/test_ble_gatt_uuid_contract.py tests/unit/test_firmware_wake.py`）覆盖 `AgentScopeMode`（`DAILY` 开放常规包 + 高风险拦截、`DEV_TEST` 拦第三方包）、`FilteredVoiceFeedback` 步骤默认静音/开启播报与关键反馈常播、`SpeechCoordinator` 220ms 尾音保护及中途取消、`VoiceDialogCoordinator` `ask_user` 播报→尾音保护→`'u'`→`'l'` 续听→合并上下文续跑/超时静默退出/语音取消口令急停，以及固件 `VoiceSession::triggerFollowUp`（6000ms 等待窗）与蓝牙语音服务 UUID 契约；`OfflineAsrEngine` 覆盖 16-bit PCM 归一化、`FLAG_START` 预热、空闲 60 秒释放与再次唤醒重载。
+1. 离线单测（`:app:testStandaloneDebugUnitTest` 与 `pytest tests/unit/test_ble_gatt_uuid_contract.py tests/unit/test_firmware_wake.py`）覆盖 `AgentScopeMode`（`DAILY` 开放常规包 + 高风险拦截、`DEV_TEST` 拦第三方包）、`FilteredVoiceFeedback` 步骤默认静音/开启播报与关键反馈常播、`SpeechCoordinator` 220ms 尾音保护及中途取消、`VoiceDialogCoordinator` `ask_user` 播报→尾音保护→`'u'`→`'l'` 续听→合并上下文续跑/超时静默退出/语音取消口令急停，以及固件 `VoiceSession::triggerFollowUp`（6000ms 等待窗）与蓝牙语音服务 UUID 契约；`OfflineAsrEngine` 覆盖 16-bit PCM 归一化、`FLAG_START` 预热、空闲 60 秒释放与再次唤醒重载。
 2. 真机联调（魅族 20 + 烧录最新合一固件的 ESP32-S3）：确认设置页默认「日常使用模式」且「执行步骤语音提示」关闭；经 BLE 同连接验证控制服务与语音服务（`e6e2f001`）发现、离线中文 TTS（`com.google.android.tts`）播报问题后等待 220ms 尾音消散并依次写出 `'m'`→`'u'`→`'l'`；接好 INMP441 麦克风后在断电脑独立供电下实测唤醒词发起任务、提问免唤醒直接续答、日常/测试双模式切应用实测及媒体/通话通道并发（与 `p034`/`p035`/`p037` 统一销账）。
 
 ## 场景失败与退出语义
@@ -129,15 +131,15 @@ python3 tests/e2e/test_testapp.py
 
 |类别|本项目覆盖|
 |---|---|
-|单元测试|`pytest tests/unit -q` 覆盖坐标换算、鉴权、动作解析与测试 App 清单变体；`./src/gradlew -p src :app:testDebugUnitTest :testapp:testDebugUnitTest` 覆盖取屏 App 的按需截图编码、端侧 Agent 状态机、开放 API、硬急停等 JVM 用例（含 Robolectric 场景）与测试 App 行为；`pytest .repo_template/tests -q -m contract` 覆盖模板契约|
+|单元测试|`pytest tests/unit -q` 覆盖坐标换算、鉴权、动作解析与测试 App 清单变体；`./src/gradlew -p src :app:testStandaloneDebugUnitTest :testapp:testDebugUnitTest` 覆盖取屏 App 的按需截图编码、端侧 Agent 状态机、开放 API、硬急停等 JVM 用例（含 Robolectric 场景）与测试 App 行为；`pytest .repo_template/tests -q -m contract` 覆盖模板契约|
 |静态检查|`./src/gradlew -p src lintDebug` 与 `python3 -m py_compile`|
-|构建|`./src/gradlew -p src assembleDebug`|
+|构建|`./src/gradlew -p src :app:assembleBridgeDebug :app:assembleStandaloneDebug :app:packageBridgeRelease`|
 |合一固件构建|首次 `./src/firmware/build.sh --download-models`，之后 `./src/firmware/build.sh` 离线打包。需要 `arduino-cli` 和 `esp32:esp32@4.0.0`|
 |双模逻辑单测|`pytest tests/unit/test_firmware_dual_mode.py tests/unit/test_firmware_pairing_window.py` 与 `tests/unit/test_hid_session_firmware.py` 用 native probe 验证路径选择、绝对指令门控、GATT 会话鉴权/长度/参数校验、断链/超时/接管释放及 180 秒配对安全窗与 8 秒按键重置状态机|
 |语音与唤醒单测|`pytest tests/unit/test_firmware_audio.py tests/unit/test_firmware_wake.py tests/unit/test_wake_model_package.py -q`（含 `t0127` 麦克风存在性探测）|
-|双形态收音单测|`pytest tests/unit/test_firmware_audio.py tests/unit/test_firmware_pairing_window.py tests/unit/test_hid_session_firmware.py -q` 与 `./src/gradlew -p src :app:testDebugUnitTest --tests "*.VoiceDialogCoordinatorTest" --tests "*.PhoneMicCaptureTest" --tests "*.ReadinessCheckupTest"`|
+|双形态收音单测|`pytest tests/unit/test_firmware_audio.py tests/unit/test_firmware_pairing_window.py tests/unit/test_hid_session_firmware.py -q` 与 `./src/gradlew -p src :app:testStandaloneDebugUnitTest --tests "*.VoiceDialogCoordinatorTest" --tests "*.PhoneMicCaptureTest" --tests "*.ReadinessCheckupTest"`|
 |固件离线构建|`./src/firmware/build.sh`（首次 `--download-models`；构建产物 `src/firmware/hid_bridge/build/unified`）|
-|BLE OTA 升级单测|`pytest tests/unit/test_firmware_ota.py tests/unit/test_firmware_asset_sync.py tests/unit/test_ble_gatt_uuid_contract.py -q` 与 `./src/gradlew -p src :app:testDebugUnitTest --tests "*.BleOtaTest" --tests "*.BundledFirmwareTest" --tests "*.OtaSettingsUiTest"`|
+|BLE OTA 升级单测|`pytest tests/unit/test_firmware_ota.py tests/unit/test_firmware_asset_sync.py tests/unit/test_ble_gatt_uuid_contract.py -q` 与 `./src/gradlew -p src :app:testStandaloneDebugUnitTest --tests "*.BleOtaTest" --tests "*.BundledFirmwareTest" --tests "*.OtaSettingsUiTest"`|
 |真机回归|`python3 tests/e2e/test_testapp.py`（确定性回归，覆盖范围见 `blackbox_verify`）与 `python3 tests/e2e/run_regression.py --mode all`（经端侧开放 API 的多步模型回归，需解锁设备与已开启 API）|
 
 ## BLE OTA 无线升级与回滚验收
@@ -152,12 +154,12 @@ python3 tests/e2e/test_testapp.py
 
 ## 开放 API 与可关闭风险拦截验收
 
-离线侧由 `OpenApiServerTest`/`OpenApiSkillContractTest` 在本机回环真实 `ServerSocket` 上覆盖：开关关闭不监听、开启绑定与关闭释放端口、缺失/错误/重置后旧 Token 返回 `401`、全任务级/原子级/App 自身与运行日志截图路由、任务或原子占用时 `409`、只读与急停豁免、请求体上限、限流与审计日志不含 Token/请求体、有界连接池过载 `503` 与 accept 异常不再假报监听、运行日志详情只读元数据不加载截图字节，并核对 Skill 文档路径与契约片段。`t0135` 增补：`secure_frame` 真实捕获提供方双组合、密码框掩码三态回执、来电横幅提示词按风险开关分态、403/409 类型化错误码与文案无关性、日志清空端点删除后 404、HTTP 层 429 与审计行、Token 轮换请求级失效、路由表派生的 Skill 契约与逐路由 405 探针、accept 空闲心跳复位失败计数与原子在途急停、端点推荐地址过滤非 Wi-Fi 接口、风险开关保存失败提示回滚；真机证据链脱敏归档于 `t0135` task 目录 `evidence/`。`RiskGuardToggleTest`/`OpenApiRiskConfigTest`/`OpenApiSettingsUiTest` 覆盖风险拦截双态、锁屏底线、开发测试模式包名围栏、密码框定位/输入/提交放行、提示词切换、配置与口令备份往返、设置页开关/Token 生成复制重置与关闭确认。
+离线侧由 `OpenApiServerTest`/`OpenApiSkillContractTest` 在本机回环真实 `ServerSocket` 上覆盖：开关关闭不监听、开启绑定与关闭释放端口、局域网零鉴权请求矩阵（无头与任意 `Authorization` 均放行且不返回 `401`）、`PATCH /v1/device` 改名编组与非法输入 `400`、`risk_guard_enabled` 读写与审计、限流耗尽后急停仍 `200`、全任务级/原子级/App 自身与运行日志截图路由、任务或原子占用时 `409`、只读与急停豁免、请求体上限、限流与审计日志不含 Token/请求体、有界连接池过载 `503` 与 accept 异常不再假报监听、运行日志详情只读元数据不加载截图字节，并核对 Skill 文档路径与契约片段。`t0135` 增补：`secure_frame` 真实捕获提供方双组合、密码框掩码三态回执、来电横幅提示词按风险开关分态、403/409 类型化错误码与文案无关性、日志清空端点删除后 404、HTTP 层 429 与审计行、Token 轮换请求级失效、路由表派生的 Skill 契约与逐路由 405 探针、accept 空闲心跳复位失败计数与原子在途急停、端点推荐地址过滤非 Wi-Fi 接口、风险开关保存失败提示回滚；真机证据链脱敏归档于 `t0135` task 目录 `evidence/`。`t0147` 增补：`ApiFullSurfaceTest` 覆盖二进制截图查询边界/默认值/403/503 且错误零图像字节、apps 的 `DEV_TEST` 围栏、readiness/audit/device 结构与参数、tap_element 的解析/多候选 400/陈旧 409、wait 有界与 409、open_url 围栏、剪贴板往返与审计无正文、记忆键值上界与条目上限、设置新字段校验与端口/停服延迟到响应之后、备份导出/导入与错误口令零损坏、语音 standalone/bridge 分流、运行日志 DELETE 空闲/忙碌；`ElementTargetResolverTest` 覆盖状态词缀剥离、唯一前缀、否定前缀排除、多候选歧义与内容签名陈旧判定；`ScreenshotQualityTest` 覆盖 JPEG quality 与短边缩放；生产 `StandaloneOpenApiRuntime` 的设备快照与加密备份往返另有用例。真机证据归档于 `t0147` task 目录 `evidence/`。`RiskGuardToggleTest`/`OpenApiRiskConfigTest`/`OpenApiSettingsUiTest`/`AtomicGuardPolicyTest`/`AtomicGuardWiringTest` 覆盖风险拦截双态、锁屏底线与开关解耦、空快照 fail-closed、开发测试模式包名围栏、密码框定位/输入/提交放行、提示词切换、配置与口令备份往返、设备身份往返与老快照惰性补齐、设置页「电脑控制」开关/设备改名/扫码与按信号选板入口及 Token 入口移除。
 
 真机验收（魅族 20 + ESP32-S3，仅在设备空闲时执行，只操作本 App 与 `com.aiou.testapp`）：
 
-1. 设置页开启「开放 API」，复制 Token 与地址；关闭开关后 `nc -z <手机IP> <端口>` 失败，重新开启后从同一局域网 Mac `curl -H "Authorization: Bearer $TOKEN" http://<手机IP>:<端口>/v1/health` 返回 `ok=true`。
+1. 设置页开启「电脑控制」，记录地址；关闭开关后 `nc -z <手机IP> <端口>` 失败，重新开启后从同一局域网 Mac `curl http://<手机IP>:<端口>/v1/health`（不带 `Authorization`）返回 `ok=true`，且 `dns-sd -B _aiou._tcp` 能发现实例名等于设备名称的服务。
 2. `POST /v1/tasks` 下发测试靶场多步任务，轮询 `GET /v1/tasks/{id}` 观察 `steps`/`notes` 增长；任务结束后用返回的 `runtime_log_id` 拉取 `/v1/runtime-logs/{id}` 与步骤 JPEG。
 3. 关闭「风险拦截」并确认后，用 `/v1/observation?include_screenshot=true` 定位密码框与提交按钮，经 `/v1/actions/tap`、`/v1/actions/type`（`clear_first=true,submit=true`）实测 ESP32 硬件点击与密码框上屏提交。
 4. 任务运行期间并发提交原子动作与第二个任务，均返回 `409`；`GET /v1/tasks/{id}` 保持可读；调用急停后任务转 `stopped`，随后原子动作立即恢复可执行。
-5. 重置 Token 后旧 Token 立即 `401`，新 Token 正常；检查 `filesDir/api_audit/audit.jsonl` 不含 Token、密码或请求体内容。
+5. `PATCH /v1/device` 改名为 `#01号机` 后 `GET /v1/health` 回读一致且 mDNS 实例名刷新；`PATCH /v1/settings {"risk_guard_enabled":false}` 回读为 `false` 且审计日志含来源与旧值→新值；检查 `filesDir/api_audit/audit.jsonl` 不含密码或请求体内容。

@@ -14,8 +14,9 @@ from secrets import token_hex
 
 import pytest
 
+from firmware_harness import copy_firmware_sketch
 
-FIRMWARE = Path(__file__).resolve().parents[2] / "src/firmware/hid_bridge"
+
 HARNESS = Path(__file__).with_name("hid_session")
 
 
@@ -25,27 +26,12 @@ def session_probe(tmp_path_factory, request):
     assert compiler is not None, "firmware host tests require a C++20 compiler"
 
     directory = tmp_path_factory.mktemp(f"hid_session_{request.param}")
-    for filename in (
-        "hid_bridge.ino",
-        "abs_mouse.h",
-        "audio.h",
-        "protocol.h",
-        "routing.h",
-        "control_session.h",
-        "ble_hid.h",
-        "dual_hid.h",
-        "gatt_control.h",
-        "mic_probe.h",
-        "ota_session.h",
-        "ota_service.h",
-        "pairing_window.h",
-        "voice_service.h",
-        "voice_session.h",
-        "wake_selection.h",
-    ):
-        shutil.copyfile(FIRMWARE / filename, directory / filename)
+    # The sketch plus its own headers are staged from hid_bridge.ino's includes
+    # (voice headers included even for ENABLE_VOICE=0 builds; they are not
+    # compiled there). Only harness-owned stubs are written below.
+    copy_firmware_sketch(directory)
     stubs_dir = Path(__file__).with_name("firmware_stubs")
-    for ota_stub in ("esp_ota_ops.h", "esp_system.h"):
+    for ota_stub in ("esp_ota_ops.h", "esp_system.h", "esp_mac.h"):
         shutil.copyfile(stubs_dir / ota_stub, directory / ota_stub)
     (directory / "Preferences.h").write_text('#include "arduino_stubs.h"\n')
     (directory / "freertos").mkdir()

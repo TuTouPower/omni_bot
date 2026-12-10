@@ -38,7 +38,10 @@ internal data class AgentState(
             .put("api_port", config.apiPort)
             .put("api_token", config.apiToken)
             .put("risk_guard_enabled", config.riskGuardEnabled)
-            .put("voice_source_mode", config.voiceSourceMode.name))
+            .put("voice_source_mode", config.voiceSourceMode.name)
+            .put("device_id", config.deviceId)
+            .put("device_name", config.deviceName)
+            .put("device_group", config.deviceGroup))
         .put("task_records", JSONArray().apply {
             records.forEach { record ->
                 put(JSONObject()
@@ -128,6 +131,9 @@ internal data class AgentState(
                     } else {
                         VoiceSourceMode.AUTO
                     },
+                    deviceId = if (config.has("device_id")) config.string("device_id") else "",
+                    deviceName = if (config.has("device_name")) config.string("device_name") else "",
+                    deviceGroup = if (config.has("device_group")) config.string("device_group") else "",
                 ),
                 records = readRecords(root.getJSONArray("task_records")),
                 memory = readMemory(root.getJSONObject("user_memory")),

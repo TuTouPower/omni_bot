@@ -162,6 +162,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         StandaloneAgentHost.ensureInitialized()
         StandaloneAgentHost.refreshBundledFirmware(applicationContext)
+        StandaloneAgentHost.ensureUsbWatcher(applicationContext)
         binding = ActivityMainBinding.inflate(layoutInflater)
         binding.root.applyEdgeToEdgeInsets()
         setContentView(binding.root)
@@ -473,8 +474,9 @@ class MainActivity : AppCompatActivity() {
             return
         }
         reloadLocalSettings()
-        val requireBt = loadedConfig?.hidToken?.isNotBlank() == true &&
-            !StandaloneAgentHost.peripheralState.value.connected
+        // 免口令会话不再以口令非空作为「会用到外设」的判据：按已配对/已连接外设决定是否需要蓝牙权限。
+        val peripheral = StandaloneAgentHost.peripheralState.value
+        val requireBt = !peripheral.connected && hasPairedPeripheral(peripheral)
         val blocker = evaluateCurrentReport().firstBlockerForLaunch(requireBluetoothForGoal = requireBt)
         if (blocker != null) {
             if (blocker.id == "bluetooth_permission" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -934,7 +936,9 @@ class MainActivity : AppCompatActivity() {
     private fun reconnectPeripheralAsync() {
         reloadLocalSettings()
         val token = loadedConfig?.hidToken?.trim().orEmpty()
-        if (token.isEmpty()) {
+        val peripheral = StandaloneAgentHost.peripheralState.value
+        // 口令只作透传参数：免口令（空串）同样发起重连，未配对过外设才引导去设置页配对。
+        if (!peripheral.connected && !hasPairedPeripheral(peripheral)) {
             openSettingsSection(ReadinessDiagnostics.SECTION_PERIPHERAL)
             return
         }
@@ -947,6 +951,26 @@ class MainActivity : AppCompatActivity() {
             }
             showMessage(snap.lastError ?: snap.linkSummary)
         }
+    }
+
+    /**
+     * 已配对/已连接外设判定：免口令会话没有口令可作判据，重连与蓝牙权限前置只按系统绑定状态。
+     * 已连接或状态已标记已绑定时直接成立；缺蓝牙权限时以「曾成功连接过外设」的偏好为证据；
+     * 有权限时枚举系统已配对设备。
+     */
+    internal fun hasPairedPeripheral(
+        peripheral: PeripheralStatusSnapshot = StandaloneAgentHost.peripheralState.value,
+    ): Boolean {
+        if (peripheral.connected || peripheral.blePaired == true) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBluetoothConnectPermission()) {
+            return AutoRecoveryPreferences.isAutoReconnectPreferred(this)
+        }
+        return runCatching {
+            @Suppress("DEPRECATION")
+            (android.bluetooth.BluetoothAdapter.getDefaultAdapter()?.bondedDevices ?: emptySet()).any {
+                it.name?.startsWith(com.aiou.agent.bridge.BleControlGatt.DEVICE_NAME_PREFIX) == true
+            }
+        }.getOrDefault(false)
     }
 
     private fun launchSettingsWithFallback(candidates: List<Intent>, fallbackHint: String) {

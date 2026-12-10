@@ -156,9 +156,18 @@ inline struct {
 inline struct { int getFreeHeap() const { return 0; } } ESP;
 inline struct {
     void begin(int) {}
+    int available() const { return 0; }
+    int read() { return -1; }
     void print(char) {}
     void println(const String& = {}) {}
+    void println(const char*) {}
 } Serial;
+inline struct {
+    void begin(int) {}
+    void print(char) {}
+    void println(const String& = {}) {}
+    void println(const char*) {}
+} Serial0;
 inline struct {
     void productName(const char*) {}
     void begin() {}

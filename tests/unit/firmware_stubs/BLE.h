@@ -195,6 +195,8 @@ class BLEAdvertising {
  public:
   void setAppearance(int) {}
   void addServiceUUID(const BLEUUID &) {}
+  void setName(const char *) {}
+  void setTxPower(bool) {}
   void setScanResponse(bool) {}
   bool start() {
     firmware_ble_stub::advertising = true;
@@ -238,6 +240,7 @@ inline constexpr int BLE_APPEARANCE_HID_MOUSE = 0x03C2;
 class BLEStub {
  public:
   bool begin(const char *) { return true; }
+  void setPower(int8_t) {}
   bool setMTU(uint16_t) { return true; }
   BLESecurity getSecurity() { return {}; }
   BLEServer createServer() { return {}; }

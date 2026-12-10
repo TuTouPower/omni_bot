@@ -1,0 +1,18 @@
+{
+  "tid": "t0150",
+  "attempt": 1,
+  "execution_id": "b2d23f985be94227873203db75656177",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0150_bridge_standalone_flavors_and_minimal_ui",
+  "base_sha": "3ff87048381f5d1b5be315cdc37ae9222bd5f7b2",
+  "spec_source_sha": "7f4aad826040f00fa6d517f6314f3ca6425731cf",
+  "tests": "`pytest tests/unit -q` 467 passed；`:app:testBridgeDebugUnitTest` 658 tests / 89 classes；`:app:testStandaloneDebugUnitTest` 645 tests / 87 classes；`:testapp:testDebugUnitTest` 19 tests；`pytest .repo_template/tests -q -m contract` 416 passed / 1 skipped；`:app:lintBridgeDebug`、`:app:lintStandaloneDebug` 通过；bridge Debug 8.29 MiB、Release unsigned 6.46 MiB，APK 结构、固件与蓝牙权限门禁全 PASS（删除 test-results 后重跑，双变体 0 fail / 0 skip）。",
+  "blackbox": "实施期 `tests/e2e/test_testapp.py` 11/11 通过；Round 3 真机复验：魅族 20 覆盖安装 bridge APK 成功且加密快照不变（`2dbf50b1…`），请求权限无麦克风、`BLUETOOTH_SCAN` 安装前后均为未授权；首屏身份/地址/三项前置/风险拦截/硬急停齐全且无固件升级按钮（未连接 `GONE`）、无聊天/VLM 入口；「选板连接」弹授权弹窗、允许后回显真实空结果，验证后撤销权限还原；电脑控制关闭不可达、开启后 `/v1/health` 返回 `edition=bridge`、`POST /v1/tasks` 501，开关恢复原状态。",
+  "review": "Round 1 FAIL（code 6 条 / test 6 条）→ Round 2 code 4 条（2 important）/ test 2 条（含 1 残留）→ Round 3 code 1 条 / test 2 条（均 minor）→ Round 4 test 1 条（minor）；18 条已全部修复并复验；未运行 `finish` / reviewer。",
+  "review_scope": "9eb017be9afe6b6a",
+  "follow_up_tasks": [
+    "t0155"
+  ],
+  "findings": []
+}

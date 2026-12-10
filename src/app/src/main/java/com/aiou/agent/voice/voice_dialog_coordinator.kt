@@ -93,6 +93,7 @@ internal class VoiceDialogCoordinator(
     private val peripheralMicState: () -> HidMicState = { HidMicState.UNKNOWN },
     private val peripheralConnected: () -> Boolean = { true },
     private val phoneCaptureExecutor: Executor = defaultCaptureExecutor,
+    private val onTranscript: (String, Long) -> Unit = { _, _ -> },
 ) {
     private data class PendingFollowUp(
         val accumulatedGoal: String,
@@ -114,6 +115,7 @@ internal class VoiceDialogCoordinator(
     private var activePhoneCaptureStop: HardStopController? = null
     private var pendingPhoneCaptureRetry: (() -> Boolean)? = null
     private var followUpToken = 0L
+    private var bleCaptureToken: Long? = null
 
     /** 接收来自 BleGattTransport 的原始 BLE 语音通知包。 */
     fun onBleAudioPacket(raw: ByteArray) {
@@ -121,6 +123,7 @@ internal class VoiceDialogCoordinator(
         when (packet.flags) {
             BleVoiceGatt.FLAG_START -> synchronized(lock) {
                 assembler.start()
+                bleCaptureToken = followUpToken
                 // 若当前处于续听或手动收音等待窗，收到 FLAG_START 后重置为有界采音看门狗，防止丢 FLAG_END/断连永久滞留
                 if (state == VoiceDialogState.AWAITING_FOLLOW_UP || manualListenRequested) {
                     val token = followUpToken
@@ -134,7 +137,11 @@ internal class VoiceDialogCoordinator(
                 assembler.onFrame(AudioFrame(packet.seq, packet.payload))
             }
             BleVoiceGatt.FLAG_END -> {
-                val (capture, captureToken) = synchronized(lock) { assembler.finish() to followUpToken }
+                val (capture, captureToken) = synchronized(lock) {
+                    val token = bleCaptureToken ?: return
+                    bleCaptureToken = null
+                    assembler.finish() to token
+                }
                 asrExecutor.execute {
                     try {
                         handleCapturedSpeech(capture, captureToken)
@@ -209,8 +216,8 @@ internal class VoiceDialogCoordinator(
     }
 
     /** 用户在 App 内主动点击语音输入按钮开启一轮有超时保护的收音。 */
-    fun openManualVoiceListen(): Boolean {
-        if (shouldUsePhoneMic()) return startPhoneCapture(VoiceCaptureTrigger.MANUAL)
+    fun openManualVoiceListen(onCaptureStarted: ((Long) -> Unit)? = null): Boolean {
+        if (shouldUsePhoneMic()) return startPhoneCapture(VoiceCaptureTrigger.MANUAL, onCaptureStarted = onCaptureStarted)
         val token = synchronized(lock) {
             if (state == VoiceDialogState.RUNNING_TASK) return false
             cancelFollowUpTimerLocked()
@@ -218,6 +225,7 @@ internal class VoiceDialogCoordinator(
             manualListenRequested = true
             followUpToken += 1
             val targetToken = followUpToken
+            onCaptureStarted?.invoke(targetToken)
             cancelFollowUpTimer = scheduleFollowUpTimeout(followUpTimeoutMs) {
                 onFollowUpTimeout(targetToken)
             }
@@ -232,7 +240,11 @@ internal class VoiceDialogCoordinator(
     }
 
     /** 追问收音超时后手动原位重开一轮免唤醒续听窗口，保留原有追问上下文。 */
-    fun reopenFollowUpListen(accumulatedGoal: String, question: String): Boolean {
+    fun reopenFollowUpListen(
+        accumulatedGoal: String,
+        question: String,
+        onCaptureStarted: ((Long) -> Unit)? = null,
+    ): Boolean {
         val cleanQuestion = question.trim().ifEmpty { "请确认下一步操作" }
         val token = synchronized(lock) {
             if (state == VoiceDialogState.RUNNING_TASK) return false
@@ -246,6 +258,7 @@ internal class VoiceDialogCoordinator(
             manualListenRequested = true
             followUpToken += 1
             val targetToken = followUpToken
+            onCaptureStarted?.invoke(targetToken)
             state = VoiceDialogState.AWAITING_FOLLOW_UP
             cancelFollowUpTimer = scheduleFollowUpTimeout(followUpTimeoutMs) {
                 onFollowUpTimeout(targetToken)
@@ -313,7 +326,11 @@ internal class VoiceDialogCoordinator(
     /**
      * 按需短时手机麦采集：未授权时才发起运行时权限请求；采集结束立即释放句柄。
      */
-    private fun startPhoneCapture(trigger: VoiceCaptureTrigger, force: Boolean = false): Boolean {
+    private fun startPhoneCapture(
+        trigger: VoiceCaptureTrigger,
+        force: Boolean = false,
+        onCaptureStarted: ((Long) -> Unit)? = null,
+    ): Boolean {
         if (!force && !shouldUsePhoneMic()) return false
         if (synchronized(lock) { activePhoneCaptureStop != null }) {
             onStatus("正在使用手机麦克风收音，请直接说话…")
@@ -329,7 +346,7 @@ internal class VoiceDialogCoordinator(
             val requested = runCatching { permission.request() }.getOrDefault(false)
             if (requested) {
                 synchronized(lock) {
-                    pendingPhoneCaptureRetry = { startPhoneCapture(trigger, force) }
+                    pendingPhoneCaptureRetry = { startPhoneCapture(trigger, force, onCaptureStarted) }
                 }
             }
             onStatus(
@@ -370,6 +387,7 @@ internal class VoiceDialogCoordinator(
             return false
         }
         val (token, stop) = start
+        onCaptureStarted?.invoke(token)
         onFollowUpListeningChanged(true)
         onStatus(
             when (trigger) {
@@ -492,6 +510,7 @@ internal class VoiceDialogCoordinator(
             if (followUpContext != null) resetToIdleIfTokenMatches(captureToken)
             return
         }
+        runCatching { onTranscript(text, captureToken) }
         if (VoiceCancelKeywords.isCancel(text)) {
             cancelAll()
             onHardStop()

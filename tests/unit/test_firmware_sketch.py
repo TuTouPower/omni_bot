@@ -44,6 +44,7 @@ def probe(tmp_path_factory):
             "-Wno-unused-const-variable",
             "-DENABLE_WIFI_DEBUG=1",
             "-DENABLE_VOICE=0",
+            "-DAIOU_HOST_TEST=1",
             "-I",
             str(STUBS),
             "-I",
@@ -249,3 +250,93 @@ def test_sketch_boot_selftest_defers_confirmation_and_reports_rollback(probe):
         and '"last_invalid":"app1"' in item
         for item in gatt
     )
+
+
+def run_usb_scenario(probe, scenario):
+    result = subprocess.run([str(probe), scenario], capture_output=True, check=True, timeout=60)
+    replies: list[str] = []
+    reports: list[tuple[int, bytes]] = []
+    extras: dict[str, int] = {}
+    for line in result.stdout.decode("ascii").splitlines():
+        key, _, value = line.partition("=")
+        if key == "usbreply":
+            replies.append(value)
+        elif key == "usbreport":
+            report_id, _, payload = value.partition(":")
+            reports.append((int(report_id), bytes.fromhex(payload)))
+        elif key in {"held", "held_wired", "held_unplug", "adv", "adv_ble_only", "adv_wired", "adv_unplug"}:
+            extras[key] = int(value)
+    return replies, reports, extras
+
+
+def test_usb_cdc_requires_hello_and_reassembles_split_and_coalesced_frames(probe):
+    replies, reports, extras = run_usb_scenario(probe, "usb_cdc_session_and_framing")
+    assert replies[:3] == ["1 err auth", "ok hello", "2 ok"]
+    status = next(item for item in replies if item.startswith("3 ok {"))
+    assert '"mode":"usb_abs"' in status
+    assert '"transport":"usb_cdc"' in status
+    assert '"usb":"ok"' in status
+    assert replies[4:] == ["4 ok", "5 ok", "6 err pointer path changed"]
+    # `4` raw tap plus `5 in_mode usb_abs tap`: each tap is tip down then tip up on Report ID 10.
+    assert [report_id for report_id, _ in reports] == [10, 10, 10, 10]
+    assert reports[0][1][0] == 0x01
+    assert reports[1][1][0] == 0x00
+    assert reports[2][1][0] == 0x01
+    assert reports[-1][1][0] == 0x00
+    assert extras["held"] == 0
+
+
+def test_usb_cdc_rejects_overlong_line_without_hid_reports(probe):
+    replies, reports, _ = run_usb_scenario(probe, "usb_cdc_overlong_rejected")
+    assert replies == ["ok hello", "7 err line too long", "8 ok"]
+    assert reports == []
+
+
+def test_usb_cdc_reset_interrupts_in_flight_gesture(probe):
+    replies, reports, extras = run_usb_scenario(probe, "usb_cdc_reset_interrupts_gesture")
+    # The reset is answered from inside the swipe wait loop, so it can precede
+    # the aborted gesture's own reply.
+    assert replies[0] == "ok hello"
+    assert sorted(replies[1:]) == ["1 err gesture interrupted", "2 ok"]
+    assert replies[-1] == "1 err gesture interrupted"
+    assert extras["held"] == 0
+    assert reports and reports[-1][1][0] == 0x00
+
+
+def test_usb_cdc_answers_hello_sent_during_an_in_flight_gesture(probe):
+    # Round 3 f0012: the in-gesture control path used to `continue` before
+    # printing the reply, so a mid-gesture `hello` lost its `ok hello` and the
+    # phone's handshake slot timed out. Release semantics must survive the fix.
+    replies, reports, extras = run_usb_scenario(probe, "usb_cdc_hello_during_gesture")
+    assert replies == ["ok hello", "ok hello", "1 err gesture interrupted"]
+    assert extras["held"] == 0
+    assert reports and reports[-1][1][0] == 0x00
+
+
+def test_usb_cdc_unplug_releases_held_touch_and_drops_authentication(probe):
+    replies, _, extras = run_usb_scenario(probe, "usb_cdc_detach_releases_and_deauths")
+    assert replies == ["ok hello", "1 ok", "2 err auth"]
+    assert extras["held_wired"] == 1
+    assert extras["held_unplug"] == 0
+
+
+def test_usb_cdc_answers_wake_commands_with_voice_unavailable(probe):
+    # t0149 Round 3 真机缺陷：wake_list 曾在 CDC 通道被当作未知指令。wake 指令现在
+    # 与 BLE 共用同一回答，无语音服务的镜像两个指令都必须回 `err voice unavailable`。
+    replies, reports, _ = run_usb_scenario(probe, "usb_cdc_wake_commands")
+    assert replies == [
+        "ok hello",
+        "1 err voice unavailable",
+        "2 err voice unavailable",
+        "3 ok",
+    ]
+    assert reports == []
+
+
+def test_usb_cdc_keeps_ble_advertising_silent_while_wired_and_restores_it(probe):
+    replies, reports, extras = run_usb_scenario(probe, "usb_cdc_adv_silence_and_restore")
+    assert replies == []
+    assert reports == []
+    assert extras["adv_ble_only"] == 1
+    assert extras["adv_wired"] == 0
+    assert extras["adv_unplug"] == 1

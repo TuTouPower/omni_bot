@@ -336,18 +336,27 @@ internal class RuntimeLogStore(
     }
 
     fun clearAll() {
-        val latch = java.util.concurrent.CountDownLatch(1)
-        execute {
-            root.deleteRecursively()
-            root.mkdirs()
-            indexBytesByTask.clear()
-            indexTotalBytes = 0L
-            indexInitialized = true
-            stepAttempts.clear()
-            attemptSeededTasks.clear()
-            latch.countDown()
+        val clearing = java.util.concurrent.FutureTask {
+            synchronized(lock) {
+                try {
+                    check(root.deleteRecursively()) { "删除运行日志目录失败" }
+                    check(root.mkdirs() || root.isDirectory) { "创建运行日志目录失败" }
+                } finally {
+                    rebuildIndexLocked()
+                    stepAttempts.clear()
+                    attemptSeededTasks.clear()
+                }
+            }
         }
-        latch.await(10, java.util.concurrent.TimeUnit.SECONDS)
+        ioExecutor.execute(clearing)
+        try {
+            clearing.get(10, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (error: java.util.concurrent.ExecutionException) {
+            throw error.cause ?: error
+        } catch (error: java.util.concurrent.TimeoutException) {
+            clearing.cancel(false)
+            throw error
+        }
     }
 
     fun enforceQuota(): RuntimeLogEnforcement = synchronized(lock) {

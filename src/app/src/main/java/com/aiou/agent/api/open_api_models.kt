@@ -20,6 +20,7 @@ internal data class ApiHttpResponse(
     val json: JSONObject? = null,
     val bytes: ByteArray? = null,
     val contentType: String = JSON_CONTENT_TYPE,
+    val afterSend: (() -> Unit)? = null,
 ) {
     fun reason(): String = when (status) {
         200 -> "OK"
@@ -35,6 +36,8 @@ internal data class ApiHttpResponse(
         413 -> "Payload Too Large"
         429 -> "Too Many Requests"
         500 -> "Internal Server Error"
+        501 -> "Not Implemented"
+        503 -> "Service Unavailable"
         else -> "Error"
     }
 

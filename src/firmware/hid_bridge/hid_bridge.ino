@@ -32,6 +32,8 @@
 #include "pairing_window.h"
 #include "protocol.h"
 #include "routing.h"
+#include "usb_cdc.h"
+#include "wake_commands.h"
 
 #if ENABLE_VOICE
 #include "voice_service.h"
@@ -51,6 +53,8 @@ static_assert(ARDUINO_RUNNING_CORE == 1, "HID loop must use core 1");
 static BleHid bleHid;
 static BleGattControl gatt;
 static BleOtaService ota;
+static aiou::UsbCdcControl usbControl(HID_TOKEN);
+static bool usbControlReady = false;
 static bool subsystemsReady = false;
 static uint32_t controlLink = 0;
 static bool bleAbsEnabled = true;
@@ -58,18 +62,31 @@ static aiou::ActivePath lastActivePath = aiou::ActivePath::kUsbAbs;
 #if ENABLE_VOICE
 static VoiceService voice(bleHid);
 static bool voiceReady = false;
+// Which channel owns the deferred wake_set reply: the audio task answers later,
+// so the pending request has to remember where to write it.
+enum class WakeReplyChannel { kBleGatt, kUsbCdc };
 struct PendingWakeReply {
   String id;
   uint16_t handle = 0;
   uint32_t link = 0;
   uint32_t session = 0;
+  WakeReplyChannel channel = WakeReplyChannel::kBleGatt;
 };
 static PendingWakeReply wakeReply;
+// Defined with the GATT wake handler below; USB CDC shares it for wake_set so
+// both channels validate and defer identically.
+String requestWakeChange(const aiou::Command &command, const String &id, uint16_t handle,
+                         uint32_t link, WakeReplyChannel channel);
 #else
 static aiou::PairingResetButton resetButton;
 #endif
 static DualMouse mouse(bleHid);
 static DualConsumer consumer(bleHid);
+#ifdef AIOU_HOST_TEST
+// Native-test seam: a real unplug clears held pointer state without emitting a
+// report, so host probes read the local state instead of the USB bus.
+bool testPointerHeld() { return mouse.pressed(); }
+#endif
 
 static const int STEP = 10;
 static const int STEP_MS = 8;
@@ -98,6 +115,7 @@ uint32_t lastStatus = 0;
 uint32_t lastNotifiedLink = 0;
 bool lastNotifiedBleReady = false;
 aiou::ActivePath lastNotifiedPath = aiou::ActivePath::kUsbAbs;
+aiou::ControlTransport lastNotifiedTransport = aiou::ControlTransport::kNone;
 String lastNotifiedMic = "";
 bool releasePending = false;
 bool usbReleasePending = false;
@@ -159,6 +177,7 @@ bool hidReady() {
 }
 
 bool controlConnected() {
+  if (usbControl.authenticated()) return true;
   if (gattCommandLink) return bleHid.ownerLink() == gattCommandLink;
 #if ENABLE_WIFI_DEBUG
   return client.connected() && WiFi.status() == WL_CONNECTED;
@@ -167,7 +186,14 @@ bool controlConnected() {
 #endif
 }
 
+aiou::ControlTransport activeControlTransport() {
+  if (usbControl.authenticated()) return aiou::ControlTransport::kUsbCdc;
+  if (gatt.session().authenticated() && bleHid.ownerLink()) return aiou::ControlTransport::kBleGatt;
+  return aiou::ControlTransport::kNone;
+}
+
 bool handleControlDuringGesture();
+bool handleUsbControlDuringGesture();
 
 namespace {
 enum MoveResult { MOVE_OK, MOVE_ABORTED, MOVE_OVER_BUDGET };
@@ -232,30 +258,34 @@ void refreshActivePath() {
 }
 
 bool handleControlDuringGesture() {
-  if (!gattCommandLink || !gatt.interruptQueued(gattCommandLink)) return false;
   bool interrupted = false;
-  std::string frame;
-  uint16_t handle = 0;
-  uint32_t link = 0;
-  // At most one queue's worth per poll so a writer cannot starve HID timing.
-  for (std::size_t i = 0; i < BleGattControl::kQueueCapacity && gatt.takeFrame(&frame, &handle, &link); ++i) {
-    if (link != gattCommandLink || !controlConnected()) continue;
-    const aiou::GattFrameResult out = gatt.session().feed(frame, millis());
-    const bool isCommand = out.kind == aiou::GattFrameResult::Kind::kCommand;
-    const bool reset = isCommand && out.command.kind == aiou::Kind::kReset;
-    if ((out.releaseRequired || reset) && !interrupted) {
-      releaseAll();
-      interrupted = true;
-    }
-    if (isCommand) {
-      const String id(out.request_id.c_str());
-      const String reply = reset ? "ok" : "err gesture busy";
-      keepReply(id, reply);
-      gatt.notifyReply((id + " " + reply).c_str(), handle);
-    } else {
-      gatt.notifyReply(out.reply, handle);
+  if (gattCommandLink && gatt.interruptQueued(gattCommandLink)) {
+    std::string frame;
+    uint16_t handle = 0;
+    uint32_t link = 0;
+    // At most one queue's worth per poll so a writer cannot starve HID timing.
+    for (std::size_t i = 0; i < BleGattControl::kQueueCapacity && gatt.takeFrame(&frame, &handle, &link); ++i) {
+      if (link != gattCommandLink || !controlConnected()) continue;
+      // Only an SMP-encrypted NVS-owner link may use the empty-token hello.
+      gatt.session().setLinkAuthorized(link != 0 && link == bleHid.ownerLink());
+      const aiou::GattFrameResult out = gatt.session().feed(frame, millis());
+      const bool isCommand = out.kind == aiou::GattFrameResult::Kind::kCommand;
+      const bool reset = isCommand && out.command.kind == aiou::Kind::kReset;
+      if ((out.releaseRequired || reset) && !interrupted) {
+        releaseAll();
+        interrupted = true;
+      }
+      if (isCommand) {
+        const String id(out.request_id.c_str());
+        const String reply = reset ? "ok" : "err gesture busy";
+        keepReply(id, reply);
+        gatt.notifyReply((id + " " + reply).c_str(), handle);
+      } else {
+        gatt.notifyReply(out.reply, handle);
+      }
     }
   }
+  if (handleUsbControlDuringGesture()) interrupted = true;
   return interrupted;
 }
 
@@ -268,6 +298,7 @@ String statusJson() {
 #endif
   json += ",\"heap\":" + String(ESP.getFreeHeap());
   json += ",\"mode\":\"" + String(aiou::pathName(lastActivePath)) + "\"";
+  json += ",\"transport\":\"" + String(aiou::controlTransportName(activeControlTransport())) + "\"";
   json += ",\"usb\":\"" + String(lastActivePath == aiou::ActivePath::kUsbAbs ? "ok" : "asleep") + "\"";
   json += ",\"ble\":\"" + String(bleHid.ready() ? "ok" : "unavailable") + "\"";
   json += ",\"ble_abs\":true";
@@ -493,6 +524,17 @@ String runInputCommand(const aiou::Command &command) {
   }
 }
 
+// The wake catalog exists only once the audio task has loaded its models. Every
+// control channel asks through this one predicate, so "voice unavailable" and
+// "catalog ready" can never disagree between BLE, USB CDC and Wi-Fi TCP.
+const aiou::audio::WakeSelection *wakeCatalog() {
+#if ENABLE_VOICE
+  return voiceReady && voice.initialized() ? &voice.selection() : nullptr;
+#else
+  return nullptr;
+#endif
+}
+
 // Replies that do not depend on the transport are shared by the Wi-Fi and GATT
 // channels, so `result` can replay any command across both.
 String runCommonCommand(const aiou::Command &command) {
@@ -505,6 +547,13 @@ String runCommonCommand(const aiou::Command &command) {
   if (command.kind == Kind::kResult) return recentReply(String(command.text.c_str()));
   if (command.kind == Kind::kStatus) return "ok " + statusJson();
   if (command.kind == Kind::kOtaInfo) return "ok " + ota.infoJson();
+  if (command.kind == Kind::kWakeList) {
+    return String(aiou::audio::wakeCatalogReply(wakeCatalog()).c_str());
+  }
+  // wake_set needs a transport to defer its reply on, so the channels intercept
+  // it before this point; this is the not-ready answer that keeps a voice-less
+  // board from reporting `err unknown command`.
+  if (command.kind == Kind::kWakeSet && !wakeCatalog()) return "err voice unavailable";
   if (command.kind == Kind::kBleMode) {
     bleAbsEnabled = command.text == "abs";
     refreshActivePath();
@@ -536,6 +585,129 @@ String runCommand(const aiou::Command &command) {
   }
   if (!hidReady()) return "err hid unavailable";
   return runInputCommand(command);
+}
+
+// USB CDC control: one native serial link, one authenticated session. Replies
+// are `<id> ok|err ...` lines, exactly like the Wi-Fi TCP channel, so the Mac
+// client and the phone transport share one protocol.
+void replyUsbOverflow(const std::string &line) {
+  std::string id;
+  std::string rest;
+  if (aiou::splitRequest(line, &id, &rest)) {
+    Serial.println((String(id.c_str()) + " err line too long").c_str());
+  } else {
+    Serial.println("err line too long");
+  }
+}
+
+// Every USB CDC answer to a numbered request carries that id back, including
+// auth and syntax rejections. The phone transport routes by id, so an untagged
+// `err ...` would never reach the waiting command (and an expired USB session
+// could not trigger re-authentication).
+String usbReplyFrame(const aiou::GattFrameResult &out) {
+  if (out.request_id.empty()) return String(out.reply.c_str());
+  return String(out.request_id.c_str()) + " " + String(out.reply.c_str());
+}
+
+void handleUsbLine() {
+  const std::string line = usbControl.takeLine();
+  if (usbControl.overflowed()) {
+    replyUsbOverflow(line);
+    return;
+  }
+  if (line.empty()) return;
+  const aiou::GattFrameResult out = usbControl.session().feed(line, millis());
+  if (out.releaseRequired) releaseAll();
+  if (out.kind != aiou::GattFrameResult::Kind::kCommand) {
+    if (!out.reply.empty()) Serial.println(usbReplyFrame(out).c_str());
+    return;
+  }
+  const String id(out.request_id.c_str());
+#if ENABLE_VOICE
+  if (out.command.kind == aiou::Kind::kWakeSet) {
+    const String reply =
+        ota.blocksCommand(out.command.kind)
+            ? String("err ota in progress")
+            : requestWakeChange(out.command, id, 0, 0, WakeReplyChannel::kUsbCdc);
+    // An empty reply means the audio task still owns the answer;
+    // replyToWakeChange() writes it on this same port with the request id.
+    if (!reply.length()) return;
+    keepReply(id, reply);
+    const String frame = id + " " + reply;
+    Serial.println(frame.c_str());
+    return;
+  }
+#endif
+  const String reply = runCommand(out.command);
+  if (out.command.kind != aiou::Kind::kResult) keepReply(id, reply);
+  const String frame = id + " " + reply;
+  Serial.println(frame.c_str());
+}
+
+// Called from HID waiting loops: only `reset`/re-auth may preempt a gesture.
+// Any other command is answered with `err gesture busy` and never executed.
+bool handleUsbControlDuringGesture() {
+  if (!usbControl.attached()) return false;
+  bool interrupted = false;
+  for (int i = 0; i < 96 && Serial.available() > 0; i++) {
+    const int ch = Serial.read();
+    if (ch < 0) break;
+    if (!usbControl.feed(static_cast<char>(ch))) continue;
+    std::string line = usbControl.takeLine();
+    if (usbControl.overflowed()) {
+      replyUsbOverflow(line);
+      continue;
+    }
+    if (line.empty()) continue;
+    const aiou::GattFrameResult out = usbControl.session().feed(line, millis());
+    // Release first, then still answer the frame: a re-auth (`hello`) mid-gesture
+    // must get its `ok hello` like the idle `handleUsbLine()` path does, or the
+    // phone's handshake slot waits out its 8s reply timeout.
+    if (out.releaseRequired) {
+      releaseAll();
+      interrupted = true;
+    }
+    if (out.kind != aiou::GattFrameResult::Kind::kCommand) {
+      if (!out.reply.empty()) Serial.println(usbReplyFrame(out).c_str());
+      continue;
+    }
+    const String id(out.request_id.c_str());
+    if (out.command.kind == aiou::Kind::kReset) {
+      releaseAll();
+      keepReply(id, "ok");
+      const String frame = id + " ok";
+      Serial.println(frame.c_str());
+      interrupted = true;
+    } else {
+      const String frame = id + " err gesture busy";
+      Serial.println(frame.c_str());
+    }
+  }
+  return interrupted;
+}
+
+void serviceUsbControl() {
+  const bool wired = tud_mounted() && !tud_suspended();
+  if (wired && !usbControl.attached()) {
+    usbControl.attach();
+    usbControlReady = true;
+  } else if (!wired && usbControlReady) {
+    // Unplug or bus suspend: drop the session and release every held input
+    // immediately; neutral USB reports flush once the bus is ready again.
+    usbControl.detach();
+    usbControlReady = false;
+    releaseAll();
+#if ENABLE_VOICE
+    // A pending wake switch must not answer a host that is no longer there.
+    if (wakeReply.channel == WakeReplyChannel::kUsbCdc) wakeReply = {};
+#endif
+  }
+  if (!wired) return;
+  for (int i = 0; i < 96 && Serial.available() > 0; i++) {
+    const int ch = Serial.read();
+    if (ch < 0) break;
+    if (usbControl.feed(static_cast<char>(ch))) handleUsbLine();
+  }
 }
 
 void flushSessionRelease() {
@@ -619,7 +791,7 @@ void serviceCandidate() {
     inputBuffer.reset();
     authenticated = true;
     client.println("ok hello");
-    Serial.println("client authenticated");
+    Serial0.println("client authenticated");
     return;
   }
 }
@@ -661,12 +833,6 @@ String runGattCommand(const aiou::Command &command, const String &request_id, ui
   wakeUsbIfMounted();
   refreshActivePath();
   String reply = runCommonCommand(command);
-#if ENABLE_VOICE
-  if (!reply.length() && command.kind == aiou::Kind::kWakeList) {
-    reply = voiceReady && voice.initialized() ? "ok " + String(voice.selection().list().c_str())
-                                               : "err voice unavailable";
-  }
-#endif
   if (!reply.length()) {
     if (command.kind == aiou::Kind::kUnpair) {
       releaseAll();
@@ -714,13 +880,18 @@ String runGattCommand(const aiou::Command &command, const String &request_id, ui
 }
 
 #if ENABLE_VOICE
+// wake_set runs on the audio task, so the reply is deferred: the caller gets ""
+// and replyToWakeChange() writes it once the swap reports back. BLE GATT and USB
+// CDC share this validation, so their answers cannot drift.
 String requestWakeChange(const aiou::Command &command, const String &id, uint16_t handle,
-                         uint32_t link) {
-  if (!voiceReady || !voice.initialized()) return "err voice unavailable";
-  const int index = aiou::audio::wakeIndex(command.text);
-  if (!voice.selection().available(index)) return "err unknown wake word";
-  if (wakeReply.id.length()) return "err wake switch busy";
-  wakeReply = {id, handle, link, gatt.session().epoch()};
+                         uint32_t link, WakeReplyChannel channel) {
+  int index = -1;
+  const String reply = String(aiou::audio::planWakeSwitch(wakeCatalog(), command.text,
+                                                          wakeReply.id.length() != 0, &index)
+                                  .c_str());
+  if (reply.length()) return reply;
+  wakeReply = {id, handle, link,
+               channel == WakeReplyChannel::kBleGatt ? gatt.session().epoch() : 0, channel};
   voice.request(index);
   return String();
 }
@@ -729,16 +900,24 @@ void replyToWakeChange(uint32_t link) {
   const int result = voice.takeResult();
   if (result < 0) return;
 
-  if (wakeReply.link == link && wakeReply.session == gatt.session().epoch() &&
-      gatt.session().authenticated()) {
-    using aiou::audio::WakeChange;
-    String reply;
-    switch (static_cast<WakeChange>(result)) {
-      case WakeChange::kOk: reply = "ok"; break;
-      case WakeChange::kUnavailable: reply = "err unknown wake word"; break;
-      case WakeChange::kLoadFailed: reply = "err wake model load failed"; break;
-      case WakeChange::kSaveFailed: reply = "err wake choice save failed"; break;
+  using aiou::audio::WakeChange;
+  String reply;
+  switch (static_cast<WakeChange>(result)) {
+    case WakeChange::kOk: reply = "ok"; break;
+    case WakeChange::kUnavailable: reply = "err unknown wake word"; break;
+    case WakeChange::kLoadFailed: reply = "err wake model load failed"; break;
+    case WakeChange::kSaveFailed: reply = "err wake choice save failed"; break;
+  }
+  if (wakeReply.channel == WakeReplyChannel::kUsbCdc) {
+    // The USB host may have unplugged or re-authenticated while the audio task
+    // swapped models; only answer a live, authenticated cable session.
+    if (wakeReply.id.length() && usbControl.attached() && usbControl.authenticated()) {
+      keepReply(wakeReply.id, reply);
+      const String frame = wakeReply.id + " " + reply;
+      Serial.println(frame.c_str());
     }
+  } else if (wakeReply.link == link && wakeReply.session == gatt.session().epoch() &&
+             gatt.session().authenticated()) {
     keepReply(wakeReply.id, reply);
     const String frame = wakeReply.id + " " + reply;
     gatt.notifyReply(frame.c_str(), wakeReply.handle);
@@ -771,8 +950,11 @@ bool performControlledUnpair() {
 extern "C" bool verifyRollbackLater() { return true; }
 
 void setup() {
+  // The native USB CDC port is the wired control channel, so diagnostics go to
+  // UART0 (Serial0) and never interleave with `<id> ok|err` protocol replies.
   Serial.begin(115200);
-  Serial.println(aiou::kFirmwareMeta);
+  Serial0.begin(115200);
+  Serial0.println(aiou::kFirmwareMeta);
 #if !ENABLE_VOICE
   pinMode(aiou::kPinResetButton, INPUT_PULLUP);
   pinMode(aiou::audio::kPinBoot, INPUT_PULLUP);
@@ -820,14 +1002,14 @@ void setup() {
   while (WiFi.status() != WL_CONNECTED && millis() - started < 20000) {
     delay(250);
     esp_task_wdt_reset();
-    Serial.print('.');
+    Serial0.print('.');
   }
-  Serial.println();
+  Serial0.println();
   if (WiFi.status() == WL_CONNECTED) {
-    Serial.println("Wi-Fi " + WiFi.localIP().toString());
+    Serial0.println("Wi-Fi " + WiFi.localIP().toString());
     if (MDNS.begin("aiou-hid")) MDNS.addService("aiou-hid", "tcp", HID_PORT);
   } else {
-    Serial.println("Wi-Fi not connected; will retry");
+    Serial0.println("Wi-Fi not connected; will retry");
   }
   server.begin();
   server.setNoDelay(true);
@@ -848,6 +1030,8 @@ void processGattControlFrames(uint32_t link) {
   uint32_t frameLink = 0;
   while (gatt.takeFrame(&frame, &handle, &frameLink)) {
     if (!link || frameLink != link || link != bleHid.ownerLink()) continue;
+    // Only an SMP-encrypted NVS-owner link may use the empty-token hello.
+    gatt.session().setLinkAuthorized(true);
     const aiou::GattFrameResult out = gatt.session().feed(frame, millis());
     if (out.releaseRequired) {
       abortReceivingOta();
@@ -861,8 +1045,9 @@ void processGattControlFrames(uint32_t link) {
     String reply;
 #if ENABLE_VOICE
     if (out.command.kind == aiou::Kind::kWakeSet) {
-      reply = ota.blocksCommand(out.command.kind) ? String("err ota in progress")
-                                                  : requestWakeChange(out.command, id, handle, link);
+      reply = ota.blocksCommand(out.command.kind)
+                  ? String("err ota in progress")
+                  : requestWakeChange(out.command, id, handle, link, WakeReplyChannel::kBleGatt);
       if (!reply.length()) continue;
       keepReply(id, reply);
     } else
@@ -888,8 +1073,18 @@ void processGattControlFrames(uint32_t link) {
   }
 }
 
+// While the native USB bus is mounted and not suspended the active path is
+// usb_abs, so the cable already carries control and HID input; the radio stays
+// silent until the board is unplugged or the bus suspends.
+bool wiredAdvertisingSuppressed() {
+  const bool wired = tud_mounted() && !tud_suspended();
+  if (!wired) return false;
+  return usbControl.authenticated() || activePath() == aiou::ActivePath::kUsbAbs;
+}
+
 void loop() {
   esp_task_wdt_reset();
+  bleHid.setAdvertisingSuppressed(wiredAdvertisingSuppressed());
   bleHid.service();
 #if ENABLE_VOICE
   ota.pollBootConfirm(subsystemsReady, voiceReady && voice.initialized());
@@ -947,6 +1142,8 @@ void loop() {
 
   refreshActivePath();
   flushSessionRelease();
+  serviceUsbControl();
+  bleHid.setAdvertisingSuppressed(wiredAdvertisingSuppressed());
 
 #if ENABLE_VOICE
   replyToWakeChange(link);
@@ -970,12 +1167,14 @@ void loop() {
   const bool statusChanged = (link != lastNotifiedLink) ||
                              (currentBleReady != lastNotifiedBleReady) ||
                              (lastActivePath != lastNotifiedPath) ||
+                             (activeControlTransport() != lastNotifiedTransport) ||
                              (currentMic != lastNotifiedMic);
   if (link && (statusChanged || millis() - lastStatus >= 1000)) {
     lastStatus = millis();
     lastNotifiedLink = link;
     lastNotifiedBleReady = currentBleReady;
     lastNotifiedPath = lastActivePath;
+    lastNotifiedTransport = activeControlTransport();
     lastNotifiedMic = currentMic;
     const String json = statusJson();
     gatt.notifyStatus(json.c_str());
