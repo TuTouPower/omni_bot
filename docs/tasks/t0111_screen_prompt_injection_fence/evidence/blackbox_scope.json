@@ -1,0 +1,6 @@
+{
+  "blackbox_scope": "standalone APK 装机存活确认（health edition=standalone）；/v1/speech 发声被拒：外设未连接或当前状态不允许（SpeechCoordinator 静音确认失败路径），未实际发声",
+  "fence_positive_path": "VlmRequestBuilder 生产构建路径由 JVM 测试锁定（ScreenTextFenceTest）",
+  "speech_guard": "SpeechCoordinator.speak 入口净化由 JVM 测试锁定（ScreenTextFenceTest 语音用例）",
+  "bridge_restored": true
+}

@@ -1,0 +1,18 @@
+{
+  "tid": "t0111",
+  "attempt": 1,
+  "execution_id": "7657384c2f064414a3e89b9588388336",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0111_screen_prompt_injection_fence",
+  "base_sha": "f739a3285eb162f4c8621bc1e417dceeaf980fbd",
+  "spec_source_sha": "443fff93d373bef0d6ee75f52921582b28255143",
+  "tests": "全量门禁复跑 exit 0（最终代码）：Python 467 passed；双变体 JVM 单测 bridge 704 / standalone 691（含新增 ScreenTextFenceTest 15 例）/ testapp 19 零失败；lint、双变体 assemble 与 packageBridgeRelease、模板 contract 416 passed/1 skipped 通过。",
+  "blackbox": "standalone APK 装机存活确认（health `edition=standalone`）；`/v1/speech` 长诱导文本请求被拒「外设未连接或当前状态不允许」（SpeechCoordinator 静音确认路径），未实际发声。围栏正路径与语音净化由 JVM 生产路径测试锁定（`VlmRequestBuilder.build` 真实构建、`SpeechCoordinator.speak` 引擎边界、`buildObservation` 运行时笔记）；口径见 `evidence/blackbox_scope.json`。验后已恢复 bridge 版。",
+  "review": "Round 5 双审 PASS（code 前轮 f0014/f0015 已消除、新增 minor f0017 遗留 t0161；test 零新 finding）。五轮审查中 Round 1/2 code-test 轮次 finding 均已逐项修复闭环。",
+  "review_scope": "8c078b0d2690f6f1",
+  "follow_up_tasks": [
+    "t0161"
+  ],
+  "findings": []
+}

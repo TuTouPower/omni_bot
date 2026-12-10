@@ -72,6 +72,8 @@ internal class SpeechCoordinator(
     fun speak(text: String): Boolean = speak(text, null)
 
     fun speak(text: String, onFinished: ((Boolean) -> Unit)?): Boolean {
+        // 非否定语境命中句概括跳过原文（t0111）：语音复读不得扩散屏幕诱导话术。
+        val spokenText = com.aiou.agent.agent.ScreenTextFence.sanitizeForSpeech(text)
         if (text.isBlank()) {
             feedback.notify("识别结果为空，请重试")
             onFinished?.invoke(false)
@@ -171,11 +173,11 @@ internal class SpeechCoordinator(
             clearStaleNotifiedStopIfIdle()
             return false
         }
-        dispatchSpeakingChanged(true, text)
+        dispatchSpeakingChanged(true, spokenText)
 
         try {
             engine.speak(
-                text,
+                spokenText,
                 onDone = { onEngineDone(currentGen) },
                 onError = { message ->
                     if (completeImmediately(currentGen, ok = false)) {

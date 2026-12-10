@@ -74,6 +74,23 @@ internal class AgentObservationRuntime(
         session.majorViewChange = false
 
         val stagWarn = session.ledger.stagnationWarningIfAny(StepMemoryLedger.DEFAULT_STAGNATION_WARN_STEPS)
+
+        // 屏幕不可信文本前置扫描（t0111）：命中即记任务笔记告警，上下文由请求构建以围栏呈现。
+        val screenTexts = mutableListOf<String>()
+        indexed?.formattedText?.takeIf { it.isNotBlank() }?.let { screenTexts += it }
+        screenTexts += rawElements
+        session.lastToolOutput?.takeIf { it.isNotBlank() }?.let { screenTexts += it }
+        val fenceHits = ScreenTextFence.scanAll(screenTexts.joinToString("\n"))
+        val fenceLabel = fenceHits.takeIf { it.isNotEmpty() }
+            ?.joinToString("、") { it.label }
+        if (fenceLabel != null) {
+            session.notebook.record(
+                notes = listOf("检测到疑似${fenceLabel}的不可信屏幕文本，已按不可信数据隔离"),
+                progress = null,
+                source = "screen_fence",
+            )
+        }
+
         return ObservationView(
             foregroundPackage = before.foregroundPackage,
             foregroundLabel = appLabel,
@@ -100,6 +117,7 @@ internal class AgentObservationRuntime(
             avoidActions = session.avoidGuard.activeAvoidPrompts(before.foregroundPackage),
             stagnationWarning = stagWarn,
             lastOutcomeTier = session.lastOutcomeTier,
+            untrustedScreenHit = fenceLabel,
         )
     }
 
