@@ -29,9 +29,9 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：无参数运行同步脚本后 standalone 目录生成 `firmware.bin` 与 `manifest.json`，无参 `--check` 退出 0；显式 `--output` 的 bridge 4M 同步与校验行为不变。
-- [ ] AC-0002：单测断言脚本默认输出目录与 `build.gradle.kts` 的 standalone 固件目录字面一致，且不等于旧 `src/main/assets/firmware`。
-- [ ] AC-0003：默认同步后 `:app:verifyStandaloneBundledFirmware` 通过（实测留证），`docs/blueprint/testing.md` 同步步骤与脚本默认一致。
+- [x] AC-0001：无参数运行同步脚本后 standalone 目录生成 `firmware.bin` 与 `manifest.json`，无参 `--check` 退出 0；显式 `--output` 的 bridge 4M 同步与校验行为不变。
+- [x] AC-0002：单测断言脚本默认输出目录与 `build.gradle.kts` 的 standalone 固件目录字面一致，且不等于旧 `src/main/assets/firmware`。
+- [x] AC-0003：默认同步后 `:app:verifyStandaloneBundledFirmware` 通过（实测留证），`docs/blueprint/testing.md` 同步步骤与脚本默认一致。
 
 ### 可测试性声明
 

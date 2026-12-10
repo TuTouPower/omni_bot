@@ -1,0 +1,16 @@
+{
+  "tid": "t0159",
+  "attempt": 1,
+  "execution_id": "c88f2c26f0634cc2894a28837307a4e8",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0159_sync_firmware_asset_default_path",
+  "base_sha": "6d4b63c65384af76eeb21a83504cd48c2f606253",
+  "spec_source_sha": "6d4b63c65384af76eeb21a83504cd48c2f606253",
+  "tests": "`tests/unit/test_firmware_asset_sync.py` 10 passed（含新增默认路径契约）；默认同步/无参 `--check` 实跑通过；Gradle 双变体固件校验任务 `BUILD SUCCESSFUL`；全量 `test_cmd` 门禁收尾复跑",
+  "blackbox": "不适用（脚本默认路径契约，离线可测）",
+  "review": "single 级 Round 1 PASS 零 finding（指纹刷新 Round 2 后 finish）",
+  "review_scope": "8b6672024e2f6f74",
+  "follow_up_tasks": [],
+  "findings": []
+}

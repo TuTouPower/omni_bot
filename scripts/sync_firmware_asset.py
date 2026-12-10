@@ -18,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE = ROOT / "src" / "firmware" / "hid_bridge" / "build" / "unified" / "hid_bridge.ino.bin"
-DEFAULT_OUTPUT = ROOT / "src" / "app" / "src" / "main" / "assets" / "firmware"
+DEFAULT_OUTPUT = ROOT / "src" / "app" / "src" / "standalone" / "assets" / "firmware"
 
 MANIFEST_SCHEMA = 1
 MANIFEST_FILE = "manifest.json"

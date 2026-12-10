@@ -208,6 +208,22 @@ def test_sync_and_check_with_generic_4m_capacity(tmp_path):
     ) == manifest
 
 
+def test_default_output_matches_gradle_standalone_firmware_dir():
+    """默认输出须与 Gradle verifyStandaloneBundledFirmware 校验目录一致（t0159）。"""
+    import inspect
+    import re
+
+    module = load_script()
+    gradle = (ROOT / "src" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
+    match = re.search(r'val standaloneFirmwareDir = layout\.projectDirectory\.dir\("([^"]+)"\)', gradle)
+    assert match, "build.gradle.kts 未声明 standaloneFirmwareDir"
+    expected = ROOT / "src" / "app" / match.group(1)
+    assert module.DEFAULT_OUTPUT == expected
+    assert "src/main/assets" not in str(module.DEFAULT_OUTPUT)
+    assert inspect.signature(module.check_asset).parameters["output"].default == expected
+    assert inspect.signature(module.sync_asset).parameters["output"].default == expected
+
+
 def test_check_asset_rejects_manifest_that_disagrees_with_header(tmp_path):
     module = load_script()
     install_test_secrets(module, tmp_path)
