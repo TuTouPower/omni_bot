@@ -116,6 +116,8 @@ internal class LocalAgentRuntime(
         before: UiSnapshot,
         session: AgentLoopSession,
     ): AgentStepResolution {
+        // 薄帧（t0143）：观察层已强制截图层级，模型凭截图而非稀疏文本猜点；不在回路重试取帧，
+        // 避免破坏稳态帧复用经济性，持续薄帧由停滞/循环熔断兜底收尾。
         val observation = observationRuntime.buildObservation(before, session)
         val decision = decider.decide(goal, frame, observation, memory(), step)
         logTaskId?.let { taskId ->

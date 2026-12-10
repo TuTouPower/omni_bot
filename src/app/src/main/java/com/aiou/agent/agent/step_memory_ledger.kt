@@ -135,6 +135,43 @@ internal class StepMemoryLedger(
     var stagnantWithoutNotebookStreak: Int = 0
         private set
 
+    private val pageSignatures = ArrayDeque<String>()
+
+    /** 跨页乒乓循环是否已检出（t0143）：同签名在窗口内复现达阈值且窗口含异签名。 */
+    var pageCycleDetected: Boolean = false
+        private set
+
+    /** 检出时的交替签名序列证据（尾部窗口签名截断串），供熔断回执引用（t0143）。 */
+    var pageCycleEvidence: String = ""
+        private set
+
+    /** 连续无新增小账本条目的步数：循环判定要求该窗口内零笔记进展（t0143）。 */
+    private var stepsWithoutNotebookGrowth: Int = 0
+
+    /**
+     * 记录本步页面签名并判定乒乓循环（t0143）：最近签名序列呈严格两页交替
+     * （ABABAB）且该窗口内小账本零新增时判循环；正常多页往返（含三页循环/列表回访）、
+     * 同页原地重复与持续滚动（签名持续新）均不判，避免正常任务回访页面误杀。
+     */
+    fun recordPageSignature(signature: String?, madeProgress: Boolean = false): Boolean {
+        if (signature.isNullOrBlank()) return false
+        stepsWithoutNotebookGrowth = if (madeProgress) 0 else stepsWithoutNotebookGrowth + 1
+        pageSignatures.addLast(signature)
+        while (pageSignatures.size > PAGE_CYCLE_WINDOW) pageSignatures.removeFirst()
+        val tail = pageSignatures.takeLast(PAGE_CYCLE_PATTERN_LENGTH)
+        val detected = tail.size == PAGE_CYCLE_PATTERN_LENGTH &&
+            tail[0] == tail[2] && tail[2] == tail[4] &&
+            tail[1] == tail[3] && tail[3] == tail[5] &&
+            tail[0] != tail[1] &&
+            stepsWithoutNotebookGrowth >= PAGE_CYCLE_PATTERN_LENGTH
+        if (detected) {
+            pageCycleDetected = true
+            val counts = tail.groupingBy { it }.eachCount()
+            pageCycleEvidence = counts.entries.joinToString("，") { (sig, count) -> "「${sig.take(36)}」×$count" }
+        }
+        return detected
+    }
+
     fun recordStep(
         action: AgentAction?,
         sourceLabel: String,
@@ -249,5 +286,7 @@ internal class StepMemoryLedger(
     companion object {
         const val RECENT_WINDOW = 5
         const val DEFAULT_STAGNATION_WARN_STEPS = 2
+        const val PAGE_CYCLE_WINDOW = 8
+        const val PAGE_CYCLE_PATTERN_LENGTH = 6
     }
 }

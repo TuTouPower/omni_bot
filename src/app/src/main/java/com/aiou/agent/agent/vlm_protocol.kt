@@ -36,6 +36,8 @@ internal data class ObservationView(
     val lastOutcomeTier: StepOutcomeTier? = null,
     /** 屏幕不可信文本命中标签（t0111），无命中为 null。 */
     val untrustedScreenHit: String? = null,
+    /** 薄帧（元素数不高于阈值，t0143）：文本不足以支撑猜点决策，需稳定采样或截图兜底。 */
+    val thinTextFrame: Boolean = false,
 )
 
 internal sealed class AgentAction {
@@ -254,6 +256,9 @@ internal object VlmRequestBuilder {
             }
             if (observation.callBannerPresent || !observation.callBannerHint.isNullOrBlank()) {
                 append("安全提示：").append(observation.callBannerHint ?: "顶栏存在来电悬浮横幅，严禁点击横幅区域").append('\n')
+            }
+            if (observation.thinTextFrame && observation.tier == ObservationTier.STRUCTURE_AND_IMAGE) {
+                append("当前为加载薄帧：文本元素较少，已附带截图，请以截图为准，勿凭稀疏文本猜测坐标。\n")
             }
             if (observation.tier != ObservationTier.STATUS_ONLY && elementsBlock != null) {
                 val elementsHeader = if (observation.indexedViewText.isNotBlank()) {
@@ -551,9 +556,13 @@ internal object ActionParser {
         return when (type) {
             "click", "tap" -> {
                 val target = extractSemanticTarget(actionObject)
-                val x = optCoord(actionObject, "x", "x1")
-                val y = optCoord(actionObject, "y", "y1")
+                val xResult = parseCoord(actionObject, "x", "x1")
+                val yResult = parseCoord(actionObject, "y", "y1")
+                val x = (xResult as? CoordResult.Valid)?.value
+                val y = (yResult as? CoordResult.Valid)?.value
                 when {
+                    xResult.invalidRawOrNull() != null -> coordinateOutOfRange(xResult.invalidRawOrNull()!!)
+                    yResult.invalidRawOrNull() != null -> coordinateOutOfRange(yResult.invalidRawOrNull()!!)
                     target.isNotEmpty() -> ParsedActionOutcome(action = AgentAction.TapElement(target, x, y))
                     x != null && y != null -> ParsedActionOutcome(action = AgentAction.Tap(x, y))
                     else -> ParsedActionOutcome(
@@ -580,19 +589,31 @@ internal object ActionParser {
                         ),
                     )
                 } else {
-                    ParsedActionOutcome(
-                        action = AgentAction.TapElement(
-                            target = target,
-                            fallbackX = optCoord(actionObject, "x", "x1"),
-                            fallbackY = optCoord(actionObject, "y", "y1"),
-                        ),
-                    )
+                    val fallbackX = parseCoord(actionObject, "x", "x1")
+                    val fallbackY = parseCoord(actionObject, "y", "y1")
+                    when {
+                        fallbackX.invalidRawOrNull() != null ->
+                            coordinateOutOfRange(fallbackX.invalidRawOrNull()!!)
+                        fallbackY.invalidRawOrNull() != null ->
+                            coordinateOutOfRange(fallbackY.invalidRawOrNull()!!)
+                        else -> ParsedActionOutcome(
+                            action = AgentAction.TapElement(
+                                target = target,
+                                fallbackX = (fallbackX as? CoordResult.Valid)?.value,
+                                fallbackY = (fallbackY as? CoordResult.Valid)?.value,
+                            ),
+                        )
+                    }
                 }
             }
             "long_press" -> {
                 val target = extractSemanticTarget(actionObject)
-                val x = optCoord(actionObject, "x", "x1")
-                val y = optCoord(actionObject, "y", "y1")
+                val xResult = parseCoord(actionObject, "x", "x1")
+                val yResult = parseCoord(actionObject, "y", "y1")
+                xResult.invalidRawOrNull()?.let { return coordinateOutOfRange(it) }
+                yResult.invalidRawOrNull()?.let { return coordinateOutOfRange(it) }
+                val x = (xResult as? CoordResult.Valid)?.value
+                val y = (yResult as? CoordResult.Valid)?.value
                 val duration = bounded(
                     actionObject.optInt("duration_ms", actionObject.optInt("duration", AgentAction.LongPress.DEFAULT_LONG_PRESS_MS)),
                     300,
@@ -639,8 +660,12 @@ internal object ActionParser {
                     } else {
                         AgentAction.Type(text = text, target = fieldTarget, clearFirst = clearFirst, submit = submit)
                     }
-                    val x = optCoord(actionObject, "x", "x1")
-                    val y = optCoord(actionObject, "y", "y1")
+                    val xResult = parseCoord(actionObject, "x", "x1")
+                    val yResult = parseCoord(actionObject, "y", "y1")
+                    xResult.invalidRawOrNull()?.let { return coordinateOutOfRange(it) }
+                    yResult.invalidRawOrNull()?.let { return coordinateOutOfRange(it) }
+                    val x = (xResult as? CoordResult.Valid)?.value
+                    val y = (yResult as? CoordResult.Valid)?.value
                     ParsedActionOutcome(action = if (x != null && y != null) typed.withResolvedPoint(x, y) else typed)
                 }
             }
@@ -740,10 +765,17 @@ internal object ActionParser {
         val defaultDuration = if (magnitude == SwipeMagnitude.LONG) 450 else 350
         val duration = bounded(actionObject.optInt("duration_ms", defaultDuration), 100, 2000)
 
-        val rawX1 = optCoord(actionObject, "x1", "x", "start_x", "from_x")
-        val rawY1 = optCoord(actionObject, "y1", "y", "start_y", "from_y")
-        val rawX2 = optCoord(actionObject, "x2", "end_x", "to_x")
-        val rawY2 = optCoord(actionObject, "y2", "end_y", "to_y")
+        val x1Result = parseCoord(actionObject, "x1", "x", "start_x", "from_x")
+        val y1Result = parseCoord(actionObject, "y1", "y", "start_y", "from_y")
+        val x2Result = parseCoord(actionObject, "x2", "end_x", "to_x")
+        val y2Result = parseCoord(actionObject, "y2", "end_y", "to_y")
+        listOf(x1Result, y1Result, x2Result, y2Result)
+            .firstNotNullOfOrNull { it.invalidRawOrNull() }
+            ?.let { return coordinateOutOfRange(it) }
+        val rawX1 = (x1Result as? CoordResult.Valid)?.value
+        val rawY1 = (y1Result as? CoordResult.Valid)?.value
+        val rawX2 = (x2Result as? CoordResult.Valid)?.value
+        val rawY2 = (y2Result as? CoordResult.Valid)?.value
         if (rawX1 != null && rawY1 != null && rawX2 != null && rawY2 != null) {
             val safeY1 = if (rawY1 < MIN_SAFE_SWIPE_START_Y && rawY2 > rawY1) SAFE_SWIPE_DOWN_START_Y else rawY1
             val safeY2 = if (rawY1 < MIN_SAFE_SWIPE_START_Y && rawY2 > rawY1) {
@@ -801,19 +833,40 @@ internal object ActionParser {
         return trimmed.substring(firstNewline + 1, lastFence).trim()
     }
 
-    private fun optCoord(json: JSONObject, vararg keys: String): Int? {
+    private sealed class CoordResult {
+        data class Valid(val value: Int) : CoordResult()
+        data class Invalid(val raw: Double) : CoordResult()
+        object Missing : CoordResult()
+    }
+
+    /** 坐标解析（t0143）：缺失/合法/越界三态分离，判界以原始浮点值进行，越界不截断先行拒绝。 */
+    private fun parseCoord(json: JSONObject, vararg keys: String): CoordResult {
         for (key in keys) {
             if (!json.has(key) || json.isNull(key)) continue
             val raw = json.opt(key)
             val parsed = when (raw) {
-                is Number -> raw.toInt()
-                is String -> raw.trim().toIntOrNull()
+                is Number -> raw.toDouble()
+                is String -> raw.trim().toDoubleOrNull()
                 else -> null
             }
-            if (parsed != null) return bounded(parsed, 0, 1000)
+            if (parsed != null) {
+                return if (parsed in 0.0..1000.0) CoordResult.Valid(parsed.toInt()) else CoordResult.Invalid(parsed)
+            }
         }
-        return null
+        return CoordResult.Missing
     }
+
+    private fun coordinateOutOfRange(raw: Double): ParsedActionOutcome = ParsedActionOutcome(
+        wireError = "coordinate_out_of_range",
+        typedError = ActionError(
+            code = ActionErrorCode.COORDINATE_OUT_OF_RANGE,
+            message = "坐标超出 0..1000 范围（$raw），已拒绝执行",
+            hint = "请输出 0..1000 归一化坐标，勿发送截图像素值",
+            retryable = true,
+        ),
+    )
+
+    private fun CoordResult.invalidRawOrNull(): Double? = (this as? CoordResult.Invalid)?.raw
 
     private fun bounded(value: Int, min: Int, max: Int): Int = max(min, min(max, value))
 

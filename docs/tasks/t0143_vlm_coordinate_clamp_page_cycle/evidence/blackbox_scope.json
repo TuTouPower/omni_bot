@@ -1,0 +1,4 @@
+{
+  "blackbox_scope": "standalone APK 装机存活确认（install 成功、MainActivity 前台、进程存活、无致命崩溃）；坐标类型化拒绝、页面循环熔断与薄帧升层均为模型上下文内部语义，由 JVM 协议/运行时链级测试锁定（假模型驱动 LocalAgentRuntime 全链），真机任务循环需模型端点连通，未以伪造回执冒充",
+  "bridge_restored": true
+}
