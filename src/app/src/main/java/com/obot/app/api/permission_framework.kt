@@ -102,7 +102,39 @@ internal object MediaPermissions {
 
 /** 可选权限注册表（框架批只注册媒体组，t0183/t0184 按批追加）。 */
 internal object PermissionRegistry {
-    fun specs(sdkInt: Int = Build.VERSION.SDK_INT): List<OptionalPermissionSpec> = mediaSpecs(sdkInt)
+    fun specs(sdkInt: Int = Build.VERSION.SDK_INT): List<OptionalPermissionSpec> =
+        mediaSpecs(sdkInt) + filesContactsSmsSpecs()
+
+    /** t0183 批次条目：所有文件访问走特殊设置页，通讯录/短信走运行时弹窗。 */
+    private fun filesContactsSmsSpecs(): List<OptionalPermissionSpec> = listOf(
+        OptionalPermissionSpec(
+            id = "files_all",
+            title = "所有文件访问（公共目录）",
+            permissions = listOf(Manifest.permission.MANAGE_EXTERNAL_STORAGE),
+            authType = PermissionAuthType.SPECIAL_SETTINGS,
+            authTarget = android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+            hint = "未授予所有文件访问权限，无法读写公共下载目录；请确认后通过按需授权跳转所有文件访问页授予。",
+            capability = "files_public",
+        ),
+        OptionalPermissionSpec(
+            id = "contacts_read",
+            title = "通讯录读取",
+            permissions = listOf(Manifest.permission.READ_CONTACTS),
+            authType = PermissionAuthType.RUNTIME_DIALOG,
+            authTarget = Manifest.permission.READ_CONTACTS,
+            hint = "未授予通讯录读取权限，无法查询联系人；请确认后通过按需授权拉起系统弹窗授予。",
+            capability = "contacts_list",
+        ),
+        OptionalPermissionSpec(
+            id = "sms_read",
+            title = "短信读取",
+            permissions = listOf(Manifest.permission.READ_SMS),
+            authType = PermissionAuthType.RUNTIME_DIALOG,
+            authTarget = Manifest.permission.READ_SMS,
+            hint = "未授予短信读取权限，无法查询短信；请确认后通过按需授权拉起系统弹窗授予。",
+            capability = "sms_list",
+        ),
+    )
 
     private fun mediaSpecs(sdkInt: Int): List<OptionalPermissionSpec> = listOf(
         OptionalPermissionSpec(

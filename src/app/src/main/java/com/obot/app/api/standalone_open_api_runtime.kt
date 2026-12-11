@@ -1,5 +1,6 @@
 package com.obot.app.api
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -266,22 +267,27 @@ internal class StandaloneOpenApiRuntime(
     override fun downloadMedia(mediaId: Long): ApiMediaDownloadResult =
         StandaloneAgentHost.downloadMedia(context, mediaId)
 
-    override fun permissionStatusJson(): JSONObject {
-        val granted: (String) -> Boolean = { permission ->
+    /**
+     * 授予态判定：MANAGE_EXTERNAL_STORAGE 是特殊设置页授予的 appop，
+     * 须与执行门禁同源走 isExternalStorageManager()，不能用 checkSelfPermission。
+     */
+    private fun permissionGranted(permission: String): Boolean =
+        if (permission == Manifest.permission.MANAGE_EXTERNAL_STORAGE) {
+            StandaloneAgentHost.externalStorageManagerChecker()
+        } else {
             context.checkSelfPermission(permission) ==
                 android.content.pm.PackageManager.PERMISSION_GRANTED
         }
+
+    override fun permissionStatusJson(): JSONObject {
         val items = JSONArray()
-        PermissionRegistry.statuses(granted).forEach { items.put(it.toJson()) }
+        PermissionRegistry.statuses(::permissionGranted).forEach { items.put(it.toJson()) }
         return JSONObject().put("ok", true).put("permissions", items)
     }
 
     override fun requestOptionalPermission(permissionId: String): ApiPermissionRequestOutcome {
         val spec = PermissionRegistry.spec(permissionId) ?: return ApiPermissionRequestOutcome.UnknownPermission
-        val granted: (String) -> Boolean = { permission ->
-            context.checkSelfPermission(permission) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
-        }
+        val granted: (String) -> Boolean = { permission -> permissionGranted(permission) }
         if (PermissionRegistry.isGranted(spec, granted)) return ApiPermissionRequestOutcome.AlreadyGranted
         val launched = when (spec.authType) {
             PermissionAuthType.RUNTIME_DIALOG ->
@@ -310,6 +316,29 @@ internal class StandaloneOpenApiRuntime(
 
     override fun deleteMedia(mediaId: Long): Boolean =
         StandaloneAgentHost.deleteMedia(context, mediaId)
+
+    override fun listManagedFiles(path: String, limit: Int): ApiFilesListResult =
+        StandaloneAgentHost.listManagedFiles(context, path, limit)
+
+    override fun readManagedFile(path: String): ApiFileReadResult =
+        StandaloneAgentHost.readManagedFile(context, path)
+
+    override fun writeAppFile(
+        input: java.io.InputStream,
+        declaredBytes: Long,
+        contentType: String?,
+        fileName: String?,
+    ): ApiFileUploadResult =
+        StandaloneAgentHost.writeAppFile(context, input, declaredBytes, contentType, fileName)
+
+    override fun isAllFilesAccessGranted(): Boolean =
+        StandaloneAgentHost.externalStorageManagerChecker()
+
+    override fun queryContacts(query: String?, limit: Int, offset: Int): ApiContactsResult =
+        StandaloneAgentHost.queryContacts(context, query, limit, offset)
+
+    override fun querySms(limit: Int, offset: Int): ApiSmsResult =
+        StandaloneAgentHost.querySms(context, limit, offset)
 
     override fun notificationsJson(packageName: String?, sinceMs: Long?, limit: Int): JSONObject {
         val granted = com.obot.app.service.ObotNotificationListenerService.isConnected()

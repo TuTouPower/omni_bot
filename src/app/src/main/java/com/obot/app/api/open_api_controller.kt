@@ -169,6 +169,10 @@ internal class OpenApiController(
             listOf("permissions") -> permissions(request)
             listOf("permissions", "request") -> permissionRequest(request)
             listOf("files") -> files(request)
+            listOf("files", "list") -> filesList(request)
+            listOf("files", "read") -> filesRead(request)
+            listOf("contacts") -> contacts(request)
+            listOf("sms") -> sms(request)
             listOf("notifications") -> notifications(request)
             listOf("screen") -> readOnly(request) { ApiHttpResponse.ok(runtime.screenJson()) }
             listOf("screen", "keep_awake") -> keepAwake(request)
@@ -1159,19 +1163,41 @@ internal class OpenApiController(
 
     private fun files(request: ApiHttpRequest): ApiHttpResponse {
         if (request.method != "POST") return methodNotAllowed()
+        val root = request.query["root"]?.trim()?.lowercase()?.ifEmpty { null } ?: "public"
+        if (root != "public" && root != "app") {
+            return typedError(400, "INVALID_PATH", "root 仅支持 public 或 app")
+        }
+        if (root == "public" && !runtime.isAllFilesAccessGranted()) {
+            return missingPermissionResponse("files_all")
+        }
         val stream = request.bodyStream ?: throw ApiBadRequest("缺少文件二进制流")
         val contentType = request.headers["content-type"]?.substringBefore(';')?.trim()?.lowercase()
         val fileName = request.headers["x-file-name"]?.trim()?.takeIf { it.isNotEmpty() }
-        val result = runtime.uploadFile(stream, request.declaredBodyBytes, contentType, fileName)
+        val result = if (root == "app") {
+            runtime.writeAppFile(stream, request.declaredBodyBytes, contentType, fileName)
+        } else {
+            runtime.uploadFile(stream, request.declaredBodyBytes, contentType, fileName)
+        }
         return when {
-            result.ok -> ApiHttpResponse.ok(
-                JSONObject()
-                    .put("ok", true)
-                    .put("display_name", result.displayName)
-                    .put("mime_type", result.mimeType)
-                    .put("size_bytes", result.sizeBytes)
-                    .put("content_uri", result.contentUri),
-            )
+            result.ok -> if (root == "app") {
+                ApiHttpResponse.ok(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("display_name", result.displayName)
+                        .put("mime_type", result.mimeType)
+                        .put("size_bytes", result.sizeBytes)
+                        .put("path", "app/" + result.displayName),
+                )
+            } else {
+                ApiHttpResponse.ok(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("display_name", result.displayName)
+                        .put("mime_type", result.mimeType)
+                        .put("size_bytes", result.sizeBytes)
+                        .put("content_uri", result.contentUri),
+                )
+            }
             result.errorCode == "INVALID_CONTENT_LENGTH" || result.errorCode == "INVALID_FILE_NAME" ||
                 result.errorCode == "EMPTY_FILE" ->
                 typedError(400, result.errorCode, result.error)
@@ -1180,6 +1206,57 @@ internal class OpenApiController(
             result.errorCode == "FILE_IDLE_TIMEOUT" || result.errorCode == "FILE_TOTAL_TIMEOUT" ->
                 typedError(408, result.errorCode, result.error)
             else -> typedError(500, result.errorCode.ifBlank { "FILE_WRITE_FAILED" }, result.error)
+        }
+    }
+
+    private fun filesList(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "GET") return methodNotAllowed()
+        val path = request.query["path"] ?: throw ApiBadRequest("缺少 path")
+        val limit = request.query["limit"]?.toIntOrNull() ?: 100
+        return when (val result = runtime.listManagedFiles(path, limit)) {
+            is ApiFilesListResult.Ready -> ApiHttpResponse.ok(result.json)
+            is ApiFilesListResult.Missing -> missingPermissionResponse(result.permissionId)
+            is ApiFilesListResult.InvalidPath -> typedError(400, "INVALID_PATH", result.message)
+            is ApiFilesListResult.Failed -> typedError(500, "FILE_LIST_FAILED", result.message)
+        }
+    }
+
+    private fun filesRead(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "GET") return methodNotAllowed()
+        val path = request.query["path"] ?: throw ApiBadRequest("缺少 path")
+        return when (val result = runtime.readManagedFile(path)) {
+            is ApiFileReadResult.Found -> ApiHttpResponse(
+                200,
+                contentType = result.contentType,
+                stream = result.stream,
+                streamSize = result.sizeBytes,
+            )
+            is ApiFileReadResult.Missing -> missingPermissionResponse(result.permissionId)
+            is ApiFileReadResult.InvalidPath -> typedError(400, "INVALID_PATH", result.message)
+            ApiFileReadResult.NotFound -> ApiHttpResponse.error(404, "文件不存在")
+        }
+    }
+
+    private fun contacts(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "GET") return methodNotAllowed()
+        val query = request.query["query"]
+        val limit = request.query["limit"]?.toIntOrNull() ?: 50
+        val offset = request.query["offset"]?.toIntOrNull() ?: 0
+        return when (val result = runtime.queryContacts(query, limit, offset)) {
+            is ApiContactsResult.Ready -> ApiHttpResponse.ok(result.json)
+            is ApiContactsResult.Missing -> missingPermissionResponse(result.permissionId)
+            is ApiContactsResult.Failed -> typedError(500, "CONTACTS_QUERY_FAILED", result.message)
+        }
+    }
+
+    private fun sms(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "GET") return methodNotAllowed()
+        val limit = request.query["limit"]?.toIntOrNull() ?: 50
+        val offset = request.query["offset"]?.toIntOrNull() ?: 0
+        return when (val result = runtime.querySms(limit, offset)) {
+            is ApiSmsResult.Ready -> ApiHttpResponse.ok(result.json)
+            is ApiSmsResult.Missing -> missingPermissionResponse(result.permissionId)
+            is ApiSmsResult.Failed -> typedError(500, "SMS_QUERY_FAILED", result.message)
         }
     }
 
@@ -1595,7 +1672,11 @@ internal class OpenApiController(
             ApiRouteSpec(setOf("GET"), "/v1/permissions"),
             ApiRouteSpec(setOf("POST"), "/v1/permissions/request", listOf("permission")),
             ApiRouteSpec(setOf("GET", "POST"), "/v1/media", listOf("limit")),
-            ApiRouteSpec(setOf("POST"), "/v1/files", listOf("x-file-name", "content-length", "content-type")),
+            ApiRouteSpec(setOf("POST"), "/v1/files", listOf("x-file-name", "content-length", "content-type", "root")),
+            ApiRouteSpec(setOf("GET"), "/v1/files/list", listOf("path", "limit")),
+            ApiRouteSpec(setOf("GET"), "/v1/files/read", listOf("path")),
+            ApiRouteSpec(setOf("GET"), "/v1/contacts", listOf("query", "limit", "offset")),
+            ApiRouteSpec(setOf("GET"), "/v1/sms", listOf("limit", "offset")),
             ApiRouteSpec(setOf("GET", "DELETE"), "/v1/media/{media_id}"),
             ApiRouteSpec(setOf("GET", "DELETE"), "/v1/notifications", listOf("package", "since_ms", "limit")),
             ApiRouteSpec(setOf("GET"), "/v1/screen"),

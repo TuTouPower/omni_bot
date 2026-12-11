@@ -47,6 +47,7 @@ DEFAULT_LEGACY_BLUETOOTH = {
     "android.permission.BLUETOOTH": "30",
     "android.permission.BLUETOOTH_ADMIN": "30",
     "android.permission.READ_EXTERNAL_STORAGE": "32",
+    "android.permission.WRITE_EXTERNAL_STORAGE": "29",
 }
 
 
@@ -85,6 +86,9 @@ MIC_PERMISSIONS = [
     "android.permission.READ_MEDIA_VIDEO",
     "android.permission.READ_MEDIA_AUDIO",
     "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+    "android.permission.MANAGE_EXTERNAL_STORAGE",
+    "android.permission.READ_CONTACTS",
+    "android.permission.READ_SMS",
     "android.permission.INTERNET",
 ]
 

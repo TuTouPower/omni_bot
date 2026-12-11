@@ -40,6 +40,61 @@ class StandaloneRuntimePermissionTest {
     }
 
     @Test
+    fun `files_all status follows external storage manager state not runtime permission`() {
+        try {
+            com.obot.app.agent.StandaloneAgentHost.externalStorageManagerChecker = { true }
+            val grantedJson = runtime().permissionStatusJson()
+            val grantedEntry = (0 until grantedJson.getJSONArray("permissions").length())
+                .map { grantedJson.getJSONArray("permissions").getJSONObject(it) }
+                .first { it.getString("id") == "files_all" }
+            assertEquals(true, grantedEntry.getBoolean("granted"))
+
+            val grantedOutcome = runtime().requestOptionalPermission("files_all")
+            assertEquals(ApiPermissionRequestOutcome.AlreadyGranted, grantedOutcome)
+        } finally {
+            com.obot.app.agent.StandaloneAgentHost.externalStorageManagerChecker =
+                { runCatching { android.os.Environment.isExternalStorageManager() }.getOrDefault(false) }
+        }
+    }
+
+    @Test
+    fun `contacts and sms status reflect runtime grants and permission lists`() {
+        val app = RuntimeEnvironment.getApplication()
+        com.obot.app.agent.StandaloneAgentHost.externalStorageManagerChecker = { false }
+
+        fun entry(id: String): org.json.JSONObject {
+            val json = runtime().permissionStatusJson()
+            val arr = json.getJSONArray("permissions")
+            return (0 until arr.length()).map { arr.getJSONObject(it) }.first { it.getString("id") == id }
+        }
+
+        val deniedContacts = entry("contacts_read")
+        assertEquals(false, deniedContacts.getBoolean("granted"))
+        assertEquals(
+            Manifest.permission.READ_CONTACTS,
+            deniedContacts.getJSONArray("permissions").getString(0),
+        )
+        assertEquals(false, entry("sms_read").getBoolean("granted"))
+
+        shadowOf(app).grantPermissions(
+            Manifest.permission.READ_CONTACTS,
+            Manifest.permission.READ_SMS,
+        )
+        val grantedContacts = entry("contacts_read")
+        assertEquals(true, grantedContacts.getBoolean("granted"))
+        assertEquals(
+            Manifest.permission.READ_CONTACTS,
+            grantedContacts.getJSONArray("permissions").getString(0),
+        )
+        val grantedSms = entry("sms_read")
+        assertEquals(true, grantedSms.getBoolean("granted"))
+        assertEquals(
+            Manifest.permission.READ_SMS,
+            grantedSms.getJSONArray("permissions").getString(0),
+        )
+    }
+
+    @Test
     fun `ungranted runtime permission launches transparent request activity`() {
         val app = RuntimeEnvironment.getApplication()
         val outcome = runtime().requestOptionalPermission("media_images")

@@ -82,15 +82,30 @@ class PermissionFrameworkTest {
     fun `registry specs and missing json carry scheme A fields`() {
         // media_partial 自 Android 14 起才注册；拉起走图片权限配对重选。
         assertEquals(
-            listOf("media_images", "media_video", "media_audio"),
+            listOf(
+                "media_images", "media_video", "media_audio",
+                "files_all", "contacts_read", "sms_read",
+            ),
             PermissionRegistry.specs(sdkInt = 33).map { it.id },
         )
         assertEquals(
-            listOf("media_images", "media_video", "media_audio", "media_partial"),
+            listOf(
+                "media_images", "media_video", "media_audio", "media_partial",
+                "files_all", "contacts_read", "sms_read",
+            ),
             PermissionRegistry.specs(sdkInt = 34).map { it.id },
         )
+        val filesSpec = PermissionRegistry.spec("files_all", sdkInt = 33)!!
+        assertEquals(PermissionAuthType.SPECIAL_SETTINGS, filesSpec.authType)
+        assertEquals(
+            android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+            filesSpec.authTarget,
+        )
         val specs = PermissionRegistry.specs(sdkInt = 34)
-        assertTrue(specs.all { it.authType == PermissionAuthType.RUNTIME_DIALOG })
+        assertTrue(
+            specs.filter { it.id != "files_all" }
+                .all { it.authType == PermissionAuthType.RUNTIME_DIALOG },
+        )
         val partialSpec = PermissionRegistry.spec("media_partial", sdkInt = 34)!!
         assertEquals(
             listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED),

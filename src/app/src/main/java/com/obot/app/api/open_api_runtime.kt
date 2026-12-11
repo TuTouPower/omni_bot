@@ -201,6 +201,29 @@ internal interface OpenApiRuntime {
     fun wakeScreen(dismissSwipe: Boolean): ApiScreenWakeResult =
         ApiScreenWakeResult(state = "WAKE_FAILED", interactive = false, keyguardLocked = false, keyguardSecure = false)
 
+    /** 受控根目录列表（t0183）：app 根免权、public 根须所有文件访问授权。 */
+    fun listManagedFiles(path: String, limit: Int): ApiFilesListResult
+
+    /** 受控根目录文件直读（t0183）。 */
+    fun readManagedFile(path: String): ApiFileReadResult
+
+    /** 写 App 专属下载目录（t0183，无需系统权限）；公共目录写入走 uploadFile 并由其门禁。 */
+    fun writeAppFile(
+        input: java.io.InputStream,
+        declaredBytes: Long,
+        contentType: String?,
+        fileName: String?,
+    ): ApiFileUploadResult
+
+    /** 所有文件访问是否已授予（公共目录读写门禁）。 */
+    fun isAllFilesAccessGranted(): Boolean
+
+    /** 通讯录查询（t0183）：无权回 Missing，不得以空列表伪装。 */
+    fun queryContacts(query: String?, limit: Int, offset: Int): ApiContactsResult
+
+    /** 短信查询（t0183）：无权回 Missing；审计不得记录正文。 */
+    fun querySms(limit: Int, offset: Int): ApiSmsResult
+
     /** 流式上传任意文件到公共 Download 目录（t0156）；实现负责上限/时限/残留清理。 */
     fun uploadFile(
         input: java.io.InputStream,
@@ -240,6 +263,40 @@ internal sealed interface ApiMediaDownloadResult {
     data class Found(val download: ApiMediaDownload) : ApiMediaDownloadResult
     data class Missing(val permissionId: String) : ApiMediaDownloadResult
     data object NotFound : ApiMediaDownloadResult
+}
+
+/** 受控文件列表结果（t0183）：Ready 回条目，Missing 回缺权结构，InvalidPath 回 400。 */
+internal sealed interface ApiFilesListResult {
+    data class Ready(val json: JSONObject) : ApiFilesListResult
+    data class Missing(val permissionId: String) : ApiFilesListResult
+    data class InvalidPath(val message: String) : ApiFilesListResult
+    data class Failed(val message: String) : ApiFilesListResult
+}
+
+/** 受控文件直读结果（t0183）。 */
+internal sealed interface ApiFileReadResult {
+    data class Found(
+        val stream: java.io.InputStream,
+        val contentType: String,
+        val sizeBytes: Long,
+    ) : ApiFileReadResult
+    data class Missing(val permissionId: String) : ApiFileReadResult
+    data class InvalidPath(val message: String) : ApiFileReadResult
+    data object NotFound : ApiFileReadResult
+}
+
+/** 通讯录查询结果（t0183）。 */
+internal sealed interface ApiContactsResult {
+    data class Ready(val json: JSONObject) : ApiContactsResult
+    data class Missing(val permissionId: String) : ApiContactsResult
+    data class Failed(val message: String) : ApiContactsResult
+}
+
+/** 短信查询结果（t0183）。 */
+internal sealed interface ApiSmsResult {
+    data class Ready(val json: JSONObject) : ApiSmsResult
+    data class Missing(val permissionId: String) : ApiSmsResult
+    data class Failed(val message: String) : ApiSmsResult
 }
 
 /** 按需拉起授权结果（t0180 方案 A）。 */

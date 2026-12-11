@@ -25,6 +25,10 @@ READ_MEDIA_VIDEO = "android.permission.READ_MEDIA_VIDEO"
 READ_MEDIA_AUDIO = "android.permission.READ_MEDIA_AUDIO"
 READ_MEDIA_VISUAL_USER_SELECTED = "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
 READ_EXTERNAL_STORAGE = "android.permission.READ_EXTERNAL_STORAGE"
+MANAGE_EXTERNAL_STORAGE = "android.permission.MANAGE_EXTERNAL_STORAGE"
+WRITE_EXTERNAL_STORAGE = "android.permission.WRITE_EXTERNAL_STORAGE"
+READ_CONTACTS = "android.permission.READ_CONTACTS"
+READ_SMS = "android.permission.READ_SMS"
 LEGACY_BLUETOOTH = "android.permission.BLUETOOTH"
 LEGACY_BLUETOOTH_ADMIN = "android.permission.BLUETOOTH_ADMIN"
 MODERN_BLUETOOTH_SCAN = "android.permission.BLUETOOTH_SCAN"
@@ -163,6 +167,14 @@ def evaluate_standalone(
     report.add(
         "Manifest 声明 READ_EXTERNAL_STORAGE 且 maxSdkVersion=32",
         max_sdk_versions(manifest_text).get(READ_EXTERNAL_STORAGE) == "32",
+    )
+    report.add(
+        "Manifest 声明 MANAGE_EXTERNAL_STORAGE 与 READ_CONTACTS/READ_SMS",
+        {MANAGE_EXTERNAL_STORAGE, READ_CONTACTS, READ_SMS}.issubset(permissions),
+    )
+    report.add(
+        "Manifest 声明 WRITE_EXTERNAL_STORAGE 且 maxSdkVersion=29",
+        max_sdk_versions(manifest_text).get(WRITE_EXTERNAL_STORAGE) == "29",
     )
     bluetooth_permission_checks(report, manifest_text)
     service_types = foreground_service_types(

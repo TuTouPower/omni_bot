@@ -1,7 +1,7 @@
 ---
 slug: lan_bridge_fleet_control
 status: active
-tasks: [t0144, t0149, t0145, t0150, t0147, t0148, t0151, t0146, t0158, t0152, t0155, t0154, t0153, t0156, t0157, t0159, t0160, t0161, t0162, t0163, t0165, t0166, t0171, t0172, t0174, t0164, t0167, t0168, t0182]
+tasks: [t0144, t0149, t0145, t0150, t0147, t0148, t0151, t0146, t0158, t0152, t0155, t0154, t0153, t0156, t0157, t0159, t0160, t0161, t0162, t0163, t0165, t0166, t0171, t0172, t0174, t0164, t0167, t0168, t0182, t0183]
 ---
 # 局域网多设备受控端与双模外设桥技术规格
 
@@ -39,19 +39,29 @@ tasks: [t0144, t0149, t0145, t0150, t0147, t0148, t0151, t0146, t0158, t0152, t0
 除既有健康检查、结构树观测（`/v1/observation`）、基础点按滑动输入（`tap` / `long_press` / `swipe` / `type` / `launch` / `back` / `home`）、外设管理（`/v1/peripheral*`）、系统离线 TTS（`/v1/speech`）与运行日志查询（`/v1/runtime-logs*`）外，向外部 Agent 完整开放以下能力：
 
 - **二进制直出截图与基础查询/配置面（`t0147`）**：
+
     - `GET /v1/screenshot` 按需截帧并返回 `image/jpeg`（支持 `max_short_side` 与 `quality`），可用 `curl -o` 落盘。锁屏以及受风险拦截保护的密码页与系统防截屏窗口返回类型化 JSON。
     - `GET /v1/apps?query=`（可启动应用包名与名称枚举，遵守 `DEV_TEST` 围栏）、`GET /v1/readiness`（同源就绪诊断）、`GET /v1/device`（机型、系统版本、电量与充电态、身份标签）、`GET /v1/audit?limit=`（审计日志读取）；
     - `POST /v1/actions/tap_element` 按当屏 `@编号` 或文本定位可交互控件，编号须携带同次观察签名，多命中返回 `TARGET_AMBIGUOUS`。`POST /v1/actions/wait` 受急停中断，`POST /v1/actions/open_url` 校验深链接收方并回读前台包名。
     - `GET/POST /v1/clipboard` 读写纯文本剪贴板，`GET/PUT/DELETE /v1/memory` 管理加密偏好，`GET/PATCH /v1/settings` 读取与热更新设置。LAN 口令备份迁移普通配置与偏好，本机完整备份从设置页操作。空闲时可清理运行日志。
+
 - **扩展物理手势与系统按键（`t0148`）**：
+
     - `POST /v1/actions/pinch`：固件在 `usb_abs` 与 `ble_abs` 路径生成双触点中心对称同步缩放报告（`in` / `out`，`short` / `long`），受 `in_mode` 与急停中断释放保护，`ble_rel` 路径显式返回类型化不支持错误；
     - `POST /v1/actions/double_tap`（有界短间隔双次点击）与 `POST /v1/actions/drag`（起点按住稳态保持后匀速拖拽至终点释放，与惯性 `swipe` 分离）；
     - `POST /v1/actions/key` 扩展支持 `recents`（最近任务）、`notifications`（展开通知栏）、`volume_up`、`volume_down` 与 `power`（系统锁屏语义）。
+
 - **多机群控高阶接口（`t0151`）**：
+
     - `POST /v1/actions/batch`：单次请求顺序执行有界步数（`1..10`）确定性动作序列，步间自动复核急停、风险门禁与可选 `expect_package` 前台断言；任一步失败或受阻立即短路中止并返回已完成步回执与末尾最新 `observation`，显著压缩多机远程操控的 HTTP 往返次数；
     - `POST/GET/DELETE /v1/media`：接收外部上传的图像/视频写入系统 `MediaStore` 公共相册并触发媒体扫描刷新（确保目标应用打开相册首图立即可选），以及列举、按 ID 下载二进制原图/视频与删除已导入媒体；
     - `GET/DELETE /v1/notifications`：经可选 `NotificationListenerService`（未授权时返回明确状态与设置引导标记）在内存有界环形缓冲区缓存近期系统通知（包名、标题、正文摘要、时间戳），支持按包名或起始时间过滤读取验证码与新消息提醒及清空缓存；
     - `GET /v1/screen`、`POST /v1/screen/keep_awake` 与 `POST /v1/screen/wake`：查询屏幕亮灭/锁屏/常亮状态；开关控机期屏幕常亮保活（配合可触控透传或任务前自动退避的超低亮度省电保护态，防止多台闲置手机自动息屏上锁）；在手机息屏且未设置系统安全锁屏凭据时点亮屏幕并可选执行上滑进入桌面，若检测到系统密码/图案安全锁则诚实返回 `LOCKED_SECURITY_REQUIRED`。
+
+- **文件受控目录与通讯录/短信查询（`t0183`）**：
+
+    - `GET /v1/files/list` 与 `GET /v1/files/read`：以 `app/`（App 专属下载目录，免系统权限）与 `public/`（公共下载目录，须所有文件访问授权）双根提供目录列举与文件直读，路径规范化后必须仍在根目录内，越界回 `400 INVALID_PATH`；`POST /v1/files?root=app` 写 App 专属目录，`root=public`（默认）沿既有公共写入，公共写入未授在所有文件访问时回统一缺权结构；
+    - `GET /v1/contacts` 通讯录程序化查询（姓名/号码、支持检索与分页）与 `GET /v1/sms` 收件箱短信分页查询（发件人/时间/正文），未授权均回统一缺权结构、不以空列表伪装，审计日志不记录短信正文。
 
 ### 5. 双平台零安装外部 Agent Skill（`t0146`）
 

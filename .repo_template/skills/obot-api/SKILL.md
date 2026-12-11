@@ -228,7 +228,8 @@ curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=7
 
 `POST /v1/files`（二进制流，须声明 `content-length`，`content-type` 可选、文件名走 `x-file-name` 头）
 
-- 任意文件类型写入公共 `Download/` 目录并完整发布；未知类型按 `application/octet-stream`；同名独立保存并回执实际 `display_name`、`mime_type`、`size_bytes` 与 `content_uri`；上限 256 MiB、空闲 15 秒/总时限 10 分钟与单上传槽位，超限 `413`、并发 `409`、超时 `408`，失败不留残缺条目；仅文件名（带路径拒绝）、不支持分块请求体。
+- 任意文件类型写入公共 `Download/` 目录并完整发布（须先授予所有文件访问，未授回 `403 PERMISSION_REQUIRED` 且 `permission=files_all`、拉起目标为所有文件访问页）；`?root=app` 改写 App 专属下载目录（免权限，回执 `path`）；未知类型按 `application/octet-stream`；同名独立保存并回执实际 `display_name`、`mime_type`、`size_bytes` 与 `content_uri`；上限 256 MiB、空闲 15 秒/总时限 10 分钟与单上传槽位，超限 `413`、并发 `409`、超时 `408`，失败不留残缺条目；仅文件名（带路径拒绝）、不支持分块请求体。
+- `GET /v1/files/list?path=app|public[/子路径]&limit=` 列受控根目录，`GET /v1/files/read?path=` 直读文件；路径须带根前缀且不出根目录，越界回 `400 INVALID_PATH`，不存在回 `404`；`GET /v1/contacts?query=&limit=&offset=` 查通讯录（姓名/号码）、`GET /v1/sms?limit=&offset=` 查收件箱短信（发件人/时间/正文），未授权回统一缺权结构（`contacts_read`/`sms_read`），不以空列表伪装，审计不记录短信正文。
 
 `GET /v1/notifications?package=&since_ms=&limit=` / `DELETE /v1/notifications`
 

@@ -71,6 +71,13 @@ class ApiFullSurfaceTest {
         var observationOverride: JSONObject? = null
         var uploadedBytes: ByteArray? = null
         var uploadedContentType: String? = null
+        var allFilesGranted = true
+        var managedListMissingPermission: String? = null
+        var managedListInvalidMessage: String? = null
+        var managedFileMissingPermission: String? = null
+        var managedFileBytes: ByteArray? = null
+        var contactsMissing = false
+        var smsMissing = false
         var mediaListMissingPermission: String? = null
         var mediaDownloadMissingPermission: String? = null
         var permissionRequestOutcome: ApiPermissionRequestOutcome = ApiPermissionRequestOutcome.Launched
@@ -241,6 +248,80 @@ class ApiFullSurfaceTest {
                 contentUri = "content://media/external/downloads/7",
             )
         }
+
+        override fun listManagedFiles(path: String, limit: Int): ApiFilesListResult {
+            managedListMissingPermission?.let { return ApiFilesListResult.Missing(it) }
+            managedListInvalidMessage?.let { return ApiFilesListResult.InvalidPath(it) }
+            return ApiFilesListResult.Ready(
+                JSONObject()
+                    .put("ok", true)
+                    .put("root", path.substringBefore('/'))
+                    .put("path", path)
+                    .put("entries", JSONArray().put(
+                        JSONObject().put("name", "hello.txt").put("path", "app/hello.txt")
+                            .put("is_dir", false).put("size_bytes", 5L),
+                    )),
+            )
+        }
+
+        override fun readManagedFile(path: String): ApiFileReadResult {
+            managedFileMissingPermission?.let { return ApiFileReadResult.Missing(it) }
+            val bytes = managedFileBytes ?: return ApiFileReadResult.NotFound
+            return ApiFileReadResult.Found(
+                java.io.ByteArrayInputStream(bytes),
+                "text/plain",
+                bytes.size.toLong(),
+            )
+        }
+
+        override fun writeAppFile(
+            input: java.io.InputStream,
+            declaredBytes: Long,
+            contentType: String?,
+            fileName: String?,
+        ): ApiFileUploadResult {
+            val bytes = input.readBytes()
+            uploadedFileBytes = bytes
+            uploadedFileMime = contentType
+            uploadedFileName = fileName
+            return ApiFileUploadResult(
+                ok = true,
+                displayName = fileName ?: "app.txt",
+                mimeType = contentType ?: "application/octet-stream",
+                sizeBytes = bytes.size.toLong(),
+                contentUri = "",
+            )
+        }
+
+        override fun isAllFilesAccessGranted(): Boolean = allFilesGranted
+
+        override fun queryContacts(query: String?, limit: Int, offset: Int): ApiContactsResult =
+            if (contactsMissing) {
+                ApiContactsResult.Missing("contacts_read")
+            } else {
+                ApiContactsResult.Ready(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("total", 1)
+                        .put("contacts", JSONArray().put(
+                            JSONObject().put("name", "张三").put("number", "13800000000"),
+                        )),
+                )
+            }
+
+        override fun querySms(limit: Int, offset: Int): ApiSmsResult =
+            if (smsMissing) {
+                ApiSmsResult.Missing("sms_read")
+            } else {
+                ApiSmsResult.Ready(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("total", 1)
+                        .put("messages", JSONArray().put(
+                            JSONObject().put("address", "10086").put("date_ms", 1L).put("body", "验证码"),
+                        )),
+                )
+            }
 
         override fun peripheralJson(): JSONObject = JSONObject().put("connected", false)
         override fun connectPeripheral(token: String?): Boolean = true
@@ -893,6 +974,144 @@ class ApiFullSurfaceTest {
         val tooLarge = upload("image/jpeg", byteArrayOf(1))
         assertEquals(413, tooLarge.status)
         assertEquals("TOO_LARGE", json(tooLarge).getString("error_code"))
+    }
+
+    @Test
+    fun `managed files list read and app write flow through controller`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+
+        val list = api.handle(request("GET", "/v1/files/list", query = mapOf("path" to "app")))
+        assertEquals(200, list.status)
+        assertEquals("hello.txt", json(list).getJSONArray("entries").getJSONObject(0).getString("name"))
+
+        runtime.managedFileBytes = "managed-bytes".toByteArray()
+        val read = api.handle(request("GET", "/v1/files/read", query = mapOf("path" to "app/hello.txt")))
+        assertEquals(200, read.status)
+        assertEquals("managed-bytes", read.stream!!.readBytes().decodeToString())
+
+        val write = api.handle(
+            ApiHttpRequest(
+                method = "POST",
+                path = "/v1/files",
+                query = mapOf("root" to "app"),
+                headers = mapOf("content-type" to "text/plain", "x-file-name" to "note.txt"),
+                body = ByteArray(0),
+                remoteAddress = "127.0.0.1",
+                bodyStream = java.io.ByteArrayInputStream("app-write".toByteArray()),
+                declaredBodyBytes = 9L,
+            ),
+        )
+        assertEquals(200, write.status)
+        assertEquals("app/note.txt", json(write).getString("path"))
+        assertTrue(runtime.uploadedFileBytes!!.contentEquals("app-write".toByteArray()))
+
+        runtime.managedListInvalidMessage = "路径超出允许根目录"
+        val invalid = api.handle(request("GET", "/v1/files/list", query = mapOf("path" to "app/../secret")))
+        assertEquals(400, invalid.status)
+        assertEquals("INVALID_PATH", json(invalid).getString("error_code"))
+    }
+
+    @Test
+    fun `public files and directory reads require all files access`() {
+        val runtime = SurfaceRuntime()
+        runtime.allFilesGranted = false
+        val api = controller(runtime)
+
+        val write = api.handle(
+            ApiHttpRequest(
+                method = "POST",
+                path = "/v1/files",
+                query = emptyMap(),
+                headers = mapOf("content-type" to "text/plain", "x-file-name" to "note.txt"),
+                body = ByteArray(0),
+                remoteAddress = "127.0.0.1",
+                bodyStream = java.io.ByteArrayInputStream("x".toByteArray()),
+                declaredBodyBytes = 1L,
+            ),
+        )
+        assertEquals(403, write.status)
+        assertEquals("PERMISSION_REQUIRED", json(write).getString("error_code"))
+        assertEquals("files_all", json(write).getString("permission"))
+
+        runtime.managedListMissingPermission = "files_all"
+        val list = api.handle(request("GET", "/v1/files/list", query = mapOf("path" to "public")))
+        assertEquals(403, list.status)
+        assertEquals("files_all", json(list).getString("permission"))
+
+        runtime.allFilesGranted = true
+        runtime.managedListMissingPermission = null
+        val grantedWrite = api.handle(
+            ApiHttpRequest(
+                method = "POST",
+                path = "/v1/files",
+                query = emptyMap(),
+                headers = mapOf("content-type" to "text/plain", "x-file-name" to "note.txt"),
+                body = ByteArray(0),
+                remoteAddress = "127.0.0.1",
+                bodyStream = java.io.ByteArrayInputStream("x".toByteArray()),
+                declaredBodyBytes = 1L,
+            ),
+        )
+        assertEquals(200, grantedWrite.status)
+        assertEquals("content://media/external/downloads/7", json(grantedWrite).getString("content_uri"))
+    }
+
+    @Test
+    fun `contacts and sms endpoints expose data only when granted`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+
+        val contacts = api.handle(request("GET", "/v1/contacts", query = mapOf("query" to "张")))
+        assertEquals(200, contacts.status)
+        assertEquals(
+            "张三",
+            json(contacts).getJSONArray("contacts").getJSONObject(0).getString("name"),
+        )
+        val sms = api.handle(request("GET", "/v1/sms"))
+        assertEquals(200, sms.status)
+        assertEquals(
+            "10086",
+            json(sms).getJSONArray("messages").getJSONObject(0).getString("address"),
+        )
+
+        runtime.contactsMissing = true
+        val deniedContacts = api.handle(request("GET", "/v1/contacts"))
+        assertEquals(403, deniedContacts.status)
+        assertEquals("contacts_read", json(deniedContacts).getString("permission"))
+
+        runtime.smsMissing = true
+        val deniedSms = api.handle(request("GET", "/v1/sms"))
+        assertEquals(403, deniedSms.status)
+        assertEquals("sms_read", json(deniedSms).getString("permission"))
+    }
+
+    @Test
+    fun `audit log never records contacts query terms or sms bodies`() {
+        val runtime = SurfaceRuntime()
+        val (port, _) = startServer(runtime)
+
+        val (contactsStatus, _, _) = raw(port, "GET", "/v1/contacts?query=13800000000")
+        assertEquals(200, contactsStatus)
+        val (smsStatus, _, _) = raw(port, "GET", "/v1/sms")
+        assertEquals(200, smsStatus)
+
+        var auditText = ""
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3)
+        while (System.nanoTime() < deadline) {
+            val file = File(auditRoot, ApiAuditLog.FILE_NAME)
+            if (file.isFile) {
+                auditText = file.readText(Charsets.UTF_8)
+                if (auditText.contains("/v1/contacts")) break
+            }
+            Thread.sleep(50)
+        }
+        assertTrue(
+            "审计应有 contacts 条目，实际=" + auditText.take(400),
+            auditText.replace("\\/", "/").contains("/v1/contacts"),
+        )
+        assertFalse("审计不得记录通讯录查询号码", auditText.contains("13800000000"))
+        assertFalse("审计不得记录短信正文", auditText.contains("验证码"))
     }
 
     @Test

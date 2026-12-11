@@ -10,6 +10,10 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.MediaStore
+import android.os.Environment
+import android.provider.ContactsContract
+import android.provider.Telephony
+import android.webkit.MimeTypeMap
 import android.hardware.input.InputManager
 import android.os.Handler
 import android.os.Looper
@@ -73,6 +77,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -177,6 +182,7 @@ internal object StandaloneAgentHost {
         ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
     @Volatile internal var recordPermissionRequester: () -> Boolean = defaultRecordPermissionRequester()
+    @Volatile internal var externalStorageManagerChecker: () -> Boolean = { Environment.isExternalStorageManager() }
     @Volatile private var lastFirmwareHidReady: Boolean = false
     @Volatile private var lastFirmwareBleHidReady: Boolean = false
     @Volatile private var registeredInputManager: InputManager? = null
@@ -2228,6 +2234,322 @@ internal object StandaloneAgentHost {
         }
     }
 
+    // ---- t0183 受控文件根目录（app 专属免权 / public 须所有文件访问） ----
+
+    private fun appFilesDownloadDir(context: Context): File {
+        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            ?: File(context.filesDir, "Download")
+        dir.mkdirs()
+        return dir
+    }
+
+    private fun publicFilesDownloadDir(): File {
+        @Suppress("DEPRECATION")
+        val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        dir.mkdirs()
+        return dir
+    }
+
+    private sealed interface ManagedPathResolution {
+        data class Resolved(val root: String, val file: File) : ManagedPathResolution
+        data class Invalid(val message: String) : ManagedPathResolution
+    }
+
+    /** 路径须以 app/ 或 public/ 开头；规范化后必须仍在根目录内，禁止穿越。 */
+    private fun resolveManagedPath(context: Context, path: String): ManagedPathResolution {
+        val trimmed = path.trim().trimStart('/')
+        val root: String
+        val rest: String
+        when {
+            trimmed == "app" || trimmed.startsWith("app/") -> {
+                root = "app"
+                rest = trimmed.removePrefix("app").trimStart('/')
+            }
+            trimmed == "public" || trimmed.startsWith("public/") -> {
+                root = "public"
+                rest = trimmed.removePrefix("public").trimStart('/')
+            }
+            else -> return ManagedPathResolution.Invalid("路径必须以 app/ 或 public/ 开头")
+        }
+        val rootDir = if (root == "app") appFilesDownloadDir(context) else publicFilesDownloadDir()
+        val rootCanon = rootDir.canonicalPath
+        val targetCanon = File(rootDir, rest).canonicalPath
+        if (targetCanon != rootCanon && !targetCanon.startsWith(rootCanon + File.separator)) {
+            return ManagedPathResolution.Invalid("路径超出允许根目录")
+        }
+        return ManagedPathResolution.Resolved(root, File(targetCanon))
+    }
+
+    private fun relativeManagedPath(root: String, rootDir: File, file: File): String {
+        val rel = file.canonicalPath.removePrefix(rootDir.canonicalPath).trimStart(File.separatorChar)
+        return if (rel.isEmpty()) root else "$root/$rel"
+    }
+
+    internal fun listManagedFiles(
+        context: Context,
+        path: String,
+        limit: Int,
+    ): com.obot.app.api.ApiFilesListResult {
+        val resolved = when (val r = resolveManagedPath(context, path)) {
+            is ManagedPathResolution.Resolved -> r
+            is ManagedPathResolution.Invalid -> return com.obot.app.api.ApiFilesListResult.InvalidPath(r.message)
+        }
+        if (resolved.root == "public" && !externalStorageManagerChecker()) {
+            return com.obot.app.api.ApiFilesListResult.Missing("files_all")
+        }
+        val dir = resolved.file
+        if (!dir.exists()) {
+            return com.obot.app.api.ApiFilesListResult.InvalidPath("路径不存在")
+        }
+        if (!dir.isDirectory) {
+            return com.obot.app.api.ApiFilesListResult.InvalidPath("路径不是目录")
+        }
+        val rootDir = if (resolved.root == "app") appFilesDownloadDir(context) else publicFilesDownloadDir()
+        val rootCanon = rootDir.canonicalPath
+        val children = dir.listFiles()
+            ?: return com.obot.app.api.ApiFilesListResult.Failed("目录不可读")
+        // 符号链接条目规范化后在根外者整条省略，不回显根外路径与元数据。
+        val eligible = children.filter { child ->
+            val canon = child.canonicalPath
+            canon == rootCanon || canon.startsWith(rootCanon + File.separator)
+        }.sortedBy { it.name }
+        val capped = limit.coerceIn(1, 500)
+        val baseRel = relativeManagedPath(resolved.root, rootDir, dir)
+        val entries = JSONArray()
+        eligible.take(capped).forEach { child ->
+            val entryPath = if (baseRel == resolved.root) {
+                "${resolved.root}/${child.name}"
+            } else {
+                "$baseRel/${child.name}"
+            }
+            entries.put(
+                JSONObject()
+                    .put("name", child.name)
+                    .put("path", entryPath)
+                    .put("is_dir", child.isDirectory)
+                    .put("size_bytes", if (child.isFile) child.length() else 0L)
+                    .put("modified_ms", child.lastModified()),
+            )
+        }
+        return com.obot.app.api.ApiFilesListResult.Ready(
+            JSONObject()
+                .put("ok", true)
+                .put("root", resolved.root)
+                .put("path", baseRel)
+                .put("total", eligible.size)
+                .put("truncated", eligible.size > capped)
+                .put("entries", entries),
+        )
+    }
+
+    internal fun readManagedFile(
+        context: Context,
+        path: String,
+    ): com.obot.app.api.ApiFileReadResult {
+        val resolved = when (val r = resolveManagedPath(context, path)) {
+            is ManagedPathResolution.Resolved -> r
+            is ManagedPathResolution.Invalid ->
+                return com.obot.app.api.ApiFileReadResult.InvalidPath(r.message)
+        }
+        if (resolved.root == "public" && !externalStorageManagerChecker()) {
+            return com.obot.app.api.ApiFileReadResult.Missing("files_all")
+        }
+        val file = resolved.file
+        if (!file.exists()) return com.obot.app.api.ApiFileReadResult.NotFound
+        if (!file.isFile) {
+            return com.obot.app.api.ApiFileReadResult.InvalidPath("路径不是文件")
+        }
+        val ext = file.extension.lowercase()
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+        val stream = try {
+            java.io.FileInputStream(file)
+        } catch (_: SecurityException) {
+            // 免权 app 根不可读不回 files_all 误导授权流；仅公共根映射缺权。
+            return if (resolved.root == "public") {
+                com.obot.app.api.ApiFileReadResult.Missing("files_all")
+            } else {
+                com.obot.app.api.ApiFileReadResult.InvalidPath("文件不可读")
+            }
+        } catch (_: java.io.FileNotFoundException) {
+            return com.obot.app.api.ApiFileReadResult.NotFound
+        } catch (_: Exception) {
+            return com.obot.app.api.ApiFileReadResult.NotFound
+        }
+        return com.obot.app.api.ApiFileReadResult.Found(stream, mime, file.length())
+    }
+
+    /** 写 App 专属下载目录；同目录临时文件落盘校验后原子替换，失败不伤上一版好文件。 */
+    internal fun writeAppFile(
+        context: Context,
+        input: java.io.InputStream,
+        declaredBytes: Long,
+        contentType: String?,
+        fileName: String?,
+    ): com.obot.app.api.ApiFileUploadResult {
+        fun failed(code: String, message: String) =
+            com.obot.app.api.ApiFileUploadResult(ok = false, errorCode = code, error = message)
+        if (declaredBytes <= 0L) return failed("INVALID_CONTENT_LENGTH", "缺少或无效的 Content-Length")
+        if (declaredBytes > FILE_MAX_BYTES) return failed("TOO_LARGE", "文件超过 256 MiB 上限")
+        val name = fileName?.trim().orEmpty()
+        if (name.isEmpty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') ||
+            name.any { it.code < 0x20 || it.code in 0x7F..0x9F }
+        ) {
+            return failed("INVALID_FILE_NAME", "无效文件名或文件名包含路径")
+        }
+        if (!fileUploadSlot.compareAndSet(false, true)) {
+            return failed("BUSY", "已有文件上传在执行")
+        }
+        val mime = sanitizeFileMime(contentType)
+        val dir = appFilesDownloadDir(context)
+        val target = File(dir, name)
+        var temp: File? = null
+        var replaced = false
+        try {
+            temp = File.createTempFile(".upload-", ".tmp", dir)
+            val written = temp.outputStream().use { out ->
+                copyFileBounded(input, out, FILE_MAX_BYTES, FILE_IDLE_TIMEOUT_MS, FILE_TOTAL_TIMEOUT_MS)
+            }
+            if (written == 0L) {
+                return failed("EMPTY_FILE", "上传内容为空")
+            }
+            if (written != declaredBytes) {
+                return failed("FILE_WRITE_FAILED", "上传不完整：声明 $declaredBytes 字节，实际 $written 字节")
+            }
+            // rename 替换目标本身（含符号链接占位由链接被替换，不跟随）。
+            try {
+                java.nio.file.Files.move(
+                    temp.toPath(), target.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(
+                    temp.toPath(), target.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
+            replaced = true
+            return com.obot.app.api.ApiFileUploadResult(
+                ok = true,
+                displayName = name,
+                mimeType = mime,
+                sizeBytes = written,
+                contentUri = "",
+            )
+        } catch (error: IllegalStateException) {
+            return when (error.message) {
+                "TOO_LARGE" -> failed("TOO_LARGE", "文件超过 256 MiB 上限")
+                "IDLE_TIMEOUT" -> failed("FILE_IDLE_TIMEOUT", "文件传输空闲超时，已中止")
+                "TOTAL_TIMEOUT" -> failed("FILE_TOTAL_TIMEOUT", "文件传输总时限已到，已中止")
+                else -> failed("FILE_WRITE_FAILED", "文件写入失败：${error.message}")
+            }
+        } catch (error: Exception) {
+            return failed("FILE_WRITE_FAILED", "文件写入失败：${error.message ?: error.javaClass.simpleName}")
+        } finally {
+            if (!replaced) temp?.delete()
+            fileUploadSlot.set(false)
+        }
+    }
+
+    internal fun queryContacts(
+        context: Context,
+        query: String?,
+        limit: Int,
+        offset: Int,
+    ): com.obot.app.api.ApiContactsResult {
+        if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return com.obot.app.api.ApiContactsResult.Missing("contacts_read")
+        }
+        val cappedLimit = limit.coerceIn(1, 200)
+        val safeOffset = offset.coerceAtLeast(0)
+        val term = query?.trim().orEmpty()
+        val selection = if (term.isEmpty()) {
+            null
+        } else {
+            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ? OR " +
+                "${ContactsContract.CommonDataKinds.Phone.NUMBER} LIKE ?"
+        }
+        val args = if (term.isEmpty()) null else arrayOf("%$term%", "%$term%")
+        val cursor = context.contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            arrayOf(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+            ),
+            selection, args,
+            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC",
+        ) ?: return com.obot.app.api.ApiContactsResult.Failed("通讯录查询失败")
+        val items = JSONArray()
+        cursor.use {
+            // 空号码行不计入 total 也不占分页名额；只保留窗口行，不全量驻留。
+            var total = 0
+            var taken = 0
+            while (it.moveToNext()) {
+                val name = it.getString(0).orEmpty()
+                val number = it.getString(1).orEmpty()
+                if (number.isBlank()) continue
+                val index = total++
+                if (index < safeOffset) continue
+                if (taken++ >= cappedLimit) continue
+                items.put(JSONObject().put("name", name).put("number", number))
+            }
+            return com.obot.app.api.ApiContactsResult.Ready(
+                JSONObject()
+                    .put("ok", true)
+                    .put("total", total)
+                    .put("limit", cappedLimit)
+                    .put("offset", safeOffset)
+                    .put("contacts", items),
+            )
+        }
+    }
+
+    internal fun querySms(
+        context: Context,
+        limit: Int,
+        offset: Int,
+    ): com.obot.app.api.ApiSmsResult {
+        if (context.checkSelfPermission(Manifest.permission.READ_SMS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return com.obot.app.api.ApiSmsResult.Missing("sms_read")
+        }
+        val cappedLimit = limit.coerceIn(1, 200)
+        val safeOffset = offset.coerceAtLeast(0)
+        val cursor = context.contentResolver.query(
+            Telephony.Sms.Inbox.CONTENT_URI,
+            arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.DATE, Telephony.Sms.BODY),
+            null, null,
+            "${Telephony.Sms.DATE} DESC",
+        ) ?: return com.obot.app.api.ApiSmsResult.Failed("短信查询失败")
+        val items = JSONArray()
+        cursor.use {
+            val total = it.count
+            var index = 0
+            var taken = 0
+            while (it.moveToNext()) {
+                if (index++ < safeOffset) continue
+                if (taken++ >= cappedLimit) break
+                items.put(
+                    JSONObject()
+                        .put("address", it.getString(0).orEmpty())
+                        .put("date_ms", it.getLong(1))
+                        .put("body", it.getString(2).orEmpty()),
+                )
+            }
+            return com.obot.app.api.ApiSmsResult.Ready(
+                JSONObject()
+                    .put("ok", true)
+                    .put("total", total)
+                    .put("limit", cappedLimit)
+                    .put("offset", safeOffset)
+                    .put("messages", items),
+            )
+        }
+    }
+
     // ---- t0151 屏幕常亮与亮屏 ----
 
     internal fun screenJson(context: Context, keepAwakeEnabled: Boolean): JSONObject {
@@ -2446,6 +2768,7 @@ internal object StandaloneAgentHost {
                 ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             }
             recordPermissionRequester = defaultRecordPermissionRequester()
+            externalStorageManagerChecker = { Environment.isExternalStorageManager() }
             otaFlow.value = OtaUiState()
             sessionFlow.value = LiveSessionState()
             peripheralFlow.value = PeripheralStatusSnapshot()

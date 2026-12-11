@@ -1,0 +1,18 @@
+{
+  "tid": "t0183",
+  "attempt": 1,
+  "execution_id": "5aa5779f2d004f45b3456394d6438dd3",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0183_optional_files_contacts_sms_capabilities",
+  "base_sha": "4b33c91dd79341def45b8f5154c52488140a9cfe",
+  "spec_source_sha": "ff5d30e269b1d79c59452d060c96a467d8df2132",
+  "tests": "`test_cmd` 全量通过（`pytest tests/unit` 484 passed、Gradle assemble/packageStandaloneRelease 通过且 APK 结构门禁含新增校验、App 单测分片 8 包全量通过、lint 通过、模板契约 416 passed）",
+  "blackbox": "MEIZU 20 干净重建安装后经 adb forward 验证：`/v1/contacts` 与 `/v1/sms` 回 403 统一缺权，`/v1/files/list?path=app` 回 200，穿越路径回 400 `INVALID_PATH`，`POST /v1/files?root=app` 写入并回读字节一致，公共写入未授回 403 `files_all`；确定性回归 `test_testapp.py` 11/11 通过",
+  "review": "full 双路 Round 3 均 PASS（Round 1 十二条与 Round 2 三条 minor 均已修或遗留 t0185 并逐条复核）",
+  "review_scope": "b5aa05d2fbc28bda",
+  "follow_up_tasks": [
+    "t0185"
+  ],
+  "findings": []
+}

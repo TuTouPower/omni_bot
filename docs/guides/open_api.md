@@ -131,7 +131,11 @@ curl -s "$BASE/v1/tasks/$TASK"
 
 ## 微批、相册媒体、通知与屏幕（t0151）与局域网文件上传（t0156）
 
-- `POST /v1/files`（二进制流，`content-length` 声明 + `x-file-name` 头）：任意类型写入公共 `Download/`，上限 256 MiB、空闲 15 秒/总时限 10 分钟、单槽并发；成功回执 `display_name`（同名实际名）/`mime_type`/`size_bytes`/`content_uri`，失败不留残缺条目。
+- `POST /v1/files`（二进制流，`content-length` 声明 + `x-file-name` 头）：任意类型写入公共 `Download/`，上限 256 MiB、空闲 15 秒/总时限 10 分钟、单槽并发；成功回执 `display_name`（同名实际名）/`mime_type`/`size_bytes`/`content_uri`，失败不留残缺条目。公共目录写入须先授予所有文件访问（未授回 `403 PERMISSION_REQUIRED`，拉起目标为所有文件访问页）；`?root=app` 改写 App 专属下载目录（免系统权限，回执 `path` 为 `app/<文件名>`），同名覆盖。
+
+- `GET /v1/files/list?path=app|public[/子路径]`：列出受控根目录条目（`name`/`path`/`is_dir`/`size_bytes`/`modified_ms`），app 根免权、public 根须所有文件访问；路径须带根前缀且规范化后不出根目录，越界/未知根回 `400 INVALID_PATH`。`GET /v1/files/read?path=`：流式直读文件字节，目录或越界回 400，不存在回 404。
+
+- `GET /v1/contacts?query=&limit=&offset=`：程序化查询通讯录（姓名/号码，支持姓名或号码检索与分页）；`GET /v1/sms?limit=&offset=`：收件箱短信分页查询（发件人/时间/正文）。两者未授权均回 `403 PERMISSION_REQUIRED` 统一缺权结构（`contacts_read`/`sms_read`），不以空列表伪装；审计日志不记录短信正文。
 
 - `POST /v1/actions/batch`：`steps` 为 1..10 步确定性序列（每步 `{"action": "...", ...}`，`action` 支持 launch/open_url/wait/tap/tap_element/double_tap/long_press/swipe/drag/pinch/type/key/back/home），整批共享一次执行槽位；可选 `expect_package` 逐项断言前台包名，`include_observation`（默认 true）、`include_screenshot`（默认 false）。任一步失败/拦截/急停/包名不符即当步短路，响应含 `completed_steps`、每步回执、`stopped_at_index` 与末尾最新 `observation`。
 

@@ -234,6 +234,28 @@ class OpenApiServerTest {
         override fun requestOptionalPermission(permissionId: String): ApiPermissionRequestOutcome =
             ApiPermissionRequestOutcome.UnknownPermission
 
+        override fun listManagedFiles(path: String, limit: Int): ApiFilesListResult =
+            ApiFilesListResult.Ready(
+                org.json.JSONObject().put("ok", true).put("entries", org.json.JSONArray())
+            )
+
+        override fun readManagedFile(path: String): ApiFileReadResult = ApiFileReadResult.NotFound
+
+        override fun writeAppFile(
+            input: java.io.InputStream,
+            declaredBytes: Long,
+            contentType: String?,
+            fileName: String?,
+        ): ApiFileUploadResult =
+            ApiFileUploadResult(ok = false, errorCode = "UNSUPPORTED", error = "未实现")
+
+        override fun isAllFilesAccessGranted(): Boolean = true
+
+        override fun queryContacts(query: String?, limit: Int, offset: Int): ApiContactsResult =
+            ApiContactsResult.Missing("contacts_read")
+
+        override fun querySms(limit: Int, offset: Int): ApiSmsResult = ApiSmsResult.Missing("sms_read")
+
         override fun captureScreenshot(maxShortSide: Int, quality: Int): ApiScreenshot {
             lastScreenshotMaxShortSide = maxShortSide
             lastScreenshotQuality = quality
