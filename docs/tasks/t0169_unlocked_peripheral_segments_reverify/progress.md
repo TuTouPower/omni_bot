@@ -4,17 +4,17 @@ slug: "unlocked_peripheral_segments_reverify"
 title: "解锁与外设就绪后截图、物理点击、语音与安全页补验"
 kind: "entry"
 created_at: "2026-12-11T02:04:21+08:00"
-status: "draft"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "full"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
-depends_on: ""
+depends_on: "t0164"
 conflicts_with: ""
 note: ""
 ---
@@ -29,7 +29,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-11T20:11:51+08:00 | promoted: draft -> todo (review_level=full)
 
 ## Review 处置
 
