@@ -112,5 +112,12 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:text="打开画板与手势" />
+
+        <Button
+            android:id="@+id/btnSecure"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="打开安全页（禁止截图）" />
     </LinearLayout>
 </ScrollView>

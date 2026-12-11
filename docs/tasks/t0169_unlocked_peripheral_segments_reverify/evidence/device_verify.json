@@ -1,0 +1,37 @@
+{
+  "task": "t0169",
+  "verified_at": "2026-12-11T20:40:00+08:00",
+  "preconditions": "手机解锁在场；板脱离 USB 独立供电并与本机蓝牙绑定连通（t0164 已关账）；standalone 与 testapp 均为本轮构建覆盖安装（数据保留）",
+  "ac0001_screenshot": {
+    "endpoint": "GET /v1/screenshot?max_short_side=720&quality=78",
+    "result": "HTTP 200，JPEG 72704 bytes，魔数 FFD8",
+    "file": "evidence/screenshot_home.jpg（修复后回归同端点 200，evidence/screenshot_home_after_fix.jpg）",
+    "note": "API 拉起测试应用初次触发魅族 AppSwitchWarning 防劫持弹窗（'欧宝正在尝试打开欧宝测试'），点打开后正常进入"
+  },
+  "ac0002_tap_element": {
+    "by_ref": {"target": "@6", "matched_by": "ref", "label": "打开表单页", "http": 200, "after": "foreground=com.obot.testapp 且观测含表单页文本，截图 evidence/screenshot_after_at_tap.jpg"},
+    "by_text": {"target": "打开列表页", "matched_by": "exact", "ref": "@5", "http": 200, "after": "列表页状态变化，截图 evidence/screenshot_after_text_tap.jpg"},
+    "stale_replay": {"target": "@6 + 首页签名于列表页重放", "http": 409, "error_code": "STALE_TARGET", "raw_response": "evidence/stale_response.json（补采原始响应体）"}
+  },
+  "ac0003_voice": {
+    "status": "未达标（偏差登记，承接 t0175，用户 2026-12-11 确认保持遗留）",
+    "attempts": [
+      "AUTO 模式 + 25s 超时：timed_out 空转录（首次，权限未授）",
+      "授予 RECORD_AUDIO 后重试：仍 timed_out",
+      "强制 PHONE 模式 + Mac 音量 85/100 连播：仍 timed_out",
+      "强停重启 App 清空状态后干净尝试（PHONE + 立即发声 + 三连播）：仍 timed_out，AudioStream 有打开记录但无 ASR 报错日志"
+    ],
+    "note": "环境声学非因（用户在场确认声音清晰）；根因待 t0175 排查（采集静音帧 vs ASR 空转未区分）"
+  },
+  "ac0004_secure_page": {
+    "implementation": "测试应用新增 TestSecureActivity（onCreate 置 FLAG_SECURE）+ 首页入口 + 深链路由 secure；Robolectric 单测断言窗口标志",
+    "before_fix": "安全页截图返回 HTTP 200 黑帧 JPEG（contenArea 全黑、仅状态栏可见），secure_frame=false：根因是截图端点仅以密码框判受保护窗口，且本机 OEM 对 FLAG_SECURE 窗口返回黑帧成功而非错误码",
+    "fix": "捕获分类处以内容区全黑采样判受保护帧（ScreenshotScalePolicy.isAllBlackContent + ObotAccessibilityService.completeOnDemandBitmapShot 返回 SecureBlocked），端点按既有语义回 SCREENSHOT_SECURE_BLOCKED",
+    "after_fix": {"http": 403, "body": "evidence/secure_screenshot_response.json", "error_code": "SCREENSHOT_SECURE_BLOCKED"},
+    "regression": "修复后正常页截图仍 HTTP 200（evidence/screenshot_home_after_fix.jpg）"
+  },
+  "ac0005_build_tests": {
+    "testapp": ":testapp:testDebugUnitTest 全绿（含新增 TestSecureActivityTest）；:testapp:assembleDebug 成功",
+    "standalone": ":app:testStandaloneDebugUnitTest 新增 ScreenshotSecureFrameTest 全绿（全量结果见 progress 收尾报告）"
+  }
+}

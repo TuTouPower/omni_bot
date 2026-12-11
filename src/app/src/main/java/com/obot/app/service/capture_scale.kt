@@ -58,6 +58,13 @@ internal object ScreenshotScalePolicy {
         MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
 
+    /**
+     * 内容区采样全黑判定：部分 OEM 对 FLAG_SECURE 窗口的无障碍截图返回黑帧成功而非错误码，
+     * 此时全黑采样按受保护帧处置（误判代价为停手提示，不会误操作）。
+     */
+    fun isAllBlackContent(sample: ByteArray?): Boolean =
+        sample != null && sample.isNotEmpty() && sample.all { it.toInt() == 0 }
+
     /** 提取内容主区（避开顶栏、底栏与右侧滚动条边缘）8×12 灰度采样，用于区分真实翻页与边缘微变。 */
     fun computeContentSample(bitmap: Bitmap): ByteArray? {
         if (bitmap.width <= 0 || bitmap.height <= 0 || bitmap.isRecycled) return null

@@ -1,0 +1,5 @@
+{
+ "ok": false,
+ "error_code": "SCREENSHOT_SECURE_BLOCKED",
+ "error": "受保护窗口禁止截图"
+}

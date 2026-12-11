@@ -1,0 +1,8 @@
+{
+ "http": 409,
+ "response": {
+  "ok": false,
+  "error_code": "STALE_TARGET",
+  "error": "页面内容已变化，旧 @编号 已不可信，请重新观测后再点击"
+ }
+}
