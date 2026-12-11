@@ -1,0 +1,14 @@
+[
+  {
+    "device_id": "mock-device-0168",
+    "device_name": "MockBench-0168",
+    "device_group": "mock",
+    "base_url": "http://127.0.0.1:8765",
+    "edition": "standalone",
+    "busy": false,
+    "peripheral_link": "ble_gatt",
+    "board_name": "AI Fei-MOCK01",
+    "discovery_source": "probe"
+  }
+]
+__EXIT_CODE__=0

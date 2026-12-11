@@ -1,0 +1,25 @@
+[
+  {
+    "device_id": "94a787a2816d0b8eea0fc59bfcf823b8",
+    "device_name": "MEIZU20-23B8",
+    "device_group": "",
+    "base_url": "http://192.168.31.78:8765",
+    "edition": "standalone",
+    "busy": false,
+    "peripheral_link": "none",
+    "board_name": "",
+    "discovery_source": "probe"
+  },
+  {
+    "device_id": "5a6e10b7c5ff473100d885cd24fa7188",
+    "device_name": "21121119SC-7188",
+    "device_group": "",
+    "base_url": "http://192.168.31.80:8765",
+    "edition": "standalone",
+    "busy": false,
+    "peripheral_link": "none",
+    "board_name": "",
+    "discovery_source": "probe"
+  }
+]
+__EXIT_CODE__=0

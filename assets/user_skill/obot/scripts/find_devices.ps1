@@ -187,6 +187,10 @@ function Add-Device {
     $found[$key] = $Device
 }
 
+if (-not ('System.Net.Http.HttpClient' -as [type])) {
+    Add-Type -AssemblyName System.Net.Http
+}
+
 $client = [System.Net.Http.HttpClient]::new()
 $client.Timeout = [TimeSpan]::FromMilliseconds([Math]::Max($TimeoutMs, 50))
 

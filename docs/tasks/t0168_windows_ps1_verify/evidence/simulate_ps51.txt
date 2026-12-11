@@ -1,0 +1,25 @@
+[
+    {
+        "busy":  false,
+        "device_id":  "sample-device-001",
+        "peripheral_link":  "ble_gatt",
+        "device_group":  "A",
+        "base_url":  "http://192.168.1.101:8765",
+        "device_name":  "MEIZU20-0001",
+        "edition":  "bridge",
+        "discovery_source":  "simulate",
+        "board_name":  "AI Fei-5B1249"
+    },
+    {
+        "busy":  true,
+        "device_id":  "sample-device-002",
+        "peripheral_link":  "usb_cdc",
+        "device_group":  "A",
+        "base_url":  "http://192.168.1.102:8765",
+        "device_name":  "MEIZU20-0002",
+        "edition":  "bridge",
+        "discovery_source":  "simulate",
+        "board_name":  "AI Fei-5B1250"
+    }
+]
+__EXIT_CODE__=0
