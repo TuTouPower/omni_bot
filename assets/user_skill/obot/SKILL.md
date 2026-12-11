@@ -232,7 +232,8 @@ curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=7
 
 `GET /v1/notifications?package=&since_ms=&limit=` / `DELETE /v1/notifications`
 
-- 无通知使用权时返回 `200` 且 `permission_granted=false`（主流程不受影响）；已授权时按时间倒序返回进程内存环形缓存（最近 100 条，退出即销毁、从不落盘），支持按 `package`、`since_ms`、`limit` 过滤，`DELETE` 清空缓存。
+- 未开启通知使用权时回统一缺权结构（`403 PERMISSION_REQUIRED`，`permission=notification_listener`，拉起目标为通知使用权设置页；基础操控主流程不受影响）；已授权时按时间倒序返回进程内存环形缓存（最近 100 条，退出即销毁、从不落盘），支持按 `package`、`since_ms`、`limit` 过滤，`DELETE` 清空缓存。
+- `POST /v1/camera/capture` 程序化拍照落盘 App 专属目录并回 `path`（凭路径经文件直读取回）；`GET /v1/location` 单次定位（未授回缺权、服务未开/超时回 `503 LOCATION_UNAVAILABLE`）；`POST /v1/dialer/call` `{"number":"..."}` 直接拨号（须先征得用户同意；号码无效 `400 INVALID_NUMBER`，未授回缺权且不触发拨号）。
 
 `GET /v1/screen` / `POST /v1/screen/keep_awake` `{"enabled": true}` / `POST /v1/screen/wake` `{"dismiss_swipe": true}`
 

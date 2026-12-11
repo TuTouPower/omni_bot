@@ -141,7 +141,13 @@ curl -s "$BASE/v1/tasks/$TASK"
 
 - `POST /v1/media`（二进制流 + `Content-Type`/`X-File-Name` 头，上限 50 MiB）：流式写入系统相册（图片 `Pictures/Obot`、视频 `Movies/Obot`）并确认索引完成，返回 `media_id`/`mime_type`/`size_bytes`/`display_name`/`content_uri`；`GET /v1/media?limit=` 按时间倒序列出图片、视频与音频（`scope` 诚实标明 `all_visible`（图/视/音全授予）/`partial_visible`（部分授予含部分照片）/`app_written_only`（系统拒绝时的写入回退），无任何媒体权限时回统一缺权结构）；`GET /v1/media/{media_id}` 流式回读字节（无权回同一缺权结构，真不存在回 404）；`DELETE /v1/media/{media_id}` 只删本应用写入项。
 
-- `GET /v1/notifications?package=&since_ms=&limit=` / `DELETE /v1/notifications`：未授予通知使用权时回 `permission_granted=false` 且主流程不受影响（首屏「通知使用权（可选）」按钮跳系统授权页）；已授权时读进程内存最近 100 条环形缓存（从不落盘），`DELETE` 清空当前缓存。
+- `GET /v1/notifications?package=&since_ms=&limit=` / `DELETE /v1/notifications`：未开启通知使用权时回统一缺权结构（`403 PERMISSION_REQUIRED`，`permission=notification_listener`，拉起目标为通知使用权设置页），基础操控主流程不受影响；已授权时读进程内存最近 100 条环形缓存（从不落盘），`DELETE` 清空当前缓存。
+
+- `POST /v1/camera/capture`：程序化静默拍照并落盘到 App 专属下载目录，回 `path`（`app/capture-<时间戳>.jpg`）与字节数，凭路径经文件直读取回；未授相机回缺权结构。
+
+- `GET /v1/location`：单次获取当前位置（纬度/经度/精度米/时间戳）；未授定位回缺权结构，系统定位服务未开或超时无修复回 `503 LOCATION_UNAVAILABLE`。
+
+- `POST /v1/dialer/call` `{"number":"..."}`：直接拨号（须先向用户说明并征得同意）；号码无效回 `400 INVALID_NUMBER`，未授拨号权限回缺权结构且不触发拨号，拒绝时可改走界面拨号盘。
 
 - `GET /v1/screen`、`POST /v1/screen/keep_awake`（`{"enabled": true|false}`，持久化控机常亮）、`POST /v1/screen/wake`（`{"dismiss_swipe": bool}`）：安全锁（密码/图案/指纹）下 wake 回 `409 LOCKED_SECURITY_REQUIRED` 且不下发任何手势；无安全锁且滑动锁下按 `dismiss_swipe` 经外设上滑并回读锁态。唤醒与保活均不绕过系统锁屏凭据。
 

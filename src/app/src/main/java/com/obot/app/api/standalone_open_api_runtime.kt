@@ -274,6 +274,8 @@ internal class StandaloneOpenApiRuntime(
     private fun permissionGranted(permission: String): Boolean =
         if (permission == Manifest.permission.MANAGE_EXTERNAL_STORAGE) {
             StandaloneAgentHost.externalStorageManagerChecker()
+        } else if (permission == Manifest.permission.BIND_NOTIFICATION_LISTENER_SERVICE) {
+            com.obot.app.service.ObotNotificationListenerService.isConnected()
         } else {
             context.checkSelfPermission(permission) ==
                 android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -340,34 +342,42 @@ internal class StandaloneOpenApiRuntime(
     override fun querySms(limit: Int, offset: Int): ApiSmsResult =
         StandaloneAgentHost.querySms(context, limit, offset)
 
-    override fun notificationsJson(packageName: String?, sinceMs: Long?, limit: Int): JSONObject {
-        val granted = com.obot.app.service.ObotNotificationListenerService.isConnected()
-        val items = JSONArray()
-        if (granted) {
-            com.obot.app.service.ObotNotificationCache.query(packageName, sinceMs, limit).forEach { record ->
-                items.put(
-                    JSONObject()
-                        .put("id", record.id)
-                        .put("package", record.packageName)
-                        .put("title", record.title)
-                        .put("text", record.text)
-                        .put("posted_at_ms", record.postedAtMs),
-                )
-            }
+    override fun notificationsList(
+        packageName: String?,
+        sinceMs: Long?,
+        limit: Int,
+    ): ApiNotificationsResult {
+        if (!com.obot.app.service.ObotNotificationListenerService.isConnected()) {
+            return ApiNotificationsResult.Missing("notification_listener")
         }
-        return JSONObject()
-            .put("ok", true)
-            .put("permission_granted", granted)
-            .put("notifications", items)
-            .put(
-                "guidance",
-                if (granted) {
-                    JSONObject.NULL
-                } else {
-                    "请在系统设置 → 通知使用权中授予「附近设备」读取权限，或使用首屏「通知使用权（可选）」按钮跳转授权"
-                },
+        val items = JSONArray()
+        com.obot.app.service.ObotNotificationCache.query(packageName, sinceMs, limit).forEach { record ->
+            items.put(
+                JSONObject()
+                    .put("id", record.id)
+                    .put("package", record.packageName)
+                    .put("title", record.title)
+                    .put("text", record.text)
+                    .put("posted_at_ms", record.postedAtMs),
             )
+        }
+        return ApiNotificationsResult.Ready(
+            JSONObject()
+                .put("ok", true)
+                .put("permission_granted", true)
+                .put("notifications", items)
+                .put("guidance", JSONObject.NULL),
+        )
     }
+
+    override fun capturePhoto(): ApiCameraCaptureResult =
+        StandaloneAgentHost.capturePhoto(context)
+
+    override fun currentLocation(): ApiLocationResult =
+        StandaloneAgentHost.currentLocation(context)
+
+    override fun dialPhone(number: String): ApiDialResult =
+        StandaloneAgentHost.dialPhone(context, number)
 
     override fun clearNotificationsCache() =
         com.obot.app.service.ObotNotificationCache.clear()

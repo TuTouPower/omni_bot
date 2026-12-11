@@ -56,6 +56,7 @@ def manifest_xml(
     service_type: str = "specialUse|microphone",
     bounded: dict[str, str] | None = None,
     modern: tuple[str, ...] = DEFAULT_MODERN_BLUETOOTH,
+    scan_never_for_location: bool = True,
 ) -> str:
     permissions = list(permissions or [])
     bounded = DEFAULT_LEGACY_BLUETOOTH if bounded is None else bounded
@@ -63,7 +64,16 @@ def manifest_xml(
         f'<uses-permission android:name="{name}" />' for name in permissions
     )
     permission_nodes += "".join(
-        f'<uses-permission android:name="{name}" />' for name in modern
+        (
+            (
+                f'<uses-permission android:name="{name}" android:usesPermissionFlags="neverForLocation" />'
+                if scan_never_for_location
+                else f'<uses-permission android:name="{name}" />'
+            )
+            if name == "android.permission.BLUETOOTH_SCAN"
+            else f'<uses-permission android:name="{name}" />'
+        )
+        for name in modern
     )
     permission_nodes += "".join(
         f'<uses-permission android:name="{name}" android:maxSdkVersion="{api}" />'
@@ -89,6 +99,10 @@ MIC_PERMISSIONS = [
     "android.permission.MANAGE_EXTERNAL_STORAGE",
     "android.permission.READ_CONTACTS",
     "android.permission.READ_SMS",
+    "android.permission.CALL_PHONE",
+    "android.permission.CAMERA",
+    "android.permission.ACCESS_FINE_LOCATION",
+    "android.permission.ACCESS_COARSE_LOCATION",
     "android.permission.INTERNET",
 ]
 
@@ -179,6 +193,51 @@ def test_standalone_rejects_missing_media_permissions_and_wrong_storage_cap():
         ),
     )
     assert any("READ_EXTERNAL_STORAGE" in line for line in wrong_cap.failures)
+
+
+def test_standalone_rejects_missing_camera_and_scan_flags():
+    module = load_script()
+    entries = standalone_entries(module)
+
+    without_camera = [
+        p for p in MIC_PERMISSIONS if p != "android.permission.CAMERA"
+    ]
+    report = module.evaluate_standalone(entries, 1024, manifest_xml(without_camera))
+    assert any("CAMERA" in line for line in report.failures)
+
+    no_modern = module.evaluate_standalone(
+        entries,
+        1024,
+        manifest_xml(MIC_PERMISSIONS, modern=("android.permission.BLUETOOTH_CONNECT",)),
+    )
+    assert any("neverForLocation" in line for line in no_modern.failures)
+
+    unflagged_scan = module.evaluate_standalone(
+        entries,
+        1024,
+        manifest_xml(MIC_PERMISSIONS, scan_never_for_location=False),
+    )
+    assert any("neverForLocation" in line for line in unflagged_scan.failures)
+
+    without_call = [p for p in MIC_PERMISSIONS if p != "android.permission.CALL_PHONE"]
+    no_call = module.evaluate_standalone(entries, 1024, manifest_xml(without_call))
+    assert any("CALL_PHONE" in line for line in no_call.failures)
+
+    capped_location = module.evaluate_standalone(
+        entries,
+        1024,
+        manifest_xml(
+            MIC_PERMISSIONS,
+            bounded={
+                "android.permission.BLUETOOTH": "30",
+                "android.permission.BLUETOOTH_ADMIN": "30",
+                "android.permission.READ_EXTERNAL_STORAGE": "32",
+                "android.permission.WRITE_EXTERNAL_STORAGE": "29",
+                "android.permission.ACCESS_FINE_LOCATION": "30",
+            },
+        ),
+    )
+    assert any("定位权限" in line for line in capped_location.failures)
 
 
 def test_standalone_rejects_firmware_over_16m_slot_or_hash_mismatch():

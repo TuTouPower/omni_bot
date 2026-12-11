@@ -182,10 +182,17 @@ internal interface OpenApiRuntime {
     /** 删除本应用写入的媒体项；无权或不存在返回 false。 */
     fun deleteMedia(mediaId: Long): Boolean = false
 
-    fun notificationsJson(packageName: String?, sinceMs: Long?, limit: Int): JSONObject = JSONObject()
-        .put("ok", true)
-        .put("permission_granted", false)
-        .put("notifications", JSONArray())
+    /** 程序化拍照并落盘（t0184）：未授相机回 Missing，拍照失败回 Failed。 */
+    fun capturePhoto(): ApiCameraCaptureResult
+
+    /** 单次当前位置（t0184）：无定位权限回 Missing，服务未开/无修复回 Unavailable。 */
+    fun currentLocation(): ApiLocationResult
+
+    /** 直接拨号（t0184）：未授拨号权限回 Missing 并保证不触发拨号。 */
+    fun dialPhone(number: String): ApiDialResult
+
+    /** 通知内容读取（t0184）：通知使用权未开回 Missing，不再以空列表伪装。 */
+    fun notificationsList(packageName: String?, sinceMs: Long?, limit: Int): ApiNotificationsResult
 
     fun clearNotificationsCache() = Unit
 
@@ -297,6 +304,39 @@ internal sealed interface ApiSmsResult {
     data class Ready(val json: JSONObject) : ApiSmsResult
     data class Missing(val permissionId: String) : ApiSmsResult
     data class Failed(val message: String) : ApiSmsResult
+}
+
+/** 程序化拍照结果（t0184）：成功回 app 根相对路径，调用方凭路径经文件直读取回。 */
+internal sealed interface ApiCameraCaptureResult {
+    data class Captured(val path: String, val sizeBytes: Long) : ApiCameraCaptureResult
+    data class Missing(val permissionId: String) : ApiCameraCaptureResult
+    data class Failed(val message: String) : ApiCameraCaptureResult
+}
+
+/** 单次定位结果（t0184）。 */
+internal sealed interface ApiLocationResult {
+    data class Located(
+        val latitude: Double,
+        val longitude: Double,
+        val accuracyMeters: Float,
+        val timeMs: Long,
+    ) : ApiLocationResult
+    data class Missing(val permissionId: String) : ApiLocationResult
+    data class Unavailable(val message: String) : ApiLocationResult
+}
+
+/** 直接拨号结果（t0184）。 */
+internal sealed interface ApiDialResult {
+    data object Launched : ApiDialResult
+    data class Missing(val permissionId: String) : ApiDialResult
+    data object InvalidNumber : ApiDialResult
+    data object LaunchFailed : ApiDialResult
+}
+
+/** 通知内容读取结果（t0184）。 */
+internal sealed interface ApiNotificationsResult {
+    data class Ready(val json: JSONObject) : ApiNotificationsResult
+    data class Missing(val permissionId: String) : ApiNotificationsResult
 }
 
 /** 按需拉起授权结果（t0180 方案 A）。 */

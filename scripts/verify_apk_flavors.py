@@ -29,6 +29,9 @@ MANAGE_EXTERNAL_STORAGE = "android.permission.MANAGE_EXTERNAL_STORAGE"
 WRITE_EXTERNAL_STORAGE = "android.permission.WRITE_EXTERNAL_STORAGE"
 READ_CONTACTS = "android.permission.READ_CONTACTS"
 READ_SMS = "android.permission.READ_SMS"
+CALL_PHONE = "android.permission.CALL_PHONE"
+ACCESS_FINE_LOCATION = "android.permission.ACCESS_FINE_LOCATION"
+ACCESS_COARSE_LOCATION = "android.permission.ACCESS_COARSE_LOCATION"
 LEGACY_BLUETOOTH = "android.permission.BLUETOOTH"
 LEGACY_BLUETOOTH_ADMIN = "android.permission.BLUETOOTH_ADMIN"
 MODERN_BLUETOOTH_SCAN = "android.permission.BLUETOOTH_SCAN"
@@ -175,6 +178,31 @@ def evaluate_standalone(
     report.add(
         "Manifest 声明 WRITE_EXTERNAL_STORAGE 且 maxSdkVersion=29",
         max_sdk_versions(manifest_text).get(WRITE_EXTERNAL_STORAGE) == "29",
+    )
+    report.add(
+        "Manifest 声明 CALL_PHONE",
+        CALL_PHONE in permissions,
+    )
+    report.add(
+        "Manifest 声明 CAMERA",
+        "android.permission.CAMERA" in permissions,
+    )
+    scan_flags = ""
+    for element in ET.fromstring(manifest_text).findall("uses-permission"):
+        if element.get(f"{ANDROID_NS}name") == MODERN_BLUETOOTH_SCAN:
+            scan_flags = element.get(f"{ANDROID_NS}usesPermissionFlags", "")
+    report.add(
+        "Manifest BLUETOOTH_SCAN 声明 neverForLocation",
+        scan_flags == "neverForLocation",
+        scan_flags or "缺失",
+    )
+    bounded_locations = max_sdk_versions(manifest_text)
+    report.add(
+        "Manifest 定位权限不再限版本（无 maxSdkVersion）",
+        bounded_locations.get(ACCESS_FINE_LOCATION, "") == "" and
+        bounded_locations.get(ACCESS_COARSE_LOCATION, "") == "" and
+        ACCESS_FINE_LOCATION in permissions and
+        ACCESS_COARSE_LOCATION in permissions,
     )
     bluetooth_permission_checks(report, manifest_text)
     service_types = foreground_service_types(

@@ -77,6 +77,12 @@ class ApiFullSurfaceTest {
         var managedFileMissingPermission: String? = null
         var managedFileBytes: ByteArray? = null
         var contactsMissing = false
+        var notificationsMissing = false
+        var cameraMissing: String? = null
+        var cameraFailedMessage: String? = null
+        var locationOutcome: ApiLocationResult = ApiLocationResult.Unavailable("无定位")
+        var dialOutcome: ApiDialResult = ApiDialResult.Launched
+        var lastDialNumber: String? = null
         var smsMissing = false
         var mediaListMissingPermission: String? = null
         var mediaDownloadMissingPermission: String? = null
@@ -192,14 +198,38 @@ class ApiFullSurfaceTest {
             return mediaId == 42L
         }
 
-        override fun notificationsJson(packageName: String?, sinceMs: Long?, limit: Int): JSONObject {
+        override fun notificationsList(
+            packageName: String?,
+            sinceMs: Long?,
+            limit: Int,
+        ): ApiNotificationsResult {
             lastNotifPackage = packageName
             lastNotifSince = sinceMs
             lastNotifLimit = limit
-            return JSONObject()
-                .put("ok", true)
-                .put("permission_granted", false)
-                .put("notifications", JSONArray())
+            return if (notificationsMissing) {
+                ApiNotificationsResult.Missing("notification_listener")
+            } else {
+                ApiNotificationsResult.Ready(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("permission_granted", true)
+                        .put("notifications", JSONArray())
+                        .put("guidance", JSONObject.NULL),
+                )
+            }
+        }
+
+        override fun capturePhoto(): ApiCameraCaptureResult =
+            cameraMissing?.let { ApiCameraCaptureResult.Missing(it) }
+                ?: cameraFailedMessage?.let { ApiCameraCaptureResult.Failed(it) }
+                ?: ApiCameraCaptureResult.Captured("app/capture-test.jpg", 3L)
+
+        override fun currentLocation(): ApiLocationResult =
+            locationOutcome
+
+        override fun dialPhone(number: String): ApiDialResult {
+            lastDialNumber = number
+            return dialOutcome
         }
 
         override fun clearNotificationsCache() {
@@ -1239,6 +1269,76 @@ class ApiFullSurfaceTest {
     }
 
     @Test
+    fun `camera capture location and dialer endpoints map sealed outcomes`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+
+        val captured = api.handle(request("POST", "/v1/camera/capture"))
+        assertEquals(200, captured.status)
+        assertEquals("app/capture-test.jpg", json(captured).getString("path"))
+        assertEquals("image/jpeg", json(captured).getString("mime_type"))
+
+        runtime.cameraMissing = "camera_capture"
+        val deniedCapture = api.handle(request("POST", "/v1/camera/capture"))
+        assertEquals(403, deniedCapture.status)
+        assertEquals("camera_capture", json(deniedCapture).getString("permission"))
+        runtime.cameraMissing = null
+
+        runtime.cameraFailedMessage = "相机被占用"
+        val captureFailed = api.handle(request("POST", "/v1/camera/capture"))
+        assertEquals(500, captureFailed.status)
+        assertEquals("CAPTURE_FAILED", json(captureFailed).getString("error_code"))
+        runtime.cameraFailedMessage = null
+
+        runtime.dialOutcome = ApiDialResult.LaunchFailed
+        val dialFailed = api.handle(
+            request("POST", "/v1/dialer/call", """{"number":"13800000000"}"""),
+        )
+        assertEquals(500, dialFailed.status)
+        assertEquals("DIAL_FAILED", json(dialFailed).getString("error_code"))
+        runtime.dialOutcome = ApiDialResult.Launched
+
+        runtime.locationOutcome = ApiLocationResult.Missing("location_fine")
+        val deniedLocation = api.handle(request("GET", "/v1/location"))
+        assertEquals(403, deniedLocation.status)
+        assertEquals("location_fine", json(deniedLocation).getString("permission"))
+
+        runtime.locationOutcome = ApiLocationResult.Unavailable("系统定位服务未开启")
+        val unavailable = api.handle(request("GET", "/v1/location"))
+        assertEquals(503, unavailable.status)
+        assertEquals("LOCATION_UNAVAILABLE", json(unavailable).getString("error_code"))
+
+        runtime.locationOutcome = ApiLocationResult.Located(31.23, 121.47, 12.5f, 1796910000000L)
+        val located = api.handle(request("GET", "/v1/location"))
+        assertEquals(200, located.status)
+        assertEquals(31.23, json(located).getDouble("latitude"), 0.0001)
+        assertEquals(121.47, json(located).getDouble("longitude"), 0.0001)
+        assertEquals(12.5, json(located).getDouble("accuracy_meters"), 0.001)
+        assertEquals(1796910000000L, json(located).getLong("time_ms"))
+
+        val dialed = api.handle(
+            request("POST", "/v1/dialer/call", """{"number":"13800000000"}"""),
+        )
+        assertEquals(200, dialed.status)
+        assertTrue(json(dialed).getBoolean("launched"))
+        assertEquals("13800000000", runtime.lastDialNumber)
+
+        runtime.dialOutcome = ApiDialResult.Missing("call_phone")
+        val deniedDial = api.handle(
+            request("POST", "/v1/dialer/call", """{"number":"13800000000"}"""),
+        )
+        assertEquals(403, deniedDial.status)
+        assertEquals("call_phone", json(deniedDial).getString("permission"))
+
+        runtime.dialOutcome = ApiDialResult.InvalidNumber
+        val invalidDial = api.handle(
+            request("POST", "/v1/dialer/call", """{"number":"abc"}"""),
+        )
+        assertEquals(400, invalidDial.status)
+        assertEquals("INVALID_NUMBER", json(invalidDial).getString("error_code"))
+    }
+
+    @Test
     fun `notifications and screen routes map runtime states`() {
         val runtime = SurfaceRuntime()
         val api = controller(runtime)
@@ -1247,7 +1347,9 @@ class ApiFullSurfaceTest {
             request("GET", "/v1/notifications", query = mapOf("package" to "com.tencent.mm", "limit" to "10")),
         )
         assertEquals(200, notifications.status)
-        assertFalse(json(notifications).getBoolean("permission_granted"))
+        assertTrue(json(notifications).getBoolean("permission_granted"))
+        assertTrue(json(notifications).isNull("guidance"))
+        assertEquals(0, json(notifications).getJSONArray("notifications").length())
         assertEquals("com.tencent.mm", runtime.lastNotifPackage)
         assertEquals(10, runtime.lastNotifLimit)
         val since = api.handle(
@@ -1261,6 +1363,18 @@ class ApiFullSurfaceTest {
         assertEquals(5, runtime.lastNotifLimit)
         assertEquals(200, api.handle(request("DELETE", "/v1/notifications")).status)
         assertEquals(1, runtime.notificationsCleared)
+
+        runtime.notificationsMissing = true
+        val missing = api.handle(request("GET", "/v1/notifications"))
+        assertEquals(403, missing.status)
+        assertEquals("PERMISSION_REQUIRED", json(missing).getString("error_code"))
+        assertEquals("notification_listener", json(missing).getString("permission"))
+        assertEquals("special_settings", json(missing).getString("auth_type"))
+        assertEquals(
+            android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS,
+            json(missing).getString("auth_target"),
+        )
+        assertTrue(json(missing).getString("hint").contains("欧宝通知读取"))
 
         val screen = api.handle(request("GET", "/v1/screen"))
         assertEquals(200, screen.status)

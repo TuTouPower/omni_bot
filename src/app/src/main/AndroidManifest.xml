@@ -15,13 +15,11 @@
     <uses-permission
         android:name="android.permission.BLUETOOTH_ADMIN"
         android:maxSdkVersion="30" />
-    <!-- Android 11 无 BLUETOOTH_SCAN，BLE 扫描仍需精确定位；Android 12+ 由 neverForLocation 豁免定位。 -->
-    <uses-permission
-        android:name="android.permission.ACCESS_COARSE_LOCATION"
-        android:maxSdkVersion="30" />
-    <uses-permission
-        android:name="android.permission.ACCESS_FINE_LOCATION"
-        android:maxSdkVersion="30" />
+    <!-- Android 11 无 BLUETOOTH_SCAN，BLE 扫描仍需精确定位；Android 12+ 由 neverForLocation 豁免定位。
+         t0184 起定位权限不再限版本：程序化定位仅在调用定位能力时按需申请。 -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- t0180 相册媒体读取：Android 13+ 三组媒体权限与 14+ 部分照片授权；旧版存储上限 32。 -->

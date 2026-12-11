@@ -121,6 +121,20 @@ internal open class EditionTestRuntime : OpenApiRuntime {
 
     override fun querySms(limit: Int, offset: Int): ApiSmsResult = ApiSmsResult.Missing("sms_read")
 
+    override fun capturePhoto(): ApiCameraCaptureResult =
+        ApiCameraCaptureResult.Missing("camera_capture")
+
+    override fun currentLocation(): ApiLocationResult =
+        ApiLocationResult.Unavailable("未实现")
+
+    override fun dialPhone(number: String): ApiDialResult = ApiDialResult.Missing("call_phone")
+
+    override fun notificationsList(
+        packageName: String?,
+        sinceMs: Long?,
+        limit: Int,
+    ): ApiNotificationsResult = ApiNotificationsResult.Missing("notification_listener")
+
     override fun captureScreenshot(maxShortSide: Int, quality: Int): ApiScreenshot {
         lastScreenshotMaxShortSide = maxShortSide
         lastScreenshotQuality = quality

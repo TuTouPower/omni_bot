@@ -174,6 +174,9 @@ internal class OpenApiController(
             listOf("contacts") -> contacts(request)
             listOf("sms") -> sms(request)
             listOf("notifications") -> notifications(request)
+            listOf("camera", "capture") -> cameraCapture(request)
+            listOf("location") -> location(request)
+            listOf("dialer", "call") -> dialerCall(request)
             listOf("screen") -> readOnly(request) { ApiHttpResponse.ok(runtime.screenJson()) }
             listOf("screen", "keep_awake") -> keepAwake(request)
             listOf("screen", "wake") -> wake(request)
@@ -1330,18 +1333,64 @@ internal class OpenApiController(
 
     private fun notifications(request: ApiHttpRequest): ApiHttpResponse {
         return when (request.method) {
-            "GET" -> ApiHttpResponse.ok(
-                runtime.notificationsJson(
-                    packageName = request.query["package"]?.trim()?.takeIf { it.isNotEmpty() },
-                    sinceMs = request.query["since_ms"]?.toLongOrNull(),
-                    limit = (request.query["limit"]?.toIntOrNull() ?: 50).coerceIn(1, 100),
-                ),
-            )
+            "GET" -> when (val result = runtime.notificationsList(
+                packageName = request.query["package"]?.trim()?.takeIf { it.isNotEmpty() },
+                sinceMs = request.query["since_ms"]?.toLongOrNull(),
+                limit = (request.query["limit"]?.toIntOrNull() ?: 50).coerceIn(1, 100),
+            )) {
+                is ApiNotificationsResult.Ready -> ApiHttpResponse.ok(result.json)
+                is ApiNotificationsResult.Missing -> missingPermissionResponse(result.permissionId)
+            }
             "DELETE" -> {
                 runtime.clearNotificationsCache()
                 ApiHttpResponse.ok(JSONObject().put("ok", true).put("cleared", true))
             }
             else -> methodNotAllowed()
+        }
+    }
+
+    private fun cameraCapture(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        return when (val result = runtime.capturePhoto()) {
+            is ApiCameraCaptureResult.Captured -> ApiHttpResponse.ok(
+                JSONObject()
+                    .put("ok", true)
+                    .put("path", result.path)
+                    .put("size_bytes", result.sizeBytes)
+                    .put("mime_type", "image/jpeg"),
+            )
+            is ApiCameraCaptureResult.Missing -> missingPermissionResponse(result.permissionId)
+            is ApiCameraCaptureResult.Failed -> typedError(500, "CAPTURE_FAILED", result.message)
+        }
+    }
+
+    private fun location(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "GET") return methodNotAllowed()
+        return when (val result = runtime.currentLocation()) {
+            is ApiLocationResult.Located -> ApiHttpResponse.ok(
+                JSONObject()
+                    .put("ok", true)
+                    .put("latitude", result.latitude)
+                    .put("longitude", result.longitude)
+                    .put("accuracy_meters", result.accuracyMeters.toDouble())
+                    .put("time_ms", result.timeMs),
+            )
+            is ApiLocationResult.Missing -> missingPermissionResponse(result.permissionId)
+            is ApiLocationResult.Unavailable -> typedError(503, "LOCATION_UNAVAILABLE", result.message)
+        }
+    }
+
+    private fun dialerCall(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        val body = request.bodyJson()
+        val number = body.opt("number") as? String ?: throw ApiBadRequest("number 必须是字符串")
+        return when (val result = runtime.dialPhone(number)) {
+            ApiDialResult.Launched -> ApiHttpResponse.ok(
+                JSONObject().put("ok", true).put("launched", true).put("number", number.trim()),
+            )
+            is ApiDialResult.Missing -> missingPermissionResponse(result.permissionId)
+            ApiDialResult.InvalidNumber -> typedError(400, "INVALID_NUMBER", "号码无效")
+            ApiDialResult.LaunchFailed -> typedError(500, "DIAL_FAILED", "拨号拉起失败")
         }
     }
 
@@ -1677,6 +1726,9 @@ internal class OpenApiController(
             ApiRouteSpec(setOf("GET"), "/v1/files/read", listOf("path")),
             ApiRouteSpec(setOf("GET"), "/v1/contacts", listOf("query", "limit", "offset")),
             ApiRouteSpec(setOf("GET"), "/v1/sms", listOf("limit", "offset")),
+            ApiRouteSpec(setOf("POST"), "/v1/camera/capture"),
+            ApiRouteSpec(setOf("GET"), "/v1/location"),
+            ApiRouteSpec(setOf("POST"), "/v1/dialer/call", listOf("number")),
             ApiRouteSpec(setOf("GET", "DELETE"), "/v1/media/{media_id}"),
             ApiRouteSpec(setOf("GET", "DELETE"), "/v1/notifications", listOf("package", "since_ms", "limit")),
             ApiRouteSpec(setOf("GET"), "/v1/screen"),

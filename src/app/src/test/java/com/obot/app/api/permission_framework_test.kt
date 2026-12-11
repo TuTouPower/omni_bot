@@ -85,6 +85,8 @@ class PermissionFrameworkTest {
             listOf(
                 "media_images", "media_video", "media_audio",
                 "files_all", "contacts_read", "sms_read",
+                "camera_capture", "location_fine", "location_coarse",
+                "call_phone", "notification_listener",
             ),
             PermissionRegistry.specs(sdkInt = 33).map { it.id },
         )
@@ -92,9 +94,13 @@ class PermissionFrameworkTest {
             listOf(
                 "media_images", "media_video", "media_audio", "media_partial",
                 "files_all", "contacts_read", "sms_read",
+                "camera_capture", "location_fine", "location_coarse",
+                "call_phone", "notification_listener",
             ),
             PermissionRegistry.specs(sdkInt = 34).map { it.id },
         )
+        val notificationSpec = PermissionRegistry.spec("notification_listener", sdkInt = 33)!!
+        assertEquals(PermissionAuthType.SPECIAL_SETTINGS, notificationSpec.authType)
         val filesSpec = PermissionRegistry.spec("files_all", sdkInt = 33)!!
         assertEquals(PermissionAuthType.SPECIAL_SETTINGS, filesSpec.authType)
         assertEquals(
@@ -103,7 +109,7 @@ class PermissionFrameworkTest {
         )
         val specs = PermissionRegistry.specs(sdkInt = 34)
         assertTrue(
-            specs.filter { it.id != "files_all" }
+            specs.filter { it.id != "files_all" && it.id != "notification_listener" }
                 .all { it.authType == PermissionAuthType.RUNTIME_DIALOG },
         )
         val partialSpec = PermissionRegistry.spec("media_partial", sdkInt = 34)!!

@@ -6,6 +6,7 @@ import com.obot.app.agent.LocalAgentStore
 import com.obot.app.ui.PermissionRequestActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -92,6 +93,99 @@ class StandaloneRuntimePermissionTest {
             Manifest.permission.READ_SMS,
             grantedSms.getJSONArray("permissions").getString(0),
         )
+    }
+
+    @Test
+    fun `camera location call and notification status reflect runtime grants`() {
+        val app = RuntimeEnvironment.getApplication()
+
+        fun entry(id: String): org.json.JSONObject {
+            val json = runtime().permissionStatusJson()
+            val arr = json.getJSONArray("permissions")
+            return (0 until arr.length()).map { arr.getJSONObject(it) }.first { it.getString("id") == id }
+        }
+
+        assertEquals(false, entry("camera_capture").getBoolean("granted"))
+        assertEquals(
+            Manifest.permission.CAMERA,
+            entry("camera_capture").getJSONArray("permissions").getString(0),
+        )
+        assertEquals(false, entry("location_fine").getBoolean("granted"))
+        assertEquals(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            entry("location_fine").getJSONArray("permissions").getString(0),
+        )
+        assertEquals(false, entry("location_coarse").getBoolean("granted"))
+        assertEquals(false, entry("call_phone").getBoolean("granted"))
+        assertEquals(
+            Manifest.permission.CALL_PHONE,
+            entry("call_phone").getJSONArray("permissions").getString(0),
+        )
+        val notification = entry("notification_listener")
+        assertEquals(false, notification.getBoolean("granted"))
+        assertEquals(
+            Manifest.permission.BIND_NOTIFICATION_LISTENER_SERVICE,
+            notification.getJSONArray("permissions").getString(0),
+        )
+
+        shadowOf(app).grantPermissions(
+            Manifest.permission.CAMERA,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.CALL_PHONE,
+        )
+        assertEquals(true, entry("camera_capture").getBoolean("granted"))
+        assertEquals(true, entry("location_fine").getBoolean("granted"))
+        assertEquals(true, entry("location_coarse").getBoolean("granted"))
+        assertEquals(true, entry("call_phone").getBoolean("granted"))
+        // 通知使用权不经运行时授予保持未开。
+        assertEquals(false, entry("notification_listener").getBoolean("granted"))
+    }
+
+    @Test
+    fun `notifications list without listener access is missing`() {
+        val outcome = runtime().notificationsList(null, null, 10)
+        assertEquals(ApiNotificationsResult.Missing("notification_listener"), outcome)
+    }
+
+    @Test
+    fun `connected notification listener yields ready list and granted status`() {
+        val controller = org.robolectric.Robolectric.buildService(
+            com.obot.app.service.ObotNotificationListenerService::class.java,
+        ).create()
+        try {
+            controller.get().onListenerConnected()
+            com.obot.app.service.ObotNotificationCache.add(
+                com.obot.app.service.ObotNotificationRecord(
+                    id = 42,
+                    packageName = "com.example.app",
+                    title = "测试标题",
+                    text = "测试正文",
+                    postedAtMs = 1796910000000L,
+                ),
+            )
+            val ready = runtime().notificationsList(null, null, 10)
+            assertTrue(ready is ApiNotificationsResult.Ready)
+            val json = (ready as ApiNotificationsResult.Ready).json
+            assertEquals(true, json.getBoolean("permission_granted"))
+            assertTrue(json.isNull("guidance"))
+            val record = json.getJSONArray("notifications").getJSONObject(0)
+            assertEquals(42, record.getInt("id"))
+            assertEquals("com.example.app", record.getString("package"))
+            assertEquals("测试标题", record.getString("title"))
+            assertEquals("测试正文", record.getString("text"))
+            assertEquals(1796910000000L, record.getLong("posted_at_ms"))
+
+            val status = runtime().permissionStatusJson()
+            val arr = status.getJSONArray("permissions")
+            val entry = (0 until arr.length()).map { arr.getJSONObject(it) }
+                .first { it.getString("id") == "notification_listener" }
+            assertEquals(true, entry.getBoolean("granted"))
+        } finally {
+            com.obot.app.service.ObotNotificationCache.clear()
+            controller.get().onListenerDisconnected()
+            controller.destroy()
+        }
     }
 
     @Test

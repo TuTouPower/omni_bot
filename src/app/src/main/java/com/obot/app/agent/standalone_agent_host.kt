@@ -10,6 +10,17 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.MediaStore
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.location.Location
+import android.location.LocationManager
+import android.media.ImageReader
+import android.os.HandlerThread
+import android.view.Surface
 import android.os.Environment
 import android.provider.ContactsContract
 import android.provider.Telephony
@@ -183,6 +194,9 @@ internal object StandaloneAgentHost {
     }
     @Volatile internal var recordPermissionRequester: () -> Boolean = defaultRecordPermissionRequester()
     @Volatile internal var externalStorageManagerChecker: () -> Boolean = { Environment.isExternalStorageManager() }
+    @Volatile internal var cameraPhotoCapture: (Context) -> ByteArray? = { context -> Camera2Capture.capture(context) }
+    @Volatile internal var currentLocationFetcher: (Context, Boolean) -> com.obot.app.api.ApiLocationResult =
+        { context, fine -> fetchCurrentLocationOnce(context, fine) }
     @Volatile private var lastFirmwareHidReady: Boolean = false
     @Volatile private var lastFirmwareBleHidReady: Boolean = false
     @Volatile private var registeredInputManager: InputManager? = null
@@ -2550,6 +2564,225 @@ internal object StandaloneAgentHost {
         }
     }
 
+    // ---- t0184 相机拍照 / 单次定位 / 直接拨号 ----
+
+    /** 无预览静默拍照：Camera2 哑纹理会话 + ImageReader 单帧 JPEG，超时即失败。 */
+    private object Camera2Capture {
+        fun capture(context: Context): ByteArray? {
+            val manager = context.getSystemService(CameraManager::class.java) ?: return null
+            val cameraId = manager.cameraIdList.firstOrNull { id ->
+                manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
+                    CameraCharacteristics.LENS_FACING_BACK
+            } ?: manager.cameraIdList.firstOrNull() ?: return null
+            val thread = HandlerThread("obot-camera-capture").apply { start() }
+            val handler = Handler(thread.looper)
+            val latch = java.util.concurrent.CountDownLatch(1)
+            val bytesRef = java.util.concurrent.atomic.AtomicReference<ByteArray?>()
+            val deviceRef = java.util.concurrent.atomic.AtomicReference<CameraDevice?>()
+            val sessionRef = java.util.concurrent.atomic.AtomicReference<CameraCaptureSession?>()
+            val surfaceRef = java.util.concurrent.atomic.AtomicReference<Surface?>()
+            val readerRef = java.util.concurrent.atomic.AtomicReference<ImageReader?>()
+            val textureRef = java.util.concurrent.atomic.AtomicReference<SurfaceTexture?>()
+            val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+            try {
+                val charact = manager.getCameraCharacteristics(cameraId)
+                val map = charact.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return null
+                val sizes = map.getOutputSizes(android.graphics.ImageFormat.JPEG)
+                val size = sizes?.filter { it.width <= 1920 && it.height <= 1920 }
+                    ?.maxByOrNull { it.width * it.height } ?: sizes?.firstOrNull() ?: return null
+                val imageReader = ImageReader.newInstance(size.width, size.height, android.graphics.ImageFormat.JPEG, 1)
+                readerRef.set(imageReader)
+                val surfaceTexture = SurfaceTexture(0).apply { setDefaultBufferSize(size.width, size.height) }
+                textureRef.set(surfaceTexture)
+                val previewSurface = Surface(surfaceTexture)
+                surfaceRef.set(previewSurface)
+                imageReader.setOnImageAvailableListener({ reader ->
+                    val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
+                    try {
+                        val buffer = image.planes[0].buffer
+                        val bytes = ByteArray(buffer.remaining())
+                        buffer.get(bytes)
+                        bytesRef.set(bytes)
+                    } finally {
+                        image.close()
+                        latch.countDown()
+                    }
+                }, handler)
+                manager.openCamera(cameraId, object : CameraDevice.StateCallback() {
+                    override fun onOpened(camera: CameraDevice) {
+                        deviceRef.set(camera)
+                        if (closed.get()) {
+                            // 超时已收尾后迟到的打开回调：立即关闭迟到设备，不泄漏相机。
+                            runCatching { camera.close() }
+                            latch.countDown()
+                            return
+                        }
+                        runCatching {
+                            camera.createCaptureSession(
+                                listOf(previewSurface, imageReader.surface),
+                                object : CameraCaptureSession.StateCallback() {
+                                    override fun onConfigured(session: CameraCaptureSession) {
+                                        sessionRef.set(session)
+                                        if (closed.get()) {
+                                            runCatching { session.close() }
+                                            latch.countDown()
+                                            return
+                                        }
+                                        runCatching {
+                                            val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                                                addTarget(imageReader.surface)
+                                                set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                                                set(CaptureRequest.JPEG_ORIENTATION, 0)
+                                            }.build()
+                                            session.capture(request, null, handler)
+                                        }.onFailure { latch.countDown() }
+                                    }
+                                    override fun onConfigureFailed(session: CameraCaptureSession) {
+                                        latch.countDown()
+                                    }
+                                },
+                                handler,
+                            )
+                        }.onFailure { latch.countDown() }
+                    }
+                    override fun onDisconnected(camera: CameraDevice) {
+                        runCatching { camera.close() }
+                        latch.countDown()
+                    }
+                    override fun onError(camera: CameraDevice, error: Int) {
+                        runCatching { camera.close() }
+                        latch.countDown()
+                    }
+                }, handler)
+                latch.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                return bytesRef.get()
+            } catch (_: Exception) {
+                return null
+            } finally {
+                closed.set(true)
+                runCatching { sessionRef.get()?.close() }
+                runCatching { deviceRef.get()?.close() }
+                runCatching { surfaceRef.get()?.release() }
+                runCatching { readerRef.get()?.close() }
+                runCatching { textureRef.get()?.release() }
+                thread.quitSafely()
+            }
+        }
+    }
+
+    internal fun capturePhoto(context: Context): com.obot.app.api.ApiCameraCaptureResult {
+        if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            return com.obot.app.api.ApiCameraCaptureResult.Missing("camera_capture")
+        }
+        val bytes = runCatching { cameraPhotoCapture(context) }.getOrNull()
+            ?: return com.obot.app.api.ApiCameraCaptureResult.Failed("拍照失败：未取得图像帧")
+        if (bytes.isEmpty()) {
+            return com.obot.app.api.ApiCameraCaptureResult.Failed("拍照失败：图像为空")
+        }
+        val name = "capture-" + System.currentTimeMillis() + ".jpg"
+        val target = File(appFilesDownloadDir(context), name)
+        return try {
+            target.writeBytes(bytes)
+            com.obot.app.api.ApiCameraCaptureResult.Captured("app/$name", bytes.size.toLong())
+        } catch (error: Exception) {
+            target.delete()
+            com.obot.app.api.ApiCameraCaptureResult.Failed(
+                "拍照落盘失败：${error.message ?: error.javaClass.simpleName}"
+            )
+        }
+    }
+
+    /** 单次定位取数：融合优先（精确定位），超时无修复即 Unavailable。 */
+    private fun fetchCurrentLocationOnce(
+        context: Context,
+        fine: Boolean,
+    ): com.obot.app.api.ApiLocationResult {
+        val manager = context.getSystemService(LocationManager::class.java)
+            ?: return com.obot.app.api.ApiLocationResult.Unavailable("定位服务不可用")
+        val provider = when {
+            fine && manager.allProviders.contains(LocationManager.FUSED_PROVIDER) ->
+                LocationManager.FUSED_PROVIDER
+            fine && manager.allProviders.contains(LocationManager.GPS_PROVIDER) ->
+                LocationManager.GPS_PROVIDER
+            else -> LocationManager.NETWORK_PROVIDER
+        }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val resultRef = java.util.concurrent.atomic.AtomicReference<Location?>()
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val cancellation = android.os.CancellationSignal()
+        try {
+            manager.getCurrentLocation(provider, cancellation, executor) { location ->
+                resultRef.set(location)
+                latch.countDown()
+            }
+            if (!latch.await(10, java.util.concurrent.TimeUnit.SECONDS)) {
+                cancellation.cancel()
+                return com.obot.app.api.ApiLocationResult.Unavailable("定位超时：未取得位置修复")
+            }
+        } catch (error: Exception) {
+            cancellation.cancel()
+            return com.obot.app.api.ApiLocationResult.Unavailable(
+                "定位失败：${error.message ?: error.javaClass.simpleName}"
+            )
+        } finally {
+            executor.shutdownNow()
+        }
+        val location = resultRef.get()
+            ?: return com.obot.app.api.ApiLocationResult.Unavailable("定位超时：未取得位置修复")
+        return com.obot.app.api.ApiLocationResult.Located(
+            latitude = location.latitude,
+            longitude = location.longitude,
+            accuracyMeters = location.accuracy,
+            timeMs = location.time,
+        )
+    }
+
+    internal fun currentLocation(context: Context): com.obot.app.api.ApiLocationResult {
+        val fine = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        val coarse = context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) {
+            return com.obot.app.api.ApiLocationResult.Missing("location_fine")
+        }
+        val manager = context.getSystemService(LocationManager::class.java)
+            ?: return com.obot.app.api.ApiLocationResult.Unavailable("定位服务不可用")
+        if (!manager.isLocationEnabled) {
+            return com.obot.app.api.ApiLocationResult.Unavailable("系统定位服务未开启")
+        }
+        return currentLocationFetcher(context, fine)
+    }
+
+    internal fun dialPhone(
+        context: Context,
+        number: String,
+    ): com.obot.app.api.ApiDialResult {
+        val cleaned = number.trim()
+        val valid = cleaned.isNotEmpty() && cleaned.length <= 32 &&
+            cleaned.any { it.isDigit() } &&
+            cleaned.all { it.isDigit() || it in "+*#;,.- " }
+        if (!valid) return com.obot.app.api.ApiDialResult.InvalidNumber
+        if (context.checkSelfPermission(Manifest.permission.CALL_PHONE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return com.obot.app.api.ApiDialResult.Missing("call_phone")
+        }
+        val launched = runCatching {
+            context.startActivity(
+                android.content.Intent(android.content.Intent.ACTION_CALL)
+                    // fromParts 编码 # 等字符，避免 Uri.parse 在 fragment 处截断号码。
+                    .setData(android.net.Uri.fromParts("tel", cleaned, null))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            true
+        }.getOrDefault(false)
+        return if (launched) {
+            com.obot.app.api.ApiDialResult.Launched
+        } else {
+            com.obot.app.api.ApiDialResult.LaunchFailed
+        }
+    }
+
     // ---- t0151 屏幕常亮与亮屏 ----
 
     internal fun screenJson(context: Context, keepAwakeEnabled: Boolean): JSONObject {
@@ -2769,6 +3002,8 @@ internal object StandaloneAgentHost {
             }
             recordPermissionRequester = defaultRecordPermissionRequester()
             externalStorageManagerChecker = { Environment.isExternalStorageManager() }
+            cameraPhotoCapture = { context -> Camera2Capture.capture(context) }
+            currentLocationFetcher = { context, fine -> fetchCurrentLocationOnce(context, fine) }
             otaFlow.value = OtaUiState()
             sessionFlow.value = LiveSessionState()
             peripheralFlow.value = PeripheralStatusSnapshot()
