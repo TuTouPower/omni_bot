@@ -1,0 +1,16 @@
+{
+  "tid": "t0172",
+  "attempt": 1,
+  "execution_id": "4184ca0b8dbc42129173acf27de0265a",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0172_desktop_icon_visual_verify",
+  "base_sha": "b3468cc1ddb70af88ce635e87e5eb361e7abe262",
+  "spec_source_sha": "fbadbea39b3488069111bef7f94b2f694960b7f2",
+  "tests": "`pytest tests/unit/test_launcher_icons.py -q` 3 passed、12 subtests passed（背景色断言随用户裁定更新为白底）；`:app:assembleStandaloneDebug` 构建成功（打包校验）；全量 `tests/unit` 于 t0171 轮次同基线 484 passed，本条仅一色值与单测断言变更。",
+  "blackbox": "解锁桌面截图见 [`evidence/launcher_desktop.png`](evidence/launcher_desktop.png) 与 [`evidence/device_verify.json`](evidence/device_verify.json)（欧宝白底蓝渐变猫头鹰、欧宝测试黑底白款，主体完整无裁切；旧包默认图标已区分说明）。",
+  "review": "single 级 Round 1 PASS，零 finding，AC-0001/AC-0002 均 TICK-VALID（trust_prior，含人工抽查提示）。",
+  "review_scope": "966fbabd99a5a52a",
+  "follow_up_tasks": [],
+  "findings": []
+}

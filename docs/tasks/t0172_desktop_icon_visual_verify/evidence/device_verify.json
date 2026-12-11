@@ -1,0 +1,22 @@
+{
+  "task": "t0172",
+  "verified_at": "2026-12-11T18:57:00+08:00",
+  "background_fix": {
+    "user_ruling": "2026-12-11 user: source SVG background is transparent with white circle base; blue adaptive background was a t0165 packaging choice, not the design. User chose white background merged into t0172.",
+    "change": "src/app/src/main/res/values/ic_launcher_background.xml #0F60E8 -> #FFFFFF (shared main resource, standalone+bridge)",
+    "test_update": "tests/unit/test_launcher_icons.py test_background_colors updated to assert #FFFFFF and not #0F60E8, with ruling recorded in comment (AC amended before implementation)"
+  },
+  "install": {
+    "app": "com.obot.app 0.3.0 (standaloneDebug rebuilt in t0172 worktree, install -r Success)",
+    "testapp": "com.obot.testapp 0.1.0 (testapp-debug.apk built in main repo, install -r Success; Flyme usb_install_item_com.obot.testapp set to '欧宝测试:1' via adb under the t0172 queue authorization)",
+    "coexisting_old_packages": ["com.aiou.agent", "com.aiou.testapp"]
+  },
+  "desktop_visual": {
+    "screenshot": "evidence/launcher_desktop.png (launcher home page, unlocked)",
+    "obot_app": "right column, label 欧宝: white rounded-square background, blue-cyan gradient owl face with dark pupils — white bottom, no blue square base",
+    "obot_testapp": "right column below, label 欧宝测试: black background, white owl glyph",
+    "not_cropped": "both subjects fully inside their rounded-square masks, no cropped edges",
+    "distinction_note": "adjacent purple Android-robot icons also labelled 欧宝/欧宝测试 are the pre-icon old packages (com.aiou.agent/com.aiou.testapp default icons), not the new packages"
+  },
+  "tests": "pytest tests/unit/test_launcher_icons.py -q: 3 passed, 12 subtests passed"
+}
