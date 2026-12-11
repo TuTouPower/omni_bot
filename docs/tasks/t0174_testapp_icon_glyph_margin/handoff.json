@@ -1,0 +1,16 @@
+{
+  "tid": "t0174",
+  "attempt": 1,
+  "execution_id": "6f7e0e66086648b2ad11b47c544d5d0b",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0174_testapp_icon_glyph_margin",
+  "base_sha": "d842570d5037e8ca336221287c6c595c62aac682",
+  "spec_source_sha": "d842570d5037e8ca336221287c6c595c62aac682",
+  "tests": "`pytest tests/unit/test_launcher_icons.py -q` 4 passed、17 subtests passed（含 60dp 边距与反色断言）；`:testapp:assembleDebug` 构建成功。全量 `tests/unit` 于 t0171 轮次 484 passed（同代码基线，本条仅资源/单测变更）。",
+  "blackbox": "真机覆盖安装后桌面截图见 [`evidence/launcher_desktop_inverted.png`](evidence/launcher_desktop_inverted.png)（白底黑字、留边不触边、与欧宝等大）与 [`evidence/device_verify.json`](evidence/device_verify.json)（五档包围盒量测、欧宝哈希不变）。",
+  "review": "single 级 Round 1 PASS（1 minor 已修）→ Round 2 PASS 零 finding，指纹 `fb7d8f14498e87bd`。",
+  "review_scope": "fb7d8f14498e87bd",
+  "follow_up_tasks": [],
+  "findings": []
+}

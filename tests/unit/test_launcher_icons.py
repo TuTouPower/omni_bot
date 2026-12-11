@@ -115,8 +115,10 @@ class LauncherIconContractTest(unittest.TestCase):
         app_colors = (APPS["app"] / "res/values/ic_launcher_background.xml").read_text(encoding="utf-8")
         self.assertIn("#FFFFFF", app_colors)
         self.assertNotIn("#0F60E8", app_colors)
+        # t0174 用户裁定欧宝测试反转为白底（原黑底废弃），与欧宝同为白底、靠内容区分。
         test_colors = (APPS["testapp"] / "res/values/ic_launcher_background.xml").read_text(encoding="utf-8")
-        self.assertIn("#FF000000", test_colors)
+        self.assertIn("#FFFFFF", test_colors)
+        self.assertNotIn("#FF000000", test_colors)
 
     def test_foreground_png_densities_and_safe_zone(self):
         for name, res_root in APPS.items():
@@ -149,7 +151,7 @@ class LauncherIconContractTest(unittest.TestCase):
                     self.assertLessEqual(
                         max_r, width * 34 / 108 + 1, (path, f"主体半径 {max_r:.1f}px 越安全区"),
                     )
-                    # 前景颜色抽检：主应用左上渐变区蓝分量显著高于红分量；测试应用不透明像素为纯白
+                    # 前景颜色抽检：主应用左上渐变区蓝分量显著高于红分量；测试应用不透明像素为纯黑（t0174 反转后）
                     def px(x, y):
                         row = rows[y]
                         base = x * channels
@@ -165,7 +167,27 @@ class LauncherIconContractTest(unittest.TestCase):
                             if alpha_at(rows, channels, width, x, y) == 255
                         ]
                         self.assertTrue(opaque)
-                        self.assertTrue(all(p == (255, 255, 255) for p in opaque), (path, opaque[:3]))
+                        # t0174 反转后欧宝测试字形为纯黑（原纯白废弃）。
+                        self.assertTrue(all(p == (0, 0, 0) for p in opaque), (path, opaque[:3]))
+
+
+    def test_testapp_glyph_margin_matches_app(self):
+        # t0174：欧宝测试字形须缩至与欧宝主体等大（60dp）并留边距，不撑满 66dp 安全区贴边。
+        def bbox_dp(res_root, density, size):
+            path = res_root / f"res/mipmap-{density}/ic_launcher_foreground.png"
+            width, height, channels, rows = png_pixels(path)
+            xs = [x for y in range(height) for x in range(width) if alpha_at(rows, channels, width, x, y) > 0]
+            ys = [y for y in range(height) for x in range(width) if alpha_at(rows, channels, width, x, y) > 0]
+            return (max(xs) - min(xs) + 1) * 108 / width, (max(ys) - min(ys) + 1) * 108 / height
+
+        for density, size in DENSITIES.items():
+            with self.subTest(density=density):
+                app_w, app_h = bbox_dp(APPS["app"], density, size)
+                test_w, test_h = bbox_dp(APPS["testapp"], density, size)
+                self.assertLessEqual(abs(test_w - app_w), 2.0)
+                self.assertLessEqual(abs(test_h - app_h), 2.0)
+                self.assertTrue(59.0 <= test_w <= 61.0, (density, test_w))
+                self.assertTrue(59.0 <= test_h <= 61.0, (density, test_h))
 
 
 if __name__ == "__main__":
