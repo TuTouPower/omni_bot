@@ -1,0 +1,24 @@
+{
+  "task": "t0168",
+  "verified_at": "2026-12-11T22:50:00+08:00",
+  "environment": {
+    "vm": "VMware Fusion Windows 11 ARM, bridged 192.168.31.130 (same /24 as both phones)",
+    "ps51": "Windows PowerShell 5.1.26100.4202 (in-box)",
+    "ps7": "PowerShell 7.7.1 portable (win-arm64 zip, user dir)",
+    "phones": ["MEIZU20-23B8 (192.168.31.78)", "21121119SC-7188 (192.168.31.80)"]
+  },
+  "defect_found_and_fixed": {
+    "symptom": "PS 5.1 default/mock segments returned [] with 97KB error spam: 'Unable to find type [System.Net.Http.HttpClient]' at find_devices.ps1:188 (exit code still 0, silent empty result)",
+    "root_cause": "PS 5.1 (.NET Framework) does not load System.Net.Http by default; script lacked Add-Type guard (PS7/.NET has it built-in)",
+    "fix": "探活前一行守卫: if (-not ('System.Net.Http.HttpClient' -as [type])) { Add-Type -AssemblyName System.Net.Http }（无注释行尾粘连风险已实测排除）",
+    "scope_note": "原非范围不改脚本；实测缺陷根因最小修复在本条内完成并重跑全绿，范围行已同步订正"
+  },
+  "segments": {
+    "simulate_ps51": "evidence/simulate_ps51.txt exit 0, 2 samples 9 fields",
+    "simulate_ps7": "evidence/simulate_ps7.txt exit 0, 2 samples 9 fields",
+    "mock_ps51": "evidence/mock_ps51.txt exit 0, single MockBench-0168, 9 fields, stderr empty",
+    "mock_ps7": "evidence/mock_ps7.txt exit 0, single MockBench-0168, 9 fields, stderr empty",
+    "default_ps51": "evidence/default_ps51.txt exit 0, both phones discovered via Get-NetRoute-derived bridged subnet, stderr empty",
+    "default_ps7": "evidence/default_ps7.txt exit 0, both phones discovered, stderr empty"
+  }
+}

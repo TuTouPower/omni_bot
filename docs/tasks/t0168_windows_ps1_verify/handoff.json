@@ -1,0 +1,16 @@
+{
+  "tid": "t0168",
+  "attempt": 1,
+  "execution_id": "0a4cb679755a4917a02096ad970dcd80",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0168_windows_ps1_verify",
+  "base_sha": "0515e94a1c47cb76f130ac6992287f336d826362",
+  "spec_source_sha": "0515e94a1c47cb76f130ac6992287f336d826362",
+  "tests": "`pytest tests/unit/test_user_skill_contract.py -q` 5 passed；生产变更仅 `find_devices.ps1` 的 PS5.1 加载守卫三行（探活逻辑不变），双版本六段实跑即黑盒证据。",
+  "blackbox": "Windows 原生双版本见 [`evidence/device_verify.json`](evidence/device_verify.json) 与六段原始输出及空错误文件（simulate/mock/default × ps51/ps7 全 exit 0、stderr 空、默认段双机列齐）。",
+  "review": "single 级 Round 1 PASS（2 minor 已修）→ Round 2 PASS 零新发现。",
+  "review_scope": "9e67469d261288fa",
+  "follow_up_tasks": [],
+  "findings": []
+}
