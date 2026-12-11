@@ -1,0 +1,16 @@
+{
+  "tid": "t0177",
+  "attempt": 1,
+  "execution_id": "4c65bdc6d548449ab26d334f584fcc5f",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0177_standalone_minimal_mode_toggle",
+  "base_sha": "07bf1f03d4ccd182fb28e9d7e64efb4fc4a9adb0",
+  "spec_source_sha": "07bf1f03d4ccd182fb28e9d7e64efb4fc4a9adb0",
+  "tests": "`:app:testStandaloneDebugUnitTest` 全量 847 tests 全绿（含新增极简配置/门禁/开关落盘用例）；`:app:testBridgeDebugUnitTest` 861 tests 全绿（1 skipped 为重定向用例的变体 Assume 门控）；`:testapp:testDebugUnitTest` 20 全绿；双变体 assemble 与产物结构门禁通过。",
+  "blackbox": "真机见 [`evidence/device_verify.json`](evidence/device_verify.json)（升级保持全功能、开极简进面板且 tasks/voice 501、health 200、关极简聊天与任务校验恢复）。",
+  "review": "full 双轴两轮——R1 code PASS（5 minor 已修）/ test FAIL（ObotVisual 漏种子 1 important + 2 minor 已修）→ R2 双 PASS 零新发现，指纹见两轴报告（scope 一致）。",
+  "review_scope": "61c6f9ed0f365da7",
+  "follow_up_tasks": [],
+  "findings": []
+}

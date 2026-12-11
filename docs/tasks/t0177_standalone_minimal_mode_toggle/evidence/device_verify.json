@@ -1,0 +1,17 @@
+{
+  "task": "t0177",
+  "verified_at": "2026-12-11T21:55:00+08:00",
+  "upgrade_default": "存量安装（修复前配置无 minimal_mode 字段）升级本包后启动主页为聊天流（full），解码缺省 false 生效，未被误切极简",
+  "minimal_on": {
+    "ui": "设置→电脑控制→极简模式开关开启并落盘；返回桌面进入 App 直达极简面板（标题'电脑控制端'，聊天输入框不存在，面板设置按钮可见）",
+    "api_tasks": {"http": 501, "error_code": "UNSUPPORTED_IN_MINIMAL_MODE"},
+    "api_voice_listen": {"http": 501, "error_code": "UNSUPPORTED_IN_MINIMAL_MODE"},
+    "api_health": {"http": 200}
+  },
+  "minimal_off": {
+    "ui": "极简面板设置按钮进设置，开关关闭并落盘；进入 App 恢复聊天主页",
+    "api_tasks": {"http": 400, "error": "缺少 goal（业务校验，非极简门禁）"}
+  },
+  "fresh_default_evidence": "单元测试钉住：AgentConfig() 新鲜默认 minimalMode=true、旧 JSON 缺字段解码 false、往返保持（LocalAgentConfigTest）",
+  "note": "验证中发现并修复一处真缺陷：开关最初走 persistQuickPreferenceIfValid（无 VLM 配置时拒存导致开关落盘失败、重启即失效），改直存后落盘并复验"
+}

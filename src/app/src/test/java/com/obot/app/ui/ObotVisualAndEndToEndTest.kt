@@ -189,6 +189,8 @@ class ObotVisualAndEndToEndTest {
         val secrets = InMemorySecretStore()
         MainActivity.secretStoreFactory = { secrets }
         AgentSettingsActivity.secretStoreFactory = { secrets }
+        // t0177：种子全功能配置（等价存量升级缺字段语义），避免新鲜默认极简重定向干扰本用例
+        LocalAgentStore(app, secrets).saveConfig(testAgentConfig(vlmBaseUrl = "", vlmApiKey = "", vlmModel = ""))
         MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
 
         ThemePreferences.saveAndApply(app, ThemeMode.LIGHT)
@@ -473,6 +475,8 @@ class ObotVisualAndEndToEndTest {
         val secrets = InMemorySecretStore()
         MainActivity.secretStoreFactory = { secrets }
         AgentSettingsActivity.secretStoreFactory = { secrets }
+        // t0177：种子全功能配置（等价存量升级缺字段语义），避免新鲜默认极简重定向干扰本用例
+        LocalAgentStore(app, secrets).saveConfig(testAgentConfig(vlmBaseUrl = "", vlmApiKey = "", vlmModel = ""))
         MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
 
         val hid = RecordingHid()

@@ -59,6 +59,7 @@ class TaskNotebookUiTest {
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecretStore()
         MainActivity.secretStoreFactory = { secrets }
+        LocalAgentStore(app, secrets).saveConfig(testAgentConfig())
         MainActivity.ttsProbeFactory = { _, _ -> DummyProbe() }
 
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()

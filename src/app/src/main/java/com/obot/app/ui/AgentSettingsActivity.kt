@@ -467,6 +467,12 @@ class AgentSettingsActivity : AppCompatActivity() {
             if (renderingOpenApi) return@setOnCheckedChangeListener
             applyRiskGuardToggle(checked)
         }
+        val minimalModeSwitch = findViewById<Switch>(R.id.swMinimalMode)
+        minimalModeSwitch.setOnCheckedChangeListener { _, checked ->
+            if (renderingOpenApi) return@setOnCheckedChangeListener
+            if (checked == currentConfig.minimalMode) return@setOnCheckedChangeListener
+            persistMinimalModeToggle(checked)
+        }
         findViewById<Button>(R.id.btnSaveApiPort).setOnClickListener { saveApiPort() }
         findViewById<Button>(R.id.btnSaveDeviceIdentity).setOnClickListener { saveDeviceIdentity() }
         findViewById<Button>(R.id.btnScanPairingQr).setOnClickListener { launchPairingQrScan() }
@@ -951,6 +957,7 @@ class AgentSettingsActivity : AppCompatActivity() {
         val riskState = findViewById<TextView>(R.id.tvRiskGuardState)
         val switch = findViewById<Switch>(R.id.swComputerControl)
         val riskSwitch = findViewById<Switch>(R.id.swRiskGuard)
+        val minimalSwitch = findViewById<Switch>(R.id.swMinimalMode)
         val port = findViewById<EditText>(R.id.etApiPort)
         val deviceName = findViewById<EditText>(R.id.etDeviceName)
         val deviceGroup = findViewById<EditText>(R.id.etDeviceGroup)
@@ -964,6 +971,7 @@ class AgentSettingsActivity : AppCompatActivity() {
         try {
             switch.isChecked = currentConfig.apiEnabled
             riskSwitch.isChecked = currentConfig.riskGuardEnabled
+            minimalSwitch.isChecked = currentConfig.minimalMode
             port.setText(currentConfig.apiPort.toString())
             deviceName.setText(identity.deviceName)
             deviceGroup.setText(currentConfig.deviceGroup)
@@ -1152,6 +1160,22 @@ class AgentSettingsActivity : AppCompatActivity() {
      * 风险拦截开关落盘：失败时明确提示并重绘回滚到已保存值（currentConfig 未变），
      * 不得静默回弹让用户误以为已切换；成功变更写入审计日志（来源 local-ui）。
      */
+    private fun persistMinimalModeToggle(enabled: Boolean) {
+        val status = findViewById<TextView>(R.id.tvComputerControlStatus)
+        val fresh = runCatching { store.loadConfig() }.getOrDefault(currentConfig)
+        if (!saveOpenApiConfig(fresh.copy(minimalMode = enabled))) {
+            status.text = "保存极简模式开关失败，请重试。"
+            renderComputerControlSheet()
+            return
+        }
+        status.text = if (enabled) {
+            "极简模式已开启：返回主页将进入极简面板，端侧任务与语音路由暂停。"
+        } else {
+            "全功能模式已开启。"
+        }
+        renderComputerControlSheet()
+    }
+
     private fun persistRiskGuardToggle(enabled: Boolean) {
         val status = findViewById<TextView>(R.id.tvComputerControlStatus)
         val previous = currentConfig.riskGuardEnabled
@@ -2034,7 +2058,12 @@ class AgentSettingsActivity : AppCompatActivity() {
                     try {
                         withContext(Dispatchers.IO) {
                             if (restore) {
+                                val minimalBefore = store.loadConfig().minimalMode
                                 store.restoreBackup(readBackup(uri), passphrase)
+                                val restored = store.loadConfig()
+                                if (restored.minimalMode != minimalBefore) {
+                                    store.saveConfig(restored.copy(minimalMode = minimalBefore))
+                                }
                             } else {
                                 val backup = store.exportBackup(passphrase)
                                 val stream = checkNotNull(contentResolver.openOutputStream(uri, "wt"))

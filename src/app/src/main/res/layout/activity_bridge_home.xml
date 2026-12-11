@@ -30,6 +30,13 @@
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
 
+        <Button
+            android:id="@+id/btnBridgeSettings"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="设置（极简模式）" />
+
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/cardBridgeIdentity"
             android:layout_width="match_parent"

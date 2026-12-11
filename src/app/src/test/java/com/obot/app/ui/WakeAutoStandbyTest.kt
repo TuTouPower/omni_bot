@@ -79,6 +79,8 @@ class WakeAutoStandbyTest {
     fun `missing local model config keeps guidance on screen instead of returning to background`() {
         val emptySecrets = InMemorySecretStore()
         MainActivity.secretStoreFactory = { emptySecrets }
+        LocalAgentStore(RuntimeEnvironment.getApplication(), emptySecrets)
+            .saveConfig(com.obot.app.agent.testAgentConfig(vlmBaseUrl = "", vlmApiKey = "", vlmModel = ""))
         connectCaptureService()
         val activity = Robolectric.buildActivity(MainActivity::class.java, wakeIntents().first()).setup()
         idle()

@@ -503,6 +503,8 @@ internal class StandaloneOpenApiRuntime(
     override fun deleteMemory(key: String): Boolean =
         runCatching { store.removeMemory(key) }.getOrDefault(false)
 
+    override fun minimalModeEnabled(): Boolean = store.loadConfig().minimalMode
+
     override fun exportBackup(passphrase: String): String? = runCatching {
         store.exportBackup(passphrase.toCharArray()) { state ->
             val defaults = AgentConfig()
@@ -511,7 +513,7 @@ internal class StandaloneOpenApiRuntime(
                     vlmProfiles = emptyList(), activeVlmProfileId = null, hidToken = "", apiToken = "",
                     apiEnabled = defaults.apiEnabled, apiPort = defaults.apiPort,
                     riskGuardEnabled = defaults.riskGuardEnabled,
-                    deviceId = "", deviceName = "", deviceGroup = "",
+                    deviceId = "", deviceName = "", deviceGroup = "", minimalMode = false,
                 ),
                 records = emptyList(),
             )
@@ -531,6 +533,7 @@ internal class StandaloneOpenApiRuntime(
                     apiEnabled = config.apiEnabled, apiPort = config.apiPort,
                     riskGuardEnabled = config.riskGuardEnabled,
                     deviceId = config.deviceId, deviceName = config.deviceName, deviceGroup = config.deviceGroup,
+                    minimalMode = config.minimalMode,
                 ),
                 records = current.records,
             )
