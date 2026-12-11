@@ -302,6 +302,9 @@ class ObotAccessibilityService : AccessibilityService() {
         return try {
             val encoded = encodeBitmapForOnDemand(bitmap, maxShortSidePx, jpegQuality)
                 ?: return CaptureShotResult.Failed("当前画面编码失败")
+            if (ScreenshotScalePolicy.isAllBlackContent(encoded.contentSample)) {
+                return CaptureShotResult.SecureBlocked
+            }
             if (!active) return CaptureShotResult.Failed("截图超时")
             val count = onDemandCaptureCounter.incrementAndGet()
             status.update { it.copy(onDemandCaptures = count) }

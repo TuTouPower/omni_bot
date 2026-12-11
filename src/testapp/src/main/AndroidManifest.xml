@@ -13,6 +13,9 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.ObotTest">
         <activity
+            android:name=".TestSecureActivity"
+            android:exported="false" />
+        <activity
             android:name=".TestCanvasActivity"
             android:exported="false" />
         <activity

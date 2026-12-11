@@ -45,6 +45,9 @@ class TestHomeActivity : TestBaseActivity() {
         binding.btnCanvas.setOnClickListener {
             startActivity(Intent(this, TestCanvasActivity::class.java))
         }
+        binding.btnSecure.setOnClickListener {
+            startActivity(Intent(this, TestSecureActivity::class.java))
+        }
         route(intent)
     }
 
@@ -63,6 +66,7 @@ class TestHomeActivity : TestBaseActivity() {
             "media" -> startActivity(Intent(this, TestMediaActivity::class.java))
             "canvas" -> startActivity(Intent(this, TestCanvasActivity::class.java))
             "input" -> startActivity(Intent(this, TestInputProbeActivity::class.java))
+            "secure" -> startActivity(Intent(this, TestSecureActivity::class.java))
         }
     }
 }

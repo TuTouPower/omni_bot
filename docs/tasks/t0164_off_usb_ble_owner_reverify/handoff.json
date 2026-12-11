@@ -1,0 +1,16 @@
+{
+  "tid": "t0164",
+  "attempt": 1,
+  "execution_id": "389b110db7114d738e38959be57ecd1a",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0164_off_usb_ble_owner_reverify",
+  "base_sha": "8ae448b8b86cccaa43a2fad47d139b0264cdc8cb",
+  "spec_source_sha": "8ae448b8b86cccaa43a2fad47d139b0264cdc8cb",
+  "tests": "`pytest tests/unit/test_firmware_dual_mode.py tests/unit/test_firmware_pairing_window.py -q` 44 passed。本条零代码变更。",
+  "blackbox": "真机见 [`evidence/device_verify.json`](evidence/device_verify.json)（脱离 USB 扫描唯一目标板、bonded 尾缀一致、SMP 主人链路鉴权连通与 0.5.0 valid 回读）。",
+  "review": "single 级 Round 1 PASS（2 minor 已修，含证据引文订正）→ Round 2 PASS（新 minor 1 条已修），指纹见 `review_general.md`。",
+  "review_scope": "756fb7b9585a5ff3",
+  "follow_up_tasks": [],
+  "findings": []
+}

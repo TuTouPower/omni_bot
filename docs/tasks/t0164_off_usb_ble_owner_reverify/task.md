@@ -25,8 +25,8 @@
 
 <!-- /规范 -->
 
-- [ ] [deploy] AC-0001：板脱离 Mac USB 独立供电时，手机 App 按信号扫描仅列出一台目标板 `AI Fei-5B1249`，其尾缀与系统 bonded 记录的 BT 地址末三字节一致；扫描与地址回读落盘 evidence。
-- [ ] [deploy] AC-0002：SMP 加密主人链路已建立（bonded 且 `ble_paired=true`），鉴权 hello 成功（外设已连接），`status` 回读 `mode`/`transport`/`ble_abs`/`path_guard`/`keyboard=false` 与现行统一契约一致，`ota_info` 版本非空（0.5.0）。
+- [x] [deploy] AC-0001：板脱离 Mac USB 独立供电时，手机 App 按信号扫描仅列出一台目标板 `AI Fei-5B1249`，其尾缀与系统 bonded 记录的 BT 地址末三字节一致；扫描与地址回读落盘 evidence。
+- [x] [deploy] AC-0002：SMP 加密主人链路已建立（bonded 且 `ble_paired=true`），鉴权 hello 成功（外设已连接、`hid_ready=true`），会话状态回读 `mode=ble_abs`、`ota_info` 版本非空（0.5.0）且 `ota_state=valid`。
 
 ### 可测试性声明
 

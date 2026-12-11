@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/tvSecureTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="安全页（禁止截图）"
+        android:textColor="#111827"
+        android:textSize="22sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/tvSecureBody"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="本页窗口已置 FLAG_SECURE，任何截图通道都应被系统拒绝。截图护栏补验应在此页得到类型化 403 而非图像。"
+        android:textColor="#4B5563"
+        android:textSize="16sp" />
+</LinearLayout>
