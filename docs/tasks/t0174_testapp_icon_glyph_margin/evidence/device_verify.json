@@ -1,0 +1,32 @@
+{
+  "task": "t0174",
+  "verified_at": "2026-12-11T19:18:00+08:00",
+  "measurement": {
+    "method": "tests/unit/test_launcher_icons.py png_pixels 解码量测 alpha>0 包围盒 (xxxhdpi 432px = 108dp 画布)",
+    "before": {
+      "app_owl_bbox_dp": 60.0,
+      "testapp_glyph_bbox_dp": 66.2,
+      "note": "testapp 字形撑满 66dp 安全区，桌面呈现贴边且大于欧宝"
+    },
+    "after": {
+      "app_owl_bbox_dp": 60.0,
+      "testapp_glyph_bbox_dp": 60.0,
+      "testapp_margin_each_side_dp": 24.0,
+      "all_densities_dp": {"mdpi": 60.0, "hdpi": 60.0, "xhdpi": 60.0, "xxhdpi": 60.0, "xxxhdpi": 60.0},
+      "generation": "源 SVG 经嵌套 <svg> 缩放至 60dp 居中、rsvg-convert 逐档栅格化（脚本留 .scratch/t0174/gen_icons.py）"
+    },
+    "app_foreground_unchanged": "五档 SHA-256 改动前后逐档一致（实施时留存 before/after 清单比对）"
+  },
+  "color_inversion": {
+    "user_ruling": "2026-12-11 user: 欧宝测试改白底黑字（颜色反过来），并入 t0174 同轮",
+    "source_svg": "assets/launcher_icon_sources/test_app_launcher_icon.svg path fill #FFFFFF -> #000000（evenodd 眼部镂空同步反转为白点）",
+    "background": "src/testapp/src/main/res/values/ic_launcher_background.xml #FF000000 -> #FFFFFF",
+    "foregrounds": "五档 PNG 由反色后源 SVG 重新栅格化（60dp 不变）",
+    "tests": "test_background_colors 与前景颜色抽检同步更新为白底/纯黑并注明裁定理由"
+  },
+  "desktop_visual": {
+    "screenshot": "evidence/launcher_desktop_inverted.png (最终)；evidence/launcher_desktop_after.png 为反转前黑底中间态对照",
+    "judgement": "欧宝测试白底黑字猫头鹰，四周留白边不触图标边缘，视觉大小与上方欧宝（白底蓝渐变）相当；相邻紫色安卓占位图标为旧包默认图标。"
+  },
+  "tests": "pytest tests/unit/test_launcher_icons.py -q: 4 passed, 17 subtests passed"
+}
