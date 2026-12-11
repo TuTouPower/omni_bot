@@ -4,7 +4,7 @@ slug: "phone_mic_asr_empty_transcript"
 title: "手机麦克风手动收音转录为空（ASR 管线待查）"
 kind: "bug"
 created_at: "2026-12-11T20:38:19+08:00"
-status: "draft"
+status: "parked"
 delivery_mode: ""
 resolution: ""
 branch: ""
@@ -16,7 +16,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
-note: "t0169 AC-0003 未达：录音权限已授予、AUTO/PHONE 双模式、重启清空状态后手动 listen 仍 timed_out 空转录；AudioStream 已打开但应用侧无 ASR 报错日志"
+note: "用户明确暂搁：当前优先推进必选前置、可选权限能力预埋与身份板号整理（t0179-t0181）"
 ---
 
 # Task 进展
@@ -29,7 +29,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-12T02:57:39+08:00 | parked: 用户明确暂搁：当前优先推进必选前置、可选权限能力预埋与身份板号整理（t0179-t0181）
 
 ## Review 处置
 
