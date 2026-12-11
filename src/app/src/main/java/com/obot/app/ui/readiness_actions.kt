@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
+import android.os.PowerManager
 import android.os.Looper
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
@@ -114,6 +115,15 @@ internal object ReadinessCollector {
             PackageManager.PERMISSION_GRANTED
         val recordAudioGranted = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
+        val bluetoothEnabled = runCatching {
+            @Suppress("DEPRECATION")
+            BluetoothAdapter.getDefaultAdapter()?.isEnabled == true
+        }.getOrDefault(false)
+        val bluetoothScanGranted = BlePermissions.missing(context, BlePermissions.scan()).isEmpty()
+        val batteryOptimizationIgnored = runCatching {
+            context.getSystemService(PowerManager::class.java)
+                ?.isIgnoringBatteryOptimizations(context.packageName) == true
+        }.getOrDefault(false)
         val hasBondedPeripheral = if (!bluetoothGranted) {
             false
         } else {
@@ -133,6 +143,11 @@ internal object ReadinessCollector {
             hasWriteSecureSettings = a11ySnapshot.hasWriteSecureSettings,
             notificationPermissionGranted = notificationPermissionGranted,
             notificationsEnabled = notificationPermissionGranted && a11ySnapshot.notificationsEnabled,
+            batteryOptimizationIgnored = batteryOptimizationIgnored,
+            bluetoothEnabled = bluetoothEnabled,
+            bluetoothScanGranted = bluetoothScanGranted,
+            bluetoothLocationRelevant = BlePermissions.requiresLocationServices(),
+            bluetoothLocationServicesEnabled = BlePermissions.locationServicesEnabled(context),
             bluetoothConnectGranted = bluetoothGranted,
             hasBondedPeripheral = hasBondedPeripheral,
             peripheralConnected = peripheral.connected,
@@ -199,6 +214,21 @@ internal object ReadinessNavigator {
     fun buildBluetoothPermissionSettingsIntents(packageName: String): List<Intent> = listOf(
         appDetailsIntent(packageName),
         Intent(Settings.ACTION_BLUETOOTH_SETTINGS),
+        Intent(Settings.ACTION_SETTINGS),
+    )
+
+    fun buildLocationSettingsIntents(packageName: String): List<Intent> = listOf(
+        Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS),
+        appDetailsIntent(packageName),
+        Intent(Settings.ACTION_SETTINGS),
+    )
+
+    fun buildBatteryOptimizationIntents(packageName: String): List<Intent> = listOf(
+        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:$packageName")
+        },
+        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+        appDetailsIntent(packageName),
         Intent(Settings.ACTION_SETTINGS),
     )
 

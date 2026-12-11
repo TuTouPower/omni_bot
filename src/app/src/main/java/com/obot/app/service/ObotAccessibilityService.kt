@@ -56,8 +56,7 @@ class ObotAccessibilityService : AccessibilityService() {
             val action = intent?.action ?: return
             if (action != Intent.ACTION_USER_PRESENT && action != Intent.ACTION_SCREEN_ON) return
             if (AutoRecoveryPreferences.isAutoStandbyPreferred(applicationContext) &&
-                status.value.standbyMode == StandbyMode.NONE &&
-                canShowControls()
+                status.value.standbyMode == StandbyMode.NONE
             ) {
                 startStandaloneStandby()
             }
@@ -81,7 +80,7 @@ class ObotAccessibilityService : AccessibilityService() {
         registerScreenWakeReceiver()
         capsuleController?.destroy()
         capsuleController = EdgeCapsuleOverlayController(this, scope)
-        if (AutoRecoveryPreferences.isAutoStandbyPreferred(applicationContext) && canShowControls()) {
+        if (AutoRecoveryPreferences.isAutoStandbyPreferred(applicationContext)) {
             startStandaloneStandby()
         } else {
             status.value = SharingState(connected = true)
@@ -180,7 +179,8 @@ class ObotAccessibilityService : AccessibilityService() {
      * 无需电脑配对、无需局域网 Wi-Fi，不启动任何定时截图协程，空闲期严格零截图。
      */
     internal fun startStandaloneStandby() {
-        if (!canShowControls()) return
+        // 通知是必选提醒项但不硬卡基础运行（t0179）：未授权时仍进入待命，
+        // 状态文案保留未授权提示，用户授权后恢复正常待命文案。
         AutoRecoveryPreferences.setAutoStandbyPreferred(applicationContext, true)
         SeamlessRecoveryCoordinator.resetSelfHealCounter(applicationContext)
         showForeground(standalone = true)
@@ -188,9 +188,25 @@ class ObotAccessibilityService : AccessibilityService() {
             connected = true,
             sharing = true,
             standbyMode = StandbyMode.STANDALONE,
-            message = "独立待命中（闭眼休眠）",
+            message = standbyMessage(),
             onDemandCaptures = onDemandCaptureCounter.get(),
         )
+    }
+
+    private fun standbyMessage(): String = if (canShowControls()) {
+        "独立待命中（闭眼休眠）"
+    } else {
+        "独立待命中（闭眼休眠）· 未允许通知：急停通知不可见，请在设置中允许通知"
+    }
+
+    /** 已在待命时按当前通知授权重算状态文案；不在待命不做任何事。 */
+    internal fun refreshStandbyMessage() {
+        val current = status.value
+        if (current.standbyMode != StandbyMode.STANDALONE) return
+        val expected = standbyMessage()
+        if (current.message != expected) {
+            status.value = current.copy(message = expected)
+        }
     }
 
     internal var onDemandShotHook: (((CaptureShotResult) -> Unit) -> Unit)? = null

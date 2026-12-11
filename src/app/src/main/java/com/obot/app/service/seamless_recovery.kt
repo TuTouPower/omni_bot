@@ -150,7 +150,6 @@ class BootRecoveryReceiver : BroadcastReceiver() {
         val service = ObotAccessibilityService.instance
         if (service != null &&
             AutoRecoveryPreferences.isAutoStandbyPreferred(appCtx) &&
-            service.canShowControls() &&
             ObotAccessibilityService.state.value.standbyMode == StandbyMode.NONE
         ) {
             service.startStandaloneStandby()

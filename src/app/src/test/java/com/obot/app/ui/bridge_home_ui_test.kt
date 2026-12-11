@@ -1,7 +1,10 @@
 package com.obot.app.ui
 
+import android.Manifest
+import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.app.NotificationManager
+import android.provider.Settings
 import android.os.Looper
 import android.os.PowerManager
 import android.view.View
@@ -164,6 +167,12 @@ class BridgeHomeUiTest {
 
     @Test
     fun `bridge home shows identity readiness control and hard stop without chat or vlm entry`() {
+        // t0179 前置就绪态：蓝牙开启且绑板权限齐备时才展示扫码/选板入口。
+        shadowOf(BluetoothAdapter.getDefaultAdapter()).setEnabled(true)
+        shadowOf(app()).grantPermissions(
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.BLUETOOTH_CONNECT,
+        )
         val activity = launch()
         assertTrue(activity.findViewById<TextView>(R.id.tvBridgeDeviceId).text.contains("device_id:"))
         assertTrue(activity.findViewById<TextView>(R.id.tvBridgeLanUrl).text.toString().startsWith("http://"))
@@ -208,6 +217,128 @@ class BridgeHomeUiTest {
             .map { it.text?.toString().orEmpty() }
         assertFalse(texts.any { it.contains("大模型") || it.contains("VLM") || it.contains("唤醒词") })
         assertFalse(texts.any { it == "发送" || it.contains("输入任务") || it.contains("对话流") })
+    }
+
+    @Test
+    fun `bluetooth preflight state prioritizes switch permission then location services`() {
+        val scan = listOf(Manifest.permission.BLUETOOTH_SCAN)
+        assertEquals(
+            BluetoothPreflightState.BLUETOOTH_OFF,
+            bluetoothPreflightState(
+                connected = false,
+                bluetoothEnabled = false,
+                missingPermissions = scan,
+                locationServicesEnabled = false,
+            ),
+        )
+        assertEquals(
+            BluetoothPreflightState.PERMISSION_MISSING,
+            bluetoothPreflightState(
+                connected = false,
+                bluetoothEnabled = true,
+                missingPermissions = scan,
+                locationServicesEnabled = false,
+            ),
+        )
+        assertEquals(
+            BluetoothPreflightState.LOCATION_SERVICES_OFF,
+            bluetoothPreflightState(
+                connected = false,
+                bluetoothEnabled = true,
+                missingPermissions = emptyList(),
+                locationServicesEnabled = false,
+            ),
+        )
+        assertEquals(
+            BluetoothPreflightState.READY,
+            bluetoothPreflightState(
+                connected = false,
+                bluetoothEnabled = true,
+                missingPermissions = emptyList(),
+                locationServicesEnabled = true,
+            ),
+        )
+        assertEquals(
+            BluetoothPreflightState.READY,
+            bluetoothPreflightState(
+                connected = true,
+                bluetoothEnabled = false,
+                missingPermissions = scan,
+                locationServicesEnabled = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `bridge home with bluetooth off shows settings entry instead of pairing actions`() {
+        shadowOf(BluetoothAdapter.getDefaultAdapter()).setEnabled(false)
+        val activity = launch()
+        idle()
+
+        val status = activity.findViewById<TextView>(R.id.tvBridgePeripheralStatus).text.toString()
+        assertTrue(status.contains("蓝牙未开启"))
+        val action = activity.findViewById<Button>(R.id.btnBridgeBluetoothAction)
+        assertEquals(View.VISIBLE, action.visibility)
+        assertEquals("去开启蓝牙", action.text.toString())
+        assertEquals(
+            View.GONE,
+            activity.findViewById<View>(R.id.rowBridgePairingActions).visibility,
+        )
+
+        action.performClick()
+        idle()
+        val intent = shadowOf(activity).nextStartedActivity
+        assertEquals(Settings.ACTION_BLUETOOTH_SETTINGS, intent?.action)
+    }
+
+    @Test
+    fun `bridge home without nearby device permission shows authorize entry instead of pairing actions`() {
+        shadowOf(BluetoothAdapter.getDefaultAdapter()).setEnabled(true)
+        val activity = launch()
+        idle()
+
+        val status = activity.findViewById<TextView>(R.id.tvBridgePeripheralStatus).text.toString()
+        assertTrue(status.contains("缺蓝牙权限"))
+        val action = activity.findViewById<Button>(R.id.btnBridgeBluetoothAction)
+        assertEquals(View.VISIBLE, action.visibility)
+        assertEquals("授权附近设备", action.text.toString())
+        assertEquals(
+            View.GONE,
+            activity.findViewById<View>(R.id.rowBridgePairingActions).visibility,
+        )
+
+        action.performClick()
+        idle()
+        val requested = shadowOf(activity).lastRequestedPermission?.requestedPermissions?.toList().orEmpty()
+        assertTrue(requested.contains(Manifest.permission.BLUETOOTH_SCAN))
+        assertTrue(requested.contains(Manifest.permission.BLUETOOTH_CONNECT))
+    }
+
+    @Test
+    fun `bridge home with location services off shows location settings entry instead of pairing actions`() {
+        shadowOf(BluetoothAdapter.getDefaultAdapter()).setEnabled(true)
+        shadowOf(app()).grantPermissions(
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.BLUETOOTH_CONNECT,
+        )
+        BridgeHomeActivity.locationServicesEnabledProvider = { false }
+        val activity = launch()
+        idle()
+
+        val status = activity.findViewById<TextView>(R.id.tvBridgePeripheralStatus).text.toString()
+        assertTrue(status.contains("系统定位服务未开启"))
+        val action = activity.findViewById<Button>(R.id.btnBridgeBluetoothAction)
+        assertEquals(View.VISIBLE, action.visibility)
+        assertEquals("去开启定位", action.text.toString())
+        assertEquals(
+            View.GONE,
+            activity.findViewById<View>(R.id.rowBridgePairingActions).visibility,
+        )
+
+        action.performClick()
+        idle()
+        val intent = shadowOf(activity).nextStartedActivity
+        assertEquals(Settings.ACTION_LOCATION_SOURCE_SETTINGS, intent?.action)
     }
 
     @Test

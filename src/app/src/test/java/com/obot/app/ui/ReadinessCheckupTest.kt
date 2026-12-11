@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
@@ -182,8 +183,14 @@ class ReadinessCheckupTest {
 
         assertFalse(report.allReady)
         assertFalse(report.lights.any { it.ready })
-        assertEquals(listOf("bluetooth_permission"), report.items.filter { it.ready }.map { it.id })
-        assertEquals(report.items.size - 1, report.items.indexOfFirst { it.ready })
+        // t0179 新增就绪条目：电池优化忽略、蓝牙开关、定位服务（sdk 32 不依赖定位）
+        // 与蓝牙权限在该输入下全部就绪，ready 子集精确锁定为此四项。
+        val readyIds = report.items.filter { it.ready }.map { it.id }
+        assertEquals(
+            listOf("battery_optimization", "bluetooth_switch", "bluetooth_permission", "bluetooth_location"),
+            readyIds,
+        )
+        assertEquals(report.items.size - readyIds.size, report.items.indexOfFirst { it.ready })
 
         assertEquals(QuickFixAction.SELF_HEAL_ACCESSIBILITY, report.item("accessibility")?.fixAction)
         assertEquals(QuickFixAction.OPEN_NOTIFICATION_SETTINGS, report.item("notifications")?.fixAction)
@@ -221,6 +228,115 @@ class ReadinessCheckupTest {
     }
 
     @Test
+    fun `bluetooth off scan missing and battery not ignored produce abnormal items with fix actions`() {
+        val report = ReadinessDiagnostics.evaluate(
+            fullReadyInput().copy(
+                bluetoothEnabled = false,
+                bluetoothScanGranted = false,
+                batteryOptimizationIgnored = false,
+                bluetoothLocationRelevant = false,
+            )
+        )
+
+        val switchItem = report.item("bluetooth_switch")!!
+        assertFalse(switchItem.ready)
+        assertEquals(QuickFixAction.OPEN_BLUETOOTH_SETTINGS, switchItem.fixAction)
+        assertTrue(switchItem.reason.contains("蓝牙未开启"))
+
+        val permissionItem = report.item("bluetooth_permission")!!
+        assertFalse(permissionItem.ready)
+        assertEquals(QuickFixAction.REQUEST_BLUETOOTH_PERMISSION, permissionItem.fixAction)
+        assertTrue(permissionItem.reason.contains("扫描权限"))
+
+        val batteryItem = report.item("battery_optimization")!!
+        assertFalse(batteryItem.ready)
+        assertEquals(QuickFixAction.OPEN_BATTERY_OPTIMIZATION_SETTINGS, batteryItem.fixAction)
+
+        // 定位不相关（Android 12+ 扫描豁免）时定位条目恒就绪。
+        assertTrue(report.item("bluetooth_location")!!.ready)
+        assertFalse(report.light(ReadinessLightId.BLUETOOTH_PERIPHERAL).ready)
+        assertFalse(report.light(ReadinessLightId.SCREEN_AND_NOTIFICATION).ready)
+    }
+
+    @Test
+    fun `location relevant and services off produces abnormal bluetooth location item`() {
+        val report = ReadinessDiagnostics.evaluate(
+            fullReadyInput().copy(
+                bluetoothLocationRelevant = true,
+                bluetoothLocationServicesEnabled = false,
+            )
+        )
+
+        val locationItem = report.item("bluetooth_location")!!
+        assertFalse(locationItem.ready)
+        assertEquals(QuickFixAction.OPEN_LOCATION_SETTINGS, locationItem.fixAction)
+        assertTrue(locationItem.reason.contains("定位服务未开启"))
+    }
+
+    @Test
+    fun `notifications item stays abnormal but never blocks launch`() {
+        val report = ReadinessDiagnostics.evaluate(
+            fullReadyInput().copy(
+                notificationPermissionGranted = false,
+                notificationsEnabled = false,
+            )
+        )
+
+        assertFalse(report.item("notifications")!!.ready)
+        assertEquals(QuickFixAction.REQUEST_NOTIFICATION_PERMISSION, report.item("notifications")?.fixAction)
+        assertEquals(null, report.firstBlockerForLaunch())
+    }
+
+    @Test
+    fun `quick fix actions launch battery and location settings intents`() {
+        val app = RuntimeEnvironment.getApplication()
+        val secrets = InMemorySecretStore()
+        MainActivity.secretStoreFactory = { secrets }
+        // 种子全功能配置避免极简默认重定向干扰本用例。
+        LocalAgentStore(app, secrets).saveConfig(testAgentConfig(vlmBaseUrl = "", vlmApiKey = "", vlmModel = ""))
+        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
+
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val batteryItem = CheckupItem(
+            id = "battery_optimization",
+            light = ReadinessLightId.SCREEN_AND_NOTIFICATION,
+            title = "忽略电池优化（后台保活）",
+            ready = false,
+            severity = ReadinessSeverity.ERROR,
+            reason = "尚未加入电池优化白名单",
+            fixLabel = "加入白名单",
+            fixAction = QuickFixAction.OPEN_BATTERY_OPTIMIZATION_SETTINGS,
+        )
+        activity.executeQuickFix(batteryItem)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            shadowOf(activity).nextStartedActivity?.action,
+        )
+
+        val locationItem = CheckupItem(
+            id = "bluetooth_location",
+            light = ReadinessLightId.BLUETOOTH_PERIPHERAL,
+            title = "系统定位服务（蓝牙扫描）",
+            ready = false,
+            severity = ReadinessSeverity.ERROR,
+            reason = "系统定位服务未开启",
+            fixLabel = "去开启定位",
+            fixAction = QuickFixAction.OPEN_LOCATION_SETTINGS,
+        )
+        activity.executeQuickFix(locationItem)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(
+            Settings.ACTION_LOCATION_SOURCE_SETTINGS,
+            shadowOf(activity).nextStartedActivity?.action,
+        )
+        controller.pause().stop().destroy()
+    }
+
+    @Test
     fun `main activity hides alert stack when all ready and shows one tap fix bars only when abnormal`() {
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecretStore()
@@ -247,8 +363,14 @@ class ReadinessCheckupTest {
 
         // 补齐全部条件后：警告栈完全隐藏（无事隐身）
         connectAccessibilityService()
-        shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+        shadowOf(app).grantPermissions(
+            Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.BLUETOOTH_SCAN,
+        )
+        val powerManager = app.getSystemService(PowerManager::class.java)
+        shadowOf(powerManager).setIgnoringBatteryOptimizations(app.packageName, true)
         val adapter = app.getSystemService(BluetoothManager::class.java).adapter
+        shadowOf(adapter).setEnabled(true)
         val bondedDevice = adapter.getRemoteDevice("AA:BB:CC:DD:EE:FF")
         shadowOf(bondedDevice).setName("AI Fei HID")
         shadowOf(adapter).setBondedDevices(setOf(bondedDevice))
@@ -335,8 +457,14 @@ class ReadinessCheckupTest {
         MainActivity.secretStoreFactory = { secrets }
         MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe(engineReady = true, chineseOffline = true) }
         connectAccessibilityService()
-        shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+        shadowOf(app).grantPermissions(
+            Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.BLUETOOTH_SCAN,
+        )
+        val powerManager = app.getSystemService(PowerManager::class.java)
+        shadowOf(powerManager).setIgnoringBatteryOptimizations(app.packageName, true)
         val adapter = app.getSystemService(BluetoothManager::class.java).adapter
+        shadowOf(adapter).setEnabled(true)
         val bondedDevice = adapter.getRemoteDevice("AA:BB:CC:DD:EE:FF")
         shadowOf(bondedDevice).setName("AI Fei HID")
         shadowOf(adapter).setBondedDevices(setOf(bondedDevice))

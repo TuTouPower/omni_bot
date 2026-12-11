@@ -816,15 +816,13 @@ class AgentSettingsActivity : AppCompatActivity() {
                 StandaloneAgentHost.hardStop()
                 service.stopSharing("已停止独立待命")
                 status.text = "已停止后台独立待命"
-            } else if (service.canShowControls()) {
-                service.startStandaloneStandby()
-                status.text = "已开启后台独立待命（空闲零截图）"
             } else {
-                ReadinessNavigator.launchWithFallback(
-                    this,
-                    ReadinessNavigator.buildNotificationSettingsIntents(packageName),
-                    "请先在通知设置中允许欧宝待命通知。",
-                )
+                service.startStandaloneStandby()
+                status.text = if (service.canShowControls()) {
+                    "已开启后台独立待命（空闲零截图）"
+                } else {
+                    "已开启后台独立待命（未允许通知，急停通知不可见，请在通知设置中允许）"
+                }
             }
             renderStandbyCheckupSheet()
             renderGroupedSummary()
@@ -1927,6 +1925,16 @@ class AgentSettingsActivity : AppCompatActivity() {
                         this,
                         ReadinessNavigator.buildBluetoothSettingsIntents(packageName),
                         "请在系统蓝牙设置中配对 AI Fei 设备。",
+                    )
+                    QuickFixAction.OPEN_LOCATION_SETTINGS -> ReadinessNavigator.launchWithFallback(
+                        this,
+                        ReadinessNavigator.buildLocationSettingsIntents(packageName),
+                        "请在系统设置中开启定位服务。",
+                    )
+                    QuickFixAction.OPEN_BATTERY_OPTIMIZATION_SETTINGS -> ReadinessNavigator.launchWithFallback(
+                        this,
+                        ReadinessNavigator.buildBatteryOptimizationIntents(packageName),
+                        "请在系统设置中将欧宝设为不限制后台运行。",
                     )
                     QuickFixAction.RECONNECT_PERIPHERAL -> openSheet(SettingsSheetKind.ESP_CONN)
                     QuickFixAction.TEST_OFFLINE_TTS -> {

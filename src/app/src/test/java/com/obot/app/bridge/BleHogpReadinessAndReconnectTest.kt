@@ -163,7 +163,14 @@ class BleHogpReadinessAndReconnectTest {
     @Test
     fun `AC-0002 split-brain peripheral shows honest amber warning across main settings checkup and blocks goal launch`() {
         val app = RuntimeEnvironment.getApplication()
-        Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.BLUETOOTH_CONNECT)
+        Shadows.shadowOf(app).grantPermissions(
+            android.Manifest.permission.BLUETOOTH_CONNECT,
+            android.Manifest.permission.BLUETOOTH_SCAN,
+        )
+        val btAdapter = app.getSystemService(android.bluetooth.BluetoothManager::class.java).adapter
+        Shadows.shadowOf(btAdapter).setEnabled(true)
+        val powerManager = app.getSystemService(android.os.PowerManager::class.java)
+        Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(app.packageName, true)
         val secrets = InMemorySecretStore()
         val store = LocalAgentStore(app, secrets)
         store.saveConfig(
@@ -772,6 +779,10 @@ class BleHogpReadinessAndReconnectTest {
             android.Manifest.permission.BLUETOOTH_CONNECT,
             android.Manifest.permission.BLUETOOTH_SCAN,
         )
+        val btAdapter = app.getSystemService(android.bluetooth.BluetoothManager::class.java).adapter
+        Shadows.shadowOf(btAdapter).setEnabled(true)
+        val powerManager = app.getSystemService(android.os.PowerManager::class.java)
+        Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(app.packageName, true)
         val service = Robolectric.buildService(
             com.obot.app.service.ObotAccessibilityService::class.java,
         ).create().get()
