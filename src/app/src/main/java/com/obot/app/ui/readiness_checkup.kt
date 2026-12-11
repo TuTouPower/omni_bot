@@ -254,7 +254,7 @@ internal object ReadinessDiagnostics {
                 title = "无障碍看屏服务",
                 ready = true,
                 severity = ReadinessSeverity.READY,
-                reason = "欧宝画面采集无障碍服务已绑定",
+                reason = "欧宝无障碍服务已绑定",
                 fixLabel = "",
                 fixAction = QuickFixAction.NONE,
             )

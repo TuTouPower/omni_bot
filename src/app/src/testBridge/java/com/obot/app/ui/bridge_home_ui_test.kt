@@ -113,6 +113,48 @@ class BridgeHomeUiTest {
     }
 
     @Test
+    fun `accessibility service label matches the app name`() {
+        val context = RuntimeEnvironment.getApplication()
+        assertEquals(
+            context.getString(R.string.app_name),
+            context.getString(R.string.accessibility_service_label),
+        )
+    }
+
+    @Test
+    fun `bound accessibility renders a completed disabled action that opens nothing`() {
+        val activity = launch()
+        idle()
+        val action = activity.findViewById<Button>(R.id.btnBridgeAccessibilityAction)
+        assertEquals("已开启", action.text.toString())
+        assertFalse(action.isEnabled)
+        action.performClick()
+        assertEquals(null, shadowOf(activity as AppCompatActivity).nextStartedActivity)
+    }
+
+    @Test
+    fun `unregistered accessibility guidance names both system page labels`() {
+        BridgeHomeActivity.accessibilitySnapshotProvider = {
+            AccessibilitySnapshot(
+                serviceBound = false,
+                enabledServices = "",
+                hasWriteSecureSettings = false,
+                notificationsEnabled = true,
+            )
+        }
+        val activity = launch()
+        idle()
+        val status = activity.findViewById<TextView>(R.id.tvBridgeAccessibilityStatus).text.toString()
+        assertTrue(status.contains("辅助功能/无障碍"))
+        assertTrue(status.endsWith("欧宝"))
+        assertFalse(status.contains("画面采集"))
+        assertEquals(
+            "去开启",
+            activity.findViewById<Button>(R.id.btnBridgeAccessibilityAction).text.toString(),
+        )
+    }
+
+    @Test
     fun `bridge home shows identity readiness control and hard stop without chat or vlm entry`() {
         val activity = launch()
         assertTrue(activity.findViewById<TextView>(R.id.tvBridgeDeviceId).text.contains("device_id:"))

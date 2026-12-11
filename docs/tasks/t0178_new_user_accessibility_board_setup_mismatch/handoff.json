@@ -1,0 +1,11 @@
+{
+  "tid": "t0178",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "92d1c3d0a34a00afd1a20debcce9b2f32386bc4f",
+  "tests": "定向 `BoardPairingTest`（standalone）与 `BridgeHomeUiTest`（bridge）绿；全量 `test_cmd` 绿（`pytest tests/unit` 486 passed；Gradle 双变体 assemble/packageBridgeRelease/双套 JVM 单测/testapp 单测+release 清单合并/lint `BUILD SUCCESSFUL`；`pytest .repo_template/tests -m contract` 416 passed, 1 skipped）",
+  "blackbox": "未执行（`testing.md` 黑盒范围为 testapp 网页/媒体/画廊确定性回归，与本次 UI 改动无对应病例；执行时魅族正由用户新用户走查占用）",
+  "review": "无（delivery_mode=direct，跳过独立审阅）",
+  "follow_up_tasks": [],
+  "findings": []
+}

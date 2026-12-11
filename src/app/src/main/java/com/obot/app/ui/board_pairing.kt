@@ -63,6 +63,7 @@ internal data class BoardCandidate(
     val name: String,
     val address: String,
     val rssi: Int,
+    val bonded: Boolean = false,
 )
 
 internal object BoardCandidates {
@@ -74,6 +75,35 @@ internal object BoardCandidates {
         if (!clean.startsWith(NAME_PREFIX)) return false
         val next = clean.getOrNull(NAME_PREFIX.length) ?: return false
         return !next.isLetterOrDigit()
+    }
+
+    /** 已配对候选无实时 RSSI 的哨兵值；列表文案据此显示「已配对」而非信号强度。 */
+    const val BONDED_RSSI: Int = Int.MIN_VALUE
+
+    /** 把系统已配对设备（name/address 对）收敛为候选：只留 AI Fei 前缀板，同 MAC 去重。 */
+    fun bondedCandidates(devices: List<Pair<String?, String>>): List<BoardCandidate> = devices
+        .filter { (name, address) -> isCandidate(name) && address.isNotBlank() }
+        .groupBy { (_, address) -> address.trim().uppercase() }
+        .values
+        .mapNotNull { group ->
+            val (name, address) = group.first()
+            val cleanName = name?.trim().orEmpty()
+            if (cleanName.isEmpty()) null else BoardCandidate(cleanName, address.trim().uppercase(), BONDED_RSSI, bonded = true)
+        }
+        .sortedBy { it.name }
+
+    /**
+     * 扫描候选与已配对候选合并：扫描结果在前（保持信号排序）、同 MAC 去重后标记 bonded，
+     * 仅已配对的板追加在后。已配对板被系统连走停播时，扫描为空也能列出它。
+     */
+    fun merge(scanned: List<BoardCandidate>, bonded: List<BoardCandidate>): List<BoardCandidate> {
+        val bondedByAddress = bondedCandidates(bonded.map { it.name to it.address })
+            .associateBy { it.address }
+        val rankedScanned = rank(scanned).map { candidate ->
+            if (candidate.address in bondedByAddress) candidate.copy(bonded = true) else candidate
+        }
+        val scannedAddresses = rankedScanned.mapTo(mutableSetOf()) { it.address }
+        return rankedScanned + bondedByAddress.values.filter { it.address !in scannedAddresses }
     }
 
     /** 同一 MAC 多次广播取最强 RSSI，再整体按 RSSI 降序（同强度按名称稳定排序）。 */

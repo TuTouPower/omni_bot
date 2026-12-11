@@ -1,5 +1,6 @@
 package com.obot.app.ui
 
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -47,6 +48,7 @@ import com.obot.app.agent.VlmMultimodalTester
 import com.obot.app.agent.VlmProbeOutcome
 import com.obot.app.agent.VlmProfile
 import com.obot.app.agent.VlmTemplate
+import com.obot.app.bridge.BleDeviceDiscovery
 import com.obot.app.bridge.BundledFirmwareComparator
 import com.obot.app.bridge.FirmwareUpdateAvailability
 import com.obot.app.bridge.HidMode
@@ -805,7 +807,7 @@ class AgentSettingsActivity : AppCompatActivity() {
                 ReadinessNavigator.launchWithFallback(
                     this,
                     ReadinessNavigator.buildAccessibilitySettingsIntents(packageName),
-                    "请先在系统无障碍设置中开启欧宝画面采集。",
+                    "请先在系统设置（辅助功能/无障碍）中开启欧宝。",
                 )
                 return@setOnClickListener
             }
@@ -1060,6 +1062,13 @@ class AgentSettingsActivity : AppCompatActivity() {
     }
 
     /** 扫码不可用（取消/无相机权限）时的尾号选板：短扫 `AI Fei-*` 并按 RSSI 由强到弱列出。 */
+    @SuppressLint("MissingPermission")
+    internal fun bondedBoardCandidates(): List<BoardCandidate> = runCatching {
+        BoardCandidates.bondedCandidates(
+            BleDeviceDiscovery(this).bondedCandidates().map { device -> device.name to device.address },
+        )
+    }.getOrDefault(emptyList())
+
     internal fun offerBoardCandidates(hint: String = "正在扫描附近的 AI Fei 设备…") {
         withBluetoothPermissions(BlePermissions.bonding()) {
             val status = findViewById<TextView>(R.id.tvComputerControlStatus)
@@ -1068,15 +1077,22 @@ class AgentSettingsActivity : AppCompatActivity() {
                 onFailure = { failure -> if (!isDestroyed) status.text = failure.userMessage() },
             ) { candidates ->
                 if (isDestroyed) return@scan
-                if (candidates.isEmpty()) {
+                val merged = BoardCandidates.merge(candidates, bondedBoardCandidates())
+                if (merged.isEmpty()) {
                     status.text = "未发现 AI Fei 设备：请让设备通电并保持 3 分钟配对窗开启后重试。"
                     return@scan
                 }
-                val labels = candidates.map { "${it.name}（信号 ${it.rssi} dBm）" }.toTypedArray()
+                val labels = merged.map { candidate ->
+                    if (candidate.rssi == BoardCandidates.BONDED_RSSI) {
+                        "${candidate.name}（已配对）"
+                    } else {
+                        "${candidate.name}（信号 ${candidate.rssi} dBm）"
+                    }
+                }.toTypedArray()
                 AlertDialog.Builder(this)
                     .setTitle("选择要配对的设备")
                     .setItems(labels) { _, index ->
-                        startBoardBonding(candidates[index].address)
+                        startBoardBonding(merged[index].address)
                     }
                     .setNegativeButton("取消", null)
                     .show()
@@ -1893,7 +1909,7 @@ class AgentSettingsActivity : AppCompatActivity() {
                     QuickFixAction.SELF_HEAL_ACCESSIBILITY -> ReadinessNavigator.launchWithFallback(
                         this,
                         ReadinessNavigator.buildAccessibilitySettingsIntents(packageName),
-                        "请在系统无障碍设置中开启欧宝画面采集。",
+                        "请在系统设置（辅助功能/无障碍）中开启欧宝。",
                     )
                     QuickFixAction.REQUEST_NOTIFICATION_PERMISSION,
                     QuickFixAction.OPEN_NOTIFICATION_SETTINGS -> ReadinessNavigator.launchWithFallback(

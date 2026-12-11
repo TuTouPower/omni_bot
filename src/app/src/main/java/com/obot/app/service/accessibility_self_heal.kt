@@ -45,7 +45,7 @@ internal object AccessibilitySelfHeal {
             )
             else -> SelfHealDecision(
                 SelfHealAction.SHOW_GUIDANCE,
-                "无障碍服务未启用，请在系统设置中开启 欧宝画面采集"
+                "无障碍服务未启用，请在系统设置中开启欧宝"
             )
         }
     }

@@ -82,6 +82,41 @@ class BoardPairingTest {
         assertTrue(BoardCandidates.isCandidate("AI Fei-"))
     }
 
+    @Test
+    fun `merge keeps bonded board when scan found nothing`() {
+        val merged = BoardCandidates.merge(
+            scanned = emptyList(),
+            bonded = BoardCandidates.bondedCandidates(
+                listOf("AI Fei-5B1249" to "AA:BB:CC:DD:EE:49", "Mi Band" to "AA:BB:CC:DD:EE:50"),
+            ),
+        )
+        assertEquals(listOf("AA:BB:CC:DD:EE:49"), merged.map { it.address })
+        assertTrue(merged.single().bonded)
+        assertEquals(BoardCandidates.BONDED_RSSI, merged.single().rssi)
+    }
+
+    @Test
+    fun `merge dedupes scanned and bonded by address keeping scanned rssi first`() {
+        val merged = BoardCandidates.merge(
+            scanned = listOf(
+                BoardCandidate("AI Fei-BBBBBB", "AA:00:00:00:00:02", -42),
+                BoardCandidate("AI Fei-AAAAAA", "AA:00:00:00:00:01", -80),
+            ),
+            bonded = BoardCandidates.bondedCandidates(
+                listOf(
+                    "AI Fei-BBBBBB" to "aa:00:00:00:00:02",
+                    "AI Fei-CCCCCC" to "AA:00:00:00:00:04",
+                ),
+            ),
+        )
+        assertEquals(
+            listOf("AA:00:00:00:00:02", "AA:00:00:00:00:01", "AA:00:00:00:00:04"),
+            merged.map { it.address },
+        )
+        assertEquals(listOf(true, false, true), merged.map { it.bonded })
+        assertEquals(-42, merged[0].rssi)
+    }
+
     private class FakeBonder(
         private val bondable: Boolean,
         private val alreadyBonded: Boolean = false,

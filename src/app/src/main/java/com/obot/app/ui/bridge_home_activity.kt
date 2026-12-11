@@ -30,6 +30,7 @@ import com.obot.app.agent.SecretStore
 import com.obot.app.agent.StandaloneAgentHost
 import com.obot.app.api.OpenApiEndpoints
 import com.obot.app.api.OpenApiServiceHost
+import com.obot.app.bridge.BleDeviceDiscovery
 import com.obot.app.bridge.ControlTransport
 import com.obot.app.service.AccessibilitySelfHeal
 import com.obot.app.service.AccessibilitySnapshot
@@ -199,19 +200,23 @@ class BridgeHomeActivity : AppCompatActivity() {
         when {
             snapshot.serviceBound -> {
                 accessibility.text = "已开启并绑定，取屏待命可用"
-                accessibilityAction.text = "一键自愈"
+                accessibilityAction.text = "已开启"
+                accessibilityAction.isEnabled = false
             }
             decision.action == SelfHealAction.REBIND -> {
                 accessibility.text = "已登记但未绑定：可一键自愈重绑"
                 accessibilityAction.text = "一键自愈"
+                accessibilityAction.isEnabled = true
             }
             registered -> {
                 accessibility.text = "已登记但未绑定：请在系统设置中关闭再开启一次"
-                accessibilityAction.text = "打开无障碍设置"
+                accessibilityAction.text = "去系统设置重开一次"
+                accessibilityAction.isEnabled = true
             }
             else -> {
-                accessibility.text = "未开启：系统设置 → 无障碍 → 欧宝画面采集"
-                accessibilityAction.text = "开启无障碍"
+                accessibility.text = "未开启：系统设置 → 辅助功能/无障碍 → 欧宝"
+                accessibilityAction.text = "去开启"
+                accessibilityAction.isEnabled = true
             }
         }
 
@@ -302,6 +307,10 @@ class BridgeHomeActivity : AppCompatActivity() {
 
     private fun fixAccessibility() {
         val snapshot = accessibilitySnapshotProvider(this)
+        if (snapshot.serviceBound) {
+            setActionStatus("无障碍服务已绑定")
+            return
+        }
         val component = AccessibilitySelfHeal.componentName(this)
         val decision = selfHealDecision(snapshot, component)
         if (decision.action == SelfHealAction.REBIND) {
@@ -357,6 +366,12 @@ class BridgeHomeActivity : AppCompatActivity() {
     }
 
     @SuppressLint("MissingPermission")
+    private fun bondedBoardCandidates(): List<BoardCandidate> = runCatching {
+        BoardCandidates.bondedCandidates(
+            BleDeviceDiscovery(this).bondedCandidates().map { device -> device.name to device.address },
+        )
+    }.getOrDefault(emptyList())
+
     private fun offerBoardCandidates(hint: String = "正在扫描附近的 AI Fei 设备…") {
         withBluetoothPermission(BlePermissions.bonding()) {
             setActionStatus(hint)
@@ -364,14 +379,21 @@ class BridgeHomeActivity : AppCompatActivity() {
                 onFailure = { failure -> if (!isDestroyed) setActionStatus(failure.userMessage()) },
             ) { candidates ->
                 if (isDestroyed) return@scan
-                if (candidates.isEmpty()) {
+                val merged = BoardCandidates.merge(candidates, bondedBoardCandidates())
+                if (merged.isEmpty()) {
                     setActionStatus("未发现 AI Fei 设备：请让设备通电并保持配对窗开启后重试。")
                     return@scan
                 }
-                val labels = candidates.map { "${it.name}（信号 ${it.rssi} dBm）" }.toTypedArray()
+                val labels = merged.map { candidate ->
+                    if (candidate.rssi == BoardCandidates.BONDED_RSSI) {
+                        "${candidate.name}（已配对）"
+                    } else {
+                        "${candidate.name}（信号 ${candidate.rssi} dBm）"
+                    }
+                }.toTypedArray()
                 AlertDialog.Builder(this)
-                    .setTitle("按信号强弱选择要连接的设备")
-                    .setItems(labels) { _, index -> startBoardBonding(candidates[index].address) }
+                    .setTitle("选择要连接的设备")
+                    .setItems(labels) { _, index -> startBoardBonding(merged[index].address) }
                     .setNegativeButton("取消", null)
                     .show()
             }
