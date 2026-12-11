@@ -1,0 +1,91 @@
+{
+  "task": "t0171",
+  "verified_at": "2026-12-11T18:46:05+08:00",
+  "device": {
+    "model": "MEIZU_20",
+    "adb_transport": "adb-tls (wifi)",
+    "wlan_ip": "192.168.31.78",
+    "state": "Awake, launcher foreground at start (user-confirmed unlocked)"
+  },
+  "ac0001_install": {
+    "apk": "app-standalone-debug.apk (com.obot.app, versionName 0.3.0, versionCode 3)",
+    "first_attempt": "INSTALL_FAILED_USER_RESTRICTED",
+    "root_cause": "Flyme per-app USB-install authorization: secure usb_install_item_com.obot.app was '欧宝:0'; old package was '欧宝:1'",
+    "user_authorization": "2026-12-11 user explicitly authorized adb to set usb_install_item_com.obot.app to '欧宝:1'; readback verified, install then Success",
+    "pm_path": "/data/app/~~BZ32XgKymG4NSF7W0BzEgQ==/com.obot.app-W-JDefbmBXKzuH1_xUcUpA==/base.apk",
+    "service_bound": "ObotAccessibilityService bound after documented pm grant WRITE_SECURE_SETTINGS + self-heal (dumpsys accessibility Bound services: 欧宝画面采集)"
+  },
+  "ac0002_backup": {
+    "settings_before_old_package": {
+      "api_enabled": true,
+      "api_port": 8765,
+      "risk_guard_enabled": true,
+      "device_id": "1b538e483da5da4a3cbdc1b23c1b96e3",
+      "device_name": "MEIZU20-96E3",
+      "matches_t0163_settings_before": true
+    },
+    "backup_reexport": {
+      "reason": "t0163 original backup passphrase only in old session scratch, not recoverable; re-exported 2026-12-11 from still-running old package (same source data)",
+      "http": 200,
+      "backup_chars": 826,
+      "backup_sha256": "fcc5bdeafb57ff40e673e481d44d54f5cd98f1844dd03d8f2dd801ffc2c07f26",
+      "storage": "worktree .scratch/t0171/ only (0600), not in repo"
+    },
+    "import_attempt": {
+      "endpoint": "POST /v1/backup/import",
+      "result": "400 BACKUP_REJECTED",
+      "root_cause": "backup outer format is 'aiou-agent-backup-v1' (old package export); new package AgentBackup.open requires 'obot-agent-backup-v1' (agent_backup.kt:15, renamed in t0163 without legacy acceptance); PBKDF2/AES-GCM payload unchanged",
+      "follow_up": "none: user ruling 2026-12-11 — no legacy-format compatibility (zero-compat iron law); t0173 dropped obsolete at this task close, root cause kept for traceability only"
+    },
+    "equivalent_rebuild_applied": {
+      "clause": "AC-0002 fallback: backup not importable -> rebuild equivalent config per settings_before and register deviation",
+      "settings_after_new_package": {
+        "api_enabled": true,
+        "api_port": 8765,
+        "risk_guard_enabled": true,
+        "device_id": "94a787a2816d0b8eea0fc59bfcf823b8",
+        "device_name": "MEIZU20-23B8"
+      },
+      "note": "api_enabled/api_port/risk_guard_enabled match settings_before; device_id/device_name are per-install identity (import merge preserves current identity by design, standalone_open_api_runtime.kt importBackup), so differing identity is designed behavior, not migration loss. Old-package memory/other config fields are not transferred: legacy-format import is unsupported by design (user ruling, zero-compat), AC-named fields covered by equivalent rebuild."
+    }
+  },
+  "ac0003_health_discovery": {
+    "health": "GET /v1/health 200 {service: obot-open-api, edition: standalone, device_name: MEIZU20-23B8, peripheral_link: none (board on Mac USB)}",
+    "enable_path": "App UI: 设置 > 电脑控制 switch on (port 8765)",
+    "mdns": "dns-sd browse _obot._tcp found instance MEIZU20-23B8",
+    "probe": "assets/user_skill/obot/scripts/find_devices.sh found 1 device (MEIZU20-23B8, base_url http://192.168.31.78:8765, edition standalone, discovery_source probe)"
+  },
+  "ac0004_firmware": {
+    "board": "ESP32-S3, serial /dev/cu.usbmodem84C7BB5B12482, flash 16MiB (t0152 precedent)",
+    "before": {
+      "via": "USB CDC numbered protocol, bare hello (tokenless generic image)",
+      "ota_info": {"version": "0.5.0", "slot": "app0", "max_bytes": 2031616, "running_sha256": "1f9fd9529787a9b85def5e39db7e872c8cf4c6cd3fb503cb05d03b778f05bf16"},
+      "status_fw_version": "0.5.0",
+      "note": "pre-rename generic-4M image (AIOU_FW_META era); new app OBOT parser would read empty"
+    },
+    "backup": {
+      "tool": "scripts/firmware_flash.py backup --flash-size 16M (after 1200bps touch into ROM bootloader, port usbmodem2101)",
+      "size_bytes": 16777216,
+      "sha256": "b3db0cae923bcd63f5717f2c54f922b8754ae4fed776cd3b6b30623ee7c993d2",
+      "verify": "verify-backup PASS, nvs_compatible=true",
+      "storage": "worktree .scratch/t0171/board_backup.bin (gitignored), rollback path firmware_flash.py rollback"
+    },
+    "flash": {
+      "tool": "scripts/firmware_flash.py flash --mode preserve-nvs --build-dir build/unified (16M unified, OBOT_FW_META ver 0.5.0)",
+      "target_app_sha256": "276886c7907c761caa76825be9b11865f29bd065a6523729fd2fe210d8172d24",
+      "bundled_in_apk": "assets/firmware/manifest.json version 0.5.0 sha256 276886c7907c761caa76825be9b11865f29bd065a6523729fd2fe210d8172d24 (identical)"
+    },
+    "after": {
+      "via": "USB CDC, hello with build token (token not recorded)",
+      "hello": "ok hello (bare hello now err auth, as expected for token build)",
+      "ota_info": {"version": "0.5.0", "slot": "app0", "max_bytes": 3145728, "state": "valid"},
+      "app0_readback_sha256": "276886c7907c761caa76825be9b11865f29bd065a6523729fd2fe210d8172d24",
+      "readback_matches_target": true,
+      "note": "ota_info running_sha256 derives from NVS OTA bookkeeping (ota_service.h pending_sha/running_sha) preserved by preserve-nvs USB flash, so it still shows the pre-flash value; version/max_bytes/token-auth plus app0 readback prefix hash are the authoritative checks. Phone-side BLE ota_info unavailable while board on Mac USB (transport none, t0153) — CDC numbered protocol is the same command surface."
+    }
+  },
+  "ac0005_old_package_untouched": {
+    "pm_list_packages": ["com.aiou.testapp", "com.obot.app", "com.aiou.agent"],
+    "note": "no uninstall or clear-data performed; old app was force-stopped once to free port 8765 for new-package first enable (stopped-state only, no data/config write; old api_enabled setting in its store unchanged)"
+  }
+}

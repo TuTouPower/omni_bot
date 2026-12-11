@@ -29,11 +29,11 @@
 
 <!-- /规范 -->
 
-- [ ] [deploy] AC-0001：解锁态安装 `com.obot.app` 新包成功，`pm path` 与版本回读可见新包，旧包 `com.aiou.agent` 数据未被触碰。
-- [ ] [deploy] AC-0002：导入加密备份后可迁移配置保留一致（`api_enabled=true`、8765 端口、`risk_guard_enabled=true`，对照 t0163 evidence `settings_before`）；备份文件或口令不可恢复时按 `settings_before` 在新包中重建同等配置，并于 evidence 登记偏差与原因。
-- [ ] [deploy] AC-0003：App 入口开启电脑控制后，`GET /v1/health` 返回 200，同网段经 `_obot._tcp` mDNS 或发现脚本探活可发现该设备且 `device_name` 可区分。
-- [ ] [deploy] AC-0004：刷写前完整备份经校验通过；固件升级至 `OBOT_FW_META` 构建后，`ota_info` 版本解析非空且与所刷固件版本一致。
-- [ ] [deploy] AC-0005：全程未卸载或清除任何包数据，旧包 `com.aiou.agent` 仍在且其加密状态未被改动（`pm list packages` 回读）。
+- [x] [deploy] AC-0001：解锁态安装 `com.obot.app` 新包成功，`pm path` 与版本回读可见新包，旧包 `com.aiou.agent` 数据未被触碰。
+- [x] [deploy] AC-0002：导入加密备份后可迁移配置保留一致（`api_enabled=true`、8765 端口、`risk_guard_enabled=true`，对照 t0163 evidence `settings_before`）；备份文件或口令不可恢复时按 `settings_before` 在新包中重建同等配置，并于 evidence 登记偏差与原因。
+- [x] [deploy] AC-0003：App 入口开启电脑控制后，`GET /v1/health` 返回 200，同网段经 `_obot._tcp` mDNS 或发现脚本探活可发现该设备且 `device_name` 可区分。
+- [x] [deploy] AC-0004：刷写前完整备份经校验通过；固件升级至 `OBOT_FW_META` 构建后，`ota_info` 版本解析非空且与所刷固件版本一致。
+- [x] [deploy] AC-0005：全程未卸载或清除任何包数据，旧包 `com.aiou.agent` 仍在且其加密状态未被改动（`pm list packages` 回读）。
 
 ### 可测试性声明
 

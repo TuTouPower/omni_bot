@@ -1,0 +1,18 @@
+{
+  "tid": "t0171",
+  "attempt": 2,
+  "execution_id": "139ba66fd70944e894010952cc3c14da",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0171_obot_device_migration_verify",
+  "base_sha": "fbadbea39b3488069111bef7f94b2f694960b7f2",
+  "spec_source_sha": "fbadbea39b3488069111bef7f94b2f694960b7f2",
+  "tests": "`pytest tests/unit -q` 484 passed、1 skipped；`scripts/verify_apk_flavors.py --variant standaloneDebug --edition standalone` 对在用 APK 产物 PASS。零生产代码变更，Gradle 构建与 Android 单测未重跑（所用 APK 为既有构建产物，结构门禁已独立复核）。",
+  "blackbox": "真机全链见 [`evidence/device_verify.json`](evidence/device_verify.json)（Flyme USB 安装授权置位后安装成功、服务绑定、UI 开电脑控制、health 与 `_obot._tcp` 及探活发现；备份同源重导出后导入因格式串被拒、回退等价重建回读；全盘备份校验后 preserve-nvs 刷 unified、CDC `ota_info` 与 app0 读回哈希核验；旧包保留回读）。",
+  "review": "full 双轴 Round 1 PASS（code 零 finding；test 2 条 minor 已处置撤回），指纹 `ce61c797fb1064e4`。",
+  "review_scope": "ce61c797fb1064e4",
+  "follow_up_tasks": [
+    "t0173"
+  ],
+  "findings": []
+}
