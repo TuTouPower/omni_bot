@@ -111,8 +111,10 @@ class LauncherIconContractTest(unittest.TestCase):
                 self.assertTrue(SVG_SOURCES[name].is_file(), SVG_SOURCES[name])
 
     def test_background_colors(self):
+        # t0172 用户裁定：源 SVG 为透明外围+白色圆底，adaptive 背景用白色（原 #0F60E8 蓝底为 t0165 打包自选层，废弃）。
         app_colors = (APPS["app"] / "res/values/ic_launcher_background.xml").read_text(encoding="utf-8")
-        self.assertIn("#0F60E8", app_colors)
+        self.assertIn("#FFFFFF", app_colors)
+        self.assertNotIn("#0F60E8", app_colors)
         test_colors = (APPS["testapp"] / "res/values/ic_launcher_background.xml").read_text(encoding="utf-8")
         self.assertIn("#FF000000", test_colors)
 
