@@ -20,6 +20,11 @@ ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
 FLASH_16M_SLOT_BYTES = 3 * 1024 * 1024
 RECORD_AUDIO = "android.permission.RECORD_AUDIO"
 FOREGROUND_SERVICE_MICROPHONE = "android.permission.FOREGROUND_SERVICE_MICROPHONE"
+READ_MEDIA_IMAGES = "android.permission.READ_MEDIA_IMAGES"
+READ_MEDIA_VIDEO = "android.permission.READ_MEDIA_VIDEO"
+READ_MEDIA_AUDIO = "android.permission.READ_MEDIA_AUDIO"
+READ_MEDIA_VISUAL_USER_SELECTED = "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+READ_EXTERNAL_STORAGE = "android.permission.READ_EXTERNAL_STORAGE"
 LEGACY_BLUETOOTH = "android.permission.BLUETOOTH"
 LEGACY_BLUETOOTH_ADMIN = "android.permission.BLUETOOTH_ADMIN"
 MODERN_BLUETOOTH_SCAN = "android.permission.BLUETOOTH_SCAN"
@@ -149,6 +154,15 @@ def evaluate_standalone(
     report.add(
         "Manifest 保留 FOREGROUND_SERVICE_MICROPHONE",
         FOREGROUND_SERVICE_MICROPHONE in permissions,
+    )
+    report.add(
+        "Manifest 声明 READ_MEDIA_IMAGES/VIDEO/AUDIO 与部分照片授权",
+        {READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, READ_MEDIA_AUDIO, READ_MEDIA_VISUAL_USER_SELECTED}
+        .issubset(permissions),
+    )
+    report.add(
+        "Manifest 声明 READ_EXTERNAL_STORAGE 且 maxSdkVersion=32",
+        max_sdk_versions(manifest_text).get(READ_EXTERNAL_STORAGE) == "32",
     )
     bluetooth_permission_checks(report, manifest_text)
     service_types = foreground_service_types(

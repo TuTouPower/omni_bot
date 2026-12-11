@@ -260,11 +260,53 @@ internal class StandaloneOpenApiRuntime(
     ): ApiMediaUploadResult =
         StandaloneAgentHost.uploadMedia(context, input, declaredBytes, contentType, fileName)
 
-    override fun listMedia(limit: Int): JSONObject =
+    override fun listMedia(limit: Int): ApiMediaListResult =
         StandaloneAgentHost.listMedia(context, limit)
 
-    override fun downloadMedia(mediaId: Long): ApiMediaDownload? =
+    override fun downloadMedia(mediaId: Long): ApiMediaDownloadResult =
         StandaloneAgentHost.downloadMedia(context, mediaId)
+
+    override fun permissionStatusJson(): JSONObject {
+        val granted: (String) -> Boolean = { permission ->
+            context.checkSelfPermission(permission) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        val items = JSONArray()
+        PermissionRegistry.statuses(granted).forEach { items.put(it.toJson()) }
+        return JSONObject().put("ok", true).put("permissions", items)
+    }
+
+    override fun requestOptionalPermission(permissionId: String): ApiPermissionRequestOutcome {
+        val spec = PermissionRegistry.spec(permissionId) ?: return ApiPermissionRequestOutcome.UnknownPermission
+        val granted: (String) -> Boolean = { permission ->
+            context.checkSelfPermission(permission) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        if (PermissionRegistry.isGranted(spec, granted)) return ApiPermissionRequestOutcome.AlreadyGranted
+        val launched = when (spec.authType) {
+            PermissionAuthType.RUNTIME_DIALOG ->
+                com.obot.app.ui.PermissionRequestActivity.request(
+                    context,
+                    PermissionRegistry.launchPermissions(spec, android.os.Build.VERSION.SDK_INT),
+                )
+            PermissionAuthType.SPECIAL_SETTINGS -> runCatching {
+                context.startActivity(
+                    android.content.Intent(spec.authTarget)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                true
+            }.getOrDefault(false)
+            PermissionAuthType.APP_SETTINGS -> runCatching {
+                context.startActivity(
+                    android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                        .setData(android.net.Uri.fromParts("package", context.packageName, null))
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                true
+            }.getOrDefault(false)
+        }
+        return if (launched) ApiPermissionRequestOutcome.Launched else ApiPermissionRequestOutcome.LaunchFailed
+    }
 
     override fun deleteMedia(mediaId: Long): Boolean =
         StandaloneAgentHost.deleteMedia(context, mediaId)

@@ -1,0 +1,16 @@
+{
+  "tid": "t0180",
+  "attempt": 1,
+  "execution_id": "2b1feccc05434851804facaca4f7dfb9",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0180_full_permissions_storage_contacts_sms",
+  "base_sha": "86982e73fad2707fc1ce488d278dbeb30b62dc93",
+  "spec_source_sha": "ff5d30e269b1d79c59452d060c96a467d8df2132",
+  "tests": "`test_cmd` 全量通过（`pytest tests/unit` 483 passed、Gradle assemble/packageStandaloneRelease 通过且 APK 结构门禁含媒体组校验、App 单测分片 8 包全量通过、模板契约 416 passed）",
+  "blackbox": "MEIZU 20 安装新 Debug APK 并经面板一键自愈重绑恢复监听；`GET /v1/permissions` 回四项媒体权限未授予状态，`GET /v1/media` 回 403 `PERMISSION_REQUIRED` 结构化缺权响应（非空列表/404）；确定性设备回归 `test_testapp.py` 11/11 通过；拉起接口的真机弹窗未触发（由授权页 Robolectric 用例覆盖）",
+  "review": "full 双路 Round 3 均 PASS（Round 1 七条与 Round 2 四条 minor 均已修并逐条复核消除）",
+  "review_scope": "fa342676984ce670",
+  "follow_up_tasks": [],
+  "findings": []
+}

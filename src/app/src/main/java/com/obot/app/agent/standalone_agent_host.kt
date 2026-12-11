@@ -1870,20 +1870,16 @@ internal object StandaloneAgentHost {
         }
     }
 
-    private fun hasMediaReadPermission(context: Context, video: Boolean): Boolean {
-        val permission = when {
-            Build.VERSION.SDK_INT >= 33 -> if (video) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_MEDIA_IMAGES
-            else -> Manifest.permission.READ_EXTERNAL_STORAGE
-        }
-        return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    private fun mediaPermissionGranted(context: Context): (String) -> Boolean = { permission ->
+        context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     }
 
-    private data class MediaRow(val id: Long, val name: String, val mime: String, val size: Long, val addedSec: Long, val video: Boolean)
+    private data class MediaRow(val id: Long, val name: String, val mime: String, val size: Long, val addedSec: Long, val kind: String)
 
     private fun queryMediaRows(
         resolver: android.content.ContentResolver,
         collection: android.net.Uri,
-        isVideo: Boolean,
+        kind: String,
         selection: String?,
         selectionArgs: Array<String>?,
         limit: Int,
@@ -1905,35 +1901,46 @@ internal object StandaloneAgentHost {
                     mime = cursor.getString(2).orEmpty(),
                     size = cursor.getLong(3),
                     addedSec = cursor.getLong(4),
-                    video = isVideo,
+                    kind = kind,
                 )
             }
         }
         return rows
     }
 
-    internal fun listMedia(context: Context, limit: Int): JSONObject {
+    internal fun listMedia(context: Context, limit: Int): com.obot.app.api.ApiMediaListResult {
         val capped = limit.coerceIn(1, 100)
+        val granted = mediaPermissionGranted(context)
+        // 无任何媒体权限时回 Missing，由控制层转统一缺权结构，禁止静默降级伪装（t0180）。
+        val scope = com.obot.app.api.MediaPermissions.scope(granted, Build.VERSION.SDK_INT)
+            ?: return com.obot.app.api.ApiMediaListResult.Missing("media_images")
         val resolver = context.contentResolver
-        val allVisible = hasMediaReadPermission(context, video = false) && hasMediaReadPermission(context, video = true)
         val rows = mutableListOf<MediaRow>()
-        var scope = if (allVisible) "all_visible" else "app_written_only"
-        try {
-            rows += queryMediaRows(resolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false, null, null, capped)
-            rows += queryMediaRows(resolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, null, null, capped)
-        } catch (_: SecurityException) {
-            scope = "app_written_only"
-            rows.clear()
-            runCatching {
+        val degradedKinds = mutableSetOf<String>()
+        val collections = listOf(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "image",
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "video",
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "audio",
+        )
+        for ((collection, kind) in collections) {
+            try {
+                rows += queryMediaRows(resolver, collection, kind, null, null, capped)
+            } catch (_: SecurityException) {
+                // 单集合无权只回退该集合为自有项，不清空其余已授权集合的条目；
+                // 回退再失败则向上抛出，由控制层回 500，禁止吞错伪装空列表。
+                degradedKinds += kind
                 rows += queryMediaRows(
-                    resolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false,
-                    "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?", arrayOf(context.packageName), capped,
-                )
-                rows += queryMediaRows(
-                    resolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true,
-                    "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?", arrayOf(context.packageName), capped,
+                    resolver, collection, kind,
+                    "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?",
+                    arrayOf(context.packageName), capped,
                 )
             }
+        }
+        // scope 据实标注：仅部分集合降级为 partial_visible，全集合降级才为 app_written_only。
+        val effectiveScope = when {
+            degradedKinds.size == collections.size -> "app_written_only"
+            degradedKinds.isNotEmpty() && scope == "all_visible" -> "partial_visible"
+            else -> scope
         }
         val items = org.json.JSONArray()
         rows.sortedByDescending { it.addedSec }.take(capped).forEach { row ->
@@ -1944,10 +1951,12 @@ internal object StandaloneAgentHost {
                     .put("mime_type", row.mime)
                     .put("size_bytes", row.size)
                     .put("date_added_ms", row.addedSec * 1000L)
-                    .put("kind", if (row.video) "video" else "image"),
+                    .put("kind", row.kind),
             )
         }
-        return JSONObject().put("ok", true).put("scope", scope).put("items", items)
+        return com.obot.app.api.ApiMediaListResult.Ready(
+            JSONObject().put("ok", true).put("scope", effectiveScope).put("items", items)
+        )
     }
 
     private fun mediaRow(
@@ -1961,7 +1970,7 @@ internal object StandaloneAgentHost {
             MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
             MediaStore.MediaColumns.SIZE,
         )
-        for (collection in listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)) {
+        for (collection in listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)) {
             val uri = ContentUris.withAppendedId(collection, mediaId)
             try {
                 resolver.query(uri, projection, null, null, null)?.use { cursor ->
@@ -1981,31 +1990,99 @@ internal object StandaloneAgentHost {
         return null
     }
 
-    private fun canReadMedia(context: Context, ownerPackage: String, mime: String): Boolean {
-        if (ownerPackage == context.packageName) return true
-        return when {
-            mime.startsWith("video/") -> hasMediaReadPermission(context, video = true)
-            mime.startsWith("image/") -> hasMediaReadPermission(context, video = false)
-            else -> hasMediaReadPermission(context, video = false) || hasMediaReadPermission(context, video = true)
-        }
-    }
-
-    internal fun downloadMedia(context: Context, mediaId: Long): com.obot.app.api.ApiMediaDownload? {
-        val (uri, mime, ownerAndRest) = mediaRow(context, mediaId) ?: return null
-        val owner = ownerAndRest.substringBefore('|')
-        if (!canReadMedia(context, owner, mime)) return null
-        return try {
-            val stream = context.contentResolver.openInputStream(uri) ?: return null
-            com.obot.app.api.ApiMediaDownload(
-                stream = stream,
-                contentType = mime.ifBlank { "application/octet-stream" },
-                displayName = ownerAndRest.substringAfter('|').substringBeforeLast('|'),
-                sizeBytes = ownerAndRest.substringAfterLast('|').toLongOrNull() ?: -1L,
+    internal fun downloadMedia(
+        context: Context,
+        mediaId: Long,
+    ): com.obot.app.api.ApiMediaDownloadResult {
+        val granted = mediaPermissionGranted(context)
+        val sdk = Build.VERSION.SDK_INT
+        val resolver = context.contentResolver
+        val projection = arrayOf(
+            MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+            MediaStore.MediaColumns.SIZE,
+        )
+        // 每集合结局：可见空游标（该类型权限齐备且无行）才可证明不存在；
+        // 无权/部分授权/抛 SE 的集合记为不可见候选，全部无行时不得伪装 404。
+        val invisibleCandidates = mutableListOf<String>()
+        val collections = listOf(
+            Triple(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                "media_images",
+                "image/*",
+            ),
+            Triple(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                "media_video",
+                "video/*",
+            ),
+            Triple(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                "media_audio",
+                "audio/*",
+            ),
+        )
+        for ((collection, permissionId, fallbackMime) in collections) {
+            val fullyVisible = granted(
+                when (permissionId) {
+                    "media_video" -> com.obot.app.api.MediaPermissions.videoPermission(sdk)
+                    "media_audio" -> com.obot.app.api.MediaPermissions.audioPermission(sdk)
+                    else -> com.obot.app.api.MediaPermissions.imagesPermission(sdk)
+                }
             )
-        } catch (_: SecurityException) {
-            null
-        } catch (_: Exception) {
-            null
+            val uri = ContentUris.withAppendedId(collection, mediaId)
+            val row = try {
+                resolver.query(uri, projection, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        listOf(
+                            cursor.getString(0).orEmpty(),
+                            cursor.getString(1).orEmpty(),
+                            cursor.getString(2).orEmpty(),
+                            cursor.getLong(3).toString(),
+                        )
+                    } else {
+                        null
+                    }
+                }
+            } catch (_: SecurityException) {
+                null
+            }
+            if (row == null) {
+                if (!fullyVisible) invisibleCandidates += permissionId
+                continue
+            }
+            val mime = row[0].ifBlank { fallbackMime }
+            val selfWritten = row[2] == context.packageName
+            if (!com.obot.app.api.MediaPermissions.canRead(granted, sdk, selfWritten, mime)) {
+                return com.obot.app.api.ApiMediaDownloadResult.Missing(
+                    com.obot.app.api.MediaPermissions.permissionIdForMime(mime)
+                )
+            }
+            return try {
+                val stream = resolver.openInputStream(uri)
+                    ?: return com.obot.app.api.ApiMediaDownloadResult.NotFound
+                com.obot.app.api.ApiMediaDownloadResult.Found(
+                    com.obot.app.api.ApiMediaDownload(
+                        stream = stream,
+                        contentType = mime.ifBlank { "application/octet-stream" },
+                        displayName = row[1],
+                        sizeBytes = row[3].toLongOrNull() ?: -1L,
+                    )
+                )
+            } catch (_: SecurityException) {
+                com.obot.app.api.ApiMediaDownloadResult.Missing(
+                    com.obot.app.api.MediaPermissions.permissionIdForMime(mime)
+                )
+            } catch (_: Exception) {
+                com.obot.app.api.ApiMediaDownloadResult.NotFound
+            }
+        }
+        val missing = invisibleCandidates.firstOrNull()
+        return if (missing != null) {
+            com.obot.app.api.ApiMediaDownloadResult.Missing(missing)
+        } else {
+            com.obot.app.api.ApiMediaDownloadResult.NotFound
         }
     }
 

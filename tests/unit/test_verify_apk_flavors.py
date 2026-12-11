@@ -46,6 +46,7 @@ DEFAULT_MODERN_BLUETOOTH = (
 DEFAULT_LEGACY_BLUETOOTH = {
     "android.permission.BLUETOOTH": "30",
     "android.permission.BLUETOOTH_ADMIN": "30",
+    "android.permission.READ_EXTERNAL_STORAGE": "32",
 }
 
 
@@ -80,6 +81,10 @@ def manifest_xml(
 MIC_PERMISSIONS = [
     "android.permission.RECORD_AUDIO",
     "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+    "android.permission.READ_MEDIA_IMAGES",
+    "android.permission.READ_MEDIA_VIDEO",
+    "android.permission.READ_MEDIA_AUDIO",
+    "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
     "android.permission.INTERNET",
 ]
 
@@ -138,6 +143,38 @@ def test_standalone_requires_asr_jni_mic_permissions_and_microphone_service_type
 
     no_mic = module.evaluate_standalone(entries, 1024, manifest_xml(["android.permission.INTERNET"]))
     assert any("RECORD_AUDIO" in line for line in no_mic.failures)
+
+
+def test_standalone_rejects_missing_media_permissions_and_wrong_storage_cap():
+    module = load_script()
+    entries = standalone_entries(module)
+
+    no_media = module.evaluate_standalone(
+        entries,
+        1024,
+        manifest_xml(
+            [
+                "android.permission.RECORD_AUDIO",
+                "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+                "android.permission.INTERNET",
+            ]
+        ),
+    )
+    assert any("READ_MEDIA" in line for line in no_media.failures)
+
+    wrong_cap = module.evaluate_standalone(
+        entries,
+        1024,
+        manifest_xml(
+            MIC_PERMISSIONS,
+            bounded={
+                "android.permission.BLUETOOTH": "30",
+                "android.permission.BLUETOOTH_ADMIN": "30",
+                "android.permission.READ_EXTERNAL_STORAGE": "33",
+            },
+        ),
+    )
+    assert any("READ_EXTERNAL_STORAGE" in line for line in wrong_cap.failures)
 
 
 def test_standalone_rejects_firmware_over_16m_slot_or_hash_mismatch():

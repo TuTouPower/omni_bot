@@ -166,6 +166,8 @@ internal class OpenApiController(
             listOf("actions", "home") -> atomic(request) { AgentAction.Home }
             listOf("actions", "batch") -> batchAction(request)
             listOf("media") -> media(request)
+            listOf("permissions") -> permissions(request)
+            listOf("permissions", "request") -> permissionRequest(request)
             listOf("files") -> files(request)
             listOf("notifications") -> notifications(request)
             listOf("screen") -> readOnly(request) { ApiHttpResponse.ok(runtime.screenJson()) }
@@ -1124,7 +1126,10 @@ internal class OpenApiController(
         return when (request.method) {
             "GET" -> {
                 val limit = request.query["limit"]?.toIntOrNull() ?: 20
-                ApiHttpResponse.ok(runtime.listMedia(limit.coerceIn(1, 100)))
+                when (val result = runtime.listMedia(limit.coerceIn(1, 100))) {
+                    is ApiMediaListResult.Ready -> ApiHttpResponse.ok(result.json)
+                    is ApiMediaListResult.Missing -> missingPermissionResponse(result.permissionId)
+                }
             }
             "POST" -> {
                 val stream = request.bodyStream ?: throw ApiBadRequest("缺少媒体二进制流")
@@ -1182,20 +1187,67 @@ internal class OpenApiController(
         val mediaId = idSegment.toLongOrNull() ?: return ApiHttpResponse.error(404, "媒体不存在")
         return when (request.method) {
             "GET" -> {
-                val download = runtime.downloadMedia(mediaId)
-                    ?: return ApiHttpResponse.error(404, "媒体不存在")
-                ApiHttpResponse(
-                    200,
-                    contentType = download.contentType,
-                    stream = download.stream,
-                    streamSize = download.sizeBytes,
-                )
+                when (val result = runtime.downloadMedia(mediaId)) {
+                    is ApiMediaDownloadResult.Found -> ApiHttpResponse(
+                        200,
+                        contentType = result.download.contentType,
+                        stream = result.download.stream,
+                        streamSize = result.download.sizeBytes,
+                    )
+                    is ApiMediaDownloadResult.Missing -> missingPermissionResponse(result.permissionId)
+                    ApiMediaDownloadResult.NotFound -> ApiHttpResponse.error(404, "媒体不存在")
+                }
             }
             "DELETE" -> {
                 if (!runtime.deleteMedia(mediaId)) return ApiHttpResponse.error(404, "媒体不存在")
                 ApiHttpResponse.ok(JSONObject().put("ok", true).put("deleted", true).put("media_id", mediaId))
             }
             else -> methodNotAllowed()
+        }
+    }
+
+    /** 统一缺权响应（t0180 方案 A）：403 + 结构化字段，不执行原能力。 */
+    private fun missingPermissionResponse(permissionId: String): ApiHttpResponse {
+        val spec = PermissionRegistry.spec(permissionId)
+            ?: return typedError(403, "PERMISSION_REQUIRED", "缺少权限：$permissionId")
+        return ApiHttpResponse.json(403, PermissionRegistry.missingJson(spec))
+    }
+
+    private fun permissions(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "GET") return methodNotAllowed()
+        return ApiHttpResponse.ok(runtime.permissionStatusJson())
+    }
+
+    private fun permissionRequest(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        val body = request.bodyJson()
+        val permissionId = body.optString("permission").trim()
+        if (permissionId.isEmpty()) throw ApiBadRequest("缺少 permission")
+        val spec = PermissionRegistry.spec(permissionId)
+            ?: return typedError(400, "UNKNOWN_PERMISSION", "未知权限标识：$permissionId")
+        return when (runtime.requestOptionalPermission(permissionId)) {
+            ApiPermissionRequestOutcome.AlreadyGranted -> ApiHttpResponse.ok(
+                JSONObject()
+                    .put("ok", true)
+                    .put("permission", permissionId)
+                    .put("granted", true)
+                    .put("launched", false)
+                    .put("auth_type", spec.authType.wireName)
+                    .put("auth_target", spec.authTarget),
+            )
+            ApiPermissionRequestOutcome.Launched -> ApiHttpResponse.ok(
+                JSONObject()
+                    .put("ok", true)
+                    .put("permission", permissionId)
+                    .put("granted", false)
+                    .put("launched", true)
+                    .put("auth_type", spec.authType.wireName)
+                    .put("auth_target", spec.authTarget),
+            )
+            ApiPermissionRequestOutcome.UnknownPermission ->
+                typedError(400, "UNKNOWN_PERMISSION", "未知权限标识：$permissionId")
+            ApiPermissionRequestOutcome.LaunchFailed ->
+                typedError(500, "PERMISSION_LAUNCH_FAILED", "拉起授权失败：$permissionId")
         }
     }
 
@@ -1540,6 +1592,8 @@ internal class OpenApiController(
                 setOf("POST"), "/v1/actions/batch",
                 listOf("steps", "expect_package", "include_observation", "include_screenshot"),
             ),
+            ApiRouteSpec(setOf("GET"), "/v1/permissions"),
+            ApiRouteSpec(setOf("POST"), "/v1/permissions/request", listOf("permission")),
             ApiRouteSpec(setOf("GET", "POST"), "/v1/media", listOf("limit")),
             ApiRouteSpec(setOf("POST"), "/v1/files", listOf("x-file-name", "content-length", "content-type")),
             ApiRouteSpec(setOf("GET", "DELETE"), "/v1/media/{media_id}"),

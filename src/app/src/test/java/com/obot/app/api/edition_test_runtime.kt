@@ -86,6 +86,22 @@ internal open class EditionTestRuntime : OpenApiRuntime {
     var lastScreenshotQuality: Int = 0
     var lastListenTimeoutMs: Long = 0
 
+    override fun listMedia(limit: Int): ApiMediaListResult = ApiMediaListResult.Ready(
+        JSONObject()
+            .put("ok", true)
+            .put("scope", "unavailable")
+            .put("items", JSONArray())
+    )
+
+    override fun downloadMedia(mediaId: Long): ApiMediaDownloadResult = ApiMediaDownloadResult.NotFound
+
+    override fun permissionStatusJson(): JSONObject = JSONObject()
+        .put("ok", true)
+        .put("permissions", JSONArray())
+
+    override fun requestOptionalPermission(permissionId: String): ApiPermissionRequestOutcome =
+        ApiPermissionRequestOutcome.UnknownPermission
+
     override fun captureScreenshot(maxShortSide: Int, quality: Int): ApiScreenshot {
         lastScreenshotMaxShortSide = maxShortSide
         lastScreenshotQuality = quality

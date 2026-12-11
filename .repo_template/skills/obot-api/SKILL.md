@@ -17,7 +17,7 @@ disable-model-invocation: true
 
 局域网内零鉴权：开启电脑控制后，同一网段的任何主机都能调用这些接口。请只在受控网络内开启，用完即关。
 
-极简面板（standalone 极简模式主页）：首屏直接提供设备身份、三项就绪与电脑控制开关，全量端点照常可用。`GET /v1/health` 返回 `"edition": "standalone"`；极简运行时模式下 `/v1/tasks*`、`/v1/vlm-profiles*`、`POST /v1/voice/listen`、`GET /v1/voice/transcript`、`/v1/wake-words*` 返回 HTTP `501` 与 `error_code=UNSUPPORTED_IN_MINIMAL_MODE`，切换全功能模式后全部可用，观测、截图、应用枚举、就绪诊断、审计、原子动作、剪贴板、偏好记忆、口令备份、外设、`/v1/speech`、设置与运行日志接口不受极简门禁影响。调用方仍应先读 `edition`（恒 `standalone`）与极简状态再选择任务级或原子级工作流。
+极简面板（standalone 极简模式主页）：首屏直接提供设备身份、三项就绪与电脑控制开关，全量端点照常可用。`GET /v1/health` 返回 `"edition": "standalone"`；极简运行时模式下 `/v1/tasks*`、`/v1/vlm-profiles*`、`/v1/wake-words*` 返回 HTTP `501` 与 `error_code=UNSUPPORTED_IN_MINIMAL_MODE`，录音/转录端点在极简模式照常可用，切换全功能模式后全部可用，观测、截图、应用枚举、就绪诊断、审计、原子动作、剪贴板、偏好记忆、口令备份、外设、`/v1/speech`、设置与运行日志接口不受极简门禁影响。调用方仍应先读 `edition`（恒 `standalone`）与极简状态再选择任务级或原子级工作流。
 
 ## 鉴权与传输
 
@@ -222,8 +222,9 @@ curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=7
 
 `POST /v1/media`（二进制流，`Content-Type` 标明类型、`X-File-Name` 可选文件名）/`GET /v1/media?limit=20`
 
-- 上传支持 JPEG/PNG/WebP/MP4，上限 `50 MiB` 流式写入相册 `Pictures/Obot` 或 `Movies/Obot` 并刷新索引，响应含 `media_id`、`mime_type`、`size_bytes`、`display_name`、`content_uri`；列表按时间倒序，`scope` 字段标明可见范围（无读取权限时仅本应用写入项）。
-- `GET /v1/media/{media_id}` 流式回读原始字节；`DELETE /v1/media/{media_id}` 只删除本应用写入项，不存在返回 `404`。
+- 上传支持 JPEG/PNG/WebP/MP4，上限 `50 MiB` 流式写入相册 `Pictures/Obot` 或 `Movies/Obot` 并刷新索引，响应含 `media_id`、`mime_type`、`size_bytes`、`display_name`、`content_uri`；列表按时间倒序含图片、视频与音频，`scope` 标明 `all_visible`（全授予）/`partial_visible`（部分授予含部分照片）/`app_written_only`（系统拒绝时的写入回退）；无任何媒体权限时列表与下载统一回 `403 PERMISSION_REQUIRED` 结构（含 `permission`/`capability`/`granted=false`/`hint`/`auth_type`/`auth_target`），禁止按空列表或 404 处理；下载无可见行时 `permission` 为第一项缺失媒体权限（图片→视频→音频优先级），逐项授权重查仍无行且齐备才回 404。
+- `GET /v1/media/{media_id}` 流式回读原始字节（无权回同一缺权结构，真不存在回 `404`）；`DELETE /v1/media/{media_id}` 只删除本应用写入项，不存在返回 `404`。
+- 可选权限按需闭环：`GET /v1/permissions` 查全部已注册可选权限授予状态；能力缺权回 `403 PERMISSION_REQUIRED` 后，先向用户说明并征得同意，再 `POST /v1/permissions/request` `{"permission":"<id>"}` 拉起系统授权面（已授权回 `granted=true`，未知标识回 `400 UNKNOWN_PERMISSION`），授予后重调原能力即直接可用，拒绝时礼貌中止。
 
 `POST /v1/files`（二进制流，须声明 `content-length`，`content-type` 可选、文件名走 `x-file-name` 头）
 

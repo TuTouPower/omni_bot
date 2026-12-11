@@ -2,7 +2,7 @@
 
 欧宝可在手机端开启「电脑控制」，供同一局域网、VPN 或用户自备穿透网络中的其他 Agent 驱动手机。默认关闭；开启后所有触控仍由 ESP32-S3 外设硬件执行，App 不申请无障碍手势权限。
 
-极简面板（standalone 极简模式主页）把设备身份、三项就绪、电脑控制开关与硬急停收敛到一屏首屏：设备名/分组可直接编辑，三项就绪分别提供无障碍开启/一键自愈、电池优化白名单/通知权限、扫码绑板/按 RSSI 选板与内置固件蓝牙升级。该面板没有单聊对话流、端侧 VLM 配置与唤醒词入口；极简模式下 `/v1/tasks*`、`/v1/vlm-profiles*`、`/v1/voice/listen`、`/v1/voice/transcript`、`/v1/wake-words*` 统一返回 `501` 与 `error_code=UNSUPPORTED_IN_MINIMAL_MODE`，全功能模式下全部可用；`GET /v1/health` 的 `edition` 恒为 `standalone`。观测、原子动作、外设、`/v1/speech` 离线 TTS、设置与运行日志接口照常可用。
+极简面板（standalone 极简模式主页）把设备身份、三项就绪、电脑控制开关与硬急停收敛到一屏首屏：设备名/分组可直接编辑，三项就绪分别提供无障碍开启/一键自愈、电池优化白名单/通知权限、扫码绑板/按 RSSI 选板与内置固件蓝牙升级。该面板没有单聊对话流、端侧 VLM 配置与唤醒词入口；极简模式下 `/v1/tasks*`、`/v1/vlm-profiles*`、`/v1/wake-words*` 统一返回 `501` 与 `error_code=UNSUPPORTED_IN_MINIMAL_MODE`，录音/转录端点在极简模式照常可用，全功能模式下全部可用；`GET /v1/health` 的 `edition` 恒为 `standalone`。观测、原子动作、外设、`/v1/speech` 离线 TTS、设置与运行日志接口照常可用。
 
 ## 开启
 
@@ -78,6 +78,12 @@ curl -s -X POST -H "Content-Type: application/json" \
 - `POST /v1/backup/export` 与 `POST /v1/backup/import` 以口令加密格式迁移普通配置与偏好，导出口令至少 12 字符。导入保留目标机凭据、任务历史、设备身份、安全和监听设置。手机本机设置页提供完整备份。导入请求上限约 16 MiB，口令错误或载荷无效返回 `400 BACKUP_REJECTED`，原有状态保持完整。
 - `DELETE /v1/runtime-logs`：空闲态清空运行日志与截图并归零配额统计；忙碌时返回 `409 BUSY`。
 
+## 可选权限与按需授权
+
+- `GET /v1/permissions`：回全部已注册可选权限的实时授予状态（`id`/`title`/`granted`/`permissions`/`auth_type`/`auth_target`/`hint`/`capability`）。
+- 缺权统一回 `403 PERMISSION_REQUIRED`：含 `permission`、`capability`、`granted=false`、`hint`、`auth_type`（`runtime_dialog`/`special_settings`/`app_settings`）与 `auth_target`；不执行原能力，不以空列表或 404 伪装。媒体下载在当前无可见行时，`permission` 为第一项缺失媒体权限（优先级：图片→视频→音频），逐项授权后重查仍无行且各项齐备才回 404。
+- `POST /v1/permissions/request` `{"permission":"<id>"}`：调用方须先向用户说明并征得同意；已授权回 `granted=true, launched=false`，未授权拉起系统授权面（运行时弹窗或对应设置页）回 `launched=true`，授予后重调原能力即直接可用，拒绝时礼貌中止；未知标识回 `400 UNKNOWN_PERMISSION`。
+
 ## 语音回读
 
 - `POST /v1/voice/listen` `{"timeout_ms":8000}`：触发一轮收音并有界等待识别终态，返回 `transcript` 与 `final`/`timed_out`。
@@ -129,7 +135,7 @@ curl -s "$BASE/v1/tasks/$TASK"
 
 - `POST /v1/actions/batch`：`steps` 为 1..10 步确定性序列（每步 `{"action": "...", ...}`，`action` 支持 launch/open_url/wait/tap/tap_element/double_tap/long_press/swipe/drag/pinch/type/key/back/home），整批共享一次执行槽位；可选 `expect_package` 逐项断言前台包名，`include_observation`（默认 true）、`include_screenshot`（默认 false）。任一步失败/拦截/急停/包名不符即当步短路，响应含 `completed_steps`、每步回执、`stopped_at_index` 与末尾最新 `observation`。
 
-- `POST /v1/media`（二进制流 + `Content-Type`/`X-File-Name` 头，上限 50 MiB）：流式写入系统相册（图片 `Pictures/Obot`、视频 `Movies/Obot`）并确认索引完成，返回 `media_id`/`mime_type`/`size_bytes`/`display_name`/`content_uri`；`GET /v1/media?limit=` 按时间倒序列出（`scope` 诚实标明 `all_visible`/`app_written_only`）；`GET /v1/media/{media_id}` 流式回读字节；`DELETE /v1/media/{media_id}` 只删本应用写入项。
+- `POST /v1/media`（二进制流 + `Content-Type`/`X-File-Name` 头，上限 50 MiB）：流式写入系统相册（图片 `Pictures/Obot`、视频 `Movies/Obot`）并确认索引完成，返回 `media_id`/`mime_type`/`size_bytes`/`display_name`/`content_uri`；`GET /v1/media?limit=` 按时间倒序列出图片、视频与音频（`scope` 诚实标明 `all_visible`（图/视/音全授予）/`partial_visible`（部分授予含部分照片）/`app_written_only`（系统拒绝时的写入回退），无任何媒体权限时回统一缺权结构）；`GET /v1/media/{media_id}` 流式回读字节（无权回同一缺权结构，真不存在回 404）；`DELETE /v1/media/{media_id}` 只删本应用写入项。
 
 - `GET /v1/notifications?package=&since_ms=&limit=` / `DELETE /v1/notifications`：未授予通知使用权时回 `permission_granted=false` 且主流程不受影响（首屏「通知使用权（可选）」按钮跳系统授权页）；已授权时读进程内存最近 100 条环形缓存（从不落盘），`DELETE` 清空当前缓存。
 

@@ -218,6 +218,22 @@ class OpenApiServerTest {
         var voiceModeApplied = 0
         var listenerSyncs = 0
 
+        override fun listMedia(limit: Int): ApiMediaListResult = ApiMediaListResult.Ready(
+            org.json.JSONObject()
+                .put("ok", true)
+                .put("scope", "unavailable")
+                .put("items", org.json.JSONArray())
+        )
+
+        override fun downloadMedia(mediaId: Long): ApiMediaDownloadResult = ApiMediaDownloadResult.NotFound
+
+        override fun permissionStatusJson(): org.json.JSONObject = org.json.JSONObject()
+            .put("ok", true)
+            .put("permissions", org.json.JSONArray())
+
+        override fun requestOptionalPermission(permissionId: String): ApiPermissionRequestOutcome =
+            ApiPermissionRequestOutcome.UnknownPermission
+
         override fun captureScreenshot(maxShortSide: Int, quality: Int): ApiScreenshot {
             lastScreenshotMaxShortSide = maxShortSide
             lastScreenshotQuality = quality

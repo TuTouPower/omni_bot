@@ -71,6 +71,10 @@ class ApiFullSurfaceTest {
         var observationOverride: JSONObject? = null
         var uploadedBytes: ByteArray? = null
         var uploadedContentType: String? = null
+        var mediaListMissingPermission: String? = null
+        var mediaDownloadMissingPermission: String? = null
+        var permissionRequestOutcome: ApiPermissionRequestOutcome = ApiPermissionRequestOutcome.Launched
+        var lastPermissionRequestId: String? = null
         var deletedMediaIds = mutableListOf<Long>()
         var notificationsCleared = 0
         var keepAwakeApplied: Boolean? = null
@@ -137,22 +141,44 @@ class ApiFullSurfaceTest {
             }
         }
 
-        override fun listMedia(limit: Int): JSONObject = JSONObject()
-            .put("ok", true)
-            .put("scope", "app_written_only")
-            .put("items", JSONArray().put(JSONObject().put("media_id", 42L).put("display_name", "x.jpg")))
+        override fun listMedia(limit: Int): ApiMediaListResult =
+            mediaListMissingPermission?.let { ApiMediaListResult.Missing(it) }
+                ?: ApiMediaListResult.Ready(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("scope", "app_written_only")
+                        .put("items", JSONArray().put(JSONObject().put("media_id", 42L).put("display_name", "x.jpg")))
+                )
 
-        override fun downloadMedia(mediaId: Long): ApiMediaDownload? =
-            if (mediaId == 42L && uploadedBytes != null) {
-                ApiMediaDownload(
-                    stream = java.io.ByteArrayInputStream(uploadedBytes!!),
-                    contentType = "image/jpeg",
-                    displayName = "x.jpg",
-                    sizeBytes = uploadedBytes!!.size.toLong(),
+        override fun downloadMedia(mediaId: Long): ApiMediaDownloadResult {
+            mediaDownloadMissingPermission?.let { return ApiMediaDownloadResult.Missing(it) }
+            return if (mediaId == 42L && uploadedBytes != null) {
+                ApiMediaDownloadResult.Found(
+                    ApiMediaDownload(
+                        stream = java.io.ByteArrayInputStream(uploadedBytes!!),
+                        contentType = "image/jpeg",
+                        displayName = "x.jpg",
+                        sizeBytes = uploadedBytes!!.size.toLong(),
+                    )
                 )
             } else {
-                null
+                ApiMediaDownloadResult.NotFound
             }
+        }
+
+        override fun permissionStatusJson(): JSONObject = JSONObject()
+            .put("ok", true)
+            .put("permissions", JSONArray().put(
+                JSONObject()
+                    .put("id", "media_images")
+                    .put("granted", false)
+                    .put("auth_type", "runtime_dialog"),
+            ))
+
+        override fun requestOptionalPermission(permissionId: String): ApiPermissionRequestOutcome {
+            lastPermissionRequestId = permissionId
+            return permissionRequestOutcome
+        }
 
         override fun deleteMedia(mediaId: Long): Boolean {
             deletedMediaIds += mediaId
@@ -1237,14 +1263,12 @@ class ApiFullSurfaceTest {
     }
 
     @Test
-    fun `minimal mode blocks tasks and voice routes but keeps health`() {
+    fun `minimal mode blocks tasks and wake routes but keeps health and voice`() {
         val runtime = SurfaceRuntime()
         runtime.minimalMode = true
         val standalone = controller(runtime)
         listOf(
             "POST" to "/v1/tasks",
-            "POST" to "/v1/voice/listen",
-            "GET" to "/v1/voice/transcript",
             "GET" to "/v1/wake-words",
             "GET" to "/v1/vlm-profiles",
         ).forEach { (method, path) ->
@@ -1252,10 +1276,76 @@ class ApiFullSurfaceTest {
             assertEquals("$method $path", 501, blocked.status)
             assertEquals("UNSUPPORTED_IN_MINIMAL_MODE", json(blocked).getString("error_code"))
         }
+        // t0180：设备原语录音/转录在极简模式可用，不再回 501。
+        assertEquals(200, standalone.handle(request("POST", "/v1/voice/listen")).status)
+        assertEquals(200, standalone.handle(request("GET", "/v1/voice/transcript")).status)
         assertEquals(200, standalone.handle(request("GET", "/v1/health")).status)
         assertEquals(200, standalone.handle(request("GET", "/v1/observation")).status)
         runtime.minimalMode = false
         assertEquals(200, standalone.handle(request("GET", "/v1/voice/transcript")).status)
+    }
+
+    @Test
+    fun `media list and download return structured missing permission instead of 404`() {
+        val runtime = SurfaceRuntime()
+        runtime.mediaListMissingPermission = "media_images"
+        runtime.mediaDownloadMissingPermission = "media_images"
+        val api = controller(runtime)
+
+        val list = api.handle(request("GET", "/v1/media"))
+        assertEquals(403, list.status)
+        val listJson = json(list)
+        assertEquals("PERMISSION_REQUIRED", listJson.getString("error_code"))
+        assertEquals("media_images", listJson.getString("permission"))
+        assertEquals("media_list", listJson.getString("capability"))
+        assertFalse(listJson.getBoolean("granted"))
+        assertEquals("runtime_dialog", listJson.getString("auth_type"))
+        assertTrue(listJson.getString("hint").isNotBlank())
+
+        val download = api.handle(request("GET", "/v1/media/42"))
+        assertEquals(403, download.status)
+        assertEquals("media_images", json(download).getString("permission"))
+
+        // 真不存在仍回 404，不与缺权混淆。
+        runtime.mediaDownloadMissingPermission = null
+        assertEquals(404, api.handle(request("GET", "/v1/media/999")).status)
+    }
+
+    @Test
+    fun `permission status and request endpoints follow scheme A outcomes`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+
+        val status = api.handle(request("GET", "/v1/permissions"))
+        assertEquals(200, status.status)
+        val permissions = json(status).getJSONArray("permissions")
+        assertEquals(1, permissions.length())
+        assertEquals("media_images", permissions.getJSONObject(0).getString("id"))
+
+        val launched = api.handle(
+            request("POST", "/v1/permissions/request", """{"permission":"media_images"}"""),
+        )
+        assertEquals(200, launched.status)
+        assertEquals("media_images", runtime.lastPermissionRequestId)
+        assertTrue(json(launched).getBoolean("launched"))
+        assertFalse(json(launched).getBoolean("granted"))
+
+        runtime.permissionRequestOutcome = ApiPermissionRequestOutcome.AlreadyGranted
+        val granted = api.handle(
+            request("POST", "/v1/permissions/request", """{"permission":"media_images"}"""),
+        )
+        assertEquals(200, granted.status)
+        assertTrue(json(granted).getBoolean("granted"))
+        assertFalse(json(granted).getBoolean("launched"))
+
+        val unknown = api.handle(
+            request("POST", "/v1/permissions/request", """{"permission":"nope"}"""),
+        )
+        assertEquals(400, unknown.status)
+        assertEquals("UNKNOWN_PERMISSION", json(unknown).getString("error_code"))
+
+        val missingField = api.handle(request("POST", "/v1/permissions/request", """{}"""))
+        assertEquals(400, missingField.status)
     }
 
     @Test

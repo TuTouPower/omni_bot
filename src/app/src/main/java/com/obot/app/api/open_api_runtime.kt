@@ -164,14 +164,20 @@ internal interface OpenApiRuntime {
         fileName: String?,
     ): ApiMediaUploadResult = ApiMediaUploadResult(ok = false, errorCode = "UNSUPPORTED", error = "媒体上传未实现")
 
-    /** 相册媒体摘要列表；`scope` 诚实标明可见范围（all_visible / app_written_only）。 */
-    fun listMedia(limit: Int): JSONObject = JSONObject()
-        .put("ok", true)
-        .put("scope", "unavailable")
-        .put("items", JSONArray())
+    /**
+     * 相册媒体摘要列表；无任何媒体权限时回 Missing 由控制层转统一缺权结构（t0180）。
+     * 无默认实现：每个 runtime 必须显式声明，禁止静默空列表绕过密封防线。
+     */
+    fun listMedia(limit: Int): ApiMediaListResult
 
-    /** 按 media_id 回读原始字节；仅限本应用写入或有权读取项，无权/不存在返回 null。 */
-    fun downloadMedia(mediaId: Long): ApiMediaDownload? = null
+    /** 按 media_id 回读原始字节；无权回 Missing、真不存在回 NotFound，控制层不得混淆两者。 */
+    fun downloadMedia(mediaId: Long): ApiMediaDownloadResult
+
+    /** 全部已注册可选权限的实时授予状态视图（t0180 框架批）。 */
+    fun permissionStatusJson(): JSONObject
+
+    /** 按需拉起授权（方案 A）：调用方须已向用户说明并征得同意。 */
+    fun requestOptionalPermission(permissionId: String): ApiPermissionRequestOutcome
 
     /** 删除本应用写入的媒体项；无权或不存在返回 false。 */
     fun deleteMedia(mediaId: Long): Boolean = false
@@ -222,6 +228,27 @@ internal data class ApiMediaDownload(
     val displayName: String,
     val sizeBytes: Long = -1L,
 )
+
+/** 相册列表结果：无权禁止静默降级，必须由控制层回统一缺权结构。 */
+internal sealed interface ApiMediaListResult {
+    data class Ready(val json: JSONObject) : ApiMediaListResult
+    data class Missing(val permissionId: String) : ApiMediaListResult
+}
+
+/** 媒体下载结果：Found 流式回读；Missing 回缺权结构；NotFound 真不存在回 404。 */
+internal sealed interface ApiMediaDownloadResult {
+    data class Found(val download: ApiMediaDownload) : ApiMediaDownloadResult
+    data class Missing(val permissionId: String) : ApiMediaDownloadResult
+    data object NotFound : ApiMediaDownloadResult
+}
+
+/** 按需拉起授权结果（t0180 方案 A）。 */
+internal sealed interface ApiPermissionRequestOutcome {
+    data object AlreadyGranted : ApiPermissionRequestOutcome
+    data object Launched : ApiPermissionRequestOutcome
+    data object UnknownPermission : ApiPermissionRequestOutcome
+    data object LaunchFailed : ApiPermissionRequestOutcome
+}
 
 /** 文件上传结果；errorCode 供控制层映射 HTTP 状态（400 参数 / 408 时限 / 409 并发 / 413 体积 / 500 写入）。 */
 internal data class ApiFileUploadResult(
