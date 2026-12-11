@@ -25,8 +25,8 @@
 
 <!-- /规范 -->
 
-- [ ] [deploy] AC-0001：发现脚本一次运行列齐两台真机，`device_name`/`device_id`/`base_url`/`edition` 逐台可区分，`device_group` 与 `board_name` 字段如实呈现（无板侧为空）。
-- [ ] [deploy] AC-0002：定向对红米执行 batch（启动测试应用并等待）成功且回执显示目标包为红米设备侧测试应用；魅族在动作前后前台与任务状态不变（双向回读落证）。
+- [x] [deploy] AC-0001：发现脚本一次运行列齐两台真机，`device_name`/`device_id`/`base_url`/`edition` 逐台可区分，`device_group` 与 `board_name` 字段如实呈现（无板侧为空）。
+- [x] [deploy] AC-0002：定向对红米执行 batch（启动测试应用并等待）成功且回执显示目标包为红米设备侧测试应用；魅族在动作前后前台与任务状态不变（双向回读落证）。
 
 ### 可测试性声明
 

@@ -1,0 +1,16 @@
+{
+  "tid": "t0167",
+  "attempt": 1,
+  "execution_id": "d28421b771184064a4c75952ce5aed62",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0167_two_device_fleet_reverify",
+  "base_sha": "8ae448b8b86cccaa43a2fad47d139b0264cdc8cb",
+  "spec_source_sha": "8ae448b8b86cccaa43a2fad47d139b0264cdc8cb",
+  "tests": "`pytest tests/unit -k find_devices -q` 无对应单测（486 deselected）；本条零代码变更，发现脚本 sh/py 双跑实证即黑盒证据。",
+  "blackbox": "见 [`evidence/device_verify.json`](evidence/device_verify.json)（双机一次发现字段区分、定向 batch 回执、魅族前台记录前后逐字一致）。",
+  "review": "single 级 Round 1 PASS，零 finding。",
+  "review_scope": "9958e6cf902189fd",
+  "follow_up_tasks": [],
+  "findings": []
+}
