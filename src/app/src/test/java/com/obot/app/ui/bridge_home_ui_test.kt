@@ -106,10 +106,18 @@ class BridgeHomeUiTest {
     }
 
     @Test
-    fun `bridge home hides settings entry in bridge edition`() {
+    fun `bridge home shows settings entry that opens full settings`() {
         val activity = launch()
         idle()
-        assertEquals(View.GONE, activity.findViewById<Button>(R.id.btnBridgeSettings).visibility)
+        val settingsEntry = activity.findViewById<Button>(R.id.btnBridgeSettings)
+        assertEquals(View.VISIBLE, settingsEntry.visibility)
+        settingsEntry.performClick()
+        idle()
+        val intent = org.robolectric.Shadows.shadowOf(activity).nextStartedActivity
+        assertEquals(
+            com.obot.app.ui.AgentSettingsActivity::class.java.name,
+            intent.component?.className,
+        )
     }
 
     @Test

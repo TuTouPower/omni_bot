@@ -71,7 +71,7 @@ internal open class EditionTestRuntime : OpenApiRuntime {
         .put(OpenApiController.DEVICE_ID, "dev-1")
         .put(OpenApiController.DEVICE_NAME, "桥-01")
         .put(OpenApiController.DEVICE_GROUP, "A")
-        .put(OpenApiController.DEVICE_EDITION, ApiEdition.STANDALONE.wireName)
+        .put(OpenApiController.DEVICE_EDITION, "standalone")
         .put("peripheral_link", "none")
 
     override fun saveDeviceIdentity(transform: (AgentConfig) -> AgentConfig?): AgentConfig? =
@@ -98,7 +98,7 @@ internal open class EditionTestRuntime : OpenApiRuntime {
 
     override fun readinessJson(): JSONObject = JSONObject()
         .put("ok", true)
-        .put("edition", ApiEdition.STANDALONE.wireName)
+        .put("edition", "standalone")
         .put("vlm_applicable", true)
         .put("all_ready", true)
 

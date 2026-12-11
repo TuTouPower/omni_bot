@@ -657,7 +657,6 @@ class ReadinessCheckupTest {
 
     @Test
     fun `minimal mode redirects main activity to bridge home`() {
-        org.junit.Assume.assumeTrue(com.obot.app.BuildConfig.EDITION == "standalone")
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecretStore()
         MainActivity.secretStoreFactory = { secrets }

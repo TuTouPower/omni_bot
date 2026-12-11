@@ -16,7 +16,7 @@ description: 通过欧宝端侧电脑控制 API 驱动一台 Android 手机：�
 
 局域网内零鉴权：开启电脑控制后，同一网段的任何主机都能调用这些接口。请只在受控网络内开启，用完即关。
 
-`bridge` 变体（轻量电脑控制端）：首屏直接提供设备身份、三项就绪与电脑控制开关。`GET /v1/health` 返回 `"edition": "bridge"`；`/v1/tasks*`、`/v1/vlm-profiles*`、`POST /v1/voice/listen`、`GET /v1/voice/transcript`、`/v1/wake-words*` 返回 HTTP `501` 与 `error_code=UNSUPPORTED_IN_BRIDGE`，观测、截图、应用枚举、就绪诊断、审计、原子动作、剪贴板、偏好记忆、口令备份、外设、`/v1/speech`、设置与运行日志接口照常可用。调用方应先读 `edition` 再选择任务级或原子级工作流。
+极简面板（standalone 极简模式主页）：首屏直接提供设备身份、三项就绪与电脑控制开关，全量端点照常可用。`GET /v1/health` 返回 `"edition": "standalone"`；极简运行时模式下 `/v1/tasks*`、`/v1/vlm-profiles*`、`POST /v1/voice/listen`、`GET /v1/voice/transcript`、`/v1/wake-words*` 返回 HTTP `501` 与 `error_code=UNSUPPORTED_IN_MINIMAL_MODE`，切换全功能模式后全部可用，观测、截图、应用枚举、就绪诊断、审计、原子动作、剪贴板、偏好记忆、口令备份、外设、`/v1/speech`、设置与运行日志接口不受极简门禁影响。调用方仍应先读 `edition`（恒 `standalone`）与极简状态再选择任务级或原子级工作流。
 
 ## 鉴权与传输
 
@@ -150,7 +150,7 @@ curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=7
 ### 查询类
 
 - `GET /v1/apps?query=微信` → 已安装可启动应用名称与包名，`query` 为子串过滤（可空）。`DEV_TEST` 模式下严格只返回测试靶场与许可系统界面。
-- `GET /v1/readiness` → 与手机端体检同源的四灯与条目：无障碍看屏、待命与急停通知、蓝牙外设、离线语音/大模型。`bridge` 返回 `vlm_applicable=false` 且 VLM 条目标记为不适用。
+- `GET /v1/readiness` → 与手机端体检同源的四灯与条目：无障碍看屏、待命与急停通知、蓝牙外设、离线语音/大模型，`vlm_applicable=true`。
 - `GET /v1/audit?limit=50` → `limit` 为 `1..500`；返回最近审计条目（方法、路径、状态、来源、体积、耗时），不含请求体正文。
 - `GET /v1/device` 在 `device_id`/`device_name`/`device_group`/`edition` 外补齐 `model`、`android_version`、`screen_width`、`screen_height`、`battery_percent` 与 `charging`；不可得字段为 `null`。
 
@@ -254,7 +254,7 @@ curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=7
 1. **发现与批量编组**：首次发现或连接失败时运行对应系统发现脚本；用 `PATCH /v1/device` 给每台机改名/分组（机号 + 分组标签与 `device_id` 一并写入缓存核对），群控期逐台 `POST /v1/screen/keep_awake {"enabled": true}` 防闲置息屏。
 2. **结构树优先、截图按需直拉**：常规步骤先 `GET /v1/observation`（默认不含截图）读 `@编号` 控件树决策；仅空树、Canvas 自绘或异常核验时 `curl -s "http://<host>:8765/v1/screenshot" -o <tmp.jpg>` 落盘后用看图工具读本地文件、用完即删，严禁把 Base64 塞进对话上下文。
 3. **多机并发与微批**：同构流程优先按文本定位 `tap_element` 与单请求多步 `POST /v1/actions/batch` 跨机并发下发，附随机短抖动错峰；单台 `409 BUSY` 独立退避不影响其余手机；不同手机的坐标与 `@编号` 严禁跨机混用。
-4. **媒体、通知与亮屏**：发图片/视频走 `POST /v1/media` 流式入相册（大规格明细走 `POST /v1/files` 入下载目录），收验证码/新消息走 `GET /v1/notifications`，无密码息屏走 `POST /v1/screen/wake`；`bridge` 变体不支持 `/v1/tasks` 端侧模型循环（`501 UNSUPPORTED_IN_BRIDGE`）。
+4. **媒体、通知与亮屏**：发图片/视频走 `POST /v1/media` 流式入相册（大规格明细走 `POST /v1/files` 入下载目录），收验证码/新消息走 `GET /v1/notifications`，无密码息屏走 `POST /v1/screen/wake`；极简模式下 `/v1/tasks` 端侧模型循环回 `501 UNSUPPORTED_IN_MINIMAL_MODE`。
 5. **风险安全红线**：调用 `PATCH /v1/settings {"risk_guard_enabled": false}` 前必须在对话中向用户明示关闭密码/支付拦截的后果并获得明确同意，写入后 `GET /v1/settings` 回读确认；遇安全锁屏 `LOCKED_SECURITY_REQUIRED` 或风险拦截 `403 RISK_BLOCKED` 如实请持有人处理，严禁绕行盲点。
 
 ## App 自身能力
@@ -290,7 +290,7 @@ curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=7
 |POST|`/v1/vlm-profiles/{id}/probe`|—|执行多模态真值探测，返回 `passed`/`status`/`message`|
 |DELETE|`/v1/vlm-profiles/{id}`|—|删除模型配置；删除激活项自动回退首个|
 
-`PATCH /v1/settings` 可修改：`scope_mode`（`DAILY|DEV_TEST`）、`announce_steps`、`execution_limit_mode`（`STEPS|TIME|BOTH`）、`max_steps`、`max_duration_sec`、`stuck_threshold`、`capture_short_side`、`max_history`、`history_max_age_days`、`runtime_log_quota_mb`、`risk_guard_enabled`（布尔）、`pointer_policy`（`auto|ble_abs|ble_rel`）、`theme_mode`（`system|light|dark`）、`api_port`（`1024..65535`，改后热重启监听至新端口）、`api_enabled`（布尔）与 `standalone` 变体的 `voice_source_mode`（`AUTO|PERIPHERAL|PHONE`）。非法枚举或类型返回 `400` 且原配置不变。`api_enabled=false` 会先返回 `200` 与审计再停止监听——**这是自锁操作**，之后只能在手机屏幕上重新开启；`bridge` 变体不支持 `voice_source_mode`。`risk_guard_enabled` 双端可写，每次变更都写审计日志（来源、旧值→新值）。
+`PATCH /v1/settings` 可修改：`scope_mode`（`DAILY|DEV_TEST`）、`announce_steps`、`execution_limit_mode`（`STEPS|TIME|BOTH`）、`max_steps`、`max_duration_sec`、`stuck_threshold`、`capture_short_side`、`max_history`、`history_max_age_days`、`runtime_log_quota_mb`、`risk_guard_enabled`（布尔）、`pointer_policy`（`auto|ble_abs|ble_rel`）、`theme_mode`（`system|light|dark`）、`api_port`（`1024..65535`，改后热重启监听至新端口）、`api_enabled`（布尔）与 `voice_source_mode`（`AUTO|PERIPHERAL|PHONE`）。非法枚举或类型返回 `400` 且原配置不变。`api_enabled=false` 会先返回 `200` 与审计再停止监听——**这是自锁操作**，之后只能在手机屏幕上重新开启。`risk_guard_enabled` 双端可写，每次变更都写审计日志（来源、旧值→新值）。
 
 ## 运行日志与步骤截图（只读）
 

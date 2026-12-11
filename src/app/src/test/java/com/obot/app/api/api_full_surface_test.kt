@@ -381,9 +381,8 @@ class ApiFullSurfaceTest {
 
     private fun controller(
         runtime: SurfaceRuntime,
-        edition: ApiEdition = ApiEdition.STANDALONE,
         audit: ApiAuditLog? = null,
-    ) = OpenApiController(runtime, auditLog = audit, edition = edition)
+    ) = OpenApiController(runtime, auditLog = audit)
 
     private fun json(response: ApiHttpResponse): JSONObject = response.json!!
 
@@ -1155,10 +1154,6 @@ class ApiFullSurfaceTest {
         assertEquals("dark", settings.getString("theme_mode"))
         assertEquals("PHONE", settings.getString("voice_source_mode"))
         assertEquals(1, runtime.voiceApplied)
-
-        val bridge = controller(runtime, edition = ApiEdition.BRIDGE)
-            .handle(request("PATCH", "/v1/settings", """{"voice_source_mode":"PHONE"}"""))
-        assertEquals(400, bridge.status)
     }
 
     @Test
@@ -1239,13 +1234,6 @@ class ApiFullSurfaceTest {
         assertEquals(200, timeout.status)
         assertTrue(json(timeout).getBoolean("timed_out"))
         assertEquals(ApiLimits.DEFAULT_VOICE_LISTEN_TIMEOUT_MS.toLong(), runtime.lastListenTimeout)
-
-        val bridge = controller(runtime, edition = ApiEdition.BRIDGE)
-        listOf("POST" to "/v1/voice/listen", "GET" to "/v1/voice/transcript").forEach { (method, path) ->
-            val blocked = bridge.handle(request(method, path))
-            assertEquals("$method $path", 501, blocked.status)
-            assertEquals("UNSUPPORTED_IN_BRIDGE", json(blocked).getString("error_code"))
-        }
     }
 
     @Test
@@ -1271,9 +1259,9 @@ class ApiFullSurfaceTest {
     }
 
     @Test
-    fun `bridge keeps every new non vlm route available`() {
+    fun `standalone keeps every new route available`() {
         val runtime = SurfaceRuntime()
-        val bridge = controller(runtime, edition = ApiEdition.BRIDGE)
+        val bridge = controller(runtime)
         listOf(
             request("GET", "/v1/screenshot"),
             request("GET", "/v1/apps"),
@@ -1309,7 +1297,7 @@ class ApiFullSurfaceTest {
         logs.finishTask(id, com.obot.app.agent.RunResult("finished", 1), com.obot.app.agent.RuntimeStepSnapshot(), 124)
         logs.awaitIdle()
         File(logs.root.resolve(id), com.obot.app.agent.RuntimeLogStore.stepFileName(1)).writeBytes(byteArrayOf(1, 2, 3))
-        val api = OpenApiController(runtime, edition = ApiEdition.STANDALONE)
+        val api = OpenApiController(runtime)
         val detail = "/v1/runtime-logs/$id"
         val screenshot = "$detail/screenshots/1"
         assertEquals(200, api.handle(request("GET", detail)).status)
@@ -1370,11 +1358,11 @@ class ApiFullSurfaceTest {
     }
 
     @Test
-    fun `bridge without a model profile can update ordinary settings`() {
+    fun `without a model profile can update ordinary settings`() {
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         val store = com.obot.app.agent.LocalAgentStore(app, com.obot.app.agent.InMemorySecretStore())
         val runtime = StandaloneOpenApiRuntime(app, store)
-        val api = OpenApiController(runtime, edition = ApiEdition.BRIDGE)
+        val api = OpenApiController(runtime)
         val response = api.handle(request("PATCH", "/v1/settings", """{"max_steps":88}"""))
         assertEquals(200, response.status)
         assertEquals(88, store.loadConfig().maxSteps)
@@ -1432,7 +1420,7 @@ class ApiFullSurfaceTest {
             File(file.parentFile, file.name + "-dir")
         }
         val audit = ApiAuditLog(auditRoot)
-        val controller = OpenApiController(runtime, auditLog = audit, edition = ApiEdition.STANDALONE)
+        val controller = OpenApiController(runtime, auditLog = audit)
         val created = OpenApiHttpServer(
             controller = controller,
             auditLog = audit,

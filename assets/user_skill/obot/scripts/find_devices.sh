@@ -169,8 +169,8 @@ merge_results() {
 if [ "$SIMULATE" = "1" ]; then
   cat <<'JSON'
 [
-  {"device_id":"sample-device-001","device_name":"MEIZU20-0001","device_group":"A","base_url":"http://192.168.1.101:8765","edition":"bridge","busy":false,"peripheral_link":"ble_gatt","board_name":"AI Fei-5B1249","discovery_source":"simulate"},
-  {"device_id":"sample-device-002","device_name":"MEIZU20-0002","device_group":"A","base_url":"http://192.168.1.102:8765","edition":"bridge","busy":true,"peripheral_link":"usb_cdc","board_name":"AI Fei-5B1250","discovery_source":"simulate"}
+  {"device_id":"sample-device-001","device_name":"MEIZU20-0001","device_group":"A","base_url":"http://192.168.1.101:8765","edition":"standalone","busy":false,"peripheral_link":"ble_gatt","board_name":"AI Fei-5B1249","discovery_source":"simulate"},
+  {"device_id":"sample-device-002","device_name":"MEIZU20-0002","device_group":"A","base_url":"http://192.168.1.102:8765","edition":"standalone","busy":true,"peripheral_link":"usb_cdc","board_name":"AI Fei-5B1250","discovery_source":"simulate"}
 ]
 JSON
   exit 0

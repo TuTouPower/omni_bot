@@ -87,7 +87,7 @@
             android:name=".ui.AgentSettingsActivity"
             android:exported="false" />
 
-        <!-- t0177：极简面板两变体共用类（bridge 清单再叠加 LAUNCHER 过滤器并以 tools:replace 赢回 exported=true） -->
+        <!-- t0177：极简面板类（standalone 极简模式主页，MainActivity 重定向至此） -->
         <activity
             android:name=".ui.BridgeHomeActivity"
             android:exported="false"

@@ -6,28 +6,28 @@ obot 当前以「脱离电脑的端侧随身语音 AI 助手」为默认生产�
 
 |层|位置|职责|
 |---|---|---|
-|手机端 App|`src/app`|双构建变体：`standalone` 独立助手与 `bridge` 电脑控制执行端；`standalone` 形态：NFC/USB 物理拉起后自检并自愈无障碍绑定，进入零轮询独立待命；任务期按需无障碍取帧与读窗口，经 `LocalAgentRuntime` / `StandaloneAgentHost` 完成端侧加密存储、第 0 层 Intent 直达、VLM 决策、安全护栏、`PeripheralActuator` 外设执行与免键盘文字输入，以及 `StandaloneVoiceRuntime` 语音收发与离线中文 TTS 播报；开放 API 暴露任务级/原子级控制面|
+|手机端 App|`src/app`|单一构建变体 `standalone` 独立助手；形态：NFC/USB 物理拉起后自检并自愈无障碍绑定，进入零轮询独立待命；任务期按需无障碍取帧与读窗口，经 `LocalAgentRuntime` / `StandaloneAgentHost` 完成端侧加密存储、第 0 层 Intent 直达、VLM 决策、安全护栏、`PeripheralActuator` 外设执行与免键盘文字输入，以及 `StandaloneVoiceRuntime` 语音收发与离线中文 TTS 播报；开放 API 暴露任务级/原子级控制面|
 |测试 App|`src/testapp`|常见手机能力的回归靶场：列表、表单、上传、相机、标签页、弹窗、WebView、媒体、画板、输入检测|
 |ESP32-S3 合一固件|`src/firmware/hid_bridge`|USB Digitizer 多点直驱触控屏与独立滚轮通道、BLE 多点直驱绝对触控 + 相对鼠标回退、私有 BLE 控制与音频服务。核心 0 负责采音、WakeNet9、VAD 和 ADPCM，核心 1 负责 HID。Wi-Fi TCP 由开发开关启用|
 |开发工具|`scripts/`|固件烧录与构建、ASR 模型与内置配套固件资产同步、HID 协议调试客户端（`hid_client.py`）|
 |测试|`tests/`|`unit/` 离线单测；`e2e/` 确定性靶场回归（`test_testapp.py`）、基于开放 API 的模型回归（`run_regression.py`）、共享 ADB 层（`adb_common.py` / `device_adb.py`）|
 |模板工具链|`.repo_template/`|task 状态机、模板同步、hooks、契约测试|
 
-## 构建变体（`bridge` / `standalone`，`t0150`）
+## 构建变体（`standalone`，`t0182`）
 
-`src/app` 使用单一 `edition` flavor 维度，两个变体共享 `applicationId=com.obot.app` 与同一份 AES-GCM `AgentState` 加密快照，因此交替覆盖安装必须字段级兼容；任何变体保存配置都只做读-改-写增量，绝不整份覆盖未编辑字段（尤其 `vlmProfiles` / `activeVlmProfileId`）。
+bridge 变体已于 t0182 删除，`src/app` 只保留 `standalone` 单一变体（`edition` flavor 维度仅剩 standalone），使用 `applicationId=com.obot.app` 与 AES-GCM `AgentState` 加密快照；保存配置只做读-改-写增量，绝不整份覆盖未编辑字段（尤其 `vlmProfiles` / `activeVlmProfileId`）。
 
-|边界|`standalone`（独立语音助手）|`bridge`（电脑控制执行端）|
-|---|---|---|
-|源集|`src/standalone/assets\|jniLibs` + `src/main`|`src/bridge` + `src/main`|
-|离线 ASR|`assets/asr/model.int8.onnx`、`tokens.txt`、`libsherpa-onnx*`、`libonnxruntime.so`，打包前 `verifyAsrAssets`|编译期物理不存在；不校验、不打包|
-|权限|`RECORD_AUDIO`、`FOREGROUND_SERVICE_MICROPHONE`，无障碍前台服务类型 `specialUse\|microphone`|两者均 `tools:node="remove"`；无障碍前台服务只声明 `specialUse`。两变体共享蓝牙权限双栈：`BLUETOOTH_SCAN`/`BLUETOOTH_CONNECT`（API 31+）与 `BLUETOOTH`/`BLUETOOTH_ADMIN`（`maxSdkVersion=30`，Android 11 扫描与配对必需）|
-|内置固件|16MB 带麦镜像，3 MiB 单槽校验|`t0144` `--generic-4m` 无麦通用镜像，`0x1F0000` 单槽校验|
-|首屏|`MainActivity` 单聊对话流、多 VLM 配置、唤醒词入口、四项体检|`BridgeHomeActivity` 一屏三步：设备身份与 LAN 地址；无障碍/后台保活/外设三项就绪与一键动作；电脑控制开关、`risk_guard_enabled` 提示与硬急停|
-|APK 体积|约 126 MiB（Debug，含 78MB 模型与 JNI；dex 不压缩）|Debug < 15 MiB（仅 bridge 开启 dex 压缩打包 + 4MB 固件；无 ASR/JNI）|
-|端点|全量开放 API|`/v1/tasks*`、`/v1/vlm-profiles*`、`/v1/voice/listen`、`/v1/voice/transcript`、`/v1/wake-words*` 返回 `501 error_code=UNSUPPORTED_IN_BRIDGE`；`GET /v1/health` 的 `edition=bridge`；观测、二进制截图、应用枚举、就绪诊断、审计、原子动作（含 `tap_element`/`wait`/`open_url`）、剪贴板、偏好记忆、口令备份、外设、`/v1/speech` TTS、设置与运行日志照常|
+|边界|`standalone`（独立语音助手）|
+|---|---|
+|源集|`src/standalone/assets\|jniLibs` + `src/main`|
+|离线 ASR|`assets/asr/tokens.txt`、`libsherpa-onnx*`、`libonnxruntime.so`，打包前 `verifyAsrAssets`（模型本体运行时下载，不打包）|
+|权限|`RECORD_AUDIO`、`FOREGROUND_SERVICE_MICROPHONE`，无障碍前台服务类型 `specialUse\|microphone`；蓝牙权限双栈：`BLUETOOTH_SCAN`/`BLUETOOTH_CONNECT`（API 31+）与 `BLUETOOTH`/`BLUETOOTH_ADMIN`（`maxSdkVersion=30`，Android 11 扫描与配对必需）|
+|内置固件|16MB 带麦镜像，3 MiB 单槽校验|
+|首屏|`MainActivity` 单聊对话流、多 VLM 配置、唤醒词入口、四项体检；极简运行时模式（t0177）主页重定向 `BridgeHomeActivity` 极简面板|
+|APK 体积|约 126 MiB（Debug，含 78MB 模型与 JNI；dex 不压缩）|
+|端点|全量开放 API，`GET /v1/health` 的 `edition` 恒为 `standalone`；极简运行时模式下任务/模型/唤醒词/语音路由另行回 501 `UNSUPPORTED_IN_MINIMAL_MODE`|
 
-Gradle 在 `package*` 后运行 `scripts/verify_apk_flavors.py` 复核真实 APK zip、合并 Manifest 与体积，bridge 体积门禁 `< 15 MiB`；正式 Release 签名只从 `OBOT_RELEASE_STORE_FILE` 等环境变量或 `local.properties` 的 `obot.release.*` 注入，缺失时打印诊断并产出未签名 APK，密钥不入库。
+Gradle 在 `package*` 后运行 `scripts/verify_apk_flavors.py` 复核真实 APK zip、合并 Manifest 与体积；正式 Release 签名只从 `OBOT_RELEASE_STORE_FILE` 等环境变量或 `local.properties` 的 `obot.release.*` 注入，缺失时打印诊断并产出未签名 APK，密钥不入库。
 
 ## 数据流
 
@@ -39,7 +39,7 @@ Gradle 在 `package*` 后运行 `scripts/verify_apk_flavors.py` 复核真实 APK
 
 ## 边界
 
-- 构建变体边界（`t0150`）：`bridge` 与 `standalone` 共享 `applicationId` 与加密快照，但资产、Manifest 权限、首屏与 VLM/ASR 路由能力按 flavor 物理隔离；`bridge` 首屏不提供聊天输入、VLM 配置或唤醒词入口，仅暴露外部 Agent 执行端所需的身份、就绪、开关与急停。`standalone` 既有代码与单测全部保留。
+- 构建变体边界（`t0182`）：bridge 变体已删除，仅保留 `standalone` 单一变体，`applicationId` 与加密快照不变；极简面板是极简运行时模式（`t0177`）下不提供聊天输入、VLM 配置或唤醒词入口的一屏执行端形态，仅暴露外部 Agent 所需的身份、就绪、开关与急停。
 - 手机 App 严禁声明 `canPerformGestures`，绝不经无障碍手势直接注入触控。由 `PeripheralActuator` 经 ESP32 硬件外设执行点击/长按/滑动、经免键盘四级路由完成文字输入，并按当前运行模式围栏（`DAILY` / `DEV_TEST`）由手机拉起许可应用；自动化回归只操作 `com.obot.testapp` 与系统界面。
 - NFC（`obot://wake`）与 USB 接入广播可拉起 App，并在前置权限（无障碍已绑定、外设已配对、通知已启用、模型已配置）齐备时免点击自动进入独立待命。权限缺失时停在引导界面，不自动退回后台，也不循环重试。
 - 无障碍自愈：`WakeIntentRouter` 只识别物理唤醒 Intent；`AccessibilitySelfHeal` 读取 `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES` 判定服务是否已登记，服务未绑定且持有 `WRITE_SECURE_SETTINGS` 时刷新启用列表并重绑；无该权限或通知未启用时展示缺失项引导。重试由 `SelfHealRetryPolicy` 限次（3 次）与冷却（60 秒）约束，成功待命后计数清零。

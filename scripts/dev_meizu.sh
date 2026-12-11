@@ -10,13 +10,8 @@ case "$VARIANT" in
     ASSEMBLE_TASK="assembleStandaloneDebug"
     LAUNCHER="com.obot.app/.ui.MainActivity"
     ;;
-  bridge)
-    APK_PATH="$ROOT_DIR/src/app/build/outputs/apk/bridge/debug/app-bridge-debug.apk"
-    ASSEMBLE_TASK="assembleBridgeDebug"
-    LAUNCHER="com.obot.app/.ui.BridgeHomeActivity"
-    ;;
   *)
-    echo "未知变体：$VARIANT（可选 standalone | bridge）"
+    echo "未知变体：$VARIANT（可选 standalone）"
     exit 2
     ;;
 esac

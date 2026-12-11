@@ -6,9 +6,8 @@ plugins {
 }
 
 /**
- * t0150：`bridge`（电脑控制极简端）与 `standalone`（独立语音助手）双构建变体。
- * 资产与 JNI 分别放在 `src/<flavor>/assets|jniLibs`，由源集天然物理隔离：
- * bridge 不打包离线 ASR 模型与 sherpa-onnx/onnxruntime，也不声明麦克风权限。
+ * t0182：bridge 变体已删除，只保留 `standalone`（独立语音助手）单一变体。
+ * 资产与 JNI 放在 `src/standalone/assets|jniLibs` 源集。
  */
 android {
     namespace = "com.obot.app"
@@ -27,13 +26,8 @@ android {
 
     flavorDimensions += "edition"
     productFlavors {
-        create("bridge") {
-            dimension = "edition"
-            buildConfigField("String", "EDITION", "\"bridge\"")
-        }
         create("standalone") {
             dimension = "edition"
-            buildConfigField("String", "EDITION", "\"standalone\"")
         }
     }
 
@@ -130,17 +124,6 @@ android {
     }
 }
 
-// Android 11+ 默认把 dex 原样存储。只给 bridge 开压缩打包以守住 < 15 MiB 发布体积；
-// standalone 保持 AGP 默认，避免本 task 无关地改变 117.89 MiB 既有包的安装/启动特性。
-androidComponents {
-    onVariants { variant ->
-        if (variant.productFlavors.any { (_, flavorName) -> flavorName == "bridge" }) {
-            variant.packaging.dex.useLegacyPackaging.set(true)
-        }
-
-    }
-}
-
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
@@ -155,8 +138,7 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.14.1")
 }
 
-// t0119 / t0150: 离线 ASR 模型与 sherpa-onnx JNI 只属于 standalone 源集；
-// bridge 不引用也不校验它们，APK 内自然不含这些字节。
+// t0119: 离线 ASR 模型与 sherpa-onnx JNI 属于 standalone 源集，构建期校验内置资产。
 val standaloneAsrDir = layout.projectDirectory.dir("src/standalone/assets/asr")
 val standaloneJniDir = layout.projectDirectory.dir("src/standalone/jniLibs/arm64-v8a")
 val asrJniFiles = listOf(
@@ -182,9 +164,8 @@ tasks.register("verifyAsrAssets") {
     }
 }
 
-// t0126 / t0150: 每个变体只内置自己的配套固件；bridge 要求 t0144 的无麦 4MB 通用镜像。
+// t0126: standalone 内置配套的 16M 带麦合一固件。
 val firmwareAssetScript = rootProject.projectDir.parentFile.resolve("scripts/sync_firmware_asset.py")
-val bridgeFirmwareDir = layout.projectDirectory.dir("src/bridge/assets/firmware")
 val standaloneFirmwareDir = layout.projectDirectory.dir("src/standalone/assets/firmware")
 fun registerFirmwareVerification(taskName: String, outputDir: org.gradle.api.file.Directory, flashSize: String) {
     tasks.register(taskName) {
@@ -215,9 +196,8 @@ fun registerFirmwareVerification(taskName: String, outputDir: org.gradle.api.fil
     }
 }
 registerFirmwareVerification("verifyStandaloneBundledFirmware", standaloneFirmwareDir, "16M")
-registerFirmwareVerification("verifyBridgeBundledFirmware", bridgeFirmwareDir, "4M")
 
-fun registerApkArtifactsVerification(taskName: String, variant: String, edition: String) =
+fun registerApkArtifactsVerification(taskName: String, variant: String) =
     tasks.register(taskName) {
         doLast {
             val projectRoot = rootProject.projectDir.parentFile
@@ -229,34 +209,21 @@ fun registerApkArtifactsVerification(taskName: String, variant: String, edition:
                     layout.buildDirectory.get().asFile.absolutePath,
                     "--variant",
                     variant,
-                    "--edition",
-                    edition,
                 )
                 isIgnoreExitValue = true
             }
             val result = execution.result.get()
             val detail = execution.standardOutput.asText.get() + execution.standardError.asText.get()
             if (result.exitValue != 0) {
-                throw GradleException("$edition APK 结构/体积门禁未通过（$variant）：\n$detail")
+                throw GradleException("standalone APK 结构/体积门禁未通过（$variant）：\n$detail")
             }
             logger.lifecycle(detail.trim())
         }
     }
 
-val verifyBridgeDebugArtifacts = registerApkArtifactsVerification(
-    "verifyBridgeDebugArtifacts",
-    "bridgeDebug",
-    "bridge",
-)
-val verifyBridgeReleaseArtifacts = registerApkArtifactsVerification(
-    "verifyBridgeReleaseArtifacts",
-    "bridgeRelease",
-    "bridge",
-)
 val verifyStandaloneDebugArtifacts = registerApkArtifactsVerification(
     "verifyStandaloneDebugArtifacts",
     "standaloneDebug",
-    "standalone",
 )
 
 tasks.matching {
@@ -274,14 +241,13 @@ tasks.matching { it.name == "packageStandaloneDebug" }.configureEach {
 val verifyStandaloneReleaseArtifacts = registerApkArtifactsVerification(
     "verifyStandaloneReleaseArtifacts",
     "standaloneRelease",
-    "standalone",
 )
 tasks.matching { it.name == "packageStandaloneRelease" }.configureEach {
     finalizedBy(verifyStandaloneReleaseArtifacts)
 }
 
 // t0176：模型不进包的强制层——合并产物中删除模型文件（fetch 落点 modelsrc 为第一层，产物门禁为第三层），
-// 残留/软链进 assets 的模型文件也不能进 APK；bridge 无此文件、无操作。
+// 残留/软链进 assets 的模型文件也不能进 APK。
 tasks.matching { it.name == "mergeStandaloneDebugAssets" || it.name == "mergeStandaloneReleaseAssets" }
     .configureEach {
         doLast {
@@ -294,13 +260,3 @@ tasks.matching { it.name == "mergeStandaloneDebugAssets" || it.name == "mergeSta
             }
         }
     }
-
-tasks.matching { it.name == "packageBridgeDebug" }.configureEach {
-    dependsOn("verifyBridgeBundledFirmware")
-    finalizedBy(verifyBridgeDebugArtifacts)
-}
-
-tasks.matching { it.name == "packageBridgeRelease" }.configureEach {
-    dependsOn("verifyBridgeBundledFirmware")
-    finalizedBy(verifyBridgeReleaseArtifacts)
-}

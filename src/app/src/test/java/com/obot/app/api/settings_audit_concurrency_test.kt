@@ -100,7 +100,7 @@ class SettingsAuditConcurrencyTest {
     fun `concurrent pointer patches produce a continuous audit chain`() {
         val runtime = LatchRuntime().apply { widenWindow = true }
         val (root, audit) = newAudit()
-        val api = OpenApiController(runtime, auditLog = audit, edition = ApiEdition.STANDALONE)
+        val api = OpenApiController(runtime, auditLog = audit)
         val start = CountDownLatch(1)
         val pool = Executors.newFixedThreadPool(2)
         val futures = listOf("ble_abs", "ble_rel").map { value ->
@@ -126,7 +126,7 @@ class SettingsAuditConcurrencyTest {
     fun `pointer save failure still audits committed config fields`() {
         val runtime = LatchRuntime().apply { failPointer = true }
         val (root, audit) = newAudit()
-        val api = OpenApiController(runtime, auditLog = audit, edition = ApiEdition.STANDALONE)
+        val api = OpenApiController(runtime, auditLog = audit)
 
         val response = api.handle(request("""{"scope_mode":"DEV_TEST","pointer_policy":"ble_abs"}"""))
 
@@ -140,7 +140,7 @@ class SettingsAuditConcurrencyTest {
     fun `theme save failure still audits committed config and pointer fields`() {
         val runtime = LatchRuntime().apply { failTheme = true }
         val (root, audit) = newAudit()
-        val api = OpenApiController(runtime, auditLog = audit, edition = ApiEdition.STANDALONE)
+        val api = OpenApiController(runtime, auditLog = audit)
 
         val response = api.handle(
             request("""{"scope_mode":"DEV_TEST","pointer_policy":"ble_abs","theme_mode":"dark"}"""),

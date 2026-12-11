@@ -213,7 +213,7 @@ internal class StandaloneOpenApiRuntime(
             .put(OpenApiController.DEVICE_ID, config.deviceId)
             .put(OpenApiController.DEVICE_NAME, config.deviceName)
             .put(OpenApiController.DEVICE_GROUP, config.deviceGroup)
-            .put(OpenApiController.DEVICE_EDITION, ApiEdition.current().wireName)
+            .put(OpenApiController.DEVICE_EDITION, OpenApiController.EDITION_STANDALONE)
             .put("peripheral_link", peripheralLinkOf(peripheral))
             .put("model", deviceModel())
             .put("android_version", Build.VERSION.RELEASE ?: JSONObject.NULL)
@@ -368,11 +368,7 @@ internal class StandaloneOpenApiRuntime(
         } finally {
             probe.shutdown()
         }
-        return ApiReadiness.toJson(
-            report = report,
-            edition = ApiEdition.current(),
-            vlmApplicable = ApiEdition.current() != ApiEdition.BRIDGE,
-        )
+        return ApiReadiness.toJson(report = report)
     }
 
     override fun auditEntries(limit: Int): JSONArray =
@@ -677,7 +673,6 @@ internal object OpenApiServiceHost {
         val currentController = controller ?: OpenApiController(
             runtime = currentRuntime,
             auditLog = currentAudit,
-            edition = ApiEdition.current(),
         ).also { controller = it }
         val running = manager.apply(
             enabled = true,
@@ -752,7 +747,7 @@ internal object OpenApiServiceHost {
             deviceName = config.deviceName,
             port = config.apiPort,
             deviceGroup = config.deviceGroup,
-            edition = ApiEdition.current().wireName,
+            edition = OpenApiController.EDITION_STANDALONE,
             peripheral = peripheralIdentityOf(snapshot) { bondedPeripheralLabel() },
             link = peripheralLinkOf(snapshot),
         )

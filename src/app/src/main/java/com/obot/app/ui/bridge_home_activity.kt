@@ -44,7 +44,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * `bridge` 变体专属一屏三步受控首屏：
+ * standalone 极简模式的一屏三步受控首屏：
  * ① 设备身份与局域网地址；② 无障碍/后台保活/外设三项就绪；③ 电脑控制开关、风险拦截提示与硬急停。
  * 不提供单聊对话流、端侧 VLM 配置或唤醒词入口，只做外部电脑 Agent 的执行端。
  */
@@ -112,13 +112,9 @@ class BridgeHomeActivity : AppCompatActivity() {
         StandaloneAgentHost.ensureInitialized()
         StandaloneAgentHost.refreshBundledFirmware(applicationContext)
 
-        // 极简面板设置入口仅 standalone 运行时极简模式可见（bridge 变体恒极简、无全量设置面）。
+        // 极简面板设置入口始终可用，进入全量设置面。
         findViewById<Button>(R.id.btnBridgeSettings).apply {
-            if (com.obot.app.BuildConfig.EDITION == "bridge") {
-                visibility = View.GONE
-            } else {
-                setOnClickListener { startActivity(Intent(context, AgentSettingsActivity::class.java)) }
-            }
+            setOnClickListener { startActivity(Intent(context, AgentSettingsActivity::class.java)) }
         }
 
         findViewById<Button>(R.id.btnBridgeSaveIdentity).setOnClickListener { saveIdentity() }

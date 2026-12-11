@@ -2,12 +2,12 @@
 
 欧宝可在手机端开启「电脑控制」，供同一局域网、VPN 或用户自备穿透网络中的其他 Agent 驱动手机。默认关闭；开启后所有触控仍由 ESP32-S3 外设硬件执行，App 不申请无障碍手势权限。
 
-`bridge` 构建变体把设备身份、三项就绪、电脑控制开关与硬急停收敛到一屏首屏：设备名/分组可直接编辑，三项就绪分别提供无障碍开启/一键自愈、电池优化白名单/通知权限、扫码绑板/按 RSSI 选板与内置固件蓝牙升级。该变体没有单聊对话流、端侧 VLM 配置与唤醒词入口；`/v1/tasks*`、`/v1/vlm-profiles*`、`/v1/voice/listen`、`/v1/voice/transcript`、`/v1/wake-words*` 统一返回 `501` 与 `error_code=UNSUPPORTED_IN_BRIDGE`，`GET /v1/health` 的 `edition` 为 `bridge`。观测、原子动作、外设、`/v1/speech` 离线 TTS、设置与运行日志接口照常可用。
+极简面板（standalone 极简模式主页）把设备身份、三项就绪、电脑控制开关与硬急停收敛到一屏首屏：设备名/分组可直接编辑，三项就绪分别提供无障碍开启/一键自愈、电池优化白名单/通知权限、扫码绑板/按 RSSI 选板与内置固件蓝牙升级。该面板没有单聊对话流、端侧 VLM 配置与唤醒词入口；极简模式下 `/v1/tasks*`、`/v1/vlm-profiles*`、`/v1/voice/listen`、`/v1/voice/transcript`、`/v1/wake-words*` 统一返回 `501` 与 `error_code=UNSUPPORTED_IN_MINIMAL_MODE`，全功能模式下全部可用；`GET /v1/health` 的 `edition` 恒为 `standalone`。观测、原子动作、外设、`/v1/speech` 离线 TTS、设置与运行日志接口照常可用。
 
 ## 开启
 
 1. 确认欧宝无障碍服务已启用且外设已连接（免口令绑板：外设配对后空口令同样可用）。
-2. `standalone` 打开「欧宝 → 设置 → 模型与执行 → 电脑控制」；`bridge` 直接使用首屏「局域网电脑控制」开关。
+2. 打开「欧宝 → 设置 → 模型与执行 → 电脑控制」；极简面板首屏同样有「局域网电脑控制」开关。
 3. 开启「电脑控制」。App 立即监听 `0.0.0.0:<端口>` 并注册 `_obot._tcp` mDNS 广播。
 4. 按需修改端口（`1024..65535`，默认 `8765`）。端口变更后在弹窗内点「保存端口」。
 5. 按需修改「设备名称」与「分组编号」；也可由局域网电脑经 `PATCH /v1/device` 远程改名编组。
@@ -55,7 +55,7 @@ curl -s -o screen.jpg "http://<手机IP>:8765/v1/screenshot?max_short_side=720&q
 `max_short_side` 为 `480..1080`（缺省沿用手机当前截图短边配置），`quality` 为 `40..95`（缺省 `78`）。锁屏返回 `403 SCREENSHOT_LOCKED`，启用风险拦截时密码页和 `FLAG_SECURE` 画面返回 `403 SCREENSHOT_SECURE_BLOCKED`。系统限频或捕获失败返回 `503 SCREENSHOT_FAILED`。错误响应只含 JSON。
 
 - `GET /v1/apps?query=微信`：已安装可启动应用名称与包名；`DEV_TEST` 模式下只返回测试靶场与许可系统界面。
-- `GET /v1/readiness`：与手机端体检同源的四灯与条目（无障碍、通知保活、蓝牙外设、离线语音/大模型）；`bridge` 返回 `vlm_applicable=false`。
+- `GET /v1/readiness`：与手机端体检同源的四灯与条目（无障碍、通知保活、蓝牙外设、离线语音/大模型）；`vlm_applicable` 恒为 `true`。
 - `GET /v1/device`：在身份与 `edition` 外补齐机型、Android 版本、屏幕分辨率、电量百分比与充电态，不可得字段为 `null`。
 - `GET /v1/audit?limit=50`：最近审计条目，只含方法、路径、状态、来源、体积与耗时。
 
@@ -78,11 +78,10 @@ curl -s -X POST -H "Content-Type: application/json" \
 - `POST /v1/backup/export` 与 `POST /v1/backup/import` 以口令加密格式迁移普通配置与偏好，导出口令至少 12 字符。导入保留目标机凭据、任务历史、设备身份、安全和监听设置。手机本机设置页提供完整备份。导入请求上限约 16 MiB，口令错误或载荷无效返回 `400 BACKUP_REJECTED`，原有状态保持完整。
 - `DELETE /v1/runtime-logs`：空闲态清空运行日志与截图并归零配额统计；忙碌时返回 `409 BUSY`。
 
-## 语音回读（仅 standalone）
+## 语音回读
 
 - `POST /v1/voice/listen` `{"timeout_ms":8000}`：触发一轮收音并有界等待识别终态，返回 `transcript` 与 `final`/`timed_out`。
 - `GET /v1/voice/transcript`：最近一次转录与 `at_ms`；无记录时 `final=false`。
-- `bridge` 变体对两者返回 `501 UNSUPPORTED_IN_BRIDGE`。
 
 ## 风险拦截
 

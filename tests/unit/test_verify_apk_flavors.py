@@ -1,4 +1,4 @@
-"""t0150 双变体 APK 结构门禁脚本的离线单测。"""
+"""standalone APK 结构门禁脚本的离线单测（t0182 删除 bridge 变体口径）。"""
 
 import hashlib
 import importlib.util
@@ -51,7 +51,7 @@ DEFAULT_LEGACY_BLUETOOTH = {
 
 def manifest_xml(
     permissions: list[str] | None = None,
-    service_type: str = "specialUse",
+    service_type: str = "specialUse|microphone",
     bounded: dict[str, str] | None = None,
     modern: tuple[str, ...] = DEFAULT_MODERN_BLUETOOTH,
 ) -> str:
@@ -77,96 +77,48 @@ def manifest_xml(
     )
 
 
-def test_bridge_accepts_slim_apk_without_asr_or_mic_permissions():
-    module = load_script()
+MIC_PERMISSIONS = [
+    "android.permission.RECORD_AUDIO",
+    "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+    "android.permission.INTERNET",
+]
+
+
+def standalone_entries(module) -> dict[str, bytes]:
     entries, _ = firmware_entries()
-    xml = manifest_xml(["android.permission.INTERNET"])
-    report = module.evaluate_bridge(entries, 5 * 1024 * 1024, xml)
-    assert report.ok, report.failures
-    assert any("15 MiB" in line for line in report.checks)
+    for name in module.ASR_REQUIRED_FILES + module.STANDALONE_JNI_FILES:
+        entries[name] = b"x"
+    return entries
 
 
 def test_manifest_requires_api30_legacy_and_api31_bluetooth_permissions():
     module = load_script()
-    entries, _ = firmware_entries()
+    entries = standalone_entries(module)
+    xml = manifest_xml(MIC_PERMISSIONS)
+    assert module.evaluate_standalone(entries, 1024, xml).ok
 
-    report = module.evaluate_bridge(entries, 1024, manifest_xml())
-    assert report.ok, report.failures
-
-    missing_legacy = module.evaluate_bridge(entries, 1024, manifest_xml(bounded={}))
+    missing_legacy = module.evaluate_standalone(entries, 1024, manifest_xml(MIC_PERMISSIONS, bounded={}))
     assert any("legacy BLUETOOTH" in line for line in missing_legacy.failures)
 
-    unbounded = module.evaluate_bridge(
+    unbounded = module.evaluate_standalone(
         entries,
         1024,
-        manifest_xml(bounded={"android.permission.BLUETOOTH": "31"}),
+        manifest_xml(MIC_PERMISSIONS, bounded={"android.permission.BLUETOOTH": "31"}),
     )
     assert any("legacy BLUETOOTH" in line for line in unbounded.failures)
 
-    missing_modern = module.evaluate_bridge(
+    missing_modern = module.evaluate_standalone(
         entries,
         1024,
-        manifest_xml(modern=("android.permission.BLUETOOTH_CONNECT",)),
+        manifest_xml(MIC_PERMISSIONS, modern=("android.permission.BLUETOOTH_CONNECT",)),
     )
     assert any("BLUETOOTH_SCAN" in line for line in missing_modern.failures)
-
-    standalone_missing = module.evaluate_standalone(
-        firmware_entries()[0],
-        1024,
-        manifest_xml(bounded={}),
-    )
-    assert any("legacy BLUETOOTH" in line for line in standalone_missing.failures)
-
-
-def test_bridge_rejects_asr_assets_jni_mic_permission_and_oversize():
-    module = load_script()
-    entries, _ = firmware_entries()
-    entries["assets/asr/model.int8.onnx"] = b"x"
-    entries["lib/arm64-v8a/libsherpa-onnx-jni.so"] = b"x"
-    entries["lib/arm64-v8a/libonnxruntime.so"] = b"x"
-    xml = manifest_xml(
-        [
-            "android.permission.RECORD_AUDIO",
-            "android.permission.FOREGROUND_SERVICE_MICROPHONE",
-        ],
-        service_type="specialUse|microphone",
-    )
-    report = module.evaluate_bridge(entries, 15 * 1024 * 1024, xml)
-    assert not report.ok
-    failures = "\n".join(report.failures)
-    assert "assets/asr" in failures
-    assert "sherpa-onnx" in failures
-    assert "15 MiB" in failures
-    assert "RECORD_AUDIO" in failures
-    assert "FOREGROUND_SERVICE_MICROPHONE" in failures
-    assert "仅 specialUse" in failures
-
-
-def test_bridge_rejects_firmware_over_4m_slot_or_hash_mismatch():
-    module = load_script()
-    entries, _ = firmware_entries(size=module.FLASH_4M_SLOT_BYTES + 1)
-    xml = manifest_xml([])
-    report = module.evaluate_bridge(entries, 1024, xml)
-    assert any("单槽上限" in line for line in report.failures)
-
-    entries, _ = firmware_entries()
-    entries["assets/firmware/firmware.bin"] = b"\x5a" * 512
-    report = module.evaluate_bridge(entries, 1024, xml)
-    assert any("SHA-256" in line for line in report.failures)
 
 
 def test_standalone_requires_asr_jni_mic_permissions_and_microphone_service_type():
     module = load_script()
-    entries, _ = firmware_entries()
-    for name in module.ASR_REQUIRED_FILES + module.STANDALONE_JNI_FILES:
-        entries[name] = b"x"
-    xml = manifest_xml(
-        [
-            "android.permission.RECORD_AUDIO",
-            "android.permission.FOREGROUND_SERVICE_MICROPHONE",
-        ],
-        service_type="specialUse|microphone",
-    )
+    entries = standalone_entries(module)
+    xml = manifest_xml(MIC_PERMISSIONS)
     report = module.evaluate_standalone(entries, 60 * 1024 * 1024, xml)
     assert report.ok, report.failures
 
@@ -183,6 +135,22 @@ def test_standalone_requires_asr_jni_mic_permissions_and_microphone_service_type
     missing = module.evaluate_standalone(firmware_entries()[0], 60 * 1024 * 1024, xml)
     assert any("离线 ASR" in line for line in missing.failures)
     assert any("JNI" in line for line in missing.failures)
+
+    no_mic = module.evaluate_standalone(entries, 1024, manifest_xml(["android.permission.INTERNET"]))
+    assert any("RECORD_AUDIO" in line for line in no_mic.failures)
+
+
+def test_standalone_rejects_firmware_over_16m_slot_or_hash_mismatch():
+    module = load_script()
+    entries = standalone_entries(module)
+    entries["assets/firmware/firmware.bin"] = b"\x5a" * (module.FLASH_16M_SLOT_BYTES + 1)
+    xml = manifest_xml(MIC_PERMISSIONS)
+    report = module.evaluate_standalone(entries, 1024, xml)
+    assert any("单槽上限" in line for line in report.failures)
+
+    entries["assets/firmware/firmware.bin"] = b"\x5a" * 512
+    report = module.evaluate_standalone(entries, 1024, xml)
+    assert any("SHA-256" in line for line in report.failures)
 
 
 def write_apk(path: Path, entries: dict[str, bytes]) -> Path:
@@ -209,23 +177,24 @@ def write_merged_manifest(build: Path, variant: str, xml: str) -> Path:
 
 def real_build_tree(tmp_path: Path) -> tuple[Path, Path, Path]:
     """最小真实产物树：真 zip APK + 合并 Manifest + 干扰变体，覆盖选路逻辑。"""
+    module = load_script()
     build = tmp_path / "app"
-    entries, _ = firmware_entries()
+    entries = standalone_entries(module)
     entries["classes.dex"] = b"dex-bytes"
-    debug_apk = write_apk(build / "outputs" / "apk" / "bridge" / "debug" / "app-bridge-debug.apk", entries)
+    debug_apk = write_apk(build / "outputs" / "apk" / "standalone" / "debug" / "app-standalone-debug.apk", entries)
     write_apk(
-        build / "outputs" / "apk" / "bridge" / "release" / "app-bridge-release-unsigned.apk",
+        build / "outputs" / "apk" / "standalone" / "release" / "app-standalone-release-unsigned.apk",
         entries,
     )
     write_apk(
-        build / "outputs" / "apk" / "standalone" / "debug" / "app-standalone-debug.apk",
+        build / "outputs" / "apk" / "bridge" / "debug" / "app-bridge-debug.apk",
         entries,
     )
     manifest = write_merged_manifest(
-        build, "bridgeDebug", manifest_xml(["android.permission.INTERNET"]),
+        build, "standaloneDebug", manifest_xml(MIC_PERMISSIONS),
     )
     write_merged_manifest(
-        build, "bridgeRelease", manifest_xml(["android.permission.RECORD_AUDIO"]),
+        build, "standaloneRelease", manifest_xml(MIC_PERMISSIONS),
     )
     return build, debug_apk, manifest
 
@@ -234,51 +203,51 @@ def test_main_reads_real_apk_and_merged_manifest(tmp_path, capsys):
     module = load_script()
     build, debug_apk, manifest = real_build_tree(tmp_path)
 
-    assert module.find_apk(build, "bridgeDebug") == debug_apk
-    assert module.find_merged_manifest(build, "bridgeDebug") == manifest
+    assert module.find_apk(build, "standaloneDebug") == debug_apk
+    assert module.find_merged_manifest(build, "standaloneDebug") == manifest
     entries = module.read_entries(debug_apk)
     assert "classes.dex" in entries
     assert entries["assets/firmware/firmware.bin"]
 
     code = module.main(
-        ["--build-dir", str(build), "--variant", "bridgeDebug", "--edition", "bridge"],
+        ["--build-dir", str(build), "--variant", "standaloneDebug"],
     )
     output = capsys.readouterr()
     assert code == 0, output.err
-    assert "bridge APK 结构门禁通过" in output.out
-    assert "app-bridge-debug.apk" in output.out
+    assert "standalone APK 结构门禁通过" in output.out
+    assert "app-standalone-debug.apk" in output.out
 
 
-def test_main_fails_real_apk_with_asr_and_requires_existing_variant(tmp_path, capsys):
+def test_main_fails_real_apk_with_model_and_requires_existing_variant(tmp_path, capsys):
     module = load_script()
     build = tmp_path / "app"
-    entries, _ = firmware_entries()
+    entries = standalone_entries(module)
     entries["assets/asr/model.int8.onnx"] = b"x"
-    write_apk(build / "outputs" / "apk" / "bridge" / "debug" / "app-bridge-debug.apk", entries)
-    write_merged_manifest(build, "bridgeDebug", manifest_xml(["android.permission.INTERNET"]))
+    write_apk(build / "outputs" / "apk" / "standalone" / "debug" / "app-standalone-debug.apk", entries)
+    write_merged_manifest(build, "standaloneDebug", manifest_xml(MIC_PERMISSIONS))
 
     code = module.main(
-        ["--build-dir", str(build), "--variant", "bridgeDebug", "--edition", "bridge"],
+        ["--build-dir", str(build), "--variant", "standaloneDebug"],
     )
     output = capsys.readouterr()
     assert code == 1
-    assert "assets/asr" in output.err
+    assert "模型不打包" in output.err
 
     empty = tmp_path / "empty"
     empty.mkdir()
     assert module.main(
-        ["--build-dir", str(empty), "--variant", "bridgeDebug", "--edition", "bridge"],
+        ["--build-dir", str(empty), "--variant", "standaloneDebug"],
     ) == 2
 
 
 REAL_BUILD_DIR = ROOT / "src" / "app" / "build"
 
 
-def test_real_produced_bridge_apk_passes_when_built():
+def test_real_produced_standalone_apk_passes_when_built():
     """真实产物联动：门禁脚本对 Gradle 实际 APK 与合并 Manifest 的选路/读取必须成立。"""
-    if not (REAL_BUILD_DIR / "outputs" / "apk" / "bridge" / "debug").is_dir():
-        pytest.skip("尚未构建 bridge Debug APK，跳过真实产物联动")
+    if not (REAL_BUILD_DIR / "outputs" / "apk" / "standalone" / "debug").is_dir():
+        pytest.skip("尚未构建 standalone Debug APK，跳过真实产物联动")
     module = load_script()
     assert module.main(
-        ["--build-dir", str(REAL_BUILD_DIR), "--variant", "bridgeDebug", "--edition", "bridge"],
+        ["--build-dir", str(REAL_BUILD_DIR), "--variant", "standaloneDebug"],
     ) == 0

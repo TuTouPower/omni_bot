@@ -1,13 +1,13 @@
 ---
 slug: lan_bridge_fleet_control
 status: active
-tasks: [t0144, t0149, t0145, t0150, t0147, t0148, t0151, t0146, t0158, t0152, t0155, t0154, t0153, t0156, t0157, t0159, t0160, t0161, t0162, t0163, t0165, t0166, t0171, t0172, t0174, t0164, t0167, t0168]
+tasks: [t0144, t0149, t0145, t0150, t0147, t0148, t0151, t0146, t0158, t0152, t0155, t0154, t0153, t0156, t0157, t0159, t0160, t0161, t0162, t0163, t0165, t0166, t0171, t0172, t0174, t0164, t0167, t0168, t0182]
 ---
 # 局域网多设备受控端与双模外设桥技术规格
 
 ## 系统定位与架构边界
 
-本规格定义 `obot` 的「局域网外部 Agent 受控桥（`bridge` 构建变体）」技术架构：外部桌面 Agent（运行于 macOS 或 Windows，具备本机命令行调用与本地图像文件读取能力）作为唯一多模态决策大脑，通过同局域网明文 HTTP API 并发驱动 1～20+ 台 Android 11+ 手机；每台手机运行轻量级受控端 App（不内置离线语音识别模型、不承载端侧视觉大模型循环），并通过单块无麦克风 ESP32-S3 外设以 USB 有线或 BLE 无线方式执行全部物理指针触控动作。
+本规格定义 `obot` 的「局域网外部 Agent 受控桥」技术架构：外部桌面 Agent（运行于 macOS 或 Windows，具备本机命令行调用与本地图像文件读取能力）作为多模态决策大脑，通过同局域网明文 HTTP API 并发驱动 1～20+ 台 Android 11+ 手机；每台手机运行 standalone App 并以极简面板为受控首屏（bridge 构建变体已于 t0182 删除），通过单块 ESP32-S3 外设以 USB 有线或 BLE 无线方式执行全部物理指针触控动作。
 
 全局不变量保持不变：手机端严禁声明或申请 `canPerformGestures` 无障碍手势权限，外设严禁注册实体键盘 HID 描述符（`keyboard=false`），确保屏幕软键盘常驻正常弹出。
 
@@ -20,16 +20,13 @@ tasks: [t0144, t0149, t0145, t0150, t0147, t0148, t0151, t0146, t0158, t0152, t0
 - **多板近场 2.4GHz 射频抗干扰（`t0144`）**：固件将 BLE 发射功率收敛至近场防饱和档位以抑制多板并排时的邻道接收机阻塞，并在上电首次广播及断连重广播前按蓝牙 MAC 派生确定性毫秒级抖动退避，消除集体通电时的广播信道碰撞。
 - **USB CDC 有线控制与 BLE 双模自动热切换（`t0149`）**：固件在原生 USB 口同时暴露 `USBHID`（多点绝对触控 Digitizer + 分离滚轮 + Consumer 功能键）与 `USBCDC` 虚拟串口控制通道，共用 `protocol.h` 编号指令、`in_mode usb_abs` 路径保护、512 字节行长上限与 `reset` 急停中断；检测到有线 USB 挂载就绪时自动停止 BLE 广播并优先走 `usb_abs`，拔线时立即释放全部在途输入并恢复 BLE 主人重连/配对广播。Android 端实现 `UsbCdcTransport : HidTransport`，在 `USB_DEVICE_ATTACHED` 授权后免扫码、免蓝牙配对自动接管控制链路，拔线无缝回退 `BleBridgeSession`。
 
-### 2. Gradle 双构建变体（`bridge` vs `standalone`）与极简受控端
+### 2. Gradle 单构建变体（`standalone`）与极简受控端
 
-- **编译期物理隔离（`t0150`）**：`src/app` 划分 `bridge` 与 `standalone` 两个 Gradle Product Flavor，共享底层无障碍观察索引、四级免实体键盘文本输入路由、三路径指针执行器、BLE OTA、风险护栏、加密存储与开放 HTTP 服务：
-    - `standalone` 变体完整保留离线 `sherpa-onnx` JNI 与 `Paraformer` 模型资产、`RECORD_AUDIO` / `FOREGROUND_SERVICE_MICROPHONE` 权限、单聊 `MainActivity`、多 VLM 配置探测与 `LocalAgentRuntime` 端侧闭环，既有单测与门禁不回归；
-    - `bridge` 变体在打包期物理排除离线 ASR 模型资产与语音识别 JNI 动态库，Manifest 不声明 `RECORD_AUDIO` 与 `FOREGROUND_SERVICE_MICROPHONE` 权限，内置配套 4MB 通用无麦固件资产，输出轻量级受控 APK（支持环境变量/属性注入正式 Release 签名密钥）。
-- **一屏三步受控端首屏（`t0150`）**：`bridge` 变体启动进入专属单屏受控面板，不展示聊天输入框、端侧模型配置或唤醒词入口，仅呈现：
-    1. **设备身份与网络卡片**：大字号展示可编辑 `device_name`（及分组标签 `device_group`）、推荐局域网 `http://<IP>:<port>` 地址与屏幕常亮防息屏开关；
+- **单一构建变体（`t0182`）**：bridge 变体已删除，`src/app` 只保留 `standalone` 一个 Gradle Product Flavor，完整保留离线 `sherpa-onnx` JNI 与 `Paraformer` 模型资产、`RECORD_AUDIO` / `FOREGROUND_SERVICE_MICROPHONE` 权限、单聊 `MainActivity`、多 VLM 配置探测与 `LocalAgentRuntime` 端侧闭环，共享底层无障碍观察索引、四级免实体键盘文本输入路由、三路径指针执行器、BLE OTA、风险护栏、加密存储与开放 HTTP 服务；构建变体端点门禁随之删除，端点族不再因变体回 501。极简运行时模式（`t0177`）下任务/模型/唤醒词/语音路由仍回 501 `UNSUPPORTED_IN_MINIMAL_MODE`。
+- **一屏三步极简面板首屏（`t0150`，`t0182` 后归 standalone 极简模式）**：极简模式启动进入单屏受控面板，不展示聊天输入框、端侧模型配置或唤醒词入口，仅呈现：
+    1. **设备身份与网络卡片**：大字号展示可编辑 `device_name`（及分组标签 `device_group`，t0181 删除分组）、推荐局域网 `http://<IP>:<port>` 地址与屏幕常亮防息屏开关；
     2. **三项运行前置状态与一步修复**：无障碍看屏服务（开启/一键自愈）、后台保活（电池优化白名单与通知权限）、外设链路（显示 `USB 有线直连` 或已绑板尾号；未连时提供 App 内相机扫码解析板 MAC 并直接调用 `createBond()` 原地弹窗配对、按 RSSI 信号强度排序的尾号选板列表，以及内置固件一键蓝牙升级入口）；
     3. **控制开关与底线急停**：「局域网电脑控制」监听总开关、当前 `risk_guard_enabled` 状态指示与全局红色硬急停按钮。
-- **变体端点门禁（`t0150`）**：`bridge` 变体对依赖手机端大模型或离线语音识别的路由（`/v1/tasks*`、`/v1/vlm-profiles*`、`/v1/voice/listen`、`/v1/voice/transcript`、`/v1/wake-words*`）统一返回类型化 `501`（`UNSUPPORTED_IN_BRIDGE`），防止外部 Agent 误走端侧模型任务流。
 
 ### 3. 局域网零鉴权发现、设备身份与安全底线
 

@@ -41,6 +41,8 @@ def test_simulate_outputs_are_isomorphic():
     for device in py_devices + sh_devices:
         assert set(device) == EXPECTED_FIELDS
         assert device["discovery_source"] == "simulate"
+        # bridge 变体已删除（t0182），simulate 样本 edition 必须与真机恒定值一致。
+        assert device["edition"] == "standalone"
 
 
 def test_ps1_static_contract_without_pwsh(tmp_path):
@@ -48,6 +50,8 @@ def test_ps1_static_contract_without_pwsh(tmp_path):
     ps1 = ps1_path.read_text(encoding="utf-8")
     for token in ["HttpClient", "Simulate", "discovery_source", "device_id", "board_name", "/v1/health", "5353"]:
         assert token in ps1, token
+    assert 'edition = "standalone"' in ps1
+    assert 'edition = "bridge"' not in ps1
     assert "Import-Module" not in ps1
     assert "Invoke-WebRequest" not in ps1
     # 输出恒数组：禁止管道形式 ConvertTo-Json（单设备裸对象/零设备无输出），走 -InputObject 数组转换
@@ -112,12 +116,12 @@ def _health_handler(payload):
 MOCK_PAYLOADS = [
     {
         "ok": True, "service": "obot-open-api", "device_id": "mock-dev-001",
-        "device_name": "MEIZU20-0001", "device_group": "A", "edition": "bridge",
+        "device_name": "MEIZU20-0001", "device_group": "A", "edition": "standalone",
         "busy": False, "peripheral_link": "ble_gatt", "board_name": "AI Fei-5B1249",
     },
     {
         "ok": True, "service": "obot-open-api", "device_id": "mock-dev-002",
-        "device_name": "MEIZU20-0002", "device_group": "B", "edition": "bridge",
+        "device_name": "MEIZU20-0002", "device_group": "B", "edition": "standalone",
         "busy": True, "peripheral_link": "usb_cdc", "board_name": "AI Fei-5B1250",
     },
 ]

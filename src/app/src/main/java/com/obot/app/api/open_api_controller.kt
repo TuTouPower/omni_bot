@@ -76,7 +76,6 @@ internal class OpenApiController(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val idFactory: () -> String = { "api-" + UUID.randomUUID().toString() },
     private val auditLog: ApiAuditLog? = null,
-    private val edition: ApiEdition = ApiEdition.current(),
 ) {
     private val gate = ApiExecutionGate()
     private val lock = Any()
@@ -98,17 +97,14 @@ internal class OpenApiController(
         val segments = request.path.trim('/').split('/').filter { it.isNotEmpty() }
         if (segments.firstOrNull() != "v1") return ApiHttpResponse.error(404, "未知接口路径")
         val v1 = segments.drop(1)
-        if (edition == ApiEdition.BRIDGE && BridgeUnsupportedRoutes.matches(v1)) {
-            return unsupportedInBridge()
-        }
-        if (runtime.minimalModeEnabled() && BridgeUnsupportedRoutes.matches(v1)) {
+        if (runtime.minimalModeEnabled() && MinimalUnsupportedRoutes.matches(v1)) {
             return ApiHttpResponse.json(
                 501,
                 JSONObject()
                     .put("ok", false)
                     .put("error_code", "UNSUPPORTED_IN_MINIMAL_MODE")
                     .put("error", "极简模式下该接口不可用，请在设置中切换到全功能模式后重试。")
-                    .put("edition", edition.wireName),
+                    .put("edition", EDITION_STANDALONE),
             )
         }
         if (v1.isNotEmpty()) {
@@ -225,15 +221,6 @@ internal class OpenApiController(
         }
     }
 
-    private fun unsupportedInBridge(): ApiHttpResponse = ApiHttpResponse.json(
-        501,
-        JSONObject()
-            .put("ok", false)
-            .put("error_code", BridgeUnsupportedRoutes.ERROR_CODE)
-            .put("error", BridgeUnsupportedRoutes.MESSAGE)
-            .put("edition", edition.wireName),
-    )
-
     private fun health(): ApiHttpResponse {
         val device = runtime.deviceJson()
         val peripheral = runtime.peripheralJson()
@@ -246,7 +233,7 @@ internal class OpenApiController(
                 .put("device_id", device.optString(DEVICE_ID))
                 .put("device_name", device.optString(DEVICE_NAME))
                 .put("device_group", device.optString(DEVICE_GROUP))
-                .put("edition", edition.wireName)
+                .put("edition", EDITION_STANDALONE)
                 .put("peripheral_link", peripheral.optString("transport", LanDiscoveryTxt.LINK_NONE))
                 .put("peripheral_connected", peripheral.optBoolean("connected", false))
                 .put("peripheral_summary", peripheral.optString("link_summary")),
@@ -620,7 +607,6 @@ internal class OpenApiController(
             value
         }
         val voiceSourceMode = body.optionalString("voice_source_mode")?.let { raw ->
-            if (edition == ApiEdition.BRIDGE) throw ApiBadRequest("bridge 变体不支持 voice_source_mode")
             val parsed = runCatching { com.obot.app.agent.VoiceSourceMode.valueOf(raw.uppercase()) }.getOrNull()
                 ?: throw ApiBadRequest("voice_source_mode 仅支持 AUTO/PERIPHERAL/PHONE")
             parsed
@@ -1508,6 +1494,9 @@ internal class OpenApiController(
         const val DEVICE_NAME = "device_name"
         const val DEVICE_GROUP = "device_group"
         const val DEVICE_EDITION = "edition"
+
+        /** bridge 变体已删除（t0182），构建变体恒为 standalone。 */
+        const val EDITION_STANDALONE = "standalone"
 
         /**
          * 端点、许可方法、请求参数与成功状态的单一事实来源。

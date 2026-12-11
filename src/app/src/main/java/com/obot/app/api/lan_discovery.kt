@@ -39,7 +39,6 @@ internal object LanDiscoveryTxt {
     const val KEY_LINK = "link"
     const val KEY_PERIPHERAL = "peripheral"
     const val EDITION_STANDALONE = "standalone"
-    const val EDITION_BRIDGE = "bridge"
     const val PERIPHERAL_NONE = "none"
     const val LINK_USB_CDC = "usb_cdc"
     const val LINK_BLE_GATT = "ble_gatt"

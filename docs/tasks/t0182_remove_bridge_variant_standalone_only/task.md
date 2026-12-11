@@ -19,7 +19,7 @@
 
 - 不删除 `BridgeHomeActivity` 面板与极简运行时开关；极简模式保留的路由门禁归 t0180 第一批处理解封范围外条目。
 - 不处理必选前置（t0179）、可选权限能力（t0180 系列）与设备分组移除（t0181）的业务逻辑。
-- `.repo_template` 下镜像 skill 由模板同步承接，不在本 task 写权内。
+- `.repo_template` 下其余模板资产不动；`obot-api` 镜像 skill 因 `test_user_skill_contract` 的同步契约随用户侧 Skill 同步改动。
 
 ### 验收标准
 
@@ -29,12 +29,12 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：构建系统只存在 standalone 变体：无 bridge flavor 与 bridge 变体任务，`src/bridge` 与 `src/testBridge` 源集已删除，`test_cmd` 中 bridge 构建/测试/lint 任务全部移除且门禁命令可运行，`verify_apk_flavors.py` 只剩 standalone 校验口径。
-- [ ] AC-0002：`/v1/health` 回 `edition=standalone`；不存在 `UNSUPPORTED_IN_BRIDGE` 响应，`tasks`/`vlm-profiles`/`wake-words`/`voice/listen`/`voice/transcript` 不因变体被 501，极简模式开时该组路由仍按极简门禁语义回 501 的行为不变。
-- [ ] AC-0003：merged manifest 含 `RECORD_AUDIO` 与麦克风前台服务类型声明，清单中不存在对麦克风权限的物理移除叠加。
-- [ ] AC-0004：standalone 极简模式主页仍跳转 `BridgeHomeActivity` 面板（跳转不再依赖变体条件），全功能主页与极简面板双模式均可达。
-- [ ] AC-0005：APK 内置固件只含 standalone 合一固件，bridge 通用 4MB 固件资产与同步脚本 bridge 路径已删除，固件资产校验通过。
-- [ ] AC-0006：`README.md`、长期蓝图、指南与用户侧 Skill 及发现脚本中不再出现 bridge 变体运行契约描述，`find_devices` 三脚本 `--simulate` 契约自检通过。
+- [x] AC-0001：构建系统只存在 standalone 变体：无 bridge flavor 与 bridge 变体任务，`src/bridge` 与 `src/testBridge` 源集已删除，`test_cmd` 中 bridge 构建/测试/lint 任务全部移除且门禁命令可运行，`verify_apk_flavors.py` 只剩 standalone 校验口径。
+- [x] AC-0002：`/v1/health` 回 `edition=standalone`；不存在 `UNSUPPORTED_IN_BRIDGE` 响应，`tasks`/`vlm-profiles`/`wake-words`/`voice/listen`/`voice/transcript` 不因变体被 501，极简模式开时该组路由仍按极简门禁语义回 501 的行为不变。
+- [x] AC-0003：merged manifest 含 `RECORD_AUDIO` 与麦克风前台服务类型声明，清单中不存在对麦克风权限的物理移除叠加。
+- [x] AC-0004：standalone 极简模式主页仍跳转 `BridgeHomeActivity` 面板（跳转不再依赖变体条件），全功能主页与极简面板双模式均可达。
+- [x] AC-0005：APK 内置固件只含 standalone 合一固件，bridge 通用 4MB 固件资产与同步脚本 bridge 路径已删除，固件资产校验通过。
+- [x] AC-0006：`README.md`、长期蓝图、指南与用户侧 Skill 及发现脚本中不再出现 bridge 变体运行契约描述，`find_devices` 三脚本 `--simulate` 契约自检通过。
 
 ### 可测试性声明
 

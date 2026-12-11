@@ -27,7 +27,7 @@ internal data class ApiTaskResult(
 internal interface OpenApiRuntime {
     fun isExecutionBusy(): Boolean
 
-    /** 极简模式运行时开关（t0177）：开启时任务/语音路由按 bridge 语义收口。 */
+    /** 极简模式运行时开关（t0177）：开启时任务/语音等端侧自主路由回 501 不可用。 */
     fun minimalModeEnabled(): Boolean = false
 
     /** 同步抢占任务槽；返回 false 表示端侧已有本地任务或原子操作。 */
@@ -81,7 +81,7 @@ internal interface OpenApiRuntime {
     /** 可启动应用结构化列表；由实现按当前作用域模式追加 `DEV_TEST` 包名围栏。 */
     fun installedApps(query: String): List<Pair<String, String>>
 
-    /** 与端侧体检同源的就绪状态；`bridge` 变体标记端侧 VLM 不适用。 */
+    /** 与端侧体检同源的就绪状态。 */
     fun readinessJson(): JSONObject
 
     /** 最近审计记录（方法/路径/状态/来源/体积/耗时），不含请求体正文。 */
@@ -122,7 +122,7 @@ internal interface OpenApiRuntime {
     /** null 表示本机执行槽被占用。 */
     fun clearRuntimeLogs(): Boolean?
 
-    /** 最近一次语音转录（standalone 专用；bridge 路由在控制层前被 501 拦截）。 */
+    /** 最近一次语音转录。 */
     fun voiceTranscript(): ApiVoiceTranscript
 
     /** 触发一轮收音并在有界时间内等待识别终态。 */

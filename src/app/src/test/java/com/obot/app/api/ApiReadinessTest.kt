@@ -63,7 +63,7 @@ class ApiReadinessTest {
 
     @Test
     fun `standalone keeps vlm item as a real blocker`() {
-        val json = ApiReadiness.toJson(report(), ApiEdition.STANDALONE, vlmApplicable = true)
+        val json = ApiReadiness.toJson(report())
         assertTrue(json.getBoolean("vlm_applicable"))
         assertFalse(json.getBoolean("all_ready"))
         val items = json.getJSONArray("items")
@@ -73,17 +73,4 @@ class ApiReadinessTest {
         assertTrue(vlm.getBoolean("applicable"))
     }
 
-    @Test
-    fun `bridge marks vlm as not applicable instead of an error`() {
-        val json = ApiReadiness.toJson(report(), ApiEdition.BRIDGE, vlmApplicable = false)
-        assertFalse(json.getBoolean("vlm_applicable"))
-        val items = json.getJSONArray("items")
-        val vlm = (0 until items.length()).map { items.getJSONObject(it) }
-            .first { it.getString("id") == ApiReadiness.VLM_ITEM_ID }
-        assertTrue(vlm.getBoolean("ready"))
-        assertFalse(vlm.getBoolean("applicable"))
-        assertEquals(ApiReadiness.VLM_NOT_APPLICABLE_REASON, vlm.getString("reason"))
-        // 唯一异常被标记为不适用后整机就绪。
-        assertTrue(json.getBoolean("all_ready"))
-    }
 }

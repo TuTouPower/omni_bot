@@ -2,7 +2,7 @@
 """拉取并校验 t0119 内置离线 Paraformer 模型与 sherpa-onnx Android 运行库。
 
 模型与 JNI 二进制不进入 Git；脚本按固定 URL + SHA-256 拉取到 local/ 缓存，
-再复制到 standalone 变体源集的 assets/ 与 jniLibs/ 目录（bridge 变体不打包）。`--check` 只校验目标文件。
+再复制到 standalone 源集的 assets/ 与 jniLibs/ 目录。`--check` 只校验目标文件。
 自 t0176 起模型本体备齐到 standalone/modelsrc（不随 APK 打包，仅作 Release 上传源与本地备料），运行时按固定 URL+SHA 动态下载；tokens 仍备齐到 assets 随包。
 """
 from __future__ import annotations

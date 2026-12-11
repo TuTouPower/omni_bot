@@ -259,9 +259,8 @@ class MainActivity : AppCompatActivity() {
         EdgeCapsuleOverlayController.setMainActivityVisible(true)
     }
 
-    /** t0177：极简模式下主页入口一律重定向极简面板（仅 standalone 构建；bridge 恒极简走其清单入口）。 */
+    /** t0177：极简模式下主页入口一律重定向极简面板。 */
     private fun redirectToMinimalHomeIfNeeded(): Boolean {
-        if (com.obot.app.BuildConfig.EDITION != "standalone") return false
         if (!runCatching { agentStore.loadConfig().minimalMode }.getOrDefault(false)) return false
         startActivity(Intent(this, BridgeHomeActivity::class.java).apply { putExtras(intent) })
         finish()
