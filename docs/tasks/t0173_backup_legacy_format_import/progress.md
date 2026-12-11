@@ -4,9 +4,9 @@ slug: "backup_legacy_format_import"
 title: "备份导入拒绝旧 aiou 格式串（改名后格式不兼容）"
 kind: "bug"
 created_at: "2026-12-11T18:42:12+08:00"
-status: "draft"
+status: "dropped"
 delivery_mode: ""
-resolution: ""
+resolution: "obsolete"
 branch: ""
 worktree: ""
 review_level: ""
@@ -16,7 +16,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
-note: "t0171 真机补验发现：旧包导出 aiou-agent-backup-v1，新包导入要求 obot-agent-backup-v1，跨改名迁移备份不可导入"
+note: "t0171 真机补验发现：旧包导出 aiou-agent-backup-v1，新包导入要求 obot-agent-backup-v1，跨改名迁移备份不可导入; dropped(obsolete): 用户 2026-12-11 裁定零兼容：旧 aiou 格式备份不支持即设计决定，不做旧格式兼容修复；根因已记入本条草稿与 t0171 evidence，收口"
 ---
 
 # Task 进展
@@ -29,7 +29,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-11T19:09:01+08:00 | dropped (obsolete): 用户 2026-12-11 裁定零兼容：旧 aiou 格式备份不支持即设计决定，不做旧格式兼容修复；根因已记入本条草稿与 t0171 evidence，收口
 
 ## Review 处置
 
