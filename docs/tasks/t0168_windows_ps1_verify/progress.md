@@ -4,12 +4,12 @@ slug: "windows_ps1_verify"
 title: "PowerShell 5.1/7+ 双版本原生发现脚本实跑补验"
 kind: "entry"
 created_at: "2026-12-11T01:40:44+08:00"
-status: "draft"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "single"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
@@ -29,7 +29,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-11T22:43:42+08:00 | promoted: draft -> todo (review_level=single)
 
 ## Review 处置
 
