@@ -28,11 +28,11 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：standalone debug APK 内无 `assets/asr/model.int8.onnx` 条目且 APK 文件 ≤60MB；`tokens.txt` 与四份 sherpa/onnx JNI 库仍在包内。
-- [ ] AC-0002：未下载且无包内资产时模型状态 `ready=false` 且详情明确未下载；收音引擎走「模型未下载」明确错误而非静默空转录；已有包内资产的旧路径（asset fallback）仍可就绪。
-- [ ] AC-0003：下载路径单测覆盖：成功落盘后 SHA 与常量一致、校验不符拒绝且不留正式文件、已就绪短路不重复下载、进度回调递增。
-- [ ] [deploy] AC-0004：真机新装本包（无模型）后设置页可下载至就绪（落盘文件 SHA 与常量一致、`status ready=true`、重启 App 后仍就绪）；该状态下手动收音转录结果如实记录（为空则归 t0175，不冒充通过）。
-- [ ] AC-0005：`:app:testStandaloneDebugUnitTest` 与 `:testapp:testDebugUnitTest` 全绿，bridge 变体结构门禁（`verify_apk_flavors.py`）不变。
+- [x] AC-0001：standalone debug APK 内无 `assets/asr/model.int8.onnx` 条目且 APK 文件 ≤60MB；`tokens.txt` 与四份 sherpa/onnx JNI 库仍在包内。
+- [x] AC-0002：未下载且无包内资产时模型状态 `ready=false` 且详情明确未下载；收音引擎走「模型未下载」明确错误而非静默空转录；已有包内资产的旧路径（asset fallback）仍可就绪。
+- [x] AC-0003：下载路径单测覆盖：成功落盘后 SHA 与常量一致、校验不符拒绝且不留正式文件、已就绪短路不重复下载、进度回调递增。
+- [x] [deploy] AC-0004：真机新装本包（无模型）后设置页可下载至就绪（落盘文件 SHA 与常量一致、`status ready=true`、重启 App 后仍就绪）；该状态下手动收音转录结果如实记录（为空则归 t0175，不冒充通过）。
+- [x] AC-0005：`:app:testStandaloneDebugUnitTest` 与 `:testapp:testDebugUnitTest` 全绿，bridge 变体结构门禁（`verify_apk_flavors.py`）不变。
 
 ### 可测试性声明
 

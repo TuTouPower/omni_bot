@@ -3,6 +3,7 @@
 
 模型与 JNI 二进制不进入 Git；脚本按固定 URL + SHA-256 拉取到 local/ 缓存，
 再复制到 standalone 变体源集的 assets/ 与 jniLibs/ 目录（bridge 变体不打包）。`--check` 只校验目标文件。
+自 t0176 起模型本体备齐到 standalone/modelsrc（不随 APK 打包，仅作 Release 上传源与本地备料），运行时按固定 URL+SHA 动态下载；tokens 仍备齐到 assets 随包。
 """
 from __future__ import annotations
 
@@ -40,6 +41,8 @@ ANDROID_SO_FILES = (
 )
 
 ASSETS_DIR = ROOT / "src" / "app" / "src" / "standalone" / "assets" / "asr"
+# t0176：模型本体只作 Release 上传源与本地备料，不再打进 APK（运行时动态下载）；tokens 仍随包。
+MODEL_DEST = ROOT / "src" / "app" / "src" / "standalone" / "modelsrc" / "asr" / "model.int8.onnx"
 JNI_DIR = ROOT / "src" / "app" / "src" / "standalone" / "jniLibs" / "arm64-v8a"
 
 
@@ -96,14 +99,14 @@ def install_model(model_tar: Path) -> None:
         _extract_member(
             archive,
             lambda name: name.endswith("/model.int8.onnx"),
-            ASSETS_DIR / "model.int8.onnx",
+            MODEL_DEST,
         )
         _extract_member(
             archive,
             lambda name: name.endswith("/tokens.txt"),
             ASSETS_DIR / "tokens.txt",
         )
-    verify_sha256(ASSETS_DIR / "model.int8.onnx", MODEL_FILE_SHA256, "离线模型")
+    verify_sha256(MODEL_DEST, MODEL_FILE_SHA256, "离线模型")
     verify_sha256(ASSETS_DIR / "tokens.txt", TOKENS_FILE_SHA256, "tokens.txt")
 
 
@@ -122,7 +125,7 @@ def install_android_libs(android_tar: Path) -> None:
 
 def check_destination() -> int:
     try:
-        verify_sha256(ASSETS_DIR / "model.int8.onnx", MODEL_FILE_SHA256, "离线模型")
+        verify_sha256(MODEL_DEST, MODEL_FILE_SHA256, "离线模型")
         verify_sha256(ASSETS_DIR / "tokens.txt", TOKENS_FILE_SHA256, "tokens.txt")
         for name in ANDROID_SO_FILES:
             if not (JNI_DIR / name).is_file():

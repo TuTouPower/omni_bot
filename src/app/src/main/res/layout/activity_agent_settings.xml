@@ -290,6 +290,37 @@
                     android:text="唤醒词保存在 ESP32 外设板载闪存中，断电重启后依然生效。"
                     android:textColor="@color/text_muted"
                     android:textSize="12sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="18dp"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:text="离线语音识别模型"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvAsrModelStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:text="离线语音模型状态：检查中…"
+                    android:textColor="@color/text_muted"
+                    android:textSize="13sp" />
+
+                <Button
+                    android:id="@+id/btnDownloadAsrModel"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginStart="12dp"
+                    android:layout_marginEnd="12dp"
+                    android:text="下载离线语音模型（约82MB）" />
             </LinearLayout>
         </ScrollView>
     </LinearLayout>

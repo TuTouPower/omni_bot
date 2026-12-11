@@ -42,5 +42,6 @@ docs/tasks_index.json
 # t0150: 双变体资产分别归属各自源集，均不入库
 /src/app/src/standalone/jniLibs/
 /src/app/src/standalone/assets/asr/
+/src/app/src/standalone/modelsrc/
 /src/app/src/standalone/assets/firmware/
 /src/app/src/bridge/assets/firmware/

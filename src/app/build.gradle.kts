@@ -42,6 +42,10 @@ android {
         noCompress += "bin"
     }
 
+
+
+
+
     /**
      * 正式签名仅从环境变量或 `local.properties` 注入，密钥永不入库。
      * 四项缺任意一项即保持未签名 Release 产出，并打印明确的注入方式。
@@ -133,6 +137,7 @@ androidComponents {
         if (variant.productFlavors.any { (_, flavorName) -> flavorName == "bridge" }) {
             variant.packaging.dex.useLegacyPackaging.set(true)
         }
+
     }
 }
 
@@ -162,13 +167,14 @@ val asrJniFiles = listOf(
 )
 tasks.register("verifyAsrAssets") {
     doLast {
-        val missingAssets = listOf("model.int8.onnx", "tokens.txt")
+        // t0176 起模型不随包（运行时下载），构建期只校验仍内置的 tokens 与 JNI。
+        val missingAssets = listOf("tokens.txt")
             .map { standaloneAsrDir.file(it).asFile }
             .filterNot { it.isFile }
         val missingJni = asrJniFiles.map { standaloneJniDir.file(it).asFile }.filterNot { it.isFile }
         if (missingAssets.isNotEmpty() || missingJni.isNotEmpty()) {
             throw GradleException(
-                "缺少 standalone 内置离线语音模型资产或 JNI 库：" +
+                "缺少 standalone 内置 tokens 资产或 JNI 库：" +
                     (missingAssets.map { it.path } + missingJni.map { it.path }).joinToString() +
                     "；请先运行 python3 scripts/fetch_asr_models.py",
             )
@@ -264,6 +270,30 @@ tasks.matching {
 tasks.matching { it.name == "packageStandaloneDebug" }.configureEach {
     finalizedBy(verifyStandaloneDebugArtifacts)
 }
+
+val verifyStandaloneReleaseArtifacts = registerApkArtifactsVerification(
+    "verifyStandaloneReleaseArtifacts",
+    "standaloneRelease",
+    "standalone",
+)
+tasks.matching { it.name == "packageStandaloneRelease" }.configureEach {
+    finalizedBy(verifyStandaloneReleaseArtifacts)
+}
+
+// t0176：模型不进包的强制层——合并产物中删除模型文件（fetch 落点 modelsrc 为第一层，产物门禁为第三层），
+// 残留/软链进 assets 的模型文件也不能进 APK；bridge 无此文件、无操作。
+tasks.matching { it.name == "mergeStandaloneDebugAssets" || it.name == "mergeStandaloneReleaseAssets" }
+    .configureEach {
+        doLast {
+            val variantDir = name.removePrefix("merge").removeSuffix("Assets")
+                .replaceFirstChar { it.lowercase() }
+            val modelFile = layout.buildDirectory
+                .file("intermediates/assets/$variantDir/$name/asr/model.int8.onnx").get().asFile
+            if (modelFile.exists()) {
+                modelFile.delete()
+            }
+        }
+    }
 
 tasks.matching { it.name == "packageBridgeDebug" }.configureEach {
     dependsOn("verifyBridgeBundledFirmware")

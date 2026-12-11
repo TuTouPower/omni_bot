@@ -43,6 +43,7 @@ def test_download_reuses_verified_cache_without_network(tmp_path):
 def test_check_destination_reports_missing_assets(tmp_path, monkeypatch, capsys):
     module = load_script()
     monkeypatch.setattr(module, "ASSETS_DIR", tmp_path / "assets")
+    monkeypatch.setattr(module, "MODEL_DEST", tmp_path / "modelsrc" / "asr" / "model.int8.onnx")
     monkeypatch.setattr(module, "JNI_DIR", tmp_path / "jni")
     assert module.check_destination() == 2
     assert "检查失败" in capsys.readouterr().err
@@ -55,10 +56,11 @@ def test_check_destination_reports_missing_assets(tmp_path, monkeypatch, capsys)
 def test_install_model_from_real_cache(tmp_path, monkeypatch):
     module = load_script()
     monkeypatch.setattr(module, "ASSETS_DIR", tmp_path / "assets")
+    monkeypatch.setattr(module, "MODEL_DEST", tmp_path / "modelsrc" / "asr" / "model.int8.onnx")
     module.install_model(
         ROOT / "local" / "sherpa" / "sherpa-onnx-paraformer-zh-small-2024-03-09.tar.bz2"
     )
-    assert (tmp_path / "assets" / "model.int8.onnx").is_file()
+    assert (tmp_path / "modelsrc" / "asr" / "model.int8.onnx").is_file()
     assert (tmp_path / "assets" / "tokens.txt").is_file()
 
 
@@ -77,17 +79,19 @@ def test_install_model_from_fake_tar(tmp_path, monkeypatch):
     model = b"fake-model"
     tokens = b"fake-tokens"
     monkeypatch.setattr(module, "ASSETS_DIR", tmp_path / "assets")
+    monkeypatch.setattr(module, "MODEL_DEST", tmp_path / "modelsrc" / "asr" / "model.int8.onnx")
     monkeypatch.setattr(module, "MODEL_FILE_SHA256", hashlib.sha256(model).hexdigest())
     monkeypatch.setattr(module, "TOKENS_FILE_SHA256", hashlib.sha256(tokens).hexdigest())
     archive = _make_tar(tmp_path, {"pkg/model.int8.onnx": model, "pkg/tokens.txt": tokens})
     module.install_model(archive)
-    assert (tmp_path / "assets" / "model.int8.onnx").read_bytes() == model
+    assert (tmp_path / "modelsrc" / "asr" / "model.int8.onnx").read_bytes() == model
     assert (tmp_path / "assets" / "tokens.txt").read_bytes() == tokens
 
 
 def test_install_model_rejects_checksum_mismatch(tmp_path, monkeypatch):
     module = load_script()
     monkeypatch.setattr(module, "ASSETS_DIR", tmp_path / "assets")
+    monkeypatch.setattr(module, "MODEL_DEST", tmp_path / "modelsrc" / "asr" / "model.int8.onnx")
     monkeypatch.setattr(module, "MODEL_FILE_SHA256", "0" * 64)
     monkeypatch.setattr(module, "TOKENS_FILE_SHA256", "0" * 64)
     archive = _make_tar(

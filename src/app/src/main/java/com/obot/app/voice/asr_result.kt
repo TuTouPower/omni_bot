@@ -8,6 +8,8 @@ internal enum class AsrError {
     EMPTY_AUDIO,
     EMPTY_TEXT,
     CANCELLED,
+    MODEL_NOT_DOWNLOADED,
+    DOWNLOAD_FAILED,
 }
 
 internal sealed class AsrResult {

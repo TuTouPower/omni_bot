@@ -6,8 +6,8 @@
   内置 t0144 无麦 4MB 通用固件（清单 + 镜像，单槽上限 `0x1F0000`）；
   合并 Manifest 不含 `RECORD_AUDIO` 与 `FOREGROUND_SERVICE_MICROPHONE`，
   无障碍前台服务只声明 `specialUse`。
-- standalone：保留离线 ASR 模型与 JNI、16M 带麦固件，并保留麦克风权限与
-  `specialUse|microphone` 前台服务类型。
+- standalone：保留离线 ASR tokens 与 JNI（模型本体 t0176 起运行时下载、不打包）、
+  16M 带麦固件，并保留麦克风权限与 `specialUse|microphone` 前台服务类型。
 """
 from __future__ import annotations
 
@@ -45,10 +45,10 @@ STANDALONE_JNI_FILES = (
 )
 FIRMWARE_BIN = "assets/firmware/firmware.bin"
 FIRMWARE_MANIFEST = "assets/firmware/manifest.json"
-ASR_FILES = (
-    "assets/asr/model.int8.onnx",
+ASR_REQUIRED_FILES = (
     "assets/asr/tokens.txt",
 )
+ASR_MODEL_FILE = "assets/asr/model.int8.onnx"
 
 
 @dataclass
@@ -179,8 +179,14 @@ def evaluate_standalone(
     manifest_text: str,
 ) -> CheckReport:
     report = CheckReport("standalone", "")
-    missing_asr = [name for name in ASR_FILES if name not in entries]
-    report.add("保留离线 ASR 模型", not missing_asr, ", ".join(missing_asr))
+    missing_asr = [name for name in ASR_REQUIRED_FILES if name not in entries]
+    report.add("保留离线 ASR tokens", not missing_asr, ", ".join(missing_asr))
+    report.add(
+        "ASR 模型不打包（运行时下载）",
+        ASR_MODEL_FILE not in entries,
+        ASR_MODEL_FILE,
+    )
+    report.add("APK 体积 ≤60MiB", apk_size <= 60 * 1024 * 1024, f"{apk_size} bytes")
     missing_jni = [name for name in STANDALONE_JNI_FILES if name not in entries]
     report.add("保留 sherpa-onnx / onnxruntime JNI", not missing_jni, ", ".join(missing_jni))
     firmware_checks(report, entries, FLASH_16M_SLOT_BYTES)
