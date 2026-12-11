@@ -31,6 +31,13 @@ internal class AsrAssetException(
 internal interface AsrAssetProvider {
     fun ensureReady(): AsrModelAssets
     fun status(): AsrAssetStatus
+
+    /** 下载模型到私有目录并校验落盘；已就绪直接返回。进度为 0..100，未知为 -1。 */
+    fun downloadModel(onProgress: (Int) -> Unit = {}, isCancelled: () -> Boolean = { false }) {
+        if (!status().ready) {
+            throw AsrAssetException(AsrError.DOWNLOAD_FAILED, "当前资源提供者不支持模型下载")
+        }
+    }
 }
 
 internal interface OfflineRecognizerHandle {
@@ -42,33 +49,88 @@ internal fun interface OfflineRecognizerFactory {
     fun create(assets: AsrModelAssets): OfflineRecognizerHandle
 }
 
-/** 从 APK assets 解压并校验 Paraformer 模型到应用私有目录；同一资产版本只解压一次。 */
+/**
+ * Paraformer 模型提供：已下载（私有目录+marker）优先，包内资产仅作开发构建回退；
+ * 皆无时明确报未下载。tokens 仍随包并在缺失时从 assets 补齐。
+ */
 internal class ApkAsrAssetProvider(private val context: Context) : AsrAssetProvider {
+    private fun modelDir(): File = File(context.filesDir, "asr/$ASSET_VERSION").apply { mkdirs() }
+    private fun bundledAssetPresent(fileName: String): Boolean =
+        runCatching { context.assets.list(ASSET_DIR)?.contains(fileName) == true }.getOrDefault(false)
+
     override fun status(): AsrAssetStatus {
-        val names = runCatching { context.assets.list(ASSET_DIR)?.toSet().orEmpty() }.getOrDefault(emptySet())
-        val missing = listOf(MODEL_FILE, TOKENS_FILE).filterNot { it in names }
-        return if (missing.isEmpty()) {
+        val dir = modelDir()
+        val downloaded = File(dir, MODEL_FILE).isFile && File(dir, MARKER_FILE).isFile
+        val tokensReady = File(dir, TOKENS_FILE).isFile || bundledAssetPresent(TOKENS_FILE)
+        val modelReady = downloaded || bundledAssetPresent(MODEL_FILE)
+        return if (modelReady && tokensReady) {
             AsrAssetStatus(ready = true)
         } else {
             AsrAssetStatus(
                 ready = false,
-                detail = "内置离线语音模型资产缺失：${missing.joinToString { "$ASSET_DIR/$it" }}",
+                detail = "离线语音模型尚未下载（约82MB），请在设置中下载",
             )
         }
     }
 
-    override fun ensureReady(): AsrModelAssets {
-        val dir = File(context.filesDir, "asr/$ASSET_VERSION").apply { mkdirs() }
+    override fun ensureReady(): AsrModelAssets = synchronized(LOCK) {
+        val dir = modelDir()
         val model = File(dir, MODEL_FILE)
         val tokens = File(dir, TOKENS_FILE)
         val marker = File(dir, MARKER_FILE)
         if (model.isFile && tokens.isFile && marker.isFile) {
-            return AsrModelAssets(model, tokens)
+            return@synchronized AsrModelAssets(model, tokens)
+        }
+        if (!tokens.isFile) {
+            copyAsset(TOKENS_ASSET, tokens, tokensSha256)
+        }
+        if (model.isFile && marker.isFile) {
+            return@synchronized AsrModelAssets(model, tokens)
+        }
+        if (!bundledAssetPresent(MODEL_FILE)) {
+            throw AsrAssetException(
+                AsrError.MODEL_NOT_DOWNLOADED,
+                "离线语音模型尚未下载，请先在设置中下载（约82MB）",
+            )
         }
         copyAsset(MODEL_ASSET, model, modelSha256)
-        copyAsset(TOKENS_ASSET, tokens, tokensSha256)
         marker.writeText(ASSET_VERSION)
-        return AsrModelAssets(model, tokens)
+        AsrModelAssets(model, tokens)
+    }
+
+    override fun downloadModel(onProgress: (Int) -> Unit, isCancelled: () -> Boolean) {
+        synchronized(LOCK) {
+            val dir = modelDir()
+            val model = File(dir, MODEL_FILE)
+            val tokens = File(dir, TOKENS_FILE)
+            val marker = File(dir, MARKER_FILE)
+            if (model.isFile && marker.isFile) {
+                if (!tokens.isFile) copyAsset(TOKENS_ASSET, tokens, tokensSha256)
+                onProgress(100)
+                return@synchronized
+            }
+            if (!tokens.isFile) {
+                copyAsset(TOKENS_ASSET, tokens, tokensSha256)
+            }
+            val part = File(dir, "$MODEL_FILE.part")
+            AsrModelDownloader().downloadToPart(
+                url = MODEL_DOWNLOAD_URL,
+                partFile = part,
+                expectedSha256 = modelSha256,
+                expectedBytes = MODEL_BYTES,
+                onProgress = onProgress,
+                isCancelled = isCancelled,
+            )
+            if (model.exists() && !model.delete()) {
+                part.delete()
+                throw AsrAssetException(AsrError.DOWNLOAD_FAILED, "无法替换旧离线语音模型")
+            }
+            if (!part.renameTo(model)) {
+                part.delete()
+                throw AsrAssetException(AsrError.DOWNLOAD_FAILED, "无法落盘下载离线语音模型")
+            }
+            marker.writeText(ASSET_VERSION)
+        }
     }
 
     private fun copyAsset(assetName: String, target: File, expectedSha256: String) {
@@ -121,6 +183,11 @@ internal class ApkAsrAssetProvider(private val context: Context) : AsrAssetProvi
         const val MARKER_FILE = ".ready"
         const val modelSha256 = "3ef6c19369b912f7caf3cef8e545c5ccd1a33d9d7ec792a46668dc41c4b229ec"
         const val tokensSha256 = "4b2d964e18b9cf139b473003b6698fb2ed9a2a5ec55b93daa677b28f578897aa"
+        const val MODEL_DOWNLOAD_URL =
+            "https://github.com/TuTouPower/obot/releases/download/" +
+                "asr-model-paraformer-zh-small-2024-03-09-v1/model.int8.onnx"
+        const val MODEL_BYTES = 81_828_675L
+        private val LOCK = Any()
     }
 }
 

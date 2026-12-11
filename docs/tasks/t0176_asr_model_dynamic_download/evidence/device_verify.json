@@ -1,0 +1,24 @@
+{
+  "task": "t0176",
+  "verified_at": "2026-12-11T21:30:00+08:00",
+  "package": {
+    "standalone_apk_bytes": 50526616,
+    "before_bytes": 132338760,
+    "model_entry_in_apk": false,
+    "tokens_entry_in_apk": true,
+    "jni_libs_in_apk": 4,
+    "structure_gate": "scripts/verify_apk_flavors.py standalone 通过（ASR 模型不打包断言 + tokens/JNI 保留）"
+  },
+  "hosting": "GitHub Release asr-model-paraformer-zh-small-2024-03-09-v1 资产 model.int8.onnx（81828675 bytes，公开直链 302 可达），app 内常量锁定 URL 与 SHA-256=3ef6c19369b912f7caf3cef8e545c5ccd1a33d9d7ec792a46668dc41c4b229ec",
+  "ac0004_device_download": {
+    "fresh_state": "新装本包后 run-as 删除 files/asr（模拟全新安装；配置与口令不受影响），设置页状态：'离线语音模型尚未下载（约82MB），请在设置中下载'，按钮可用",
+    "download": "点「下载离线语音模型（约82MB）」后 10 秒级轮询窗内状态变为 '离线语音识别模型：已就绪'",
+    "ondisk": "files/asr/paraformer-zh-small-int8-2024-03-09-v1/: model.int8.onnx 81828675 bytes、tokens.txt 75352 bytes、.ready 标记；设备侧 sha256sum = 3ef6c19369b912f7caf3cef8e545c5ccd1a33d9d7ec792a46668dc41c4b229ec 与常量一致",
+    "persistence": "强停重启 App 后唤醒词页状态仍 '已就绪'，文件在位",
+    "listen_after_ready": "模型就绪后一次手动收音仍 timed_out 空转录（与 t0175 既有症状一致）——证明空转录根因不在模型缺失，归 t0175 继续排查；本条 AC-0004 只判下载就绪口径"
+  },
+  "tests": {
+    "unit_new": "AsrModelDownloaderTest（成功/校验失败/404/取消四例）+ AsrAssetProviderDownloadTest（已下载短路）全绿",
+    "suites": ":app:testStandaloneDebugUnitTest 全量 BUILD SUCCESSFUL；:testapp:testDebugUnitTest 全绿；pytest tests/unit/test_verify_apk_flavors.py + test_asr_model_fetch.py 14 passed, 1 skipped"
+  }
+}

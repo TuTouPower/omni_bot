@@ -1,0 +1,16 @@
+{
+  "tid": "t0176",
+  "attempt": 1,
+  "execution_id": "d06c977454e441ba81140166ac0c4b7d",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0176_asr_model_dynamic_download",
+  "base_sha": "02451025df49f276be93136f0153aa4954dab20d",
+  "spec_source_sha": "02451025df49f276be93136f0153aa4954dab20d",
+  "tests": "`:app:testStandaloneDebugUnitTest` 全量绿（843 tests，含新增 AsrModelDownloaderTest 6 例与 AsrAssetProviderDownloadTest 3 例）；`pytest tests/unit/test_verify_apk_flavors.py tests/unit/test_asr_model_fetch.py` 14 passed、1 skipped；debug/release 两变体 assemble 成功且产物门禁通过（debug 48MiB、release 47.8MB，均无模型条目）。",
+  "blackbox": "真机见 [`evidence/device_verify.json`](evidence/device_verify.json)（全新状态下载至就绪、落盘 SHA 与常量一致、重启仍就绪；就绪后收音仍空归 t0175）。",
+  "review": "full 双轴三轮——R1 双 FAIL（重要项：排除无强制、下载无上限、真 provider 未下载分支无测）→ 修复 → R2 双 PASS（各新 minor 1 条）→ R3 双 PASS 零新发现，指纹 `7ced745d22c2acf7`。",
+  "review_scope": "7ced745d22c2acf7",
+  "follow_up_tasks": [],
+  "findings": []
+}

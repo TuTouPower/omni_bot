@@ -57,6 +57,7 @@ import com.obot.app.executor.BlePointerPolicy
 import com.obot.app.executor.BlePointerPreferenceStore
 import com.obot.app.executor.SharedPrefsBlePointerPreferenceStore
 import com.obot.app.service.ObotAccessibilityService
+import com.obot.app.voice.ApkAsrAssetProvider
 import com.obot.app.voice.VoiceRoutingPolicy
 import com.obot.app.service.AutoRecoveryPreferences
 import com.obot.app.service.SeamlessRecoveryCoordinator
@@ -130,6 +131,7 @@ class AgentSettingsActivity : AppCompatActivity() {
     private var historyCount: Int = 0
     private var activeSheet: SettingsSheetKind? = null
     private var inWakeWordsSubpage = false
+    private val asrDownloadCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
     private var ttsProbe: TtsHealthProbe? = null
     private var pendingConnectAction: (() -> Unit)? = null
     private var editingVlmProfileId: String? = null
@@ -256,6 +258,37 @@ class AgentSettingsActivity : AppCompatActivity() {
 
         val btnBack = findViewById<ImageButton>(R.id.btnSettingsBack)
         val btnWakeBack = findViewById<ImageButton>(R.id.btnWakeWordsBack)
+        val tvAsrModelStatus = findViewById<TextView>(R.id.tvAsrModelStatus)
+        val btnDownloadAsrModel = findViewById<Button>(R.id.btnDownloadAsrModel)
+        btnDownloadAsrModel.setOnClickListener {
+            val provider = ApkAsrAssetProvider(applicationContext)
+            btnDownloadAsrModel.isEnabled = false
+            asrDownloadCancelled.set(false)
+            lifecycleScope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        provider.downloadModel(
+                            onProgress = { percent ->
+                                lifecycleScope.launch {
+                                    tvAsrModelStatus.text = if (percent >= 0) {
+                                        "离线语音识别模型下载中：$percent%"
+                                    } else {
+                                        "离线语音识别模型下载中…"
+                                    }
+                                }
+                            },
+                            isCancelled = { asrDownloadCancelled.get() },
+                        )
+                    }
+                    refreshAsrModelStatus(tvAsrModelStatus, btnDownloadAsrModel, provider)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    tvAsrModelStatus.text = "离线语音模型下载失败：${error.message ?: error.javaClass.simpleName}"
+                    btnDownloadAsrModel.isEnabled = true
+                }
+            }
+        }
         val btnThemeSystem = findViewById<TextView>(R.id.btnThemeSystem)
         val btnThemeLight = findViewById<TextView>(R.id.btnThemeLight)
         val btnThemeDark = findViewById<TextView>(R.id.btnThemeDark)
@@ -865,6 +898,7 @@ class AgentSettingsActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        asrDownloadCancelled.set(true)
         if (bondReceiverRegistered) {
             runCatching { unregisterReceiver(bondStateReceiver) }
             bondReceiverRegistered = false
@@ -1727,14 +1761,31 @@ class AgentSettingsActivity : AppCompatActivity() {
         }
     }
 
+    private fun refreshAsrModelStatus(statusView: TextView, button: Button, provider: ApkAsrAssetProvider) {
+        val status = provider.status()
+        statusView.text = if (status.ready) {
+            "离线语音识别模型：已就绪"
+        } else {
+            status.detail ?: "离线语音识别模型未就绪"
+        }
+        button.isEnabled = !status.ready
+        button.text = if (status.ready) "离线语音模型已就绪" else "下载离线语音模型（约82MB）"
+    }
+
     internal fun openWakeWordsSubpage() {
         closeSheet()
         inWakeWordsSubpage = true
         findViewById<View>(R.id.llSettingsMainView).visibility = View.GONE
         findViewById<View>(R.id.llWakeWordsView).visibility = View.VISIBLE
+        refreshAsrModelStatus(
+            findViewById(R.id.tvAsrModelStatus),
+            findViewById(R.id.btnDownloadAsrModel),
+            ApkAsrAssetProvider(applicationContext),
+        )
     }
 
     internal fun closeWakeWordsSubpage() {
+        asrDownloadCancelled.set(true)
         inWakeWordsSubpage = false
         findViewById<View>(R.id.llWakeWordsView).visibility = View.GONE
         findViewById<View>(R.id.llSettingsMainView).visibility = View.VISIBLE

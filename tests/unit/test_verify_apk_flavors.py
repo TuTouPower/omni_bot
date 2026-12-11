@@ -158,7 +158,7 @@ def test_bridge_rejects_firmware_over_4m_slot_or_hash_mismatch():
 def test_standalone_requires_asr_jni_mic_permissions_and_microphone_service_type():
     module = load_script()
     entries, _ = firmware_entries()
-    for name in module.ASR_FILES + module.STANDALONE_JNI_FILES:
+    for name in module.ASR_REQUIRED_FILES + module.STANDALONE_JNI_FILES:
         entries[name] = b"x"
     xml = manifest_xml(
         [
@@ -169,6 +169,16 @@ def test_standalone_requires_asr_jni_mic_permissions_and_microphone_service_type
     )
     report = module.evaluate_standalone(entries, 60 * 1024 * 1024, xml)
     assert report.ok, report.failures
+
+    with_model = dict(entries)
+    with_model[module.ASR_MODEL_FILE] = b"x"
+    bundled = module.evaluate_standalone(with_model, 60 * 1024 * 1024, xml)
+    assert not bundled.ok
+    assert any("模型不打包" in line for line in bundled.failures)
+
+    oversize = module.evaluate_standalone(entries, 61 * 1024 * 1024, xml)
+    assert not oversize.ok
+    assert any("体积" in line for line in oversize.failures)
 
     missing = module.evaluate_standalone(firmware_entries()[0], 60 * 1024 * 1024, xml)
     assert any("离线 ASR" in line for line in missing.failures)
