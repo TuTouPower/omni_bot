@@ -4,9 +4,9 @@ slug: "external_rename_obot"
 title: "GitHub 仓库与本地目录改名 obot"
 kind: "entry"
 created_at: "2026-12-11T02:30:00+08:00"
-status: "draft"
+status: "dropped"
 delivery_mode: ""
-resolution: ""
+resolution: "obsolete"
 branch: ""
 worktree: ""
 review_level: ""
@@ -16,7 +16,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
-note: ""
+note: "dropped(obsolete): 用户 2026-12-11 确认外部改名已完成：origin 已为 TuTouPower/obot.git，本地目录已为 ~/kar/code/obot，旧目录 omni_bot 不存在，本条 (1)(2) 无剩余实施内容"
 ---
 
 # Task 进展
@@ -30,6 +30,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
 - 2026-12-11T02:27:16+08:00 | promoted: draft -> todo (review_level=single)
+- 2026-12-11T18:30:41+08:00 | dropped (obsolete): 用户 2026-12-11 确认外部改名已完成：origin 已为 TuTouPower/obot.git，本地目录已为 ~/kar/code/obot，旧目录 omni_bot 不存在，本条 (1)(2) 无剩余实施内容
 
 ## Review 处置
 
