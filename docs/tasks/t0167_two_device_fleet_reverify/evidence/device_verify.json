@@ -1,0 +1,19 @@
+{
+  "task": "t0167",
+  "verified_at": "2026-12-11T20:50:00+08:00",
+  "devices": {
+    "meizu": {"model": "MEIZU 20", "device_name": "MEIZU20-23B8", "device_id": "94a787a2816d0b8eea0fc59bfcf823b8", "base_url": "http://192.168.31.78:8765", "edition": "standalone"},
+    "redmi": {"model": "21121119SC (selene)", "device_name": "21121119SC-7188", "device_id": "5a6e10b7c5ff473100d885cd24fa7188", "base_url": "http://192.168.31.80:8765", "edition": "standalone", "adb": "192.168.31.80:42775 wireless (paired 2026-12-11)"}
+  },
+  "ac0001_discovery": {
+    "sh": "find_devices.sh 一次列齐 2 台：21121119SC-7188 与 MEIZU20-23B8，字段 device_id/base_url/edition/discovery_source=probe 逐台可区分，device_group 空串、board_name 空串（当时快照 peripheral_link 未报板名，如实为空）",
+    "py": "find_devices.py 同口径复跑列齐同样 2 台（device_name/device_id 一致）"
+  },
+  "ac0002_directed_batch": {
+    "install_prep": "红米测试应用经无线调试安装时触发 HyperOS USB 安装确认（倒计时弹窗），点「继续安装」后装成；定向 launch 触发 HyperOS 安全中心确认（'欧宝想要打开欧宝测试，是否允许？'），点「始终允许」后放行",
+    "first_attempt": "batch launch 触发安全中心确认页时 expect_package 不匹配中止（EXPECT_PACKAGE_MISMATCH），确认放行后应用已进入测试首页",
+    "clean_batch": {"http": 200, "ok": true, "completed_steps": 2, "steps": "launch com.obot.testapp + wait 900ms, expect_package=com.obot.testapp"},
+    "redmi_after": "observation foreground_package=com.obot.testapp；dumpsys topResumed=TestHomeActivity",
+    "meizu_untouched": "魅族 dumpsys topResumedActivity 前后逐字一致（117116306 com.obot.testapp/.TestHomeActivity t6602），health busy 前后 false；红米 busy 动作后 false"
+  }
+}
