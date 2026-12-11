@@ -1208,6 +1208,23 @@
                     android:textSize="13.5sp" />
 
                 <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:text="极简模式（默认开启）"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <Switch
+                    android:id="@+id/swMinimalMode"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:text="仅保留受控端能力（关闭端侧任务与语音路由）"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13.5sp" />
+
+                <TextView
                     android:id="@+id/tvRiskGuardHint"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

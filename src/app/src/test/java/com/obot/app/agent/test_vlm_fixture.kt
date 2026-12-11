@@ -16,6 +16,7 @@ internal fun testAgentConfig(
     maxHistory: Int = AgentConfig.DEFAULT_MAX_HISTORY,
     historyMaxAgeDays: Int = AgentConfig.DEFAULT_HISTORY_MAX_AGE_DAYS,
     runtimeLogQuotaMb: Int = AgentConfig.DEFAULT_RUNTIME_LOG_QUOTA_MB,
+    minimalMode: Boolean = false,
 ): AgentConfig = AgentConfig(
     hidToken = hidToken,
     scopeMode = scopeMode,
@@ -28,6 +29,7 @@ internal fun testAgentConfig(
     maxHistory = maxHistory,
     historyMaxAgeDays = historyMaxAgeDays,
     runtimeLogQuotaMb = runtimeLogQuotaMb,
+    minimalMode = minimalMode,
 ).withVlm(vlmBaseUrl, vlmApiKey, vlmModel)
 
 internal fun AgentConfig.withVlm(

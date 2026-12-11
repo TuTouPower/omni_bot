@@ -40,6 +40,8 @@ class ApiFullSurfaceTest {
     private class SurfaceRuntime : OpenApiRuntime {
         private val SUPPORTED_UPLOAD_MIMES = setOf("image/jpeg", "image/png", "image/webp", "video/mp4")
         var busy = false
+        var minimalMode = false
+        override fun minimalModeEnabled(): Boolean = minimalMode
         var config = testAgentConfig().copy(apiEnabled = true, apiPort = 8765)
         var screenshot: ApiScreenshot = ApiScreenshot.Jpeg(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 1), 1080, 2400)
         var lastShotShortSide = -1
@@ -1244,6 +1246,28 @@ class ApiFullSurfaceTest {
             assertEquals("$method $path", 501, blocked.status)
             assertEquals("UNSUPPORTED_IN_BRIDGE", json(blocked).getString("error_code"))
         }
+    }
+
+    @Test
+    fun `minimal mode blocks tasks and voice routes but keeps health`() {
+        val runtime = SurfaceRuntime()
+        runtime.minimalMode = true
+        val standalone = controller(runtime)
+        listOf(
+            "POST" to "/v1/tasks",
+            "POST" to "/v1/voice/listen",
+            "GET" to "/v1/voice/transcript",
+            "GET" to "/v1/wake-words",
+            "GET" to "/v1/vlm-profiles",
+        ).forEach { (method, path) ->
+            val blocked = standalone.handle(request(method, path))
+            assertEquals("$method $path", 501, blocked.status)
+            assertEquals("UNSUPPORTED_IN_MINIMAL_MODE", json(blocked).getString("error_code"))
+        }
+        assertEquals(200, standalone.handle(request("GET", "/v1/health")).status)
+        assertEquals(200, standalone.handle(request("GET", "/v1/observation")).status)
+        runtime.minimalMode = false
+        assertEquals(200, standalone.handle(request("GET", "/v1/voice/transcript")).status)
     }
 
     @Test

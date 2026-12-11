@@ -1,6 +1,8 @@
 package com.obot.app.agent
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,6 +57,18 @@ class LocalAgentConfigTest {
             VoiceSourceMode.PHONE,
             AgentState.decode(phoneState.encode()).config.voiceSourceMode,
         )
+    }
+
+    @Test
+    fun `minimalMode defaults on for fresh config and off for legacy state`() {
+        assertTrue(AgentConfig().minimalMode)
+        val base = testAgentConfig(vlmBaseUrl = "https://api.example.com", vlmApiKey = "k", vlmModel = "m")
+        val onState = AgentState(config = base.copy(minimalMode = true))
+        assertTrue(AgentState.decode(onState.encode()).config.minimalMode)
+        val offState = AgentState(config = base.copy(minimalMode = false))
+        assertFalse(AgentState.decode(offState.encode()).config.minimalMode)
+        val legacyRoot = JSONObject(onState.encode()).apply { getJSONObject("config").remove("minimal_mode") }
+        assertFalse(AgentState.decode(legacyRoot.toString()).config.minimalMode)
     }
 
     @Test

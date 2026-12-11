@@ -44,6 +44,8 @@ internal data class AgentConfig(
     val deviceId: String = "",
     val deviceName: String = "",
     val deviceGroup: String = "",
+    /** 极简模式：新建安装默认开启；存量配置缺字段时解码为 false（见 AgentState.decode）。 */
+    val minimalMode: Boolean = true,
 ) {
     fun isStandaloneReady(): Boolean = validationError() == null
 

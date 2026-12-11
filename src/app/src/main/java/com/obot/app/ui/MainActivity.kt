@@ -166,6 +166,7 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         binding.root.applyEdgeToEdgeInsets()
         setContentView(binding.root)
+        if (redirectToMinimalHomeIfNeeded()) return
 
         binding.tvStatus.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -258,8 +259,18 @@ class MainActivity : AppCompatActivity() {
         EdgeCapsuleOverlayController.setMainActivityVisible(true)
     }
 
+    /** t0177：极简模式下主页入口一律重定向极简面板（仅 standalone 构建；bridge 恒极简走其清单入口）。 */
+    private fun redirectToMinimalHomeIfNeeded(): Boolean {
+        if (com.obot.app.BuildConfig.EDITION != "standalone") return false
+        if (!runCatching { agentStore.loadConfig().minimalMode }.getOrDefault(false)) return false
+        startActivity(Intent(this, BridgeHomeActivity::class.java).apply { putExtras(intent) })
+        finish()
+        return true
+    }
+
     override fun onResume() {
         super.onResume()
+        if (redirectToMinimalHomeIfNeeded()) return
         EdgeCapsuleOverlayController.setMainActivityVisible(true)
         reloadLocalSettings()
         SeamlessRecoveryCoordinator.trySilentAccessibilityHeal(
@@ -300,6 +311,7 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (redirectToMinimalHomeIfNeeded()) return
         reloadLocalSettings()
         handleWakeIntent(intent)
     }

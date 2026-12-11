@@ -27,6 +27,9 @@ internal data class ApiTaskResult(
 internal interface OpenApiRuntime {
     fun isExecutionBusy(): Boolean
 
+    /** 极简模式运行时开关（t0177）：开启时任务/语音路由按 bridge 语义收口。 */
+    fun minimalModeEnabled(): Boolean = false
+
     /** 同步抢占任务槽；返回 false 表示端侧已有本地任务或原子操作。 */
     fun startTask(goal: String, onFinished: (ApiTaskResult) -> Unit): Boolean
 

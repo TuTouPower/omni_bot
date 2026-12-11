@@ -101,6 +101,16 @@ internal class OpenApiController(
         if (edition == ApiEdition.BRIDGE && BridgeUnsupportedRoutes.matches(v1)) {
             return unsupportedInBridge()
         }
+        if (runtime.minimalModeEnabled() && BridgeUnsupportedRoutes.matches(v1)) {
+            return ApiHttpResponse.json(
+                501,
+                JSONObject()
+                    .put("ok", false)
+                    .put("error_code", "UNSUPPORTED_IN_MINIMAL_MODE")
+                    .put("error", "极简模式下该接口不可用，请在设置中切换到全功能模式后重试。")
+                    .put("edition", edition.wireName),
+            )
+        }
         if (v1.isNotEmpty()) {
             // `/v1/runtime-logs/clear` 不登记为清空入口（清空走 `DELETE /v1/runtime-logs`），
             // 避免把任务 id "clear" 误当合法任务详情。

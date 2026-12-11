@@ -111,6 +111,15 @@ class BridgeHomeActivity : AppCompatActivity() {
         StandaloneAgentHost.ensureInitialized()
         StandaloneAgentHost.refreshBundledFirmware(applicationContext)
 
+        // 极简面板设置入口仅 standalone 运行时极简模式可见（bridge 变体恒极简、无全量设置面）。
+        findViewById<Button>(R.id.btnBridgeSettings).apply {
+            if (com.obot.app.BuildConfig.EDITION == "bridge") {
+                visibility = View.GONE
+            } else {
+                setOnClickListener { startActivity(Intent(context, AgentSettingsActivity::class.java)) }
+            }
+        }
+
         findViewById<Button>(R.id.btnBridgeSaveIdentity).setOnClickListener { saveIdentity() }
         findViewById<Button>(R.id.btnBridgeAccessibilityAction).setOnClickListener { fixAccessibility() }
         findViewById<Button>(R.id.btnBridgeBatteryAction).setOnClickListener { requestBatteryWhitelist() }

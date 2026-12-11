@@ -140,6 +140,25 @@ class OpenApiSettingsUiTest {
     }
 
     @Test
+    fun `minimal mode switch persists even without vlm config`() {
+        val secrets = InMemorySecretStore()
+        AgentSettingsActivity.secretStoreFactory = { secrets }
+        Robolectric.buildActivity(AgentSettingsActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            val store = LocalAgentStore(app(), secrets)
+            activity.openSheet(SettingsSheetKind.OPEN_API_SECURITY)
+            val minimalSwitch = activity.findViewById<Switch>(R.id.swMinimalMode)
+            assertTrue(minimalSwitch.isChecked)
+            minimalSwitch.performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(store.loadConfig().minimalMode)
+            minimalSwitch.performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(store.loadConfig().minimalMode)
+        }
+    }
+
+    @Test
     fun `risk guard requires explicit confirmation before disabling and can be re-enabled`() {
         val secrets = InMemorySecretStore()
         AgentSettingsActivity.secretStoreFactory = { secrets }

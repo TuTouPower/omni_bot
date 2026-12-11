@@ -29,11 +29,11 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：新鲜 `AgentConfig` 默认 `minimalMode=true`；旧存档 JSON 缺 `minimal_mode` 字段时解码为 `false`；含字段往返编解码保持一致。
-- [ ] AC-0002：极简开时 `tasks`/`vlm-profiles`/`wake-words`/`voice/listen`/`voice/transcript` 路由回 501 `UNSUPPORTED_IN_MINIMAL_MODE`，而 health、observation、peripheral 等受控端路由仍正常；极简关时上述路由恢复非 501 语义。
-- [ ] AC-0003：设置开关切换极简模式即时持久化（落盘后回读一致）；`MainActivity` 在极简开时重定向到极简面板、关时正常展示聊天主页；极简面板在 standalone 下有设置入口、在 bridge 下该入口隐藏。
-- [ ] [deploy] AC-0004：现有安装升级后默认保持全功能（聊天主页不变）；设置中开启极简后回桌面进入 App 为极简面板且任务 API 回 501；关闭极简后聊天主页与任务 API 恢复。
-- [ ] AC-0005：`:app:testStandaloneDebugUnitTest`、`:app:testBridgeDebugUnitTest` 与 `:testapp:testDebugUnitTest` 全绿，bridge 结构门禁不变。
+- [x] AC-0001：新鲜 `AgentConfig` 默认 `minimalMode=true`；旧存档 JSON 缺 `minimal_mode` 字段时解码为 `false`；含字段往返编解码保持一致。
+- [x] AC-0002：极简开时 `tasks`/`vlm-profiles`/`wake-words`/`voice/listen`/`voice/transcript` 路由回 501 `UNSUPPORTED_IN_MINIMAL_MODE`，而 health、observation、peripheral 等受控端路由仍正常；极简关时上述路由恢复非 501 语义。
+- [x] AC-0003：设置开关切换极简模式即时持久化（落盘后回读一致）；`MainActivity` 在极简开时重定向到极简面板、关时正常展示聊天主页；极简面板在 standalone 下有设置入口、在 bridge 下该入口隐藏。
+- [x] [deploy] AC-0004：现有安装升级后默认保持全功能（聊天主页不变）；设置中开启极简后回桌面进入 App 为极简面板且任务 API 回 501；关闭极简后聊天主页与任务 API 恢复。
+- [x] AC-0005：`:app:testStandaloneDebugUnitTest`、`:app:testBridgeDebugUnitTest` 与 `:testapp:testDebugUnitTest` 全绿，bridge 结构门禁不变。
 
 ### 可测试性声明
 

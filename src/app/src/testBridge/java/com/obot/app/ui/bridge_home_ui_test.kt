@@ -106,6 +106,13 @@ class BridgeHomeUiTest {
     }
 
     @Test
+    fun `bridge home hides settings entry in bridge edition`() {
+        val activity = launch()
+        idle()
+        assertEquals(View.GONE, activity.findViewById<Button>(R.id.btnBridgeSettings).visibility)
+    }
+
+    @Test
     fun `bridge home shows identity readiness control and hard stop without chat or vlm entry`() {
         val activity = launch()
         assertTrue(activity.findViewById<TextView>(R.id.tvBridgeDeviceId).text.contains("device_id:"))

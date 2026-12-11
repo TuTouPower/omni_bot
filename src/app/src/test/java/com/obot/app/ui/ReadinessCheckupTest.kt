@@ -225,6 +225,8 @@ class ReadinessCheckupTest {
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecretStore()
         MainActivity.secretStoreFactory = { secrets }
+        // t0177：种子 full 配置避免极简默认重定向干扰本用例（产品新鲜默认已由配置单测钉住）
+        LocalAgentStore(app, secrets).saveConfig(testAgentConfig(vlmBaseUrl = "", vlmApiKey = "", vlmModel = ""))
         MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe(engineReady = true, chineseOffline = true) }
 
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
@@ -371,6 +373,7 @@ class ReadinessCheckupTest {
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecretStore()
         MainActivity.secretStoreFactory = { secrets }
+        LocalAgentStore(app, secrets).saveConfig(testAgentConfig(vlmBaseUrl = "", vlmApiKey = "", vlmModel = ""))
         MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
         shadowOf(app).grantPermissions(Manifest.permission.WRITE_SECURE_SETTINGS)
 
@@ -653,9 +656,24 @@ class ReadinessCheckupTest {
     }
 
     @Test
+    fun `minimal mode redirects main activity to bridge home`() {
+        org.junit.Assume.assumeTrue(com.obot.app.BuildConfig.EDITION == "standalone")
+        val app = RuntimeEnvironment.getApplication()
+        val secrets = InMemorySecretStore()
+        MainActivity.secretStoreFactory = { secrets }
+        LocalAgentStore(app, secrets).saveConfig(testAgentConfig(minimalMode = true))
+        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val intent = shadowOf(controller.get()).nextStartedActivity
+        assertEquals(BridgeHomeActivity::class.java.name, intent.component?.className)
+        assertTrue(controller.get().isFinishing)
+    }
+
+    @Test
     fun `main top badge honestly distinguishes micless board from onboard mic board`() {
         val secrets = InMemorySecretStore()
         MainActivity.secretStoreFactory = { secrets }
+        LocalAgentStore(RuntimeEnvironment.getApplication(), secrets).saveConfig(testAgentConfig())
         MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         shadowOf(Looper.getMainLooper()).idle()
