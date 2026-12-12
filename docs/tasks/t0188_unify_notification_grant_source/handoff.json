@@ -1,0 +1,16 @@
+{
+  "tid": "t0188",
+  "attempt": 1,
+  "execution_id": "011a150865434a598af4d5a0563f651d",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0188_unify_notification_grant_source",
+  "base_sha": "e4728731ee68c9165d081e6dfeda47e0d2689fd0",
+  "spec_source_sha": "e4728731ee68c9165d081e6dfeda47e0d2689fd0",
+  "tests": "`test_cmd` 全量通过（`pytest tests/unit` 486 passed/1 skipped、App 与 testapp 单测 + assemble/package/lint 成功、模板契约 416 passed）；定向重跑 PermissionCenter\\* 与权限框架/运行时/API 全表面相关类全绿",
+  "blackbox": "双机 release 安装（魅族 speed、红米 speed-profile）；魅族经转发查 `/v1/permissions` notification_listener=true 与权限中心行「已授予」一致，contacts/sms/files 两端同源判未授予",
+  "review": "full 三轮双路 PASS（Round 1/2 共 3 条 minor 全部修复并复核消除，Round 3 零新发现）",
+  "review_scope": "0d28009075a335a0",
+  "follow_up_tasks": [],
+  "findings": []
+}

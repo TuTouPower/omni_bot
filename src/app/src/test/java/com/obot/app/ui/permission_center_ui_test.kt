@@ -34,17 +34,17 @@ import org.robolectric.annotation.Config
 @Config(sdk = [32])
 class PermissionCenterUiTest {
 
+    /** 按平台探针语义复刻特殊分派：all-files 与通知连接态为独立事实通道。 */
     private class FakeProbe(
         private val grantedPermissions: Set<String> = emptySet(),
         private val allFilesGranted: Boolean = false,
-        private val listenerPackages: Set<String> = emptySet(),
-    ) : PermissionCenterUi.EnvironmentProbe {
-        override fun isPermissionGranted(permission: String): Boolean =
-            permission in grantedPermissions
-
-        override fun isAllFilesGranted(): Boolean = allFilesGranted
-
-        override fun enabledNotificationListenerPackages(): Set<String> = listenerPackages
+        private val listenerConnected: Boolean = false,
+    ) : com.obot.app.api.PermissionGrantProbe {
+        override fun isPermissionGranted(permission: String): Boolean = when (permission) {
+            Manifest.permission.MANAGE_EXTERNAL_STORAGE -> allFilesGranted
+            Manifest.permission.BIND_NOTIFICATION_LISTENER_SERVICE -> listenerConnected
+            else -> permission in grantedPermissions
+        }
     }
 
     private fun appContext(): Context = RuntimeEnvironment.getApplication()
@@ -85,7 +85,7 @@ class PermissionCenterUiTest {
         val probe = FakeProbe(
             grantedPermissions = setOf(Manifest.permission.READ_CONTACTS),
             allFilesGranted = true,
-            listenerPackages = setOf(context.packageName),
+            listenerConnected = true,
         )
         val group = LinearLayout(context)
         PermissionCenterUi.buildRows(context, group, probe)
@@ -94,7 +94,7 @@ class PermissionCenterUiTest {
         assertTrue(rowTexts(group, "contacts_read").contains("已授予"))
         // 所有文件访问：走 isExternalStorageManager 专用判定（FakeProbe 返回 true）
         assertTrue(rowTexts(group, "files_all").contains("已授予"))
-        // 通知使用权：以已启用监听包集合判定
+        // 通知使用权：以监听服务连接态判定（与 API 门禁同源）
         assertTrue(rowTexts(group, "notification_listener").contains("已授予"))
         // 未授予项给出去授权入口
         assertTrue(rowTexts(group, "sms_read").contains("去授权"))
@@ -148,17 +148,46 @@ class PermissionCenterUiTest {
     @Test
     fun specialSpecs_negativeProbesStayDenied() {
         val context = appContext()
-        // 监听集合含他应用、且运行时权限已给 MANAGE_EXTERNAL_STORAGE（误读权限串的实现应判授予，
-        // 正确的专用探针判定应仍未授予）：覆盖两条专用分支的负例。
+        // 服务未连接、且运行时权限集含 MANAGE_EXTERNAL_STORAGE（误读权限串或误用已启用集合的
+        // 实现应判授予，正确的连接态专用判定应仍未授予）：覆盖已启用未绑定窗口负例。
         val probe = FakeProbe(
             grantedPermissions = setOf(Manifest.permission.MANAGE_EXTERNAL_STORAGE),
             allFilesGranted = false,
-            listenerPackages = setOf("com.example.other"),
+            listenerConnected = false,
         )
         val group = LinearLayout(context)
         PermissionCenterUi.buildRows(context, group, probe)
         assertTrue(rowTexts(group, "files_all").contains("去授权"))
         assertTrue(rowTexts(group, "notification_listener").contains("去授权"))
+    }
+
+    /** 双端同源（t0188）：同一探针事实下 UI 状态与注册表（API 状态视图同源）逐项一致。 */
+    @Test
+    fun uiStatuses_matchRegistryStatusesPerProbe() {
+        val context = appContext()
+        val probes = listOf(
+            FakeProbe(),
+            FakeProbe(
+                grantedPermissions = setOf(
+                    Manifest.permission.READ_CONTACTS,
+                    Manifest.permission.CAMERA,
+                ),
+                allFilesGranted = true,
+                listenerConnected = true,
+            ),
+            FakeProbe(
+                grantedPermissions = setOf(Manifest.permission.MANAGE_EXTERNAL_STORAGE),
+                listenerConnected = false,
+            ),
+        )
+        probes.forEach { probe ->
+            val ui = PermissionCenterUi.statuses(context, probe)
+            val registry = PermissionRegistry.statuses(probe::isPermissionGranted)
+            assertEquals(
+                registry.map { it.spec.id to it.granted },
+                ui.map { it.first.id to it.second },
+            )
+        }
     }
 
     @Test
@@ -219,10 +248,8 @@ class PermissionCenterPartialMediaUiTest {
         PermissionCenterUi.buildRows(
             context,
             group,
-            object : PermissionCenterUi.EnvironmentProbe {
+            object : com.obot.app.api.PermissionGrantProbe {
                 override fun isPermissionGranted(permission: String): Boolean = false
-                override fun isAllFilesGranted(): Boolean = false
-                override fun enabledNotificationListenerPackages(): Set<String> = emptySet()
             },
         )
         val row = group.findViewWithTag<View>(PermissionCenterUi.TAG_ROW_PREFIX + "media_partial")
@@ -327,5 +354,48 @@ class PermissionResourcesUiTest {
         assertNotNull(radiusPx)
         val minPx = 16 * context.resources.displayMetrics.density
         assertTrue("分组圆角应 ≥16dp，实际 ${radiusPx / context.resources.displayMetrics.density}dp", radiusPx >= minPx)
+    }
+}
+
+/** 单一探针平台分派（t0188）：特殊权限不得走 checkSelfPermission 捷径。 */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [32])
+class PermissionGrantProbeTest {
+
+    @After
+    fun resetChecker() {
+        StandaloneAgentHost.resetForTest()
+    }
+
+    @Test
+    fun notificationPermission_delegatesToServiceConnectionState() {
+        val probe = com.obot.app.api.AndroidPermissionGrantProbe(RuntimeEnvironment.getApplication())
+        val permission = Manifest.permission.BIND_NOTIFICATION_LISTENER_SERVICE
+        assertEquals(
+            com.obot.app.service.ObotNotificationListenerService.isConnected(),
+            probe.isPermissionGranted(permission),
+        )
+        // 连接态正例：常量 false 或 checkSelfPermission 捷径在此翻红
+        val controller = Robolectric.buildService(
+            com.obot.app.service.ObotNotificationListenerService::class.java,
+        ).create()
+        try {
+            controller.get().onListenerConnected()
+            assertTrue(probe.isPermissionGranted(permission))
+            controller.get().onListenerDisconnected()
+            assertFalse(probe.isPermissionGranted(permission))
+        } finally {
+            runCatching { controller.get().onListenerDisconnected() }
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun manageExternalStorage_delegatesToHostCheckerDynamically() {
+        val probe = com.obot.app.api.AndroidPermissionGrantProbe(RuntimeEnvironment.getApplication())
+        StandaloneAgentHost.externalStorageManagerChecker = { true }
+        assertTrue(probe.isPermissionGranted(Manifest.permission.MANAGE_EXTERNAL_STORAGE))
+        StandaloneAgentHost.externalStorageManagerChecker = { false }
+        assertFalse(probe.isPermissionGranted(Manifest.permission.MANAGE_EXTERNAL_STORAGE))
     }
 }

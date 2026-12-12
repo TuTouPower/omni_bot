@@ -29,10 +29,10 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：全仓授予判定单源：特殊权限分派（MANAGE_EXTERNAL_STORAGE、BIND_NOTIFICATION_LISTENER_SERVICE）只在探针实现中出现一次；API 运行时与 UI 均委托该探针，源码内不再存在第二份监听包集合判定或运行时自备分派。
-- [ ] AC-0002：语义不变：`/v1/permissions` 状态视图、按需拉起的已授予短路、通知列表门禁在三种授予事实（已绑定连接、已启用未绑定、从未启用）下的结论与改造前 API 侧逐项一致（已启用未绑定仍判未授予，能力实际可用为准）。
-- [ ] AC-0003：UI 与 API 同源一致：同一探针事实下，权限中心逐项状态与 `PermissionRegistry.statuses`（API 状态视图同源计算）逐项相同；服务未连接时 UI 的 `notification_listener` 行显示未授予（含启用未绑定窗口），连接后显示已授予。
-- [ ] AC-0004：既有回归全绿：权限框架、API 全表面与宿主设备能力相关既有单测不变绿（`externalStorageManagerChecker` 注入缝动态调用保留），权限中心用例更新为新探针接口且覆盖特殊条目正负例与双端一致性。
+- [x] AC-0001：全仓授予判定单源：特殊权限分派（MANAGE_EXTERNAL_STORAGE、BIND_NOTIFICATION_LISTENER_SERVICE）只在探针实现中出现一次；API 运行时与 UI 均委托该探针，源码内不再存在第二份监听包集合判定或运行时自备分派。
+- [x] AC-0002：语义不变：`/v1/permissions` 状态视图、按需拉起的已授予短路、通知列表门禁在三种授予事实（已绑定连接、已启用未绑定、从未启用）下的结论与改造前 API 侧逐项一致（已启用未绑定仍判未授予，能力实际可用为准）。
+- [x] AC-0003：UI 与 API 同源一致：同一探针事实下，权限中心逐项状态与 `PermissionRegistry.statuses`（API 状态视图同源计算）逐项相同；服务未连接时 UI 的 `notification_listener` 行显示未授予（含启用未绑定窗口），连接后显示已授予。
+- [x] AC-0004：既有回归全绿：权限框架、API 全表面与宿主设备能力相关既有单测不变绿（`externalStorageManagerChecker` 注入缝动态调用保留），权限中心用例更新为新探针接口且覆盖特殊条目正负例与双端一致性。
 
 ### 可测试性声明
 

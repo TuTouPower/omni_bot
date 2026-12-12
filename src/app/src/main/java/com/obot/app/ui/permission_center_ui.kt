@@ -3,20 +3,19 @@ package com.obot.app.ui
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.net.Uri
-import android.os.Environment
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.obot.app.R
+import com.obot.app.api.AndroidPermissionGrantProbe
 import com.obot.app.api.OptionalPermissionSpec
 import com.obot.app.api.PermissionAuthType
+import com.obot.app.api.PermissionGrantProbe
 import com.obot.app.api.PermissionRegistry
 
 /**
@@ -26,51 +25,29 @@ import com.obot.app.api.PermissionRegistry
 internal object PermissionCenterUi {
 
     const val ID_FILES_ALL = "files_all"
-    const val ID_NOTIFICATION_LISTENER = "notification_listener"
     const val TAG_ROW_PREFIX = "perm_row_"
     const val TAG_ACTION_PREFIX = "perm_action_"
 
-    /** 平台授予状态探针：真实实现读系统状态，单测以假探针注入。 */
-    internal interface EnvironmentProbe {
-        fun isPermissionGranted(permission: String): Boolean
-        fun isAllFilesGranted(): Boolean
-        fun enabledNotificationListenerPackages(): Set<String>
-    }
-
-    internal class AndroidProbe(private val context: Context) : EnvironmentProbe {
-        override fun isPermissionGranted(permission: String): Boolean =
-            runCatching {
-                ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
-            }.getOrDefault(false)
-
-        override fun isAllFilesGranted(): Boolean =
-            runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
-
-        override fun enabledNotificationListenerPackages(): Set<String> =
-            runCatching { NotificationManagerCompat.getEnabledListenerPackages(context) }
-                .getOrDefault(emptySet())
-    }
-
-    /** 特殊条目走平台专用判定（全文件访问/通知监听），其余与 API 框架同一谓词。 */
+    /**
+     * 授予判定与 API 同源（t0188）：全部条目走注册表同一谓词 + 同一探针实现
+     * （[AndroidPermissionGrantProbe]），UI 不再自备特殊条目分支；
+     * 通知使用权以服务连接态为准，与通知列表门禁一致。
+     */
     fun isGranted(
         context: Context,
         spec: OptionalPermissionSpec,
-        probe: EnvironmentProbe = AndroidProbe(context),
-    ): Boolean = when (spec.id) {
-        ID_FILES_ALL -> probe.isAllFilesGranted()
-        ID_NOTIFICATION_LISTENER -> context.packageName in probe.enabledNotificationListenerPackages()
-        else -> PermissionRegistry.isGranted(spec) { probe.isPermissionGranted(it) }
-    }
+        probe: PermissionGrantProbe = AndroidPermissionGrantProbe(context),
+    ): Boolean = PermissionRegistry.isGranted(spec) { probe.isPermissionGranted(it) }
 
     fun statuses(
         context: Context,
-        probe: EnvironmentProbe = AndroidProbe(context),
+        probe: PermissionGrantProbe = AndroidPermissionGrantProbe(context),
     ): List<Pair<OptionalPermissionSpec, Boolean>> =
         PermissionRegistry.specs().map { spec -> spec to isGranted(context, spec, probe) }
 
     fun grantedCount(
         context: Context,
-        probe: EnvironmentProbe = AndroidProbe(context),
+        probe: PermissionGrantProbe = AndroidPermissionGrantProbe(context),
     ): Pair<Int, Int> {
         val all = statuses(context, probe)
         return all.count { it.second } to all.size
@@ -80,7 +57,7 @@ internal object PermissionCenterUi {
     fun buildRows(
         context: Context,
         group: LinearLayout,
-        probe: EnvironmentProbe = AndroidProbe(context),
+        probe: PermissionGrantProbe = AndroidPermissionGrantProbe(context),
     ): Pair<Int, Int> {
         group.removeAllViews()
         val all = statuses(context, probe)
