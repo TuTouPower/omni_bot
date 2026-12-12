@@ -1,0 +1,16 @@
+{
+  "tid": "t0189",
+  "attempt": 1,
+  "execution_id": "663e17c6673d4d26a2aa15d0aef64c07",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0189_merge_media_location_permission_rows",
+  "base_sha": "9e9c0b0e0dc0133ebf1e4840c84ac0e7323b2339",
+  "spec_source_sha": "9e9c0b0e0dc0133ebf1e4840c84ac0e7323b2339",
+  "tests": "权限中心四类定向全绿（分组行、三态、合并拉起权限集、接线刷新、探针）；完整门禁见最终执行记录（test_cmd）",
+  "blackbox": "双机 release 安装（魅族 speed、红米 speed-profile）；魅族相册合并拉起依次双弹窗与定位精确/大致弹窗实测，红米设置页 8 行一致，截图入仓 `evidence/`",
+  "review": "single Round 1 FAIL（1 important + 3 minor）修复后 Round 2 PASS、零新发现",
+  "review_scope": "00553a60fce6727f",
+  "follow_up_tasks": [],
+  "findings": []
+}

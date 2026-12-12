@@ -64,19 +64,81 @@ class PermissionCenterUiTest {
     }
 
     @Test
-    fun buildRows_listsEveryRegistrySpec() {
+    fun buildRows_groupsMediaAndLocationIntoSingleRows() {
         val context = appContext()
         val group = LinearLayout(context)
         PermissionCenterUi.buildRows(context, group, FakeProbe())
 
-        val specs = PermissionRegistry.specs()
-        // 行与分隔线交替：行数 = 注册表条目数，分隔线 = 条目数 - 1
-        assertEquals(specs.size * 2 - 1, group.childCount)
-        specs.forEach { spec ->
-            val row = group.findViewWithTag<View>(PermissionCenterUi.TAG_ROW_PREFIX + spec.id)
-            assertNotNull("缺少权限行 ${spec.id}", row)
-            assertTrue(rowTexts(group, spec.id).contains(spec.title))
+        // 分组后共 8 行（相册/所有文件/通讯录/短信/相机/定位/拨号/通知），行与分隔线交替
+        assertEquals(8 * 2 - 1, group.childCount)
+        val mediaTexts = rowTexts(group, "media_all")
+        assertTrue(mediaTexts.contains("相册"))
+        // 标准名按当前 SDK 注册表取值（SDK<33 三项映射同一旧常量）
+        listOf("media_images", "media_video", "media_audio").forEach { specId ->
+            val permission = PermissionRegistry.spec(specId)!!.permissions.single()
+            assertTrue("$specId 标准名应展示: $permission", mediaTexts.any { it.contains(permission) })
         }
+        val locationTexts = rowTexts(group, "location")
+        assertTrue(locationTexts.contains("定位"))
+        assertTrue(locationTexts.any { it.contains(Manifest.permission.ACCESS_FINE_LOCATION) })
+        assertTrue(locationTexts.any { it.contains(Manifest.permission.ACCESS_COARSE_LOCATION) })
+        // 单项行不再存在（媒体/定位已折叠），其余单项行保留且展示标准权限名
+        assertEquals(null, group.findViewWithTag<View>(PermissionCenterUi.TAG_ROW_PREFIX + "media_images"))
+        assertEquals(null, group.findViewWithTag<View>(PermissionCenterUi.TAG_ROW_PREFIX + "location_fine"))
+        // 条目标题不带括号注记（注册表/API 标题不变，仅界面展示剥除尾部括号）
+        assertTrue(rowTexts(group, "files_all").contains("所有文件访问"))
+        assertTrue(rowTexts(group, "files_all").none { it.contains("（公共目录）") })
+        assertTrue(rowTexts(group, "notification_listener").contains("通知内容读取"))
+        assertTrue(rowTexts(group, "notification_listener").none { it.contains("（通知使用权）") })
+        assertTrue(rowTexts(group, "contacts_read").any { it.contains(Manifest.permission.READ_CONTACTS) })
+        assertTrue(rowTexts(group, "camera_capture").any { it.contains(Manifest.permission.CAMERA) })
+        assertTrue(rowTexts(group, "call_phone").any { it.contains(Manifest.permission.CALL_PHONE) })
+    }
+
+    @Test
+    fun mediaGroup_statesSdk32() {
+        val context = appContext()
+        fun mediaRow(granted: Set<String>): List<String> {
+            val group = LinearLayout(context)
+            PermissionCenterUi.buildRows(context, group, FakeProbe(grantedPermissions = granted))
+            return rowTexts(group, "media_all")
+        }
+
+        // SDK<33 图/视/音同映射 READ_EXTERNAL_STORAGE，无法构造部分态（部分态在 SDK34 类验证）
+        val allMediaPerms = listOf("media_images", "media_video", "media_audio")
+            .flatMap { PermissionRegistry.spec(it)!!.permissions }.toSet()
+        assertTrue(mediaRow(allMediaPerms).contains("已授予（完整）"))
+        assertTrue(mediaRow(emptySet()).contains("未授予 · 系统弹窗授权"))
+    }
+
+    @Test
+    fun locationGroup_threeStates() {
+        val context = appContext()
+        fun locationRow(granted: Set<String>): List<String> {
+            val group = LinearLayout(context)
+            PermissionCenterUi.buildRows(context, group, FakeProbe(grantedPermissions = granted))
+            return rowTexts(group, "location")
+        }
+
+        assertTrue(locationRow(setOf(Manifest.permission.ACCESS_FINE_LOCATION)).contains("已授予（精确）"))
+        assertTrue(locationRow(setOf(Manifest.permission.ACCESS_COARSE_LOCATION)).contains("已授予（粗略）"))
+        assertTrue(locationRow(emptySet()).contains("未授予 · 系统弹窗授权"))
+    }
+
+    @Test
+    fun locationGroupAction_requestsFineLocationOnly() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val group = LinearLayout(activity)
+        PermissionCenterUi.buildRows(activity, group, FakeProbe())
+        val action = group.findViewWithTag<View>(PermissionCenterUi.TAG_ACTION_PREFIX + "location")
+        assertNotNull(action)
+        assertTrue(action.performClick())
+
+        val intent = shadowOf(activity).nextStartedActivity
+        assertNotNull(intent)
+        val permissions = intent.getStringArrayExtra(PermissionRequestActivity.EXTRA_PERMISSIONS)!!.toSet()
+        assertEquals(setOf(Manifest.permission.ACCESS_FINE_LOCATION), permissions)
     }
 
     @Test
@@ -101,8 +163,9 @@ class PermissionCenterUiTest {
         assertTrue(rowTexts(group, "sms_read").contains("未授予 · 系统弹窗授权"))
 
         val (granted, total) = PermissionCenterUi.grantedCount(context, probe)
+        // 按可见行计：通讯录/所有文件/通知三组已授予，共 8 行
         assertEquals(3, granted)
-        assertEquals(PermissionRegistry.specs().size, total)
+        assertEquals(8, total)
     }
 
     @Test
@@ -143,6 +206,8 @@ class PermissionCenterUiTest {
             null,
             group.findViewWithTag<View>(PermissionCenterUi.TAG_ROW_PREFIX + "media_partial"),
         )
+        // 相册组行在 SDK<34 不含部分照片标准名
+        assertTrue(rowTexts(group, "media_all").none { it.contains(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) })
     }
 
     @Test
@@ -252,8 +317,103 @@ class PermissionCenterPartialMediaUiTest {
                 override fun isPermissionGranted(permission: String): Boolean = false
             },
         )
-        val row = group.findViewWithTag<View>(PermissionCenterUi.TAG_ROW_PREFIX + "media_partial")
+        // 部分照片并入相册组行：组行存在且标准名行含部分照片常量
+        val row = group.findViewWithTag<View>(PermissionCenterUi.TAG_ROW_PREFIX + "media_all")
         assertNotNull(row)
+        assertEquals(null, group.findViewWithTag<View>(PermissionCenterUi.TAG_ROW_PREFIX + "media_partial"))
+        val texts = mutableListOf<String>()
+        fun collect(view: View) {
+            if (view is TextView) texts += view.text.toString()
+            if (view is ViewGroup) for (i in 0 until view.childCount) collect(view.getChildAt(i))
+        }
+        collect(row)
+        assertTrue(texts.any { it.contains(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) })
+    }
+
+    private fun probeGranting(vararg granted: String): com.obot.app.api.PermissionGrantProbe {
+        val grantedSet = granted.toSet()
+        return object : com.obot.app.api.PermissionGrantProbe {
+            override fun isPermissionGranted(permission: String): Boolean = permission in grantedSet
+        }
+    }
+
+    private fun rowTextsOf(group: LinearLayout, rowId: String): List<String> {
+        val row = group.findViewWithTag<View>(PermissionCenterUi.TAG_ROW_PREFIX + rowId)
+        assertNotNull(row)
+        val texts = mutableListOf<String>()
+        fun collect(view: View) {
+            if (view is TextView) texts += view.text.toString()
+            if (view is ViewGroup) for (i in 0 until view.childCount) collect(view.getChildAt(i))
+        }
+        collect(row)
+        return texts
+    }
+
+    @Test
+    fun sdk34_mediaGroup_threeStates() {
+        val context = RuntimeEnvironment.getApplication()
+        fun mediaRow(vararg granted: String): List<String> {
+            val group = LinearLayout(context)
+            PermissionCenterUi.buildRows(context, group, probeGranting(*granted))
+            return rowTextsOf(group, "media_all")
+        }
+
+        assertTrue(
+            mediaRow(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_AUDIO,
+            ).contains("已授予（完整）")
+        )
+        assertTrue(mediaRow(Manifest.permission.READ_MEDIA_IMAGES).contains("部分授予"))
+        assertTrue(
+            mediaRow(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED).contains("部分授予")
+        )
+        assertTrue(mediaRow().contains("未授予 · 系统弹窗授权"))
+    }
+
+    /** 汇总按组计（t0189 AC-0005）：相册部分授予、定位仅粗略均计入已授予组。 */
+    @Test
+    fun sdk34_grantedCount_countsPartialGroups() {
+        val context = RuntimeEnvironment.getApplication()
+        assertEquals(
+            1 to 8,
+            PermissionCenterUi.grantedCount(context, probeGranting(Manifest.permission.READ_MEDIA_IMAGES)),
+        )
+        assertEquals(
+            1 to 8,
+            PermissionCenterUi.grantedCount(context, probeGranting(Manifest.permission.ACCESS_COARSE_LOCATION)),
+        )
+        assertEquals(0 to 8, PermissionCenterUi.grantedCount(context, probeGranting()))
+    }
+
+    @Test
+    fun sdk34_mediaGroupAction_requestsMissingUnionWithPartialPairing() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val group = LinearLayout(activity)
+        PermissionCenterUi.buildRows(
+            activity,
+            group,
+            probeGranting(Manifest.permission.READ_MEDIA_IMAGES),
+        )
+        val action = group.findViewWithTag<View>(PermissionCenterUi.TAG_ACTION_PREFIX + "media_all")
+        assertNotNull(action)
+        assertTrue(action.performClick())
+
+        val intent = shadowOf(activity).nextStartedActivity
+        assertNotNull(intent)
+        assertEquals(PermissionRequestActivity::class.java.name, intent.component?.className)
+        val permissions = intent.getStringArrayExtra(PermissionRequestActivity.EXTRA_PERMISSIONS)!!.toSet()
+        // 部分照片条目未授予，其配对请求含图片（平台重选语义）；视频/音频为缺项
+        assertEquals(
+            setOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_AUDIO,
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+            ),
+            permissions,
+        )
     }
 }
 
