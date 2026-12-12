@@ -2115,6 +2115,7 @@ internal object StandaloneAgentHost {
     // ---- t0156 局域网文件上传（公共 Download 目录） ----
 
     const val FILE_MAX_BYTES: Long = 256L * 1024 * 1024
+    private const val FILE_TOO_LARGE_MESSAGE = "文件超过 256 MiB 上限"
     const val FILE_IDLE_TIMEOUT_MS: Long = 15_000L
     const val FILE_TOTAL_TIMEOUT_MS: Long = 600_000L
     private val fileUploadSlot = AtomicBoolean(false)
@@ -2157,6 +2158,58 @@ internal object StandaloneAgentHost {
         return total
     }
 
+    private fun fileUploadFailed(code: String, message: String) =
+        com.obot.app.api.ApiFileUploadResult(ok = false, errorCode = code, error = message)
+
+    private fun isValidUploadFileName(name: String): Boolean =
+        name.isNotEmpty() && name != "." && name != ".." && !name.contains('/') &&
+            !name.contains('\\') && name.none { it.code < 0x20 || it.code in 0x7F..0x9F }
+
+    /** 两条上传路径共用的前置校验：长度与文件名，返失败结果或 null（通过）。 */
+    private fun validateUploadRequest(
+        declaredBytes: Long,
+        fileName: String?,
+    ): com.obot.app.api.ApiFileUploadResult? {
+        if (declaredBytes <= 0L) {
+            return fileUploadFailed("INVALID_CONTENT_LENGTH", "缺少或无效的 Content-Length")
+        }
+        if (declaredBytes > FILE_MAX_BYTES) {
+            return fileUploadFailed("TOO_LARGE", FILE_TOO_LARGE_MESSAGE)
+        }
+        if (!isValidUploadFileName(fileName?.trim().orEmpty())) {
+            return fileUploadFailed("INVALID_FILE_NAME", "无效文件名或文件名包含路径")
+        }
+        return null
+    }
+
+    /** 单槽位守卫：两条上传路径共用同一互斥与 BUSY 回执。 */
+    private fun withFileUploadSlot(block: () -> com.obot.app.api.ApiFileUploadResult): com.obot.app.api.ApiFileUploadResult {
+        if (!fileUploadSlot.compareAndSet(false, true)) {
+            return fileUploadFailed("BUSY", "已有文件上传在执行")
+        }
+        try {
+            return block()
+        } finally {
+            fileUploadSlot.set(false)
+        }
+    }
+
+    /** 有界拷贝异常的统一错误映射（两条路径共用）。 */
+    private fun mapFileCopyFailure(error: Exception): com.obot.app.api.ApiFileUploadResult =
+        if (error is IllegalStateException) {
+            when (error.message) {
+                "TOO_LARGE" -> fileUploadFailed("TOO_LARGE", FILE_TOO_LARGE_MESSAGE)
+                "IDLE_TIMEOUT" -> fileUploadFailed("FILE_IDLE_TIMEOUT", "文件传输空闲超时，已中止")
+                "TOTAL_TIMEOUT" -> fileUploadFailed("FILE_TOTAL_TIMEOUT", "文件传输总时限已到，已中止")
+                else -> fileUploadFailed("FILE_WRITE_FAILED", "文件写入失败：${error.message}")
+            }
+        } else {
+            fileUploadFailed(
+                "FILE_WRITE_FAILED",
+                "文件写入失败：${error.message ?: error.javaClass.simpleName}",
+            )
+        }
+
     internal fun sanitizeFileMime(contentType: String?): String {
         val mime = contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
         return if (Regex("^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+$").matches(mime)) mime else "application/octet-stream"
@@ -2171,80 +2224,61 @@ internal object StandaloneAgentHost {
         idleTimeoutMs: Long = FILE_IDLE_TIMEOUT_MS,
         totalTimeoutMs: Long = FILE_TOTAL_TIMEOUT_MS,
     ): com.obot.app.api.ApiFileUploadResult {
-        fun failed(code: String, message: String) =
-            com.obot.app.api.ApiFileUploadResult(ok = false, errorCode = code, error = message)
-        if (declaredBytes <= 0L) return failed("INVALID_CONTENT_LENGTH", "缺少或无效的 Content-Length")
-        if (declaredBytes > FILE_MAX_BYTES) return failed("TOO_LARGE", "文件超过 256 MiB 上限")
+        validateUploadRequest(declaredBytes, fileName)?.let { return it }
         val name = fileName?.trim().orEmpty()
-        if (name.isEmpty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') ||
-            name.any { it.code < 0x20 || it.code in 0x7F..0x9F }
-        ) {
-            return failed("INVALID_FILE_NAME", "无效文件名或文件名包含路径")
-        }
-        if (!fileUploadSlot.compareAndSet(false, true)) {
-            return failed("BUSY", "已有文件上传在执行")
-        }
-        val mime = sanitizeFileMime(contentType)
-        val resolver = context.contentResolver
-        var uri: android.net.Uri? = null
-        try {
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/")
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-            uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: return failed("FILE_WRITE_FAILED", "下载目录写入创建失败")
-            val targetUri = uri
-            val output = resolver.openOutputStream(targetUri, "w") ?: throw IllegalStateException("openOutputStream null")
-            val written = output.use { out ->
-                copyFileBounded(input, out, FILE_MAX_BYTES, idleTimeoutMs, totalTimeoutMs)
-            }
-            if (written == 0L) {
-                runCatching { resolver.delete(targetUri, null, null) }
-                return failed("EMPTY_FILE", "上传内容为空")
-            }
-            if (written != declaredBytes) {
-                runCatching { resolver.delete(targetUri, null, null) }
-                return failed("FILE_WRITE_FAILED", "上传不完整：声明 $declaredBytes 字节，实际 $written 字节")
-            }
-            val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-            if (resolver.update(targetUri, done, null, null) != 1) {
-                runCatching { resolver.delete(targetUri, null, null) }
-                return failed("FILE_WRITE_FAILED", "下载目录写入确认失败")
-            }
-            // 同名文件由 MediaProvider 独立命名；回读行内实际显示名作为回执。
-            var actualName = name
-            runCatching {
-                resolver.query(
-                    targetUri,
-                    arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
-                    null, null, null,
-                )?.use { cursor ->
-                    if (cursor.moveToFirst()) actualName = cursor.getString(0).orEmpty().ifBlank { name }
+        return withFileUploadSlot {
+            val mime = sanitizeFileMime(contentType)
+            val resolver = context.contentResolver
+            var uri: android.net.Uri? = null
+            try {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
+                uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return@withFileUploadSlot fileUploadFailed("FILE_WRITE_FAILED", "下载目录写入创建失败")
+                val targetUri = uri
+                val output = resolver.openOutputStream(targetUri, "w") ?: throw IllegalStateException("openOutputStream null")
+                val written = output.use { out ->
+                    copyFileBounded(input, out, FILE_MAX_BYTES, idleTimeoutMs, totalTimeoutMs)
+                }
+                if (written == 0L) {
+                    runCatching { resolver.delete(targetUri, null, null) }
+                    return@withFileUploadSlot fileUploadFailed("EMPTY_FILE", "上传内容为空")
+                }
+                if (written != declaredBytes) {
+                    runCatching { resolver.delete(targetUri, null, null) }
+                    return@withFileUploadSlot fileUploadFailed("FILE_WRITE_FAILED", "上传不完整：声明 $declaredBytes 字节，实际 $written 字节")
+                }
+                val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                if (resolver.update(targetUri, done, null, null) != 1) {
+                    runCatching { resolver.delete(targetUri, null, null) }
+                    return@withFileUploadSlot fileUploadFailed("FILE_WRITE_FAILED", "下载目录写入确认失败")
+                }
+                // 同名文件由 MediaProvider 独立命名；回读行内实际显示名作为回执。
+                var actualName = name
+                runCatching {
+                    resolver.query(
+                        targetUri,
+                        arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                        null, null, null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) actualName = cursor.getString(0).orEmpty().ifBlank { name }
+                    }
+                }
+                com.obot.app.api.ApiFileUploadResult(
+                    ok = true,
+                    displayName = actualName,
+                    mimeType = mime,
+                    sizeBytes = written,
+                    contentUri = targetUri.toString(),
+                )
+            } catch (error: Exception) {
+                uri?.let { runCatching { resolver.delete(it, null, null) } }
+                mapFileCopyFailure(error)
             }
-            return com.obot.app.api.ApiFileUploadResult(
-                ok = true,
-                displayName = actualName,
-                mimeType = mime,
-                sizeBytes = written,
-                contentUri = targetUri.toString(),
-            )
-        } catch (error: IllegalStateException) {
-            uri?.let { runCatching { resolver.delete(it, null, null) } }
-            return when (error.message) {
-                "TOO_LARGE" -> failed("TOO_LARGE", "文件超过 256 MiB 上限")
-                "IDLE_TIMEOUT" -> failed("FILE_IDLE_TIMEOUT", "文件传输空闲超时，已中止")
-                "TOTAL_TIMEOUT" -> failed("FILE_TOTAL_TIMEOUT", "文件传输总时限已到，已中止")
-                else -> failed("FILE_WRITE_FAILED", "文件写入失败：${error.message}")
-            }
-        } catch (error: Exception) {
-            uri?.let { runCatching { resolver.delete(it, null, null) } }
-            return failed("FILE_WRITE_FAILED", "文件写入失败：${error.message ?: error.javaClass.simpleName}")
-        } finally {
-            fileUploadSlot.set(false)
         }
     }
 
@@ -2400,68 +2434,53 @@ internal object StandaloneAgentHost {
         contentType: String?,
         fileName: String?,
     ): com.obot.app.api.ApiFileUploadResult {
-        fun failed(code: String, message: String) =
-            com.obot.app.api.ApiFileUploadResult(ok = false, errorCode = code, error = message)
-        if (declaredBytes <= 0L) return failed("INVALID_CONTENT_LENGTH", "缺少或无效的 Content-Length")
-        if (declaredBytes > FILE_MAX_BYTES) return failed("TOO_LARGE", "文件超过 256 MiB 上限")
+        validateUploadRequest(declaredBytes, fileName)?.let { return it }
         val name = fileName?.trim().orEmpty()
-        if (name.isEmpty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') ||
-            name.any { it.code < 0x20 || it.code in 0x7F..0x9F }
-        ) {
-            return failed("INVALID_FILE_NAME", "无效文件名或文件名包含路径")
-        }
-        if (!fileUploadSlot.compareAndSet(false, true)) {
-            return failed("BUSY", "已有文件上传在执行")
-        }
-        val mime = sanitizeFileMime(contentType)
-        val dir = appFilesDownloadDir(context)
-        val target = File(dir, name)
-        var temp: File? = null
-        var replaced = false
-        try {
-            temp = File.createTempFile(".upload-", ".tmp", dir)
-            val written = temp.outputStream().use { out ->
-                copyFileBounded(input, out, FILE_MAX_BYTES, FILE_IDLE_TIMEOUT_MS, FILE_TOTAL_TIMEOUT_MS)
-            }
-            if (written == 0L) {
-                return failed("EMPTY_FILE", "上传内容为空")
-            }
-            if (written != declaredBytes) {
-                return failed("FILE_WRITE_FAILED", "上传不完整：声明 $declaredBytes 字节，实际 $written 字节")
-            }
-            // rename 替换目标本身（含符号链接占位由链接被替换，不跟随）。
+        return withFileUploadSlot {
+            val mime = sanitizeFileMime(contentType)
+            val dir = appFilesDownloadDir(context)
+            val target = File(dir, name)
+            var temp: File? = null
+            var replaced = false
             try {
-                java.nio.file.Files.move(
-                    temp.toPath(), target.toPath(),
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                temp = File.createTempFile(".upload-", ".tmp", dir)
+                val written = temp.outputStream().use { out ->
+                    copyFileBounded(input, out, FILE_MAX_BYTES, FILE_IDLE_TIMEOUT_MS, FILE_TOTAL_TIMEOUT_MS)
+                }
+                if (written == 0L) {
+                    return@withFileUploadSlot fileUploadFailed("EMPTY_FILE", "上传内容为空")
+                }
+                if (written != declaredBytes) {
+                    return@withFileUploadSlot fileUploadFailed(
+                        "FILE_WRITE_FAILED",
+                        "上传不完整：声明 $declaredBytes 字节，实际 $written 字节",
+                    )
+                }
+                try {
+                    java.nio.file.Files.move(
+                        temp.toPath(), target.toPath(),
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    )
+                } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                    java.nio.file.Files.move(
+                        temp.toPath(), target.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    )
+                }
+                replaced = true
+                com.obot.app.api.ApiFileUploadResult(
+                    ok = true,
+                    displayName = name,
+                    mimeType = mime,
+                    sizeBytes = written,
+                    contentUri = "",
                 )
-            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                java.nio.file.Files.move(
-                    temp.toPath(), target.toPath(),
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                )
+            } catch (error: Exception) {
+                mapFileCopyFailure(error)
+            } finally {
+                if (!replaced) temp?.delete()
             }
-            replaced = true
-            return com.obot.app.api.ApiFileUploadResult(
-                ok = true,
-                displayName = name,
-                mimeType = mime,
-                sizeBytes = written,
-                contentUri = "",
-            )
-        } catch (error: IllegalStateException) {
-            return when (error.message) {
-                "TOO_LARGE" -> failed("TOO_LARGE", "文件超过 256 MiB 上限")
-                "IDLE_TIMEOUT" -> failed("FILE_IDLE_TIMEOUT", "文件传输空闲超时，已中止")
-                "TOTAL_TIMEOUT" -> failed("FILE_TOTAL_TIMEOUT", "文件传输总时限已到，已中止")
-                else -> failed("FILE_WRITE_FAILED", "文件写入失败：${error.message}")
-            }
-        } catch (error: Exception) {
-            return failed("FILE_WRITE_FAILED", "文件写入失败：${error.message ?: error.javaClass.simpleName}")
-        } finally {
-            if (!replaced) temp?.delete()
-            fileUploadSlot.set(false)
         }
     }
 
