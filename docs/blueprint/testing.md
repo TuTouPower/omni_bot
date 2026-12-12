@@ -163,3 +163,11 @@ python3 tests/e2e/test_testapp.py
 3. 关闭「风险拦截」并确认后，用 `/v1/observation?include_screenshot=true` 定位密码框与提交按钮，经 `/v1/actions/tap`、`/v1/actions/type`（`clear_first=true,submit=true`）实测 ESP32 硬件点击与密码框上屏提交。
 4. 任务运行期间并发提交原子动作与第二个任务，均返回 `409`；`GET /v1/tasks/{id}` 保持可读；调用急停后任务转 `stopped`，随后原子动作立即恢复可执行。
 5. `PATCH /v1/device` 改名为 `#01号机` 后 `GET /v1/health` 回读一致且 mDNS 实例名刷新；`PATCH /v1/settings {"risk_guard_enabled":false}` 回读为 `false` 且审计日志含来源与旧值→新值；检查 `filesDir/api_audit/audit.jsonl` 不含密码或请求体内容。
+
+## 真机安装与 ART 编译口径
+
+- Gradle 构建只产出 DEX 字节码（不是本地机器码）；`adb install` 默认只做安装期校验（`run-from-apk`/`verify`），运行期走解释执行与 JIT。真机验收/交付安装后必须执行设备侧 AOT 编译并以 `dumpsys package dexopt` 复验状态（`speed-profile` 或 `speed`），不能只看 install Success。
+- debuggable 包（`assembleStandaloneDebug`）即使执行 `cmd package compile -m speed` 也被 ART 封顶 `verify`，不会生成机器码；需要性能验收的真机安装必须用 release 包。release 包以 debug keystore 签名后可覆盖安装并保留数据（同包名同签名）。
+- `speed-profile` 依赖 APK 内 baseline profile（构建产物含 `.dm`）；无 profile 数据时该模式基本空转（状态停留在 `verify`），此时按脚本口径改用 `speed` 全量编译。标准入口是 `scripts/build_install_devices.sh`（干净构建、签名、绝对路径非增量安装、编译、全设备状态回显），不要在 worktree 间混用相对路径安装（曾多次装入主仓旧 APK 造成假验证）。
+- 构建残留风险：中断的增量构建可能让设备运行旧 dex（APK 字节已新但路由行为旧）；设备行为与源码不符时先清 `src/app/build` 干净重建，并用新路由响应（如 `/v1/permissions`）或 md5 双验后再下结论。
+- `cmd package compile` 返回 Success 不等于已编译：处于 stopped 状态（安装后从未启动或被强停）的应用会被静默跳过（实测滴答清单/12306/滴滴/网易邮箱）；编译前先启动一次该应用，再以 dexopt 状态复验。魅族上 release 包 `speed-profile` 亦可能停留在 `verify`（红米则安装即 `speed-profile`），脚本已按此回退 `speed` 全量编译。
