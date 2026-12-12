@@ -27,6 +27,8 @@ internal enum class QuickFixAction {
     REQUEST_RECORD_PERMISSION,
     RECONNECT_PERIPHERAL,
     OPEN_BLUETOOTH_SETTINGS,
+    OPEN_LOCATION_SETTINGS,
+    OPEN_BATTERY_OPTIMIZATION_SETTINGS,
     TEST_OFFLINE_TTS,
     OPEN_TTS_SETTINGS,
     OPEN_AGENT_SETTINGS,
@@ -39,6 +41,11 @@ internal data class ReadinessInput(
     val hasWriteSecureSettings: Boolean = false,
     val notificationPermissionGranted: Boolean = true,
     val notificationsEnabled: Boolean = true,
+    val batteryOptimizationIgnored: Boolean = true,
+    val bluetoothEnabled: Boolean = true,
+    val bluetoothScanGranted: Boolean = true,
+    val bluetoothLocationRelevant: Boolean = true,
+    val bluetoothLocationServicesEnabled: Boolean = true,
     val bluetoothConnectGranted: Boolean = true,
     val hasBondedPeripheral: Boolean = false,
     val peripheralConnected: Boolean = false,
@@ -102,10 +109,11 @@ internal data class CheckupReport(
     fun item(id: String): CheckupItem? = items.firstOrNull { it.id == id }
 
     fun firstBlockerForLaunch(requireBluetoothForGoal: Boolean = false): CheckupItem? {
+        // 通知是必选提醒项但不硬卡待命进入（t0179）：未授权时体检仍报错条目，
+        // 进入待命的启动门禁不再把 notifications 列为阻断项。
         val candidateIds = buildList {
             add("storage")
             add("accessibility")
-            add("notifications")
             add("vlm_config")
             if (requireBluetoothForGoal) add("bluetooth_permission")
         }
@@ -322,12 +330,61 @@ internal object ReadinessDiagnostics {
                 fixAction = QuickFixAction.NONE,
             )
         }
-        return listOf(accessibilityItem, notificationItem)
+
+        val batteryItem = if (!input.batteryOptimizationIgnored) {
+            CheckupItem(
+                id = "battery_optimization",
+                light = ReadinessLightId.SCREEN_AND_NOTIFICATION,
+                title = "忽略电池优化（后台保活）",
+                ready = false,
+                severity = ReadinessSeverity.ERROR,
+                reason = "尚未加入电池优化白名单，系统可能在后台终止待命服务",
+                fixLabel = "加入白名单",
+                fixAction = QuickFixAction.OPEN_BATTERY_OPTIMIZATION_SETTINGS,
+            )
+        } else {
+            CheckupItem(
+                id = "battery_optimization",
+                light = ReadinessLightId.SCREEN_AND_NOTIFICATION,
+                title = "忽略电池优化（后台保活）",
+                ready = true,
+                severity = ReadinessSeverity.READY,
+                reason = "已加入电池优化白名单，后台保活不受电量优化终止",
+                fixLabel = "",
+                fixAction = QuickFixAction.NONE,
+            )
+        }
+        return listOf(accessibilityItem, notificationItem, batteryItem)
     }
 
     private fun evaluatePeripheralItems(input: ReadinessInput): List<CheckupItem> {
-        val btPermissionItem = if (!input.bluetoothConnectGranted) {
+        val bluetoothSwitchItem = if (!input.bluetoothEnabled) {
             CheckupItem(
+                id = "bluetooth_switch",
+                light = ReadinessLightId.BLUETOOTH_PERIPHERAL,
+                title = "手机蓝牙开关",
+                ready = false,
+                severity = ReadinessSeverity.ERROR,
+                reason = "手机蓝牙未开启，无法扫描或连接外设，请先开启蓝牙",
+                fixLabel = "开启蓝牙",
+                fixAction = QuickFixAction.OPEN_BLUETOOTH_SETTINGS,
+            )
+        } else {
+            CheckupItem(
+                id = "bluetooth_switch",
+                light = ReadinessLightId.BLUETOOTH_PERIPHERAL,
+                title = "手机蓝牙开关",
+                ready = true,
+                severity = ReadinessSeverity.READY,
+                reason = "手机蓝牙已开启",
+                fixLabel = "",
+                fixAction = QuickFixAction.NONE,
+            )
+        }
+
+        val btScanGranted = input.bluetoothScanGranted
+        val btPermissionItem = when {
+            !input.bluetoothConnectGranted -> CheckupItem(
                 id = "bluetooth_permission",
                 light = ReadinessLightId.BLUETOOTH_PERIPHERAL,
                 title = "蓝牙附近设备权限",
@@ -337,14 +394,56 @@ internal object ReadinessDiagnostics {
                 fixLabel = "授予蓝牙权限",
                 fixAction = QuickFixAction.REQUEST_BLUETOOTH_PERMISSION,
             )
-        } else {
-            CheckupItem(
+            !btScanGranted -> CheckupItem(
+                id = "bluetooth_permission",
+                light = ReadinessLightId.BLUETOOTH_PERIPHERAL,
+                title = "蓝牙附近设备权限",
+                ready = false,
+                severity = ReadinessSeverity.ERROR,
+                reason = "未授予蓝牙扫描权限（${BlePermissions.scanPermissionLabel()}），无法扫描选板",
+                fixLabel = "授予蓝牙权限",
+                fixAction = QuickFixAction.REQUEST_BLUETOOTH_PERMISSION,
+            )
+            else -> CheckupItem(
                 id = "bluetooth_permission",
                 light = ReadinessLightId.BLUETOOTH_PERIPHERAL,
                 title = "蓝牙附近设备权限",
                 ready = true,
                 severity = ReadinessSeverity.READY,
                 reason = "附近设备蓝牙权限已开启",
+                fixLabel = "",
+                fixAction = QuickFixAction.NONE,
+            )
+        }
+
+        val locationServicesItem = when {
+            !input.bluetoothLocationRelevant -> CheckupItem(
+                id = "bluetooth_location",
+                light = ReadinessLightId.BLUETOOTH_PERIPHERAL,
+                title = "系统定位服务（蓝牙扫描）",
+                ready = true,
+                severity = ReadinessSeverity.READY,
+                reason = "当前系统版本蓝牙扫描不依赖定位服务",
+                fixLabel = "",
+                fixAction = QuickFixAction.NONE,
+            )
+            !input.bluetoothLocationServicesEnabled -> CheckupItem(
+                id = "bluetooth_location",
+                light = ReadinessLightId.BLUETOOTH_PERIPHERAL,
+                title = "系统定位服务（蓝牙扫描）",
+                ready = false,
+                severity = ReadinessSeverity.ERROR,
+                reason = "系统定位服务未开启，Android 11 蓝牙扫描将无结果，请开启定位服务",
+                fixLabel = "去开启定位",
+                fixAction = QuickFixAction.OPEN_LOCATION_SETTINGS,
+            )
+            else -> CheckupItem(
+                id = "bluetooth_location",
+                light = ReadinessLightId.BLUETOOTH_PERIPHERAL,
+                title = "系统定位服务（蓝牙扫描）",
+                ready = true,
+                severity = ReadinessSeverity.READY,
+                reason = "系统定位服务已开启，蓝牙扫描可用",
                 fixLabel = "",
                 fixAction = QuickFixAction.NONE,
             )
@@ -435,7 +534,7 @@ internal object ReadinessDiagnostics {
                 fixAction = QuickFixAction.RECONNECT_PERIPHERAL,
             )
         }
-        return listOf(btPermissionItem, linkItem)
+        return listOf(bluetoothSwitchItem, btPermissionItem, locationServicesItem, linkItem)
     }
 
     private fun evaluateVoiceItems(input: ReadinessInput): List<CheckupItem> {

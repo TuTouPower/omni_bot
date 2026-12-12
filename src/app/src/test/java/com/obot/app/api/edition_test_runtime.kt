@@ -70,8 +70,7 @@ internal open class EditionTestRuntime : OpenApiRuntime {
     override fun deviceJson(): JSONObject = JSONObject()
         .put(OpenApiController.DEVICE_ID, "dev-1")
         .put(OpenApiController.DEVICE_NAME, "桥-01")
-        .put(OpenApiController.DEVICE_GROUP, "A")
-        .put(OpenApiController.DEVICE_EDITION, ApiEdition.STANDALONE.wireName)
+        .put(OpenApiController.DEVICE_EDITION, "standalone")
         .put("peripheral_link", "none")
 
     override fun saveDeviceIdentity(transform: (AgentConfig) -> AgentConfig?): AgentConfig? =
@@ -86,6 +85,55 @@ internal open class EditionTestRuntime : OpenApiRuntime {
     var lastScreenshotQuality: Int = 0
     var lastListenTimeoutMs: Long = 0
 
+    override fun listMedia(limit: Int): ApiMediaListResult = ApiMediaListResult.Ready(
+        JSONObject()
+            .put("ok", true)
+            .put("scope", "unavailable")
+            .put("items", JSONArray())
+    )
+
+    override fun downloadMedia(mediaId: Long): ApiMediaDownloadResult = ApiMediaDownloadResult.NotFound
+
+    override fun permissionStatusJson(): JSONObject = JSONObject()
+        .put("ok", true)
+        .put("permissions", JSONArray())
+
+    override fun requestOptionalPermission(permissionId: String): ApiPermissionRequestOutcome =
+        ApiPermissionRequestOutcome.UnknownPermission
+
+    override fun listManagedFiles(path: String, limit: Int): ApiFilesListResult =
+        ApiFilesListResult.Ready(JSONObject().put("ok", true).put("entries", JSONArray()))
+
+    override fun readManagedFile(path: String): ApiFileReadResult = ApiFileReadResult.NotFound
+
+    override fun writeAppFile(
+        input: java.io.InputStream,
+        declaredBytes: Long,
+        contentType: String?,
+        fileName: String?,
+    ): ApiFileUploadResult = ApiFileUploadResult(ok = false, errorCode = "UNSUPPORTED", error = "未实现")
+
+    override fun isAllFilesAccessGranted(): Boolean = false
+
+    override fun queryContacts(query: String?, limit: Int, offset: Int): ApiContactsResult =
+        ApiContactsResult.Missing("contacts_read")
+
+    override fun querySms(limit: Int, offset: Int): ApiSmsResult = ApiSmsResult.Missing("sms_read")
+
+    override fun capturePhoto(): ApiCameraCaptureResult =
+        ApiCameraCaptureResult.Missing("camera_capture")
+
+    override fun currentLocation(): ApiLocationResult =
+        ApiLocationResult.Unavailable("未实现")
+
+    override fun dialPhone(number: String): ApiDialResult = ApiDialResult.Missing("call_phone")
+
+    override fun notificationsList(
+        packageName: String?,
+        sinceMs: Long?,
+        limit: Int,
+    ): ApiNotificationsResult = ApiNotificationsResult.Missing("notification_listener")
+
     override fun captureScreenshot(maxShortSide: Int, quality: Int): ApiScreenshot {
         lastScreenshotMaxShortSide = maxShortSide
         lastScreenshotQuality = quality
@@ -98,7 +146,7 @@ internal open class EditionTestRuntime : OpenApiRuntime {
 
     override fun readinessJson(): JSONObject = JSONObject()
         .put("ok", true)
-        .put("edition", ApiEdition.STANDALONE.wireName)
+        .put("edition", "standalone")
         .put("vlm_applicable", true)
         .put("all_ready", true)
 

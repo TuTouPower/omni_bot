@@ -10,6 +10,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.Looper
+import android.os.PowerManager
 import android.view.Gravity
 import android.view.View
 import android.view.accessibility.AccessibilityWindowInfo
@@ -147,8 +148,14 @@ class ObotVisualAndEndToEndTest {
                 )
             )
         }
-        shadowOf(app as android.app.Application).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+        shadowOf(app as android.app.Application).grantPermissions(
+            Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.BLUETOOTH_SCAN,
+        )
+        val powerManager = app.getSystemService(PowerManager::class.java)
+        shadowOf(powerManager).setIgnoringBatteryOptimizations(app.packageName, true)
         val adapter = app.getSystemService(BluetoothManager::class.java).adapter
+        shadowOf(adapter).setEnabled(true)
         val dev = adapter.getRemoteDevice("AA:BB:CC:DD:EE:01")
         shadowOf(dev).setName("AI Fei HID")
         shadowOf(adapter).setBondedDevices(setOf(dev))

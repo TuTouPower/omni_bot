@@ -76,3 +76,15 @@ def test_name_keeps_ai_fei_prefix_for_scan_filters(probe):
     name = run_probe(probe, "name", MAC_A)
     assert name.startswith("AI Fei-")
     assert len(name) == 13
+
+
+def test_status_json_reuses_broadcast_name_source():
+    """statusJson 的 board_id 必须复用 BleHid 已派生广播名，禁止重读 MAC 双源。"""
+    ino = (HEADER_DIR / "hid_bridge.ino").read_text(encoding="utf-8")
+    header = (HEADER_DIR / "ble_hid.h").read_text(encoding="utf-8")
+    assert "deviceName()" in header
+    assert "bleHid.deviceName()" in ino
+    assert '\\"board_id\\"' in ino
+    # ino 内不再直接 esp_read_mac 派生板号（双源分叉）。
+    status_region = ino[ino.index("String statusJson()"):]
+    assert "esp_read_mac" not in status_region.split("bool waitWhileControlling")[0]

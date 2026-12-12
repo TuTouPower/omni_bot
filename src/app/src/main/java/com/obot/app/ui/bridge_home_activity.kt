@@ -3,6 +3,7 @@ package com.obot.app.ui
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.bluetooth.BluetoothManager
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
@@ -44,7 +45,31 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * `bridge` 变体专属一屏三步受控首屏：
+ * 未连外设时的蓝牙前置状态（t0179）：按「蓝牙开关 → 蓝牙权限 → 系统定位服务」
+ * 优先级呈现，就绪后才展示扫码绑板/选板入口；已连外设恒为就绪。
+ */
+internal enum class BluetoothPreflightState {
+    BLUETOOTH_OFF,
+    PERMISSION_MISSING,
+    LOCATION_SERVICES_OFF,
+    READY,
+}
+
+internal fun bluetoothPreflightState(
+    connected: Boolean,
+    bluetoothEnabled: Boolean,
+    missingPermissions: List<String>,
+    locationServicesEnabled: Boolean,
+): BluetoothPreflightState = when {
+    connected -> BluetoothPreflightState.READY
+    !bluetoothEnabled -> BluetoothPreflightState.BLUETOOTH_OFF
+    missingPermissions.isNotEmpty() -> BluetoothPreflightState.PERMISSION_MISSING
+    !locationServicesEnabled -> BluetoothPreflightState.LOCATION_SERVICES_OFF
+    else -> BluetoothPreflightState.READY
+}
+
+/**
+ * standalone 极简模式的一屏三步受控首屏：
  * ① 设备身份与局域网地址；② 无障碍/后台保活/外设三项就绪；③ 电脑控制开关、风险拦截提示与硬急停。
  * 不提供单聊对话流、端侧 VLM 配置或唤醒词入口，只做外部电脑 Agent 的执行端。
  */
@@ -112,13 +137,9 @@ class BridgeHomeActivity : AppCompatActivity() {
         StandaloneAgentHost.ensureInitialized()
         StandaloneAgentHost.refreshBundledFirmware(applicationContext)
 
-        // 极简面板设置入口仅 standalone 运行时极简模式可见（bridge 变体恒极简、无全量设置面）。
+        // 极简面板设置入口始终可用，进入全量设置面。
         findViewById<Button>(R.id.btnBridgeSettings).apply {
-            if (com.obot.app.BuildConfig.EDITION == "bridge") {
-                visibility = View.GONE
-            } else {
-                setOnClickListener { startActivity(Intent(context, AgentSettingsActivity::class.java)) }
-            }
+            setOnClickListener { startActivity(Intent(context, AgentSettingsActivity::class.java)) }
         }
 
         findViewById<Button>(R.id.btnBridgeSaveIdentity).setOnClickListener { saveIdentity() }
@@ -170,10 +191,6 @@ class BridgeHomeActivity : AppCompatActivity() {
         val config = readConfig()
         val name = findViewById<EditText>(R.id.etBridgeDeviceName)
         if (!name.hasFocus()) name.setText(config.deviceName)
-        val group = findViewById<EditText>(R.id.etBridgeDeviceGroup)
-        if (!group.hasFocus()) group.setText(config.deviceGroup)
-
-        findViewById<TextView>(R.id.tvBridgeDeviceId).text = "device_id: ${config.deviceId}"
         findViewById<TextView>(R.id.tvBridgeLanUrl).text = OpenApiEndpoints.display(config.apiPort)
         findViewById<TextView>(R.id.tvBridgeLanState).text = if (config.apiEnabled) {
             "电脑控制已开启：局域网内无需口令，可直接访问 /v1/health"
@@ -234,10 +251,11 @@ class BridgeHomeActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnBridgeNotificationAction).isEnabled = !notifications
 
         val peripheral = StandaloneAgentHost.peripheralState.value
-        findViewById<TextView>(R.id.tvBridgePeripheralStatus).text = peripheralSummary(peripheral)
-        val connected = peripheral.connected
-        findViewById<View>(R.id.rowBridgePairingActions).visibility = if (connected) View.GONE else View.VISIBLE
-        findViewById<View>(R.id.btnBridgeFirmwareUpgrade).visibility = if (connected) View.VISIBLE else View.GONE
+        val preflight = renderBluetoothPreflight(peripheral)
+        findViewById<View>(R.id.rowBridgePairingActions).visibility =
+            if (!peripheral.connected && preflight == BluetoothPreflightState.READY) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.btnBridgeFirmwareUpgrade).visibility =
+            if (peripheral.connected) View.VISIBLE else View.GONE
 
         findViewById<TextView>(R.id.tvBridgeRiskGuardStatus).text = if (config.riskGuardEnabled) {
             "风险拦截已开启（risk_guard_enabled=true）：密码框、支付与高风险节点会停手交接。"
@@ -246,32 +264,109 @@ class BridgeHomeActivity : AppCompatActivity() {
         }
     }
 
+    private fun renderBluetoothPreflight(peripheral: PeripheralStatusSnapshot): BluetoothPreflightState {
+        val connected = peripheral.connected
+        val bluetoothEnabled = runCatching {
+            getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
+        }.getOrDefault(false)
+        val preflight = bluetoothPreflightState(
+            connected = connected,
+            bluetoothEnabled = bluetoothEnabled,
+            missingPermissions = BlePermissions.missing(this, BlePermissions.bonding()),
+            locationServicesEnabled = locationServicesEnabledProvider(this),
+        )
+        val peripheralStatus = findViewById<TextView>(R.id.tvBridgePeripheralStatus)
+        val bluetoothAction = findViewById<Button>(R.id.btnBridgeBluetoothAction)
+        when {
+            connected -> {
+                peripheralStatus.text = peripheralSummary(peripheral)
+                bluetoothAction.visibility = View.GONE
+            }
+            preflight == BluetoothPreflightState.BLUETOOTH_OFF -> {
+                peripheralStatus.text = "手机蓝牙未开启：请先开启蓝牙，开启后可扫码绑板或按信号强弱选择 AI Fei 设备"
+                bluetoothAction.apply {
+                    visibility = View.VISIBLE
+                    text = "去开启蓝牙"
+                    setOnClickListener {
+                        ReadinessNavigator.launchWithFallback(
+                            this@BridgeHomeActivity,
+                            ReadinessNavigator.buildBluetoothSettingsIntents(packageName),
+                            "无法直达蓝牙设置，已打开系统设置，请开启蓝牙后返回选板。",
+                        )
+                    }
+                }
+            }
+            preflight == BluetoothPreflightState.PERMISSION_MISSING -> {
+                peripheralStatus.text =
+                    "缺蓝牙权限：请先授权「${BlePermissions.scanPermissionLabel()}」权限，未授权无法扫描选板"
+                bluetoothAction.apply {
+                    visibility = View.VISIBLE
+                    text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "授权附近设备" else "授权精确定位"
+                    setOnClickListener {
+                        withBluetoothPermission(BlePermissions.bonding()) { render() }
+                    }
+                }
+            }
+            preflight == BluetoothPreflightState.LOCATION_SERVICES_OFF -> {
+                peripheralStatus.text = "系统定位服务未开启：Android 11 蓝牙扫描需要开启定位服务后才能选板"
+                bluetoothAction.apply {
+                    visibility = View.VISIBLE
+                    text = "去开启定位"
+                    setOnClickListener {
+                        ReadinessNavigator.launchWithFallback(
+                            this@BridgeHomeActivity,
+                            ReadinessNavigator.buildLocationSettingsIntents(packageName),
+                            "无法直达定位设置，已打开应用或系统设置，请开启系统定位服务。",
+                        )
+                    }
+                }
+            }
+            else -> {
+                peripheralStatus.text = peripheralSummary(peripheral)
+                bluetoothAction.visibility = View.GONE
+            }
+        }
+        return preflight
+    }
+
     private fun peripheralSummary(snapshot: PeripheralStatusSnapshot): String = when {
-        !snapshot.connected -> "未连接：可扫码绑板或按信号强弱选择 AI Fei 设备"
-        snapshot.transport == ControlTransport.USB_CDC -> "USB 有线直连 · ${snapshot.linkSummary}"
+        !snapshot.connected -> {
+            val bondedBoard = snapshot.boardId.ifBlank {
+                runCatching {
+                    com.obot.app.agent.resolveBondedBoardId(
+                        snapshot,
+                        com.obot.app.bridge.BleDeviceDiscovery(this).bondedCandidates(),
+                    )
+                }.getOrDefault("")
+            }
+            if (bondedBoard.isNotBlank()) {
+                "未连接：已绑板 $bondedBoard，可扫码绑板或按信号强弱选择 AI Fei 设备"
+            } else {
+                "未连接：可扫码绑板或按信号强弱选择 AI Fei 设备"
+            }
+        }
+        snapshot.transport == ControlTransport.USB_CDC ->
+            "USB 有线直连 · ${snapshot.boardId.ifBlank { snapshot.linkSummary }}"
         snapshot.transport == ControlTransport.BLE_GATT -> {
-            val name = snapshot.deviceName.ifBlank { snapshot.linkSummary }
+            val name = snapshot.boardId.ifBlank { snapshot.deviceName }.ifBlank { snapshot.linkSummary }
             val tail = name.split('-').lastOrNull()?.takeIf { it.length in 2..12 } ?: name
             "蓝牙已连接 · ${tail} · 板广播名 $name"
         }
-        else -> "已连接 · ${snapshot.linkSummary}"
+        else -> "已连接 · ${snapshot.boardId.ifBlank { snapshot.linkSummary }}"
     }
 
     private fun saveIdentity() {
         val name = findViewById<EditText>(R.id.etBridgeDeviceName).text.toString().trim()
-        val group = findViewById<EditText>(R.id.etBridgeDeviceGroup).text.toString().trim()
         if (name.isEmpty()) {
             setActionStatus("设备名称不能为空。")
             return
         }
-        if (name.length > AgentConfig.MAX_DEVICE_NAME_CHARS ||
-            group.length > AgentConfig.MAX_DEVICE_GROUP_CHARS
-        ) {
-            setActionStatus("设备名称与分组均不得超过 ${AgentConfig.MAX_DEVICE_NAME_CHARS} 个字符。")
+        if (name.length > AgentConfig.MAX_DEVICE_NAME_CHARS) {
+            setActionStatus("设备名称不得超过 ${AgentConfig.MAX_DEVICE_NAME_CHARS} 个字符。")
             return
         }
         val updated = store.updateConfig { latest ->
-            latest.withDeviceNameAndGroup(name, group)
+            latest.withDeviceName(name)
         }
         if (updated == null) {
             setActionStatus("保存设备身份失败，请重试。")
@@ -476,6 +571,11 @@ class BridgeHomeActivity : AppCompatActivity() {
         }
         internal var selfHealDecisionProvider: ((AccessibilitySnapshot, String) -> SelfHealDecision)? = null
 
+        /** JVM/Robolectric 测试接缝：定位服务开关在 API 31+ 恒真，UI 用例以此驱动未开分支。 */
+        internal var locationServicesEnabledProvider: (Context) -> Boolean = { context ->
+            BlePermissions.locationServicesEnabled(context)
+        }
+
         internal fun clearTestOverrides() {
             secretStoreFactory = null
             accessibilitySnapshotProvider = { context ->
@@ -488,6 +588,9 @@ class BridgeHomeActivity : AppCompatActivity() {
                 )
             }
             selfHealDecisionProvider = null
+            locationServicesEnabledProvider = { context ->
+                BlePermissions.locationServicesEnabled(context)
+            }
         }
     }
 }

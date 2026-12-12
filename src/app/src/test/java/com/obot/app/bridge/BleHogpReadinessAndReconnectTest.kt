@@ -73,6 +73,7 @@ class BleHogpReadinessAndReconnectTest {
         var usb: String = "asleep",
         var ble: String = "unavailable",
         var mic: String? = null,
+        var boardId: String? = null,
     ) : HidTransport {
         var linkState = LinkState.CONNECTED
         val sent = mutableListOf<String>()
@@ -84,7 +85,7 @@ class BleHogpReadinessAndReconnectTest {
             sent += cmd
             return when {
                 cmd == "status" ->
-                    """$id ok {"mode":"$mode","usb":"$usb","ble":"$ble","ble_abs":true,"path_guard":true,"keyboard":false,"ble_paired":true,"pairing_window_open":false,"pairing_window_remaining_sec":0${mic?.let { ",\"mic\":\"$it\"" } ?: ""}}"""
+                    """$id ok {"mode":"$mode","usb":"$usb","ble":"$ble","ble_abs":true,"path_guard":true,"keyboard":false,"ble_paired":true,"pairing_window_open":false,"pairing_window_remaining_sec":0${mic?.let { ",\"mic\":\"$it\"" } ?: ""}${boardId?.let { ",\"board_id\":\"$it\"" } ?: ""}}"""
                 cmd == "wake_list" -> """$id ok {"active":"nihaoxiaozhi","words":["nihaoxiaozhi"]}"""
                 cmd == "ota_info" -> """$id ok {"version":"0.4.2","slot":"app0","state":"valid","rollback":false}"""
                 else -> "$id ok"
@@ -143,13 +144,14 @@ class BleHogpReadinessAndReconnectTest {
         assertFalse(initial.bleHidReady)
 
         StandaloneAgentHost.applyLiveStatusJson(
-            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"ble_paired":true,"pairing_window_open":false,"pairing_window_remaining_sec":0}"""
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"ble_paired":true,"pairing_window_open":false,"pairing_window_remaining_sec":0,"board_id":"AI Fei-84C7BB"}"""
         )
         val afterReady = StandaloneAgentHost.peripheralState.value
         assertTrue(afterReady.connected)
         assertTrue(afterReady.hidReady)
         assertTrue(afterReady.bleHidReady)
         assertEquals(HidMode.BLE_ABS, afterReady.mode)
+        assertEquals("AI Fei-84C7BB", afterReady.boardId)
 
         StandaloneAgentHost.applyLiveStatusJson(
             """{"mode":"ble_rel","usb":"asleep","ble":"unavailable","ble_abs":true,"path_guard":true,"keyboard":false,"ble_paired":true}"""
@@ -158,12 +160,29 @@ class BleHogpReadinessAndReconnectTest {
         assertTrue(afterDrop.connected)
         assertFalse(afterDrop.hidReady)
         assertFalse(afterDrop.bleHidReady)
+        // 旧固件不报 board_id 时保留已知的板号。
+        assertEquals("AI Fei-84C7BB", afterDrop.boardId)
+    }
+
+    @Test
+    fun `build connected snapshot propagates board id from status`() {
+        val tx = MutableBleTransport(mode = "ble_abs", usb = "asleep", ble = "ok", boardId = "AI Fei-84C7BB")
+        val client = BleHidClient(tx, "tok").apply { connect() }
+        val snapshot = StandaloneAgentHost.buildConnectedPeripheralSnapshot(client)
+        assertEquals("AI Fei-84C7BB", snapshot.boardId)
     }
 
     @Test
     fun `AC-0002 split-brain peripheral shows honest amber warning across main settings checkup and blocks goal launch`() {
         val app = RuntimeEnvironment.getApplication()
-        Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.BLUETOOTH_CONNECT)
+        Shadows.shadowOf(app).grantPermissions(
+            android.Manifest.permission.BLUETOOTH_CONNECT,
+            android.Manifest.permission.BLUETOOTH_SCAN,
+        )
+        val btAdapter = app.getSystemService(android.bluetooth.BluetoothManager::class.java).adapter
+        Shadows.shadowOf(btAdapter).setEnabled(true)
+        val powerManager = app.getSystemService(android.os.PowerManager::class.java)
+        Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(app.packageName, true)
         val secrets = InMemorySecretStore()
         val store = LocalAgentStore(app, secrets)
         store.saveConfig(
@@ -772,6 +791,10 @@ class BleHogpReadinessAndReconnectTest {
             android.Manifest.permission.BLUETOOTH_CONNECT,
             android.Manifest.permission.BLUETOOTH_SCAN,
         )
+        val btAdapter = app.getSystemService(android.bluetooth.BluetoothManager::class.java).adapter
+        Shadows.shadowOf(btAdapter).setEnabled(true)
+        val powerManager = app.getSystemService(android.os.PowerManager::class.java)
+        Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(app.packageName, true)
         val service = Robolectric.buildService(
             com.obot.app.service.ObotAccessibilityService::class.java,
         ).create().get()

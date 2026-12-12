@@ -47,8 +47,8 @@ internal object ObotNotificationCache {
 
 /**
  * 可选通知使用权监听服务（t0151）：用户未在系统设置授予「通知使用权」时
- * 系统不会绑定本服务，主流程不受影响；`GET /v1/notifications` 如实回
- * `permission_granted=false`。
+ * 系统不会绑定本服务，主流程不受影响；`GET /v1/notifications` 未开时回
+ * 统一缺权结构（403 `PERMISSION_REQUIRED`，拉起目标为通知使用权设置页）。
  */
 class ObotNotificationListenerService : NotificationListenerService() {
 

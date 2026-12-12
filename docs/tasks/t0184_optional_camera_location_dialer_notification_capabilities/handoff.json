@@ -1,0 +1,16 @@
+{
+  "tid": "t0184",
+  "attempt": 1,
+  "execution_id": "c961001e831a43c6bf29ca56465fe9b2",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0184_optional_camera_location_dialer_notification_capabilities",
+  "base_sha": "e2d36f515111589be3c233b2ac135e93e8d186a2",
+  "spec_source_sha": "ff5d30e269b1d79c59452d060c96a467d8df2132",
+  "tests": "`test_cmd` 全量通过（`pytest tests/unit` 484 passed、Gradle assemble/packageStandaloneRelease 通过且 APK 门禁含新校验、App 单测分片 8 包全量通过、lint 通过、模板契约 416 passed）",
+  "blackbox": "MEIZU 20 干净构建绝对路径安装后经 adb forward 验证：权限视图 11 项授予态、通知未开回 403（本机已开使用权故回真实通知）、定位未授回 403、拨号无效号码 400 与未授 403、相机未授 403；授相机后真机静默拍照得 342672 字节 JPEG 并经文件直读回读校验魔数，撤销还原后状态回 false；确定性回归 `test_testapp.py` 11/11 通过",
+  "review": "full 双路 Round 4 均 PASS（Round 1 九条与 Round 2/3 新增 minor 全部已修并逐轮复核消除）",
+  "review_scope": "6f4583cfe8efba18",
+  "follow_up_tasks": [],
+  "findings": []
+}

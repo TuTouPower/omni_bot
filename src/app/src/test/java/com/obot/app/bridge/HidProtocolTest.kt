@@ -60,8 +60,16 @@ class HidProtocolTest {
         assertFalse(usb.bleHidReady)
 
         val bleOk = HidProtocol.parseStatus(
-            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false}"""
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"board_id":"AI Fei-84C7BB"}"""
         )
+        assertEquals("AI Fei-84C7BB", bleOk.boardId)
+        assertEquals("", usb.boardId)
+
+        val usbBoard = HidProtocol.parseStatus(
+            """{"mode":"usb_abs","usb":"ok","ble":"unavailable","ble_abs":true,"path_guard":true,"keyboard":false,"board_id":"AI Fei-84C7BB"}"""
+        )
+        assertEquals("AI Fei-84C7BB", usbBoard.boardId)
+        assertTrue(usbBoard.hidReady)
         assertEquals(HidMode.BLE_ABS, bleOk.mode)
         assertTrue(bleOk.bleAbsCapable)
         assertTrue(bleOk.pathGuard)
@@ -236,4 +244,14 @@ class HidProtocolTest {
         assertNull(HidProtocol.parseControlEvent("not json"))
         assertNull(HidProtocol.parseControlEvent("""{"event":"unknown"}"""))
     }
+
+    @Test
+    fun `parseStatus rejects non-string board_id`() {
+        org.junit.Assert.assertThrows(HidProtocolException::class.java) {
+            HidProtocol.parseStatus(
+                """{"mode":"usb_abs","usb":"ok","ble":"unavailable","ble_abs":true,"path_guard":true,"keyboard":false,"board_id":42}"""
+            )
+        }
+    }
+
 }

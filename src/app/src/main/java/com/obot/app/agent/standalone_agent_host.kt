@@ -10,6 +10,21 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.MediaStore
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.location.Location
+import android.location.LocationManager
+import android.media.ImageReader
+import android.os.HandlerThread
+import android.view.Surface
+import android.os.Environment
+import android.provider.ContactsContract
+import android.provider.Telephony
+import android.webkit.MimeTypeMap
 import android.hardware.input.InputManager
 import android.os.Handler
 import android.os.Looper
@@ -73,6 +88,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -177,6 +193,10 @@ internal object StandaloneAgentHost {
         ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
     @Volatile internal var recordPermissionRequester: () -> Boolean = defaultRecordPermissionRequester()
+    @Volatile internal var externalStorageManagerChecker: () -> Boolean = { Environment.isExternalStorageManager() }
+    @Volatile internal var cameraPhotoCapture: (Context) -> ByteArray? = { context -> Camera2Capture.capture(context) }
+    @Volatile internal var currentLocationFetcher: (Context, Boolean) -> com.obot.app.api.ApiLocationResult =
+        { context, fine -> fetchCurrentLocationOnce(context, fine) }
     @Volatile private var lastFirmwareHidReady: Boolean = false
     @Volatile private var lastFirmwareBleHidReady: Boolean = false
     @Volatile private var registeredInputManager: InputManager? = null
@@ -571,7 +591,7 @@ internal object StandaloneAgentHost {
             pollCurrentSnapshot = {
                 val liveClient = synchronized(lock) { activeClient() }
                 if (liveClient?.connected == true) {
-                    updatePeripheral { buildConnectedPeripheralSnapshot(liveClient) }
+                    updatePeripheral { cur -> mergeRefreshedSnapshot(cur, buildConnectedPeripheralSnapshot(liveClient)) }
                 } else {
                     peripheralFlow.value
                 }
@@ -1870,20 +1890,16 @@ internal object StandaloneAgentHost {
         }
     }
 
-    private fun hasMediaReadPermission(context: Context, video: Boolean): Boolean {
-        val permission = when {
-            Build.VERSION.SDK_INT >= 33 -> if (video) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_MEDIA_IMAGES
-            else -> Manifest.permission.READ_EXTERNAL_STORAGE
-        }
-        return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    private fun mediaPermissionGranted(context: Context): (String) -> Boolean = { permission ->
+        context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     }
 
-    private data class MediaRow(val id: Long, val name: String, val mime: String, val size: Long, val addedSec: Long, val video: Boolean)
+    private data class MediaRow(val id: Long, val name: String, val mime: String, val size: Long, val addedSec: Long, val kind: String)
 
     private fun queryMediaRows(
         resolver: android.content.ContentResolver,
         collection: android.net.Uri,
-        isVideo: Boolean,
+        kind: String,
         selection: String?,
         selectionArgs: Array<String>?,
         limit: Int,
@@ -1905,35 +1921,46 @@ internal object StandaloneAgentHost {
                     mime = cursor.getString(2).orEmpty(),
                     size = cursor.getLong(3),
                     addedSec = cursor.getLong(4),
-                    video = isVideo,
+                    kind = kind,
                 )
             }
         }
         return rows
     }
 
-    internal fun listMedia(context: Context, limit: Int): JSONObject {
+    internal fun listMedia(context: Context, limit: Int): com.obot.app.api.ApiMediaListResult {
         val capped = limit.coerceIn(1, 100)
+        val granted = mediaPermissionGranted(context)
+        // 无任何媒体权限时回 Missing，由控制层转统一缺权结构，禁止静默降级伪装（t0180）。
+        val scope = com.obot.app.api.MediaPermissions.scope(granted, Build.VERSION.SDK_INT)
+            ?: return com.obot.app.api.ApiMediaListResult.Missing("media_images")
         val resolver = context.contentResolver
-        val allVisible = hasMediaReadPermission(context, video = false) && hasMediaReadPermission(context, video = true)
         val rows = mutableListOf<MediaRow>()
-        var scope = if (allVisible) "all_visible" else "app_written_only"
-        try {
-            rows += queryMediaRows(resolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false, null, null, capped)
-            rows += queryMediaRows(resolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, null, null, capped)
-        } catch (_: SecurityException) {
-            scope = "app_written_only"
-            rows.clear()
-            runCatching {
+        val degradedKinds = mutableSetOf<String>()
+        val collections = listOf(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "image",
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "video",
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "audio",
+        )
+        for ((collection, kind) in collections) {
+            try {
+                rows += queryMediaRows(resolver, collection, kind, null, null, capped)
+            } catch (_: SecurityException) {
+                // 单集合无权只回退该集合为自有项，不清空其余已授权集合的条目；
+                // 回退再失败则向上抛出，由控制层回 500，禁止吞错伪装空列表。
+                degradedKinds += kind
                 rows += queryMediaRows(
-                    resolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false,
-                    "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?", arrayOf(context.packageName), capped,
-                )
-                rows += queryMediaRows(
-                    resolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true,
-                    "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?", arrayOf(context.packageName), capped,
+                    resolver, collection, kind,
+                    "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?",
+                    arrayOf(context.packageName), capped,
                 )
             }
+        }
+        // scope 据实标注：仅部分集合降级为 partial_visible，全集合降级才为 app_written_only。
+        val effectiveScope = when {
+            degradedKinds.size == collections.size -> "app_written_only"
+            degradedKinds.isNotEmpty() && scope == "all_visible" -> "partial_visible"
+            else -> scope
         }
         val items = org.json.JSONArray()
         rows.sortedByDescending { it.addedSec }.take(capped).forEach { row ->
@@ -1944,10 +1971,12 @@ internal object StandaloneAgentHost {
                     .put("mime_type", row.mime)
                     .put("size_bytes", row.size)
                     .put("date_added_ms", row.addedSec * 1000L)
-                    .put("kind", if (row.video) "video" else "image"),
+                    .put("kind", row.kind),
             )
         }
-        return JSONObject().put("ok", true).put("scope", scope).put("items", items)
+        return com.obot.app.api.ApiMediaListResult.Ready(
+            JSONObject().put("ok", true).put("scope", effectiveScope).put("items", items)
+        )
     }
 
     private fun mediaRow(
@@ -1961,7 +1990,7 @@ internal object StandaloneAgentHost {
             MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
             MediaStore.MediaColumns.SIZE,
         )
-        for (collection in listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)) {
+        for (collection in listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)) {
             val uri = ContentUris.withAppendedId(collection, mediaId)
             try {
                 resolver.query(uri, projection, null, null, null)?.use { cursor ->
@@ -1981,31 +2010,99 @@ internal object StandaloneAgentHost {
         return null
     }
 
-    private fun canReadMedia(context: Context, ownerPackage: String, mime: String): Boolean {
-        if (ownerPackage == context.packageName) return true
-        return when {
-            mime.startsWith("video/") -> hasMediaReadPermission(context, video = true)
-            mime.startsWith("image/") -> hasMediaReadPermission(context, video = false)
-            else -> hasMediaReadPermission(context, video = false) || hasMediaReadPermission(context, video = true)
-        }
-    }
-
-    internal fun downloadMedia(context: Context, mediaId: Long): com.obot.app.api.ApiMediaDownload? {
-        val (uri, mime, ownerAndRest) = mediaRow(context, mediaId) ?: return null
-        val owner = ownerAndRest.substringBefore('|')
-        if (!canReadMedia(context, owner, mime)) return null
-        return try {
-            val stream = context.contentResolver.openInputStream(uri) ?: return null
-            com.obot.app.api.ApiMediaDownload(
-                stream = stream,
-                contentType = mime.ifBlank { "application/octet-stream" },
-                displayName = ownerAndRest.substringAfter('|').substringBeforeLast('|'),
-                sizeBytes = ownerAndRest.substringAfterLast('|').toLongOrNull() ?: -1L,
+    internal fun downloadMedia(
+        context: Context,
+        mediaId: Long,
+    ): com.obot.app.api.ApiMediaDownloadResult {
+        val granted = mediaPermissionGranted(context)
+        val sdk = Build.VERSION.SDK_INT
+        val resolver = context.contentResolver
+        val projection = arrayOf(
+            MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+            MediaStore.MediaColumns.SIZE,
+        )
+        // 每集合结局：可见空游标（该类型权限齐备且无行）才可证明不存在；
+        // 无权/部分授权/抛 SE 的集合记为不可见候选，全部无行时不得伪装 404。
+        val invisibleCandidates = mutableListOf<String>()
+        val collections = listOf(
+            Triple(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                "media_images",
+                "image/*",
+            ),
+            Triple(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                "media_video",
+                "video/*",
+            ),
+            Triple(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                "media_audio",
+                "audio/*",
+            ),
+        )
+        for ((collection, permissionId, fallbackMime) in collections) {
+            val fullyVisible = granted(
+                when (permissionId) {
+                    "media_video" -> com.obot.app.api.MediaPermissions.videoPermission(sdk)
+                    "media_audio" -> com.obot.app.api.MediaPermissions.audioPermission(sdk)
+                    else -> com.obot.app.api.MediaPermissions.imagesPermission(sdk)
+                }
             )
-        } catch (_: SecurityException) {
-            null
-        } catch (_: Exception) {
-            null
+            val uri = ContentUris.withAppendedId(collection, mediaId)
+            val row = try {
+                resolver.query(uri, projection, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        listOf(
+                            cursor.getString(0).orEmpty(),
+                            cursor.getString(1).orEmpty(),
+                            cursor.getString(2).orEmpty(),
+                            cursor.getLong(3).toString(),
+                        )
+                    } else {
+                        null
+                    }
+                }
+            } catch (_: SecurityException) {
+                null
+            }
+            if (row == null) {
+                if (!fullyVisible) invisibleCandidates += permissionId
+                continue
+            }
+            val mime = row[0].ifBlank { fallbackMime }
+            val selfWritten = row[2] == context.packageName
+            if (!com.obot.app.api.MediaPermissions.canRead(granted, sdk, selfWritten, mime)) {
+                return com.obot.app.api.ApiMediaDownloadResult.Missing(
+                    com.obot.app.api.MediaPermissions.permissionIdForMime(mime)
+                )
+            }
+            return try {
+                val stream = resolver.openInputStream(uri)
+                    ?: return com.obot.app.api.ApiMediaDownloadResult.NotFound
+                com.obot.app.api.ApiMediaDownloadResult.Found(
+                    com.obot.app.api.ApiMediaDownload(
+                        stream = stream,
+                        contentType = mime.ifBlank { "application/octet-stream" },
+                        displayName = row[1],
+                        sizeBytes = row[3].toLongOrNull() ?: -1L,
+                    )
+                )
+            } catch (_: SecurityException) {
+                com.obot.app.api.ApiMediaDownloadResult.Missing(
+                    com.obot.app.api.MediaPermissions.permissionIdForMime(mime)
+                )
+            } catch (_: Exception) {
+                com.obot.app.api.ApiMediaDownloadResult.NotFound
+            }
+        }
+        val missing = invisibleCandidates.firstOrNull()
+        return if (missing != null) {
+            com.obot.app.api.ApiMediaDownloadResult.Missing(missing)
+        } else {
+            com.obot.app.api.ApiMediaDownloadResult.NotFound
         }
     }
 
@@ -2148,6 +2245,541 @@ internal object StandaloneAgentHost {
             return failed("FILE_WRITE_FAILED", "文件写入失败：${error.message ?: error.javaClass.simpleName}")
         } finally {
             fileUploadSlot.set(false)
+        }
+    }
+
+    // ---- t0183 受控文件根目录（app 专属免权 / public 须所有文件访问） ----
+
+    private fun appFilesDownloadDir(context: Context): File {
+        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            ?: File(context.filesDir, "Download")
+        dir.mkdirs()
+        return dir
+    }
+
+    private fun publicFilesDownloadDir(): File {
+        @Suppress("DEPRECATION")
+        val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        dir.mkdirs()
+        return dir
+    }
+
+    private sealed interface ManagedPathResolution {
+        data class Resolved(val root: String, val file: File) : ManagedPathResolution
+        data class Invalid(val message: String) : ManagedPathResolution
+    }
+
+    /** 路径须以 app/ 或 public/ 开头；规范化后必须仍在根目录内，禁止穿越。 */
+    private fun resolveManagedPath(context: Context, path: String): ManagedPathResolution {
+        val trimmed = path.trim().trimStart('/')
+        val root: String
+        val rest: String
+        when {
+            trimmed == "app" || trimmed.startsWith("app/") -> {
+                root = "app"
+                rest = trimmed.removePrefix("app").trimStart('/')
+            }
+            trimmed == "public" || trimmed.startsWith("public/") -> {
+                root = "public"
+                rest = trimmed.removePrefix("public").trimStart('/')
+            }
+            else -> return ManagedPathResolution.Invalid("路径必须以 app/ 或 public/ 开头")
+        }
+        val rootDir = if (root == "app") appFilesDownloadDir(context) else publicFilesDownloadDir()
+        val rootCanon = rootDir.canonicalPath
+        val targetCanon = File(rootDir, rest).canonicalPath
+        if (targetCanon != rootCanon && !targetCanon.startsWith(rootCanon + File.separator)) {
+            return ManagedPathResolution.Invalid("路径超出允许根目录")
+        }
+        return ManagedPathResolution.Resolved(root, File(targetCanon))
+    }
+
+    private fun relativeManagedPath(root: String, rootDir: File, file: File): String {
+        val rel = file.canonicalPath.removePrefix(rootDir.canonicalPath).trimStart(File.separatorChar)
+        return if (rel.isEmpty()) root else "$root/$rel"
+    }
+
+    internal fun listManagedFiles(
+        context: Context,
+        path: String,
+        limit: Int,
+    ): com.obot.app.api.ApiFilesListResult {
+        val resolved = when (val r = resolveManagedPath(context, path)) {
+            is ManagedPathResolution.Resolved -> r
+            is ManagedPathResolution.Invalid -> return com.obot.app.api.ApiFilesListResult.InvalidPath(r.message)
+        }
+        if (resolved.root == "public" && !externalStorageManagerChecker()) {
+            return com.obot.app.api.ApiFilesListResult.Missing("files_all")
+        }
+        val dir = resolved.file
+        if (!dir.exists()) {
+            return com.obot.app.api.ApiFilesListResult.InvalidPath("路径不存在")
+        }
+        if (!dir.isDirectory) {
+            return com.obot.app.api.ApiFilesListResult.InvalidPath("路径不是目录")
+        }
+        val rootDir = if (resolved.root == "app") appFilesDownloadDir(context) else publicFilesDownloadDir()
+        val rootCanon = rootDir.canonicalPath
+        val children = dir.listFiles()
+            ?: return com.obot.app.api.ApiFilesListResult.Failed("目录不可读")
+        // 符号链接条目规范化后在根外者整条省略，不回显根外路径与元数据。
+        val eligible = children.filter { child ->
+            val canon = child.canonicalPath
+            canon == rootCanon || canon.startsWith(rootCanon + File.separator)
+        }.sortedBy { it.name }
+        val capped = limit.coerceIn(1, 500)
+        val baseRel = relativeManagedPath(resolved.root, rootDir, dir)
+        val entries = JSONArray()
+        eligible.take(capped).forEach { child ->
+            val entryPath = if (baseRel == resolved.root) {
+                "${resolved.root}/${child.name}"
+            } else {
+                "$baseRel/${child.name}"
+            }
+            entries.put(
+                JSONObject()
+                    .put("name", child.name)
+                    .put("path", entryPath)
+                    .put("is_dir", child.isDirectory)
+                    .put("size_bytes", if (child.isFile) child.length() else 0L)
+                    .put("modified_ms", child.lastModified()),
+            )
+        }
+        return com.obot.app.api.ApiFilesListResult.Ready(
+            JSONObject()
+                .put("ok", true)
+                .put("root", resolved.root)
+                .put("path", baseRel)
+                .put("total", eligible.size)
+                .put("truncated", eligible.size > capped)
+                .put("entries", entries),
+        )
+    }
+
+    internal fun readManagedFile(
+        context: Context,
+        path: String,
+    ): com.obot.app.api.ApiFileReadResult {
+        val resolved = when (val r = resolveManagedPath(context, path)) {
+            is ManagedPathResolution.Resolved -> r
+            is ManagedPathResolution.Invalid ->
+                return com.obot.app.api.ApiFileReadResult.InvalidPath(r.message)
+        }
+        if (resolved.root == "public" && !externalStorageManagerChecker()) {
+            return com.obot.app.api.ApiFileReadResult.Missing("files_all")
+        }
+        val file = resolved.file
+        if (!file.exists()) return com.obot.app.api.ApiFileReadResult.NotFound
+        if (!file.isFile) {
+            return com.obot.app.api.ApiFileReadResult.InvalidPath("路径不是文件")
+        }
+        val ext = file.extension.lowercase()
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+        val stream = try {
+            java.io.FileInputStream(file)
+        } catch (_: SecurityException) {
+            // 免权 app 根不可读不回 files_all 误导授权流；仅公共根映射缺权。
+            return if (resolved.root == "public") {
+                com.obot.app.api.ApiFileReadResult.Missing("files_all")
+            } else {
+                com.obot.app.api.ApiFileReadResult.InvalidPath("文件不可读")
+            }
+        } catch (_: java.io.FileNotFoundException) {
+            return com.obot.app.api.ApiFileReadResult.NotFound
+        } catch (_: Exception) {
+            return com.obot.app.api.ApiFileReadResult.NotFound
+        }
+        return com.obot.app.api.ApiFileReadResult.Found(stream, mime, file.length())
+    }
+
+    /** 写 App 专属下载目录；同目录临时文件落盘校验后原子替换，失败不伤上一版好文件。 */
+    internal fun writeAppFile(
+        context: Context,
+        input: java.io.InputStream,
+        declaredBytes: Long,
+        contentType: String?,
+        fileName: String?,
+    ): com.obot.app.api.ApiFileUploadResult {
+        fun failed(code: String, message: String) =
+            com.obot.app.api.ApiFileUploadResult(ok = false, errorCode = code, error = message)
+        if (declaredBytes <= 0L) return failed("INVALID_CONTENT_LENGTH", "缺少或无效的 Content-Length")
+        if (declaredBytes > FILE_MAX_BYTES) return failed("TOO_LARGE", "文件超过 256 MiB 上限")
+        val name = fileName?.trim().orEmpty()
+        if (name.isEmpty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') ||
+            name.any { it.code < 0x20 || it.code in 0x7F..0x9F }
+        ) {
+            return failed("INVALID_FILE_NAME", "无效文件名或文件名包含路径")
+        }
+        if (!fileUploadSlot.compareAndSet(false, true)) {
+            return failed("BUSY", "已有文件上传在执行")
+        }
+        val mime = sanitizeFileMime(contentType)
+        val dir = appFilesDownloadDir(context)
+        val target = File(dir, name)
+        var temp: File? = null
+        var replaced = false
+        try {
+            temp = File.createTempFile(".upload-", ".tmp", dir)
+            val written = temp.outputStream().use { out ->
+                copyFileBounded(input, out, FILE_MAX_BYTES, FILE_IDLE_TIMEOUT_MS, FILE_TOTAL_TIMEOUT_MS)
+            }
+            if (written == 0L) {
+                return failed("EMPTY_FILE", "上传内容为空")
+            }
+            if (written != declaredBytes) {
+                return failed("FILE_WRITE_FAILED", "上传不完整：声明 $declaredBytes 字节，实际 $written 字节")
+            }
+            // rename 替换目标本身（含符号链接占位由链接被替换，不跟随）。
+            try {
+                java.nio.file.Files.move(
+                    temp.toPath(), target.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(
+                    temp.toPath(), target.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
+            replaced = true
+            return com.obot.app.api.ApiFileUploadResult(
+                ok = true,
+                displayName = name,
+                mimeType = mime,
+                sizeBytes = written,
+                contentUri = "",
+            )
+        } catch (error: IllegalStateException) {
+            return when (error.message) {
+                "TOO_LARGE" -> failed("TOO_LARGE", "文件超过 256 MiB 上限")
+                "IDLE_TIMEOUT" -> failed("FILE_IDLE_TIMEOUT", "文件传输空闲超时，已中止")
+                "TOTAL_TIMEOUT" -> failed("FILE_TOTAL_TIMEOUT", "文件传输总时限已到，已中止")
+                else -> failed("FILE_WRITE_FAILED", "文件写入失败：${error.message}")
+            }
+        } catch (error: Exception) {
+            return failed("FILE_WRITE_FAILED", "文件写入失败：${error.message ?: error.javaClass.simpleName}")
+        } finally {
+            if (!replaced) temp?.delete()
+            fileUploadSlot.set(false)
+        }
+    }
+
+    internal fun queryContacts(
+        context: Context,
+        query: String?,
+        limit: Int,
+        offset: Int,
+    ): com.obot.app.api.ApiContactsResult {
+        if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return com.obot.app.api.ApiContactsResult.Missing("contacts_read")
+        }
+        val cappedLimit = limit.coerceIn(1, 200)
+        val safeOffset = offset.coerceAtLeast(0)
+        val term = query?.trim().orEmpty()
+        val selection = if (term.isEmpty()) {
+            null
+        } else {
+            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ? OR " +
+                "${ContactsContract.CommonDataKinds.Phone.NUMBER} LIKE ?"
+        }
+        val args = if (term.isEmpty()) null else arrayOf("%$term%", "%$term%")
+        val cursor = context.contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            arrayOf(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+            ),
+            selection, args,
+            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC",
+        ) ?: return com.obot.app.api.ApiContactsResult.Failed("通讯录查询失败")
+        val items = JSONArray()
+        cursor.use {
+            // 空号码行不计入 total 也不占分页名额；只保留窗口行，不全量驻留。
+            var total = 0
+            var taken = 0
+            while (it.moveToNext()) {
+                val name = it.getString(0).orEmpty()
+                val number = it.getString(1).orEmpty()
+                if (number.isBlank()) continue
+                val index = total++
+                if (index < safeOffset) continue
+                if (taken++ >= cappedLimit) continue
+                items.put(JSONObject().put("name", name).put("number", number))
+            }
+            return com.obot.app.api.ApiContactsResult.Ready(
+                JSONObject()
+                    .put("ok", true)
+                    .put("total", total)
+                    .put("limit", cappedLimit)
+                    .put("offset", safeOffset)
+                    .put("contacts", items),
+            )
+        }
+    }
+
+    internal fun querySms(
+        context: Context,
+        limit: Int,
+        offset: Int,
+    ): com.obot.app.api.ApiSmsResult {
+        if (context.checkSelfPermission(Manifest.permission.READ_SMS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return com.obot.app.api.ApiSmsResult.Missing("sms_read")
+        }
+        val cappedLimit = limit.coerceIn(1, 200)
+        val safeOffset = offset.coerceAtLeast(0)
+        val cursor = context.contentResolver.query(
+            Telephony.Sms.Inbox.CONTENT_URI,
+            arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.DATE, Telephony.Sms.BODY),
+            null, null,
+            "${Telephony.Sms.DATE} DESC",
+        ) ?: return com.obot.app.api.ApiSmsResult.Failed("短信查询失败")
+        val items = JSONArray()
+        cursor.use {
+            val total = it.count
+            var index = 0
+            var taken = 0
+            while (it.moveToNext()) {
+                if (index++ < safeOffset) continue
+                if (taken++ >= cappedLimit) break
+                items.put(
+                    JSONObject()
+                        .put("address", it.getString(0).orEmpty())
+                        .put("date_ms", it.getLong(1))
+                        .put("body", it.getString(2).orEmpty()),
+                )
+            }
+            return com.obot.app.api.ApiSmsResult.Ready(
+                JSONObject()
+                    .put("ok", true)
+                    .put("total", total)
+                    .put("limit", cappedLimit)
+                    .put("offset", safeOffset)
+                    .put("messages", items),
+            )
+        }
+    }
+
+    // ---- t0184 相机拍照 / 单次定位 / 直接拨号 ----
+
+    /** 无预览静默拍照：Camera2 哑纹理会话 + ImageReader 单帧 JPEG，超时即失败。 */
+    private object Camera2Capture {
+        fun capture(context: Context): ByteArray? {
+            val manager = context.getSystemService(CameraManager::class.java) ?: return null
+            val cameraId = manager.cameraIdList.firstOrNull { id ->
+                manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
+                    CameraCharacteristics.LENS_FACING_BACK
+            } ?: manager.cameraIdList.firstOrNull() ?: return null
+            val thread = HandlerThread("obot-camera-capture").apply { start() }
+            val handler = Handler(thread.looper)
+            val latch = java.util.concurrent.CountDownLatch(1)
+            val bytesRef = java.util.concurrent.atomic.AtomicReference<ByteArray?>()
+            val deviceRef = java.util.concurrent.atomic.AtomicReference<CameraDevice?>()
+            val sessionRef = java.util.concurrent.atomic.AtomicReference<CameraCaptureSession?>()
+            val surfaceRef = java.util.concurrent.atomic.AtomicReference<Surface?>()
+            val readerRef = java.util.concurrent.atomic.AtomicReference<ImageReader?>()
+            val textureRef = java.util.concurrent.atomic.AtomicReference<SurfaceTexture?>()
+            val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+            try {
+                val charact = manager.getCameraCharacteristics(cameraId)
+                val map = charact.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return null
+                val sizes = map.getOutputSizes(android.graphics.ImageFormat.JPEG)
+                val size = sizes?.filter { it.width <= 1920 && it.height <= 1920 }
+                    ?.maxByOrNull { it.width * it.height } ?: sizes?.firstOrNull() ?: return null
+                val imageReader = ImageReader.newInstance(size.width, size.height, android.graphics.ImageFormat.JPEG, 1)
+                readerRef.set(imageReader)
+                val surfaceTexture = SurfaceTexture(0).apply { setDefaultBufferSize(size.width, size.height) }
+                textureRef.set(surfaceTexture)
+                val previewSurface = Surface(surfaceTexture)
+                surfaceRef.set(previewSurface)
+                imageReader.setOnImageAvailableListener({ reader ->
+                    val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
+                    try {
+                        val buffer = image.planes[0].buffer
+                        val bytes = ByteArray(buffer.remaining())
+                        buffer.get(bytes)
+                        bytesRef.set(bytes)
+                    } finally {
+                        image.close()
+                        latch.countDown()
+                    }
+                }, handler)
+                manager.openCamera(cameraId, object : CameraDevice.StateCallback() {
+                    override fun onOpened(camera: CameraDevice) {
+                        deviceRef.set(camera)
+                        if (closed.get()) {
+                            // 超时已收尾后迟到的打开回调：立即关闭迟到设备，不泄漏相机。
+                            runCatching { camera.close() }
+                            latch.countDown()
+                            return
+                        }
+                        runCatching {
+                            camera.createCaptureSession(
+                                listOf(previewSurface, imageReader.surface),
+                                object : CameraCaptureSession.StateCallback() {
+                                    override fun onConfigured(session: CameraCaptureSession) {
+                                        sessionRef.set(session)
+                                        if (closed.get()) {
+                                            runCatching { session.close() }
+                                            latch.countDown()
+                                            return
+                                        }
+                                        runCatching {
+                                            val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                                                addTarget(imageReader.surface)
+                                                set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                                                set(CaptureRequest.JPEG_ORIENTATION, 0)
+                                            }.build()
+                                            session.capture(request, null, handler)
+                                        }.onFailure { latch.countDown() }
+                                    }
+                                    override fun onConfigureFailed(session: CameraCaptureSession) {
+                                        latch.countDown()
+                                    }
+                                },
+                                handler,
+                            )
+                        }.onFailure { latch.countDown() }
+                    }
+                    override fun onDisconnected(camera: CameraDevice) {
+                        runCatching { camera.close() }
+                        latch.countDown()
+                    }
+                    override fun onError(camera: CameraDevice, error: Int) {
+                        runCatching { camera.close() }
+                        latch.countDown()
+                    }
+                }, handler)
+                latch.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                return bytesRef.get()
+            } catch (_: Exception) {
+                return null
+            } finally {
+                closed.set(true)
+                runCatching { sessionRef.get()?.close() }
+                runCatching { deviceRef.get()?.close() }
+                runCatching { surfaceRef.get()?.release() }
+                runCatching { readerRef.get()?.close() }
+                runCatching { textureRef.get()?.release() }
+                thread.quitSafely()
+            }
+        }
+    }
+
+    internal fun capturePhoto(context: Context): com.obot.app.api.ApiCameraCaptureResult {
+        if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            return com.obot.app.api.ApiCameraCaptureResult.Missing("camera_capture")
+        }
+        val bytes = runCatching { cameraPhotoCapture(context) }.getOrNull()
+            ?: return com.obot.app.api.ApiCameraCaptureResult.Failed("拍照失败：未取得图像帧")
+        if (bytes.isEmpty()) {
+            return com.obot.app.api.ApiCameraCaptureResult.Failed("拍照失败：图像为空")
+        }
+        val name = "capture-" + System.currentTimeMillis() + ".jpg"
+        val target = File(appFilesDownloadDir(context), name)
+        return try {
+            target.writeBytes(bytes)
+            com.obot.app.api.ApiCameraCaptureResult.Captured("app/$name", bytes.size.toLong())
+        } catch (error: Exception) {
+            target.delete()
+            com.obot.app.api.ApiCameraCaptureResult.Failed(
+                "拍照落盘失败：${error.message ?: error.javaClass.simpleName}"
+            )
+        }
+    }
+
+    /** 单次定位取数：融合优先（精确定位），超时无修复即 Unavailable。 */
+    private fun fetchCurrentLocationOnce(
+        context: Context,
+        fine: Boolean,
+    ): com.obot.app.api.ApiLocationResult {
+        val manager = context.getSystemService(LocationManager::class.java)
+            ?: return com.obot.app.api.ApiLocationResult.Unavailable("定位服务不可用")
+        val provider = when {
+            fine && manager.allProviders.contains(LocationManager.FUSED_PROVIDER) ->
+                LocationManager.FUSED_PROVIDER
+            fine && manager.allProviders.contains(LocationManager.GPS_PROVIDER) ->
+                LocationManager.GPS_PROVIDER
+            else -> LocationManager.NETWORK_PROVIDER
+        }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val resultRef = java.util.concurrent.atomic.AtomicReference<Location?>()
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val cancellation = android.os.CancellationSignal()
+        try {
+            manager.getCurrentLocation(provider, cancellation, executor) { location ->
+                resultRef.set(location)
+                latch.countDown()
+            }
+            if (!latch.await(10, java.util.concurrent.TimeUnit.SECONDS)) {
+                cancellation.cancel()
+                return com.obot.app.api.ApiLocationResult.Unavailable("定位超时：未取得位置修复")
+            }
+        } catch (error: Exception) {
+            cancellation.cancel()
+            return com.obot.app.api.ApiLocationResult.Unavailable(
+                "定位失败：${error.message ?: error.javaClass.simpleName}"
+            )
+        } finally {
+            executor.shutdownNow()
+        }
+        val location = resultRef.get()
+            ?: return com.obot.app.api.ApiLocationResult.Unavailable("定位超时：未取得位置修复")
+        return com.obot.app.api.ApiLocationResult.Located(
+            latitude = location.latitude,
+            longitude = location.longitude,
+            accuracyMeters = location.accuracy,
+            timeMs = location.time,
+        )
+    }
+
+    internal fun currentLocation(context: Context): com.obot.app.api.ApiLocationResult {
+        val fine = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        val coarse = context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) {
+            return com.obot.app.api.ApiLocationResult.Missing("location_fine")
+        }
+        val manager = context.getSystemService(LocationManager::class.java)
+            ?: return com.obot.app.api.ApiLocationResult.Unavailable("定位服务不可用")
+        if (!manager.isLocationEnabled) {
+            return com.obot.app.api.ApiLocationResult.Unavailable("系统定位服务未开启")
+        }
+        return currentLocationFetcher(context, fine)
+    }
+
+    internal fun dialPhone(
+        context: Context,
+        number: String,
+    ): com.obot.app.api.ApiDialResult {
+        val cleaned = number.trim()
+        val valid = cleaned.isNotEmpty() && cleaned.length <= 32 &&
+            cleaned.any { it.isDigit() } &&
+            cleaned.all { it.isDigit() || it in "+*#;,.- " }
+        if (!valid) return com.obot.app.api.ApiDialResult.InvalidNumber
+        if (context.checkSelfPermission(Manifest.permission.CALL_PHONE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return com.obot.app.api.ApiDialResult.Missing("call_phone")
+        }
+        val launched = runCatching {
+            context.startActivity(
+                android.content.Intent(android.content.Intent.ACTION_CALL)
+                    // fromParts 编码 # 等字符，避免 Uri.parse 在 fragment 处截断号码。
+                    .setData(android.net.Uri.fromParts("tel", cleaned, null))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            true
+        }.getOrDefault(false)
+        return if (launched) {
+            com.obot.app.api.ApiDialResult.Launched
+        } else {
+            com.obot.app.api.ApiDialResult.LaunchFailed
         }
     }
 
@@ -2369,6 +3001,9 @@ internal object StandaloneAgentHost {
                 ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             }
             recordPermissionRequester = defaultRecordPermissionRequester()
+            externalStorageManagerChecker = { Environment.isExternalStorageManager() }
+            cameraPhotoCapture = { context -> Camera2Capture.capture(context) }
+            currentLocationFetcher = { context, fine -> fetchCurrentLocationOnce(context, fine) }
             otaFlow.value = OtaUiState()
             sessionFlow.value = LiveSessionState()
             peripheralFlow.value = PeripheralStatusSnapshot()
@@ -2894,7 +3529,7 @@ internal object StandaloneAgentHost {
                             if (!canApplyReconnectedRefresh(session === origin, origin.client.connected)) {
                                 false
                             } else {
-                                updatePeripheral { refreshed }
+                                updatePeripheral { cur -> mergeRefreshedSnapshot(cur, refreshed) }
                                 true
                             }
                         }
@@ -2971,13 +3606,29 @@ internal object StandaloneAgentHost {
             agentStore.loadConfig().riskGuardEnabled
         }
 
+        val snapshot = buildConnectedPeripheralSnapshot(client, kind)
         return updatePeripheral {
-            buildConnectedPeripheralSnapshot(client, kind).copy(
+            snapshot.copy(
                 deviceAddress = identity?.address.orEmpty(),
                 deviceName = identity?.name.orEmpty(),
+                boardId = snapshot.boardId.ifBlank {
+                    identity?.name?.takeIf { it.startsWith("AI Fei-") }.orEmpty()
+                },
             )
         }
     }
+
+    /** 刷新快照合并：新快照缺失的板号/设备名/地址保留当前会话已知值（同会话不倒退）。 */
+    private fun mergeRefreshedSnapshot(
+        cur: PeripheralStatusSnapshot,
+        refreshed: PeripheralStatusSnapshot,
+    ): PeripheralStatusSnapshot = refreshed.copy(
+        boardId = refreshed.boardId.ifBlank {
+            cur.boardId.ifBlank { cur.deviceName.takeIf { it.startsWith("AI Fei-") }.orEmpty() }
+        },
+        deviceName = refreshed.deviceName.ifBlank { cur.deviceName },
+        deviceAddress = refreshed.deviceAddress.ifBlank { cur.deviceAddress },
+    )
 
     internal fun buildConnectedPeripheralSnapshot(
         client: BleHidClient,
@@ -3038,6 +3689,7 @@ internal object StandaloneAgentHost {
             otaRollbackDetected = otaInfo?.rollbackDetected ?: false,
             otaLastInvalidSlot = otaInfo?.lastInvalidSlot,
             transport = status?.transport ?: kind,
+            boardId = status?.boardId.orEmpty(),
         )
     }
 
@@ -3087,6 +3739,7 @@ internal object StandaloneAgentHost {
                     pairingWindowOpen = parsed.pairingWindowOpen ?: cur.pairingWindowOpen,
                     pairingWindowRemainingSec = parsed.pairingWindowRemainingSec ?: cur.pairingWindowRemainingSec,
                     transport = parsed.transport ?: cur.transport,
+                    boardId = parsed.boardId.ifBlank { cur.boardId },
                     lastError = clearedErr,
                 )
             }

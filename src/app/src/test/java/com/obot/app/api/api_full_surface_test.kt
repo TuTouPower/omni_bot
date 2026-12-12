@@ -71,6 +71,23 @@ class ApiFullSurfaceTest {
         var observationOverride: JSONObject? = null
         var uploadedBytes: ByteArray? = null
         var uploadedContentType: String? = null
+        var allFilesGranted = true
+        var managedListMissingPermission: String? = null
+        var managedListInvalidMessage: String? = null
+        var managedFileMissingPermission: String? = null
+        var managedFileBytes: ByteArray? = null
+        var contactsMissing = false
+        var notificationsMissing = false
+        var cameraMissing: String? = null
+        var cameraFailedMessage: String? = null
+        var locationOutcome: ApiLocationResult = ApiLocationResult.Unavailable("无定位")
+        var dialOutcome: ApiDialResult = ApiDialResult.Launched
+        var lastDialNumber: String? = null
+        var smsMissing = false
+        var mediaListMissingPermission: String? = null
+        var mediaDownloadMissingPermission: String? = null
+        var permissionRequestOutcome: ApiPermissionRequestOutcome = ApiPermissionRequestOutcome.Launched
+        var lastPermissionRequestId: String? = null
         var deletedMediaIds = mutableListOf<Long>()
         var notificationsCleared = 0
         var keepAwakeApplied: Boolean? = null
@@ -137,36 +154,82 @@ class ApiFullSurfaceTest {
             }
         }
 
-        override fun listMedia(limit: Int): JSONObject = JSONObject()
-            .put("ok", true)
-            .put("scope", "app_written_only")
-            .put("items", JSONArray().put(JSONObject().put("media_id", 42L).put("display_name", "x.jpg")))
+        override fun listMedia(limit: Int): ApiMediaListResult =
+            mediaListMissingPermission?.let { ApiMediaListResult.Missing(it) }
+                ?: ApiMediaListResult.Ready(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("scope", "app_written_only")
+                        .put("items", JSONArray().put(JSONObject().put("media_id", 42L).put("display_name", "x.jpg")))
+                )
 
-        override fun downloadMedia(mediaId: Long): ApiMediaDownload? =
-            if (mediaId == 42L && uploadedBytes != null) {
-                ApiMediaDownload(
-                    stream = java.io.ByteArrayInputStream(uploadedBytes!!),
-                    contentType = "image/jpeg",
-                    displayName = "x.jpg",
-                    sizeBytes = uploadedBytes!!.size.toLong(),
+        override fun downloadMedia(mediaId: Long): ApiMediaDownloadResult {
+            mediaDownloadMissingPermission?.let { return ApiMediaDownloadResult.Missing(it) }
+            return if (mediaId == 42L && uploadedBytes != null) {
+                ApiMediaDownloadResult.Found(
+                    ApiMediaDownload(
+                        stream = java.io.ByteArrayInputStream(uploadedBytes!!),
+                        contentType = "image/jpeg",
+                        displayName = "x.jpg",
+                        sizeBytes = uploadedBytes!!.size.toLong(),
+                    )
                 )
             } else {
-                null
+                ApiMediaDownloadResult.NotFound
             }
+        }
+
+        override fun permissionStatusJson(): JSONObject = JSONObject()
+            .put("ok", true)
+            .put("permissions", JSONArray().put(
+                JSONObject()
+                    .put("id", "media_images")
+                    .put("granted", false)
+                    .put("auth_type", "runtime_dialog"),
+            ))
+
+        override fun requestOptionalPermission(permissionId: String): ApiPermissionRequestOutcome {
+            lastPermissionRequestId = permissionId
+            return permissionRequestOutcome
+        }
 
         override fun deleteMedia(mediaId: Long): Boolean {
             deletedMediaIds += mediaId
             return mediaId == 42L
         }
 
-        override fun notificationsJson(packageName: String?, sinceMs: Long?, limit: Int): JSONObject {
+        override fun notificationsList(
+            packageName: String?,
+            sinceMs: Long?,
+            limit: Int,
+        ): ApiNotificationsResult {
             lastNotifPackage = packageName
             lastNotifSince = sinceMs
             lastNotifLimit = limit
-            return JSONObject()
-                .put("ok", true)
-                .put("permission_granted", false)
-                .put("notifications", JSONArray())
+            return if (notificationsMissing) {
+                ApiNotificationsResult.Missing("notification_listener")
+            } else {
+                ApiNotificationsResult.Ready(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("permission_granted", true)
+                        .put("notifications", JSONArray())
+                        .put("guidance", JSONObject.NULL),
+                )
+            }
+        }
+
+        override fun capturePhoto(): ApiCameraCaptureResult =
+            cameraMissing?.let { ApiCameraCaptureResult.Missing(it) }
+                ?: cameraFailedMessage?.let { ApiCameraCaptureResult.Failed(it) }
+                ?: ApiCameraCaptureResult.Captured("app/capture-test.jpg", 3L)
+
+        override fun currentLocation(): ApiLocationResult =
+            locationOutcome
+
+        override fun dialPhone(number: String): ApiDialResult {
+            lastDialNumber = number
+            return dialOutcome
         }
 
         override fun clearNotificationsCache() {
@@ -216,6 +279,80 @@ class ApiFullSurfaceTest {
             )
         }
 
+        override fun listManagedFiles(path: String, limit: Int): ApiFilesListResult {
+            managedListMissingPermission?.let { return ApiFilesListResult.Missing(it) }
+            managedListInvalidMessage?.let { return ApiFilesListResult.InvalidPath(it) }
+            return ApiFilesListResult.Ready(
+                JSONObject()
+                    .put("ok", true)
+                    .put("root", path.substringBefore('/'))
+                    .put("path", path)
+                    .put("entries", JSONArray().put(
+                        JSONObject().put("name", "hello.txt").put("path", "app/hello.txt")
+                            .put("is_dir", false).put("size_bytes", 5L),
+                    )),
+            )
+        }
+
+        override fun readManagedFile(path: String): ApiFileReadResult {
+            managedFileMissingPermission?.let { return ApiFileReadResult.Missing(it) }
+            val bytes = managedFileBytes ?: return ApiFileReadResult.NotFound
+            return ApiFileReadResult.Found(
+                java.io.ByteArrayInputStream(bytes),
+                "text/plain",
+                bytes.size.toLong(),
+            )
+        }
+
+        override fun writeAppFile(
+            input: java.io.InputStream,
+            declaredBytes: Long,
+            contentType: String?,
+            fileName: String?,
+        ): ApiFileUploadResult {
+            val bytes = input.readBytes()
+            uploadedFileBytes = bytes
+            uploadedFileMime = contentType
+            uploadedFileName = fileName
+            return ApiFileUploadResult(
+                ok = true,
+                displayName = fileName ?: "app.txt",
+                mimeType = contentType ?: "application/octet-stream",
+                sizeBytes = bytes.size.toLong(),
+                contentUri = "",
+            )
+        }
+
+        override fun isAllFilesAccessGranted(): Boolean = allFilesGranted
+
+        override fun queryContacts(query: String?, limit: Int, offset: Int): ApiContactsResult =
+            if (contactsMissing) {
+                ApiContactsResult.Missing("contacts_read")
+            } else {
+                ApiContactsResult.Ready(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("total", 1)
+                        .put("contacts", JSONArray().put(
+                            JSONObject().put("name", "张三").put("number", "13800000000"),
+                        )),
+                )
+            }
+
+        override fun querySms(limit: Int, offset: Int): ApiSmsResult =
+            if (smsMissing) {
+                ApiSmsResult.Missing("sms_read")
+            } else {
+                ApiSmsResult.Ready(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("total", 1)
+                        .put("messages", JSONArray().put(
+                            JSONObject().put("address", "10086").put("date_ms", 1L).put("body", "验证码"),
+                        )),
+                )
+            }
+
         override fun peripheralJson(): JSONObject = JSONObject().put("connected", false)
         override fun connectPeripheral(token: String?): Boolean = true
         override fun disconnectPeripheral(): Boolean = true
@@ -242,7 +379,6 @@ class ApiFullSurfaceTest {
         override fun deviceJson(): JSONObject = JSONObject()
             .put(OpenApiController.DEVICE_ID, "dev-1")
             .put(OpenApiController.DEVICE_NAME, "手机A")
-            .put(OpenApiController.DEVICE_GROUP, "A")
             .put(OpenApiController.DEVICE_EDITION, "standalone")
             .put("model", "Meizu 20")
             .put("android_version", "13")
@@ -381,9 +517,8 @@ class ApiFullSurfaceTest {
 
     private fun controller(
         runtime: SurfaceRuntime,
-        edition: ApiEdition = ApiEdition.STANDALONE,
         audit: ApiAuditLog? = null,
-    ) = OpenApiController(runtime, auditLog = audit, edition = edition)
+    ) = OpenApiController(runtime, auditLog = audit)
 
     private fun json(response: ApiHttpResponse): JSONObject = response.json!!
 
@@ -871,6 +1006,144 @@ class ApiFullSurfaceTest {
     }
 
     @Test
+    fun `managed files list read and app write flow through controller`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+
+        val list = api.handle(request("GET", "/v1/files/list", query = mapOf("path" to "app")))
+        assertEquals(200, list.status)
+        assertEquals("hello.txt", json(list).getJSONArray("entries").getJSONObject(0).getString("name"))
+
+        runtime.managedFileBytes = "managed-bytes".toByteArray()
+        val read = api.handle(request("GET", "/v1/files/read", query = mapOf("path" to "app/hello.txt")))
+        assertEquals(200, read.status)
+        assertEquals("managed-bytes", read.stream!!.readBytes().decodeToString())
+
+        val write = api.handle(
+            ApiHttpRequest(
+                method = "POST",
+                path = "/v1/files",
+                query = mapOf("root" to "app"),
+                headers = mapOf("content-type" to "text/plain", "x-file-name" to "note.txt"),
+                body = ByteArray(0),
+                remoteAddress = "127.0.0.1",
+                bodyStream = java.io.ByteArrayInputStream("app-write".toByteArray()),
+                declaredBodyBytes = 9L,
+            ),
+        )
+        assertEquals(200, write.status)
+        assertEquals("app/note.txt", json(write).getString("path"))
+        assertTrue(runtime.uploadedFileBytes!!.contentEquals("app-write".toByteArray()))
+
+        runtime.managedListInvalidMessage = "路径超出允许根目录"
+        val invalid = api.handle(request("GET", "/v1/files/list", query = mapOf("path" to "app/../secret")))
+        assertEquals(400, invalid.status)
+        assertEquals("INVALID_PATH", json(invalid).getString("error_code"))
+    }
+
+    @Test
+    fun `public files and directory reads require all files access`() {
+        val runtime = SurfaceRuntime()
+        runtime.allFilesGranted = false
+        val api = controller(runtime)
+
+        val write = api.handle(
+            ApiHttpRequest(
+                method = "POST",
+                path = "/v1/files",
+                query = emptyMap(),
+                headers = mapOf("content-type" to "text/plain", "x-file-name" to "note.txt"),
+                body = ByteArray(0),
+                remoteAddress = "127.0.0.1",
+                bodyStream = java.io.ByteArrayInputStream("x".toByteArray()),
+                declaredBodyBytes = 1L,
+            ),
+        )
+        assertEquals(403, write.status)
+        assertEquals("PERMISSION_REQUIRED", json(write).getString("error_code"))
+        assertEquals("files_all", json(write).getString("permission"))
+
+        runtime.managedListMissingPermission = "files_all"
+        val list = api.handle(request("GET", "/v1/files/list", query = mapOf("path" to "public")))
+        assertEquals(403, list.status)
+        assertEquals("files_all", json(list).getString("permission"))
+
+        runtime.allFilesGranted = true
+        runtime.managedListMissingPermission = null
+        val grantedWrite = api.handle(
+            ApiHttpRequest(
+                method = "POST",
+                path = "/v1/files",
+                query = emptyMap(),
+                headers = mapOf("content-type" to "text/plain", "x-file-name" to "note.txt"),
+                body = ByteArray(0),
+                remoteAddress = "127.0.0.1",
+                bodyStream = java.io.ByteArrayInputStream("x".toByteArray()),
+                declaredBodyBytes = 1L,
+            ),
+        )
+        assertEquals(200, grantedWrite.status)
+        assertEquals("content://media/external/downloads/7", json(grantedWrite).getString("content_uri"))
+    }
+
+    @Test
+    fun `contacts and sms endpoints expose data only when granted`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+
+        val contacts = api.handle(request("GET", "/v1/contacts", query = mapOf("query" to "张")))
+        assertEquals(200, contacts.status)
+        assertEquals(
+            "张三",
+            json(contacts).getJSONArray("contacts").getJSONObject(0).getString("name"),
+        )
+        val sms = api.handle(request("GET", "/v1/sms"))
+        assertEquals(200, sms.status)
+        assertEquals(
+            "10086",
+            json(sms).getJSONArray("messages").getJSONObject(0).getString("address"),
+        )
+
+        runtime.contactsMissing = true
+        val deniedContacts = api.handle(request("GET", "/v1/contacts"))
+        assertEquals(403, deniedContacts.status)
+        assertEquals("contacts_read", json(deniedContacts).getString("permission"))
+
+        runtime.smsMissing = true
+        val deniedSms = api.handle(request("GET", "/v1/sms"))
+        assertEquals(403, deniedSms.status)
+        assertEquals("sms_read", json(deniedSms).getString("permission"))
+    }
+
+    @Test
+    fun `audit log never records contacts query terms or sms bodies`() {
+        val runtime = SurfaceRuntime()
+        val (port, _) = startServer(runtime)
+
+        val (contactsStatus, _, _) = raw(port, "GET", "/v1/contacts?query=13800000000")
+        assertEquals(200, contactsStatus)
+        val (smsStatus, _, _) = raw(port, "GET", "/v1/sms")
+        assertEquals(200, smsStatus)
+
+        var auditText = ""
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3)
+        while (System.nanoTime() < deadline) {
+            val file = File(auditRoot, ApiAuditLog.FILE_NAME)
+            if (file.isFile) {
+                auditText = file.readText(Charsets.UTF_8)
+                if (auditText.contains("/v1/contacts")) break
+            }
+            Thread.sleep(50)
+        }
+        assertTrue(
+            "审计应有 contacts 条目，实际=" + auditText.take(400),
+            auditText.replace("\\/", "/").contains("/v1/contacts"),
+        )
+        assertFalse("审计不得记录通讯录查询号码", auditText.contains("13800000000"))
+        assertFalse("审计不得记录短信正文", auditText.contains("验证码"))
+    }
+
+    @Test
     fun `media upload list download and delete flow through controller`() {
         val runtime = SurfaceRuntime()
         val api = controller(runtime)
@@ -995,6 +1268,76 @@ class ApiFullSurfaceTest {
     }
 
     @Test
+    fun `camera capture location and dialer endpoints map sealed outcomes`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+
+        val captured = api.handle(request("POST", "/v1/camera/capture"))
+        assertEquals(200, captured.status)
+        assertEquals("app/capture-test.jpg", json(captured).getString("path"))
+        assertEquals("image/jpeg", json(captured).getString("mime_type"))
+
+        runtime.cameraMissing = "camera_capture"
+        val deniedCapture = api.handle(request("POST", "/v1/camera/capture"))
+        assertEquals(403, deniedCapture.status)
+        assertEquals("camera_capture", json(deniedCapture).getString("permission"))
+        runtime.cameraMissing = null
+
+        runtime.cameraFailedMessage = "相机被占用"
+        val captureFailed = api.handle(request("POST", "/v1/camera/capture"))
+        assertEquals(500, captureFailed.status)
+        assertEquals("CAPTURE_FAILED", json(captureFailed).getString("error_code"))
+        runtime.cameraFailedMessage = null
+
+        runtime.dialOutcome = ApiDialResult.LaunchFailed
+        val dialFailed = api.handle(
+            request("POST", "/v1/dialer/call", """{"number":"13800000000"}"""),
+        )
+        assertEquals(500, dialFailed.status)
+        assertEquals("DIAL_FAILED", json(dialFailed).getString("error_code"))
+        runtime.dialOutcome = ApiDialResult.Launched
+
+        runtime.locationOutcome = ApiLocationResult.Missing("location_fine")
+        val deniedLocation = api.handle(request("GET", "/v1/location"))
+        assertEquals(403, deniedLocation.status)
+        assertEquals("location_fine", json(deniedLocation).getString("permission"))
+
+        runtime.locationOutcome = ApiLocationResult.Unavailable("系统定位服务未开启")
+        val unavailable = api.handle(request("GET", "/v1/location"))
+        assertEquals(503, unavailable.status)
+        assertEquals("LOCATION_UNAVAILABLE", json(unavailable).getString("error_code"))
+
+        runtime.locationOutcome = ApiLocationResult.Located(31.23, 121.47, 12.5f, 1796910000000L)
+        val located = api.handle(request("GET", "/v1/location"))
+        assertEquals(200, located.status)
+        assertEquals(31.23, json(located).getDouble("latitude"), 0.0001)
+        assertEquals(121.47, json(located).getDouble("longitude"), 0.0001)
+        assertEquals(12.5, json(located).getDouble("accuracy_meters"), 0.001)
+        assertEquals(1796910000000L, json(located).getLong("time_ms"))
+
+        val dialed = api.handle(
+            request("POST", "/v1/dialer/call", """{"number":"13800000000"}"""),
+        )
+        assertEquals(200, dialed.status)
+        assertTrue(json(dialed).getBoolean("launched"))
+        assertEquals("13800000000", runtime.lastDialNumber)
+
+        runtime.dialOutcome = ApiDialResult.Missing("call_phone")
+        val deniedDial = api.handle(
+            request("POST", "/v1/dialer/call", """{"number":"13800000000"}"""),
+        )
+        assertEquals(403, deniedDial.status)
+        assertEquals("call_phone", json(deniedDial).getString("permission"))
+
+        runtime.dialOutcome = ApiDialResult.InvalidNumber
+        val invalidDial = api.handle(
+            request("POST", "/v1/dialer/call", """{"number":"abc"}"""),
+        )
+        assertEquals(400, invalidDial.status)
+        assertEquals("INVALID_NUMBER", json(invalidDial).getString("error_code"))
+    }
+
+    @Test
     fun `notifications and screen routes map runtime states`() {
         val runtime = SurfaceRuntime()
         val api = controller(runtime)
@@ -1003,7 +1346,9 @@ class ApiFullSurfaceTest {
             request("GET", "/v1/notifications", query = mapOf("package" to "com.tencent.mm", "limit" to "10")),
         )
         assertEquals(200, notifications.status)
-        assertFalse(json(notifications).getBoolean("permission_granted"))
+        assertTrue(json(notifications).getBoolean("permission_granted"))
+        assertTrue(json(notifications).isNull("guidance"))
+        assertEquals(0, json(notifications).getJSONArray("notifications").length())
         assertEquals("com.tencent.mm", runtime.lastNotifPackage)
         assertEquals(10, runtime.lastNotifLimit)
         val since = api.handle(
@@ -1017,6 +1362,18 @@ class ApiFullSurfaceTest {
         assertEquals(5, runtime.lastNotifLimit)
         assertEquals(200, api.handle(request("DELETE", "/v1/notifications")).status)
         assertEquals(1, runtime.notificationsCleared)
+
+        runtime.notificationsMissing = true
+        val missing = api.handle(request("GET", "/v1/notifications"))
+        assertEquals(403, missing.status)
+        assertEquals("PERMISSION_REQUIRED", json(missing).getString("error_code"))
+        assertEquals("notification_listener", json(missing).getString("permission"))
+        assertEquals("special_settings", json(missing).getString("auth_type"))
+        assertEquals(
+            android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS,
+            json(missing).getString("auth_target"),
+        )
+        assertTrue(json(missing).getString("hint").contains("欧宝通知读取"))
 
         val screen = api.handle(request("GET", "/v1/screen"))
         assertEquals(200, screen.status)
@@ -1155,10 +1512,6 @@ class ApiFullSurfaceTest {
         assertEquals("dark", settings.getString("theme_mode"))
         assertEquals("PHONE", settings.getString("voice_source_mode"))
         assertEquals(1, runtime.voiceApplied)
-
-        val bridge = controller(runtime, edition = ApiEdition.BRIDGE)
-            .handle(request("PATCH", "/v1/settings", """{"voice_source_mode":"PHONE"}"""))
-        assertEquals(400, bridge.status)
     }
 
     @Test
@@ -1239,24 +1592,15 @@ class ApiFullSurfaceTest {
         assertEquals(200, timeout.status)
         assertTrue(json(timeout).getBoolean("timed_out"))
         assertEquals(ApiLimits.DEFAULT_VOICE_LISTEN_TIMEOUT_MS.toLong(), runtime.lastListenTimeout)
-
-        val bridge = controller(runtime, edition = ApiEdition.BRIDGE)
-        listOf("POST" to "/v1/voice/listen", "GET" to "/v1/voice/transcript").forEach { (method, path) ->
-            val blocked = bridge.handle(request(method, path))
-            assertEquals("$method $path", 501, blocked.status)
-            assertEquals("UNSUPPORTED_IN_BRIDGE", json(blocked).getString("error_code"))
-        }
     }
 
     @Test
-    fun `minimal mode blocks tasks and voice routes but keeps health`() {
+    fun `minimal mode blocks tasks and wake routes but keeps health and voice`() {
         val runtime = SurfaceRuntime()
         runtime.minimalMode = true
         val standalone = controller(runtime)
         listOf(
             "POST" to "/v1/tasks",
-            "POST" to "/v1/voice/listen",
-            "GET" to "/v1/voice/transcript",
             "GET" to "/v1/wake-words",
             "GET" to "/v1/vlm-profiles",
         ).forEach { (method, path) ->
@@ -1264,6 +1608,9 @@ class ApiFullSurfaceTest {
             assertEquals("$method $path", 501, blocked.status)
             assertEquals("UNSUPPORTED_IN_MINIMAL_MODE", json(blocked).getString("error_code"))
         }
+        // t0180：设备原语录音/转录在极简模式可用，不再回 501。
+        assertEquals(200, standalone.handle(request("POST", "/v1/voice/listen")).status)
+        assertEquals(200, standalone.handle(request("GET", "/v1/voice/transcript")).status)
         assertEquals(200, standalone.handle(request("GET", "/v1/health")).status)
         assertEquals(200, standalone.handle(request("GET", "/v1/observation")).status)
         runtime.minimalMode = false
@@ -1271,9 +1618,72 @@ class ApiFullSurfaceTest {
     }
 
     @Test
-    fun `bridge keeps every new non vlm route available`() {
+    fun `media list and download return structured missing permission instead of 404`() {
         val runtime = SurfaceRuntime()
-        val bridge = controller(runtime, edition = ApiEdition.BRIDGE)
+        runtime.mediaListMissingPermission = "media_images"
+        runtime.mediaDownloadMissingPermission = "media_images"
+        val api = controller(runtime)
+
+        val list = api.handle(request("GET", "/v1/media"))
+        assertEquals(403, list.status)
+        val listJson = json(list)
+        assertEquals("PERMISSION_REQUIRED", listJson.getString("error_code"))
+        assertEquals("media_images", listJson.getString("permission"))
+        assertEquals("media_list", listJson.getString("capability"))
+        assertFalse(listJson.getBoolean("granted"))
+        assertEquals("runtime_dialog", listJson.getString("auth_type"))
+        assertTrue(listJson.getString("hint").isNotBlank())
+
+        val download = api.handle(request("GET", "/v1/media/42"))
+        assertEquals(403, download.status)
+        assertEquals("media_images", json(download).getString("permission"))
+
+        // 真不存在仍回 404，不与缺权混淆。
+        runtime.mediaDownloadMissingPermission = null
+        assertEquals(404, api.handle(request("GET", "/v1/media/999")).status)
+    }
+
+    @Test
+    fun `permission status and request endpoints follow scheme A outcomes`() {
+        val runtime = SurfaceRuntime()
+        val api = controller(runtime)
+
+        val status = api.handle(request("GET", "/v1/permissions"))
+        assertEquals(200, status.status)
+        val permissions = json(status).getJSONArray("permissions")
+        assertEquals(1, permissions.length())
+        assertEquals("media_images", permissions.getJSONObject(0).getString("id"))
+
+        val launched = api.handle(
+            request("POST", "/v1/permissions/request", """{"permission":"media_images"}"""),
+        )
+        assertEquals(200, launched.status)
+        assertEquals("media_images", runtime.lastPermissionRequestId)
+        assertTrue(json(launched).getBoolean("launched"))
+        assertFalse(json(launched).getBoolean("granted"))
+
+        runtime.permissionRequestOutcome = ApiPermissionRequestOutcome.AlreadyGranted
+        val granted = api.handle(
+            request("POST", "/v1/permissions/request", """{"permission":"media_images"}"""),
+        )
+        assertEquals(200, granted.status)
+        assertTrue(json(granted).getBoolean("granted"))
+        assertFalse(json(granted).getBoolean("launched"))
+
+        val unknown = api.handle(
+            request("POST", "/v1/permissions/request", """{"permission":"nope"}"""),
+        )
+        assertEquals(400, unknown.status)
+        assertEquals("UNKNOWN_PERMISSION", json(unknown).getString("error_code"))
+
+        val missingField = api.handle(request("POST", "/v1/permissions/request", """{}"""))
+        assertEquals(400, missingField.status)
+    }
+
+    @Test
+    fun `standalone keeps every new route available`() {
+        val runtime = SurfaceRuntime()
+        val bridge = controller(runtime)
         listOf(
             request("GET", "/v1/screenshot"),
             request("GET", "/v1/apps"),
@@ -1309,7 +1719,7 @@ class ApiFullSurfaceTest {
         logs.finishTask(id, com.obot.app.agent.RunResult("finished", 1), com.obot.app.agent.RuntimeStepSnapshot(), 124)
         logs.awaitIdle()
         File(logs.root.resolve(id), com.obot.app.agent.RuntimeLogStore.stepFileName(1)).writeBytes(byteArrayOf(1, 2, 3))
-        val api = OpenApiController(runtime, edition = ApiEdition.STANDALONE)
+        val api = OpenApiController(runtime)
         val detail = "/v1/runtime-logs/$id"
         val screenshot = "$detail/screenshots/1"
         assertEquals(200, api.handle(request("GET", detail)).status)
@@ -1370,11 +1780,11 @@ class ApiFullSurfaceTest {
     }
 
     @Test
-    fun `bridge without a model profile can update ordinary settings`() {
+    fun `without a model profile can update ordinary settings`() {
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         val store = com.obot.app.agent.LocalAgentStore(app, com.obot.app.agent.InMemorySecretStore())
         val runtime = StandaloneOpenApiRuntime(app, store)
-        val api = OpenApiController(runtime, edition = ApiEdition.BRIDGE)
+        val api = OpenApiController(runtime)
         val response = api.handle(request("PATCH", "/v1/settings", """{"max_steps":88}"""))
         assertEquals(200, response.status)
         assertEquals(88, store.loadConfig().maxSteps)
@@ -1432,7 +1842,7 @@ class ApiFullSurfaceTest {
             File(file.parentFile, file.name + "-dir")
         }
         val audit = ApiAuditLog(auditRoot)
-        val controller = OpenApiController(runtime, auditLog = audit, edition = ApiEdition.STANDALONE)
+        val controller = OpenApiController(runtime, auditLog = audit)
         val created = OpenApiHttpServer(
             controller = controller,
             auditLog = audit,

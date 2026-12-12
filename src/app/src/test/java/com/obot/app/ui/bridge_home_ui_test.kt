@@ -1,7 +1,10 @@
 package com.obot.app.ui
 
+import android.Manifest
+import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.app.NotificationManager
+import android.provider.Settings
 import android.os.Looper
 import android.os.PowerManager
 import android.view.View
@@ -106,10 +109,18 @@ class BridgeHomeUiTest {
     }
 
     @Test
-    fun `bridge home hides settings entry in bridge edition`() {
+    fun `bridge home shows settings entry that opens full settings`() {
         val activity = launch()
         idle()
-        assertEquals(View.GONE, activity.findViewById<Button>(R.id.btnBridgeSettings).visibility)
+        val settingsEntry = activity.findViewById<Button>(R.id.btnBridgeSettings)
+        assertEquals(View.VISIBLE, settingsEntry.visibility)
+        settingsEntry.performClick()
+        idle()
+        val intent = org.robolectric.Shadows.shadowOf(activity).nextStartedActivity
+        assertEquals(
+            com.obot.app.ui.AgentSettingsActivity::class.java.name,
+            intent.component?.className,
+        )
     }
 
     @Test
@@ -156,9 +167,18 @@ class BridgeHomeUiTest {
 
     @Test
     fun `bridge home shows identity readiness control and hard stop without chat or vlm entry`() {
+        // t0179 前置就绪态：蓝牙开启且绑板权限齐备时才展示扫码/选板入口。
+        shadowOf(BluetoothAdapter.getDefaultAdapter()).setEnabled(true)
+        shadowOf(app()).grantPermissions(
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.BLUETOOTH_CONNECT,
+        )
         val activity = launch()
-        assertTrue(activity.findViewById<TextView>(R.id.tvBridgeDeviceId).text.contains("device_id:"))
         assertTrue(activity.findViewById<TextView>(R.id.tvBridgeLanUrl).text.toString().startsWith("http://"))
+        val allTexts = allViews(activity.window.decorView)
+            .filterIsInstance<TextView>()
+            .map { it.text?.toString().orEmpty() }
+        assertFalse("极简首屏不得展示随机 device_id", allTexts.any { it.contains("device_id:") })
 
         assertEquals(
             "已开启并绑定，取屏待命可用",
@@ -194,12 +214,134 @@ class BridgeHomeUiTest {
             .filterIsInstance<EditText>()
             .map { it.id }
             .toSet()
-        assertEquals(setOf(R.id.etBridgeDeviceName, R.id.etBridgeDeviceGroup), editTexts)
+        assertEquals(setOf(R.id.etBridgeDeviceName), editTexts)
         val texts = allViews(activity.window.decorView)
             .filterIsInstance<TextView>()
             .map { it.text?.toString().orEmpty() }
         assertFalse(texts.any { it.contains("大模型") || it.contains("VLM") || it.contains("唤醒词") })
         assertFalse(texts.any { it == "发送" || it.contains("输入任务") || it.contains("对话流") })
+    }
+
+    @Test
+    fun `bluetooth preflight state prioritizes switch permission then location services`() {
+        val scan = listOf(Manifest.permission.BLUETOOTH_SCAN)
+        assertEquals(
+            BluetoothPreflightState.BLUETOOTH_OFF,
+            bluetoothPreflightState(
+                connected = false,
+                bluetoothEnabled = false,
+                missingPermissions = scan,
+                locationServicesEnabled = false,
+            ),
+        )
+        assertEquals(
+            BluetoothPreflightState.PERMISSION_MISSING,
+            bluetoothPreflightState(
+                connected = false,
+                bluetoothEnabled = true,
+                missingPermissions = scan,
+                locationServicesEnabled = false,
+            ),
+        )
+        assertEquals(
+            BluetoothPreflightState.LOCATION_SERVICES_OFF,
+            bluetoothPreflightState(
+                connected = false,
+                bluetoothEnabled = true,
+                missingPermissions = emptyList(),
+                locationServicesEnabled = false,
+            ),
+        )
+        assertEquals(
+            BluetoothPreflightState.READY,
+            bluetoothPreflightState(
+                connected = false,
+                bluetoothEnabled = true,
+                missingPermissions = emptyList(),
+                locationServicesEnabled = true,
+            ),
+        )
+        assertEquals(
+            BluetoothPreflightState.READY,
+            bluetoothPreflightState(
+                connected = true,
+                bluetoothEnabled = false,
+                missingPermissions = scan,
+                locationServicesEnabled = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `bridge home with bluetooth off shows settings entry instead of pairing actions`() {
+        shadowOf(BluetoothAdapter.getDefaultAdapter()).setEnabled(false)
+        val activity = launch()
+        idle()
+
+        val status = activity.findViewById<TextView>(R.id.tvBridgePeripheralStatus).text.toString()
+        assertTrue(status.contains("蓝牙未开启"))
+        val action = activity.findViewById<Button>(R.id.btnBridgeBluetoothAction)
+        assertEquals(View.VISIBLE, action.visibility)
+        assertEquals("去开启蓝牙", action.text.toString())
+        assertEquals(
+            View.GONE,
+            activity.findViewById<View>(R.id.rowBridgePairingActions).visibility,
+        )
+
+        action.performClick()
+        idle()
+        val intent = shadowOf(activity).nextStartedActivity
+        assertEquals(Settings.ACTION_BLUETOOTH_SETTINGS, intent?.action)
+    }
+
+    @Test
+    fun `bridge home without nearby device permission shows authorize entry instead of pairing actions`() {
+        shadowOf(BluetoothAdapter.getDefaultAdapter()).setEnabled(true)
+        val activity = launch()
+        idle()
+
+        val status = activity.findViewById<TextView>(R.id.tvBridgePeripheralStatus).text.toString()
+        assertTrue(status.contains("缺蓝牙权限"))
+        val action = activity.findViewById<Button>(R.id.btnBridgeBluetoothAction)
+        assertEquals(View.VISIBLE, action.visibility)
+        assertEquals("授权附近设备", action.text.toString())
+        assertEquals(
+            View.GONE,
+            activity.findViewById<View>(R.id.rowBridgePairingActions).visibility,
+        )
+
+        action.performClick()
+        idle()
+        val requested = shadowOf(activity).lastRequestedPermission?.requestedPermissions?.toList().orEmpty()
+        assertTrue(requested.contains(Manifest.permission.BLUETOOTH_SCAN))
+        assertTrue(requested.contains(Manifest.permission.BLUETOOTH_CONNECT))
+    }
+
+    @Test
+    fun `bridge home with location services off shows location settings entry instead of pairing actions`() {
+        shadowOf(BluetoothAdapter.getDefaultAdapter()).setEnabled(true)
+        shadowOf(app()).grantPermissions(
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.BLUETOOTH_CONNECT,
+        )
+        BridgeHomeActivity.locationServicesEnabledProvider = { false }
+        val activity = launch()
+        idle()
+
+        val status = activity.findViewById<TextView>(R.id.tvBridgePeripheralStatus).text.toString()
+        assertTrue(status.contains("系统定位服务未开启"))
+        val action = activity.findViewById<Button>(R.id.btnBridgeBluetoothAction)
+        assertEquals(View.VISIBLE, action.visibility)
+        assertEquals("去开启定位", action.text.toString())
+        assertEquals(
+            View.GONE,
+            activity.findViewById<View>(R.id.rowBridgePairingActions).visibility,
+        )
+
+        action.performClick()
+        idle()
+        val intent = shadowOf(activity).nextStartedActivity
+        assertEquals(Settings.ACTION_LOCATION_SOURCE_SETTINGS, intent?.action)
     }
 
     @Test
@@ -217,27 +359,19 @@ class BridgeHomeUiTest {
             activeVlmProfileId = profile.id,
             hidToken = "local-token",
             deviceName = "旧名字",
-            deviceGroup = "旧分组",
             apiPort = 18765,
         )
         store().saveConfig(seeded)
         val activity = launch()
 
-        // 首屏必须回填持久化的设备名与分组；否则「展示设备名」只剩输入框存在性证据。
+        // 首屏必须回填持久化的设备名；分组已随 t0181 移除。
         assertEquals(
             "旧名字",
             activity.findViewById<EditText>(R.id.etBridgeDeviceName).text.toString(),
         )
-        assertEquals(
-            "旧分组",
-            activity.findViewById<EditText>(R.id.etBridgeDeviceGroup).text.toString(),
-        )
-
         activity.findViewById<EditText>(R.id.etBridgeDeviceName).setText("桥-02")
-        activity.findViewById<EditText>(R.id.etBridgeDeviceGroup).setText("B组")
         activity.findViewById<Button>(R.id.btnBridgeSaveIdentity).performClick()
         await { store().loadConfig().deviceName == "桥-02" }
-        assertEquals("B组", store().loadConfig().deviceGroup)
 
         activity.findViewById<SwitchMaterial>(R.id.swBridgeComputerControl).performClick()
         await { store().loadConfig().apiEnabled }
@@ -283,18 +417,36 @@ class BridgeHomeUiTest {
     }
 
     @Test
+    fun `cold start panel shows bonded board id when disconnected`() {
+        shadowOf(app()).grantPermissions(
+            Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.BLUETOOTH_SCAN,
+        )
+        val adapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
+        shadowOf(adapter).setEnabled(true)
+        val bonded = adapter.getRemoteDevice("AA:BB:CC:DD:EE:FF")
+        shadowOf(bonded).setName("AI Fei-112233")
+        shadowOf(adapter).setBondedDevices(setOf(bonded))
+        val activity = launch()
+        idle()
+        val status = activity.findViewById<TextView>(R.id.tvBridgePeripheralStatus).text.toString()
+        assertTrue("冷启已绑未连须回读已绑板号，实际=$status", status.contains("已绑板 AI Fei-112233"))
+    }
+
+    @Test
     fun `connected usb peripheral shows wired summary and firmware upgrade only`() {
         StandaloneAgentHost.installTestPeripheralSnapshot(
             PeripheralStatusSnapshot(
                 connected = true,
                 transport = ControlTransport.USB_CDC,
                 linkSummary = "USB CDC /dev/tty.usbmodem1101",
+                boardId = "AI Fei-84C7BB",
             ),
         )
         val activity = launch()
 
         assertEquals(
-            "USB 有线直连 · USB CDC /dev/tty.usbmodem1101",
+            "USB 有线直连 · AI Fei-84C7BB",
             activity.findViewById<TextView>(R.id.tvBridgePeripheralStatus).text.toString(),
         )
         assertEquals(
@@ -329,6 +481,16 @@ class BridgeHomeUiTest {
         assertEquals(
             View.GONE,
             activity.findViewById<View>(R.id.rowBridgePairingActions).visibility,
+        )
+
+        // 设备名为空时由 board_id 回退展示板号。
+        StandaloneAgentHost.installTestPeripheralSnapshot(
+            snapshot.copy(deviceName = "", boardId = "AI Fei-9F8E7D"),
+        )
+        idle()
+        assertEquals(
+            "蓝牙已连接 · 9F8E7D · 板广播名 AI Fei-9F8E7D",
+            activity.findViewById<TextView>(R.id.tvBridgePeripheralStatus).text.toString(),
         )
 
         // 尾号超长（>12）或没有分隔符时回退完整广播名，不得截出半个标识。

@@ -66,6 +66,11 @@ object HidProtocol {
         }
         val bleHidReady = bleState == "ok"
         val hidReady = if (mode == HidMode.USB_ABS) usbState == "ok" else bleHidReady
+        val boardId = when {
+            !json.has("board_id") || json.isNull("board_id") -> ""
+            else -> (json.opt("board_id") as? String)
+                ?: throw HidProtocolException("状态字段 board_id 必须为字符串")
+        }
         val transport = parseControlTransport(json)
         return HidStatus(
             mode = mode,
@@ -81,6 +86,7 @@ object HidProtocol {
             pairingWindowRemainingSec = pairingWindowRemainingSec,
             micState = micState,
             transport = transport,
+            boardId = boardId,
         )
     }
 

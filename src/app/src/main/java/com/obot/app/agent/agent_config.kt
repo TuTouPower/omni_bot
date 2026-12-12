@@ -43,7 +43,6 @@ internal data class AgentConfig(
     val voiceSourceMode: VoiceSourceMode = VoiceSourceMode.AUTO,
     val deviceId: String = "",
     val deviceName: String = "",
-    val deviceGroup: String = "",
     /** 极简模式：新建安装默认开启；存量配置缺字段时解码为 false（见 AgentState.decode）。 */
     val minimalMode: Boolean = true,
 ) {
@@ -99,13 +98,11 @@ internal data class AgentConfig(
             "运行日志容量上限需在 $MIN_RUNTIME_LOG_QUOTA_MB..$MAX_RUNTIME_LOG_QUOTA_MB MB"
         apiPort !in MIN_API_PORT..MAX_API_PORT -> "开放 API 端口需在 $MIN_API_PORT..$MAX_API_PORT"
         deviceName.length > MAX_DEVICE_NAME_CHARS -> "设备名称不得超过 $MAX_DEVICE_NAME_CHARS 个字符"
-        deviceGroup.length > MAX_DEVICE_GROUP_CHARS -> "设备分组不得超过 $MAX_DEVICE_GROUP_CHARS 个字符"
         else -> null
     }
 
-    fun withDeviceNameAndGroup(name: String, group: String): AgentConfig = copy(
+    fun withDeviceName(name: String): AgentConfig = copy(
         deviceName = name.trim(),
-        deviceGroup = group.trim(),
     )
 
     companion object {
@@ -127,7 +124,6 @@ internal data class AgentConfig(
         const val MIN_API_PORT = 1024
         const val MAX_API_PORT = 65535
         const val MAX_DEVICE_NAME_CHARS = 32
-        const val MAX_DEVICE_GROUP_CHARS = 32
 
         internal fun endpoint(baseUrl: String, path: String): String {
             val trimmed = baseUrl.trim().trimEnd('/')

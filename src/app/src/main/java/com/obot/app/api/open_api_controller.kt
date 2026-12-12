@@ -76,7 +76,6 @@ internal class OpenApiController(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val idFactory: () -> String = { "api-" + UUID.randomUUID().toString() },
     private val auditLog: ApiAuditLog? = null,
-    private val edition: ApiEdition = ApiEdition.current(),
 ) {
     private val gate = ApiExecutionGate()
     private val lock = Any()
@@ -98,17 +97,14 @@ internal class OpenApiController(
         val segments = request.path.trim('/').split('/').filter { it.isNotEmpty() }
         if (segments.firstOrNull() != "v1") return ApiHttpResponse.error(404, "未知接口路径")
         val v1 = segments.drop(1)
-        if (edition == ApiEdition.BRIDGE && BridgeUnsupportedRoutes.matches(v1)) {
-            return unsupportedInBridge()
-        }
-        if (runtime.minimalModeEnabled() && BridgeUnsupportedRoutes.matches(v1)) {
+        if (runtime.minimalModeEnabled() && MinimalUnsupportedRoutes.matches(v1)) {
             return ApiHttpResponse.json(
                 501,
                 JSONObject()
                     .put("ok", false)
                     .put("error_code", "UNSUPPORTED_IN_MINIMAL_MODE")
                     .put("error", "极简模式下该接口不可用，请在设置中切换到全功能模式后重试。")
-                    .put("edition", edition.wireName),
+                    .put("edition", EDITION_STANDALONE),
             )
         }
         if (v1.isNotEmpty()) {
@@ -170,8 +166,17 @@ internal class OpenApiController(
             listOf("actions", "home") -> atomic(request) { AgentAction.Home }
             listOf("actions", "batch") -> batchAction(request)
             listOf("media") -> media(request)
+            listOf("permissions") -> permissions(request)
+            listOf("permissions", "request") -> permissionRequest(request)
             listOf("files") -> files(request)
+            listOf("files", "list") -> filesList(request)
+            listOf("files", "read") -> filesRead(request)
+            listOf("contacts") -> contacts(request)
+            listOf("sms") -> sms(request)
             listOf("notifications") -> notifications(request)
+            listOf("camera", "capture") -> cameraCapture(request)
+            listOf("location") -> location(request)
+            listOf("dialer", "call") -> dialerCall(request)
             listOf("screen") -> readOnly(request) { ApiHttpResponse.ok(runtime.screenJson()) }
             listOf("screen", "keep_awake") -> keepAwake(request)
             listOf("screen", "wake") -> wake(request)
@@ -225,15 +230,6 @@ internal class OpenApiController(
         }
     }
 
-    private fun unsupportedInBridge(): ApiHttpResponse = ApiHttpResponse.json(
-        501,
-        JSONObject()
-            .put("ok", false)
-            .put("error_code", BridgeUnsupportedRoutes.ERROR_CODE)
-            .put("error", BridgeUnsupportedRoutes.MESSAGE)
-            .put("edition", edition.wireName),
-    )
-
     private fun health(): ApiHttpResponse {
         val device = runtime.deviceJson()
         val peripheral = runtime.peripheralJson()
@@ -245,8 +241,7 @@ internal class OpenApiController(
                 .put("busy", gate.isBusy() || runtime.isExecutionBusy())
                 .put("device_id", device.optString(DEVICE_ID))
                 .put("device_name", device.optString(DEVICE_NAME))
-                .put("device_group", device.optString(DEVICE_GROUP))
-                .put("edition", edition.wireName)
+                .put("edition", EDITION_STANDALONE)
                 .put("peripheral_link", peripheral.optString("transport", LanDiscoveryTxt.LINK_NONE))
                 .put("peripheral_connected", peripheral.optBoolean("connected", false))
                 .put("peripheral_summary", peripheral.optString("link_summary")),
@@ -258,13 +253,16 @@ internal class OpenApiController(
             "GET" -> ApiHttpResponse.ok(JSONObject().put("ok", true).put("device", runtime.deviceJson()))
             "PATCH" -> {
                 val body = request.bodyJson()
-                if (!body.has("device_name") && !body.has("device_group")) {
-                    throw ApiBadRequest("至少需要提供 device_name 或 device_group")
+                if (body.has("device_group")) {
+                    throw ApiBadRequest("未知字段：device_group")
+                }
+                if (!body.has("device_name")) {
+                    throw ApiBadRequest("至少需要提供 device_name")
                 }
                 // 与 /v1/settings 的 risk_guard_enabled 同强度：字段出现时必须是 JSON 字符串。
                 // JSON null/数字/对象/数组/布尔经 optString 会变成 "null"/"1"/"{...}" 文本，
                 // 一旦落盘就成为 mDNS 实例名与 TXT，客户端误用不得污染持久身份。
-                listOf(DEVICE_NAME, DEVICE_GROUP).forEach { key ->
+                listOf(DEVICE_NAME).forEach { key ->
                     if (body.has(key) && body.opt(key) !is String) {
                         throw ApiBadRequest("$key 必须是字符串")
                     }
@@ -273,16 +271,15 @@ internal class OpenApiController(
                 // 否则并发两个单字段 PATCH 会各自把对方的字段写回旧值。
                 var rejection: String? = null
                 runtime.saveDeviceIdentity { config ->
-                    val name = if (body.has("device_name")) body.optString("device_name") else config.deviceName
-                    val group = if (body.has("device_group")) body.optString("device_group") else config.deviceGroup
-                    DeviceIdentity.mutationError(name, group)?.let { error ->
+                    val name = body.optString("device_name")
+                    DeviceIdentity.mutationError(name)?.let { error ->
                         rejection = error
                         return@saveDeviceIdentity null
                     }
-                    config.withDeviceNameAndGroup(name.trim(), group.trim())
+                    config.withDeviceName(name.trim())
                 } ?: return ApiHttpResponse.error(
                     if (rejection != null) 400 else 500,
-                    rejection ?: "保存设备名称与分组失败",
+                    rejection ?: "保存设备名称失败",
                 )
                 ApiHttpResponse.ok(JSONObject().put("ok", true).put("device", runtime.deviceJson()))
             }
@@ -620,7 +617,6 @@ internal class OpenApiController(
             value
         }
         val voiceSourceMode = body.optionalString("voice_source_mode")?.let { raw ->
-            if (edition == ApiEdition.BRIDGE) throw ApiBadRequest("bridge 变体不支持 voice_source_mode")
             val parsed = runCatching { com.obot.app.agent.VoiceSourceMode.valueOf(raw.uppercase()) }.getOrNull()
                 ?: throw ApiBadRequest("voice_source_mode 仅支持 AUTO/PERIPHERAL/PHONE")
             parsed
@@ -1138,7 +1134,10 @@ internal class OpenApiController(
         return when (request.method) {
             "GET" -> {
                 val limit = request.query["limit"]?.toIntOrNull() ?: 20
-                ApiHttpResponse.ok(runtime.listMedia(limit.coerceIn(1, 100)))
+                when (val result = runtime.listMedia(limit.coerceIn(1, 100))) {
+                    is ApiMediaListResult.Ready -> ApiHttpResponse.ok(result.json)
+                    is ApiMediaListResult.Missing -> missingPermissionResponse(result.permissionId)
+                }
             }
             "POST" -> {
                 val stream = request.bodyStream ?: throw ApiBadRequest("缺少媒体二进制流")
@@ -1168,19 +1167,41 @@ internal class OpenApiController(
 
     private fun files(request: ApiHttpRequest): ApiHttpResponse {
         if (request.method != "POST") return methodNotAllowed()
+        val root = request.query["root"]?.trim()?.lowercase()?.ifEmpty { null } ?: "public"
+        if (root != "public" && root != "app") {
+            return typedError(400, "INVALID_PATH", "root 仅支持 public 或 app")
+        }
+        if (root == "public" && !runtime.isAllFilesAccessGranted()) {
+            return missingPermissionResponse("files_all")
+        }
         val stream = request.bodyStream ?: throw ApiBadRequest("缺少文件二进制流")
         val contentType = request.headers["content-type"]?.substringBefore(';')?.trim()?.lowercase()
         val fileName = request.headers["x-file-name"]?.trim()?.takeIf { it.isNotEmpty() }
-        val result = runtime.uploadFile(stream, request.declaredBodyBytes, contentType, fileName)
+        val result = if (root == "app") {
+            runtime.writeAppFile(stream, request.declaredBodyBytes, contentType, fileName)
+        } else {
+            runtime.uploadFile(stream, request.declaredBodyBytes, contentType, fileName)
+        }
         return when {
-            result.ok -> ApiHttpResponse.ok(
-                JSONObject()
-                    .put("ok", true)
-                    .put("display_name", result.displayName)
-                    .put("mime_type", result.mimeType)
-                    .put("size_bytes", result.sizeBytes)
-                    .put("content_uri", result.contentUri),
-            )
+            result.ok -> if (root == "app") {
+                ApiHttpResponse.ok(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("display_name", result.displayName)
+                        .put("mime_type", result.mimeType)
+                        .put("size_bytes", result.sizeBytes)
+                        .put("path", "app/" + result.displayName),
+                )
+            } else {
+                ApiHttpResponse.ok(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("display_name", result.displayName)
+                        .put("mime_type", result.mimeType)
+                        .put("size_bytes", result.sizeBytes)
+                        .put("content_uri", result.contentUri),
+                )
+            }
             result.errorCode == "INVALID_CONTENT_LENGTH" || result.errorCode == "INVALID_FILE_NAME" ||
                 result.errorCode == "EMPTY_FILE" ->
                 typedError(400, result.errorCode, result.error)
@@ -1192,18 +1213,71 @@ internal class OpenApiController(
         }
     }
 
+    private fun filesList(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "GET") return methodNotAllowed()
+        val path = request.query["path"] ?: throw ApiBadRequest("缺少 path")
+        val limit = request.query["limit"]?.toIntOrNull() ?: 100
+        return when (val result = runtime.listManagedFiles(path, limit)) {
+            is ApiFilesListResult.Ready -> ApiHttpResponse.ok(result.json)
+            is ApiFilesListResult.Missing -> missingPermissionResponse(result.permissionId)
+            is ApiFilesListResult.InvalidPath -> typedError(400, "INVALID_PATH", result.message)
+            is ApiFilesListResult.Failed -> typedError(500, "FILE_LIST_FAILED", result.message)
+        }
+    }
+
+    private fun filesRead(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "GET") return methodNotAllowed()
+        val path = request.query["path"] ?: throw ApiBadRequest("缺少 path")
+        return when (val result = runtime.readManagedFile(path)) {
+            is ApiFileReadResult.Found -> ApiHttpResponse(
+                200,
+                contentType = result.contentType,
+                stream = result.stream,
+                streamSize = result.sizeBytes,
+            )
+            is ApiFileReadResult.Missing -> missingPermissionResponse(result.permissionId)
+            is ApiFileReadResult.InvalidPath -> typedError(400, "INVALID_PATH", result.message)
+            ApiFileReadResult.NotFound -> ApiHttpResponse.error(404, "文件不存在")
+        }
+    }
+
+    private fun contacts(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "GET") return methodNotAllowed()
+        val query = request.query["query"]
+        val limit = request.query["limit"]?.toIntOrNull() ?: 50
+        val offset = request.query["offset"]?.toIntOrNull() ?: 0
+        return when (val result = runtime.queryContacts(query, limit, offset)) {
+            is ApiContactsResult.Ready -> ApiHttpResponse.ok(result.json)
+            is ApiContactsResult.Missing -> missingPermissionResponse(result.permissionId)
+            is ApiContactsResult.Failed -> typedError(500, "CONTACTS_QUERY_FAILED", result.message)
+        }
+    }
+
+    private fun sms(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "GET") return methodNotAllowed()
+        val limit = request.query["limit"]?.toIntOrNull() ?: 50
+        val offset = request.query["offset"]?.toIntOrNull() ?: 0
+        return when (val result = runtime.querySms(limit, offset)) {
+            is ApiSmsResult.Ready -> ApiHttpResponse.ok(result.json)
+            is ApiSmsResult.Missing -> missingPermissionResponse(result.permissionId)
+            is ApiSmsResult.Failed -> typedError(500, "SMS_QUERY_FAILED", result.message)
+        }
+    }
+
     private fun mediaItem(request: ApiHttpRequest, idSegment: String): ApiHttpResponse {
         val mediaId = idSegment.toLongOrNull() ?: return ApiHttpResponse.error(404, "媒体不存在")
         return when (request.method) {
             "GET" -> {
-                val download = runtime.downloadMedia(mediaId)
-                    ?: return ApiHttpResponse.error(404, "媒体不存在")
-                ApiHttpResponse(
-                    200,
-                    contentType = download.contentType,
-                    stream = download.stream,
-                    streamSize = download.sizeBytes,
-                )
+                when (val result = runtime.downloadMedia(mediaId)) {
+                    is ApiMediaDownloadResult.Found -> ApiHttpResponse(
+                        200,
+                        contentType = result.download.contentType,
+                        stream = result.download.stream,
+                        streamSize = result.download.sizeBytes,
+                    )
+                    is ApiMediaDownloadResult.Missing -> missingPermissionResponse(result.permissionId)
+                    ApiMediaDownloadResult.NotFound -> ApiHttpResponse.error(404, "媒体不存在")
+                }
             }
             "DELETE" -> {
                 if (!runtime.deleteMedia(mediaId)) return ApiHttpResponse.error(404, "媒体不存在")
@@ -1213,20 +1287,111 @@ internal class OpenApiController(
         }
     }
 
+    /** 统一缺权响应（t0180 方案 A）：403 + 结构化字段，不执行原能力。 */
+    private fun missingPermissionResponse(permissionId: String): ApiHttpResponse {
+        val spec = PermissionRegistry.spec(permissionId)
+            ?: return typedError(403, "PERMISSION_REQUIRED", "缺少权限：$permissionId")
+        return ApiHttpResponse.json(403, PermissionRegistry.missingJson(spec))
+    }
+
+    private fun permissions(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "GET") return methodNotAllowed()
+        return ApiHttpResponse.ok(runtime.permissionStatusJson())
+    }
+
+    private fun permissionRequest(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        val body = request.bodyJson()
+        val permissionId = body.optString("permission").trim()
+        if (permissionId.isEmpty()) throw ApiBadRequest("缺少 permission")
+        val spec = PermissionRegistry.spec(permissionId)
+            ?: return typedError(400, "UNKNOWN_PERMISSION", "未知权限标识：$permissionId")
+        return when (runtime.requestOptionalPermission(permissionId)) {
+            ApiPermissionRequestOutcome.AlreadyGranted -> ApiHttpResponse.ok(
+                JSONObject()
+                    .put("ok", true)
+                    .put("permission", permissionId)
+                    .put("granted", true)
+                    .put("launched", false)
+                    .put("auth_type", spec.authType.wireName)
+                    .put("auth_target", spec.authTarget),
+            )
+            ApiPermissionRequestOutcome.Launched -> ApiHttpResponse.ok(
+                JSONObject()
+                    .put("ok", true)
+                    .put("permission", permissionId)
+                    .put("granted", false)
+                    .put("launched", true)
+                    .put("auth_type", spec.authType.wireName)
+                    .put("auth_target", spec.authTarget),
+            )
+            ApiPermissionRequestOutcome.UnknownPermission ->
+                typedError(400, "UNKNOWN_PERMISSION", "未知权限标识：$permissionId")
+            ApiPermissionRequestOutcome.LaunchFailed ->
+                typedError(500, "PERMISSION_LAUNCH_FAILED", "拉起授权失败：$permissionId")
+        }
+    }
+
     private fun notifications(request: ApiHttpRequest): ApiHttpResponse {
         return when (request.method) {
-            "GET" -> ApiHttpResponse.ok(
-                runtime.notificationsJson(
-                    packageName = request.query["package"]?.trim()?.takeIf { it.isNotEmpty() },
-                    sinceMs = request.query["since_ms"]?.toLongOrNull(),
-                    limit = (request.query["limit"]?.toIntOrNull() ?: 50).coerceIn(1, 100),
-                ),
-            )
+            "GET" -> when (val result = runtime.notificationsList(
+                packageName = request.query["package"]?.trim()?.takeIf { it.isNotEmpty() },
+                sinceMs = request.query["since_ms"]?.toLongOrNull(),
+                limit = (request.query["limit"]?.toIntOrNull() ?: 50).coerceIn(1, 100),
+            )) {
+                is ApiNotificationsResult.Ready -> ApiHttpResponse.ok(result.json)
+                is ApiNotificationsResult.Missing -> missingPermissionResponse(result.permissionId)
+            }
             "DELETE" -> {
                 runtime.clearNotificationsCache()
                 ApiHttpResponse.ok(JSONObject().put("ok", true).put("cleared", true))
             }
             else -> methodNotAllowed()
+        }
+    }
+
+    private fun cameraCapture(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        return when (val result = runtime.capturePhoto()) {
+            is ApiCameraCaptureResult.Captured -> ApiHttpResponse.ok(
+                JSONObject()
+                    .put("ok", true)
+                    .put("path", result.path)
+                    .put("size_bytes", result.sizeBytes)
+                    .put("mime_type", "image/jpeg"),
+            )
+            is ApiCameraCaptureResult.Missing -> missingPermissionResponse(result.permissionId)
+            is ApiCameraCaptureResult.Failed -> typedError(500, "CAPTURE_FAILED", result.message)
+        }
+    }
+
+    private fun location(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "GET") return methodNotAllowed()
+        return when (val result = runtime.currentLocation()) {
+            is ApiLocationResult.Located -> ApiHttpResponse.ok(
+                JSONObject()
+                    .put("ok", true)
+                    .put("latitude", result.latitude)
+                    .put("longitude", result.longitude)
+                    .put("accuracy_meters", result.accuracyMeters.toDouble())
+                    .put("time_ms", result.timeMs),
+            )
+            is ApiLocationResult.Missing -> missingPermissionResponse(result.permissionId)
+            is ApiLocationResult.Unavailable -> typedError(503, "LOCATION_UNAVAILABLE", result.message)
+        }
+    }
+
+    private fun dialerCall(request: ApiHttpRequest): ApiHttpResponse {
+        if (request.method != "POST") return methodNotAllowed()
+        val body = request.bodyJson()
+        val number = body.opt("number") as? String ?: throw ApiBadRequest("number 必须是字符串")
+        return when (val result = runtime.dialPhone(number)) {
+            ApiDialResult.Launched -> ApiHttpResponse.ok(
+                JSONObject().put("ok", true).put("launched", true).put("number", number.trim()),
+            )
+            is ApiDialResult.Missing -> missingPermissionResponse(result.permissionId)
+            ApiDialResult.InvalidNumber -> typedError(400, "INVALID_NUMBER", "号码无效")
+            ApiDialResult.LaunchFailed -> typedError(500, "DIAL_FAILED", "拨号拉起失败")
         }
     }
 
@@ -1434,7 +1599,6 @@ internal class OpenApiController(
         .put("voice_source_mode", config.voiceSourceMode.name)
         .put("device_id", config.deviceId)
         .put("device_name", config.deviceName)
-        .put("device_group", config.deviceGroup)
 
     private fun profileJson(profile: VlmProfile): JSONObject = JSONObject()
         .put("id", profile.id)
@@ -1506,8 +1670,10 @@ internal class OpenApiController(
         const val MAX_TASKS = 100
         const val DEVICE_ID = "device_id"
         const val DEVICE_NAME = "device_name"
-        const val DEVICE_GROUP = "device_group"
         const val DEVICE_EDITION = "edition"
+
+        /** bridge 变体已删除（t0182），构建变体恒为 standalone。 */
+        const val EDITION_STANDALONE = "standalone"
 
         /**
          * 端点、许可方法、请求参数与成功状态的单一事实来源。
@@ -1518,7 +1684,7 @@ internal class OpenApiController(
             ApiRouteSpec(setOf("GET"), "/v1/health"),
             ApiRouteSpec(
                 setOf("GET", "PATCH"), "/v1/device",
-                listOf("device_name", "device_group"),
+                listOf("device_name"),
             ),
             ApiRouteSpec(setOf("GET", "POST"), "/v1/tasks", listOf("goal"), successStatus = 202),
             ApiRouteSpec(setOf("GET"), "/v1/tasks/current"),
@@ -1551,8 +1717,17 @@ internal class OpenApiController(
                 setOf("POST"), "/v1/actions/batch",
                 listOf("steps", "expect_package", "include_observation", "include_screenshot"),
             ),
+            ApiRouteSpec(setOf("GET"), "/v1/permissions"),
+            ApiRouteSpec(setOf("POST"), "/v1/permissions/request", listOf("permission")),
             ApiRouteSpec(setOf("GET", "POST"), "/v1/media", listOf("limit")),
-            ApiRouteSpec(setOf("POST"), "/v1/files", listOf("x-file-name", "content-length", "content-type")),
+            ApiRouteSpec(setOf("POST"), "/v1/files", listOf("x-file-name", "content-length", "content-type", "root")),
+            ApiRouteSpec(setOf("GET"), "/v1/files/list", listOf("path", "limit")),
+            ApiRouteSpec(setOf("GET"), "/v1/files/read", listOf("path")),
+            ApiRouteSpec(setOf("GET"), "/v1/contacts", listOf("query", "limit", "offset")),
+            ApiRouteSpec(setOf("GET"), "/v1/sms", listOf("limit", "offset")),
+            ApiRouteSpec(setOf("POST"), "/v1/camera/capture"),
+            ApiRouteSpec(setOf("GET"), "/v1/location"),
+            ApiRouteSpec(setOf("POST"), "/v1/dialer/call", listOf("number")),
             ApiRouteSpec(setOf("GET", "DELETE"), "/v1/media/{media_id}"),
             ApiRouteSpec(setOf("GET", "DELETE"), "/v1/notifications", listOf("package", "since_ms", "limit")),
             ApiRouteSpec(setOf("GET"), "/v1/screen"),

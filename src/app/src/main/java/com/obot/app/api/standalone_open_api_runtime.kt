@@ -1,5 +1,6 @@
 package com.obot.app.api
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -104,6 +105,20 @@ internal class StandaloneOpenApiRuntime(
             resetStop = resetStop,
         )
 
+    /**
+     * 板号统一解析：快照板号优先；冷启/断开无板号时回退已绑板候选
+     * （AI Fei-* 名优先，无名时由其 MAC 派生），三端点与 mDNS 同源。
+     */
+    private fun resolvedBoardId(
+        snapshot: com.obot.app.agent.PeripheralStatusSnapshot,
+    ): String {
+        if (snapshot.boardId.isNotBlank()) return snapshot.boardId
+        val candidates = runCatching {
+            com.obot.app.bridge.BleDeviceDiscovery(context).bondedCandidates()
+        }.getOrDefault(emptyList())
+        return com.obot.app.agent.resolveBondedBoardId(snapshot, candidates)
+    }
+
     override fun peripheralJson(): JSONObject {
         val snap = StandaloneAgentHost.peripheralState.value
         val ota = StandaloneAgentHost.otaState.value
@@ -132,6 +147,7 @@ internal class StandaloneOpenApiRuntime(
             .put("ota_progress_percent", ota.progressPercent)
             .put("last_error", snap.lastError ?: JSONObject.NULL)
             .put("wake_catalog_error", snap.wakeCatalogError ?: JSONObject.NULL)
+            .put("board_id", resolvedBoardId(snap))
     }
 
     override fun upgradePeripheralFirmware(token: String?): Boolean {
@@ -212,8 +228,8 @@ internal class StandaloneOpenApiRuntime(
         return JSONObject()
             .put(OpenApiController.DEVICE_ID, config.deviceId)
             .put(OpenApiController.DEVICE_NAME, config.deviceName)
-            .put(OpenApiController.DEVICE_GROUP, config.deviceGroup)
-            .put(OpenApiController.DEVICE_EDITION, ApiEdition.current().wireName)
+            .put(OpenApiController.DEVICE_EDITION, OpenApiController.EDITION_STANDALONE)
+            .put("board_id", resolvedBoardId(peripheral))
             .put("peripheral_link", peripheralLinkOf(peripheral))
             .put("model", deviceModel())
             .put("android_version", Build.VERSION.RELEASE ?: JSONObject.NULL)
@@ -260,43 +276,123 @@ internal class StandaloneOpenApiRuntime(
     ): ApiMediaUploadResult =
         StandaloneAgentHost.uploadMedia(context, input, declaredBytes, contentType, fileName)
 
-    override fun listMedia(limit: Int): JSONObject =
+    override fun listMedia(limit: Int): ApiMediaListResult =
         StandaloneAgentHost.listMedia(context, limit)
 
-    override fun downloadMedia(mediaId: Long): ApiMediaDownload? =
+    override fun downloadMedia(mediaId: Long): ApiMediaDownloadResult =
         StandaloneAgentHost.downloadMedia(context, mediaId)
+
+    /**
+     * 授予态判定：MANAGE_EXTERNAL_STORAGE 是特殊设置页授予的 appop，
+     * 须与执行门禁同源走 isExternalStorageManager()，不能用 checkSelfPermission。
+     */
+    private fun permissionGranted(permission: String): Boolean =
+        if (permission == Manifest.permission.MANAGE_EXTERNAL_STORAGE) {
+            StandaloneAgentHost.externalStorageManagerChecker()
+        } else if (permission == Manifest.permission.BIND_NOTIFICATION_LISTENER_SERVICE) {
+            com.obot.app.service.ObotNotificationListenerService.isConnected()
+        } else {
+            context.checkSelfPermission(permission) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+
+    override fun permissionStatusJson(): JSONObject {
+        val items = JSONArray()
+        PermissionRegistry.statuses(::permissionGranted).forEach { items.put(it.toJson()) }
+        return JSONObject().put("ok", true).put("permissions", items)
+    }
+
+    override fun requestOptionalPermission(permissionId: String): ApiPermissionRequestOutcome {
+        val spec = PermissionRegistry.spec(permissionId) ?: return ApiPermissionRequestOutcome.UnknownPermission
+        val granted: (String) -> Boolean = { permission -> permissionGranted(permission) }
+        if (PermissionRegistry.isGranted(spec, granted)) return ApiPermissionRequestOutcome.AlreadyGranted
+        val launched = when (spec.authType) {
+            PermissionAuthType.RUNTIME_DIALOG ->
+                com.obot.app.ui.PermissionRequestActivity.request(
+                    context,
+                    PermissionRegistry.launchPermissions(spec, android.os.Build.VERSION.SDK_INT),
+                )
+            PermissionAuthType.SPECIAL_SETTINGS -> runCatching {
+                context.startActivity(
+                    android.content.Intent(spec.authTarget)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                true
+            }.getOrDefault(false)
+            PermissionAuthType.APP_SETTINGS -> runCatching {
+                context.startActivity(
+                    android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                        .setData(android.net.Uri.fromParts("package", context.packageName, null))
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                true
+            }.getOrDefault(false)
+        }
+        return if (launched) ApiPermissionRequestOutcome.Launched else ApiPermissionRequestOutcome.LaunchFailed
+    }
 
     override fun deleteMedia(mediaId: Long): Boolean =
         StandaloneAgentHost.deleteMedia(context, mediaId)
 
-    override fun notificationsJson(packageName: String?, sinceMs: Long?, limit: Int): JSONObject {
-        val granted = com.obot.app.service.ObotNotificationListenerService.isConnected()
-        val items = JSONArray()
-        if (granted) {
-            com.obot.app.service.ObotNotificationCache.query(packageName, sinceMs, limit).forEach { record ->
-                items.put(
-                    JSONObject()
-                        .put("id", record.id)
-                        .put("package", record.packageName)
-                        .put("title", record.title)
-                        .put("text", record.text)
-                        .put("posted_at_ms", record.postedAtMs),
-                )
-            }
+    override fun listManagedFiles(path: String, limit: Int): ApiFilesListResult =
+        StandaloneAgentHost.listManagedFiles(context, path, limit)
+
+    override fun readManagedFile(path: String): ApiFileReadResult =
+        StandaloneAgentHost.readManagedFile(context, path)
+
+    override fun writeAppFile(
+        input: java.io.InputStream,
+        declaredBytes: Long,
+        contentType: String?,
+        fileName: String?,
+    ): ApiFileUploadResult =
+        StandaloneAgentHost.writeAppFile(context, input, declaredBytes, contentType, fileName)
+
+    override fun isAllFilesAccessGranted(): Boolean =
+        StandaloneAgentHost.externalStorageManagerChecker()
+
+    override fun queryContacts(query: String?, limit: Int, offset: Int): ApiContactsResult =
+        StandaloneAgentHost.queryContacts(context, query, limit, offset)
+
+    override fun querySms(limit: Int, offset: Int): ApiSmsResult =
+        StandaloneAgentHost.querySms(context, limit, offset)
+
+    override fun notificationsList(
+        packageName: String?,
+        sinceMs: Long?,
+        limit: Int,
+    ): ApiNotificationsResult {
+        if (!com.obot.app.service.ObotNotificationListenerService.isConnected()) {
+            return ApiNotificationsResult.Missing("notification_listener")
         }
-        return JSONObject()
-            .put("ok", true)
-            .put("permission_granted", granted)
-            .put("notifications", items)
-            .put(
-                "guidance",
-                if (granted) {
-                    JSONObject.NULL
-                } else {
-                    "请在系统设置 → 通知使用权中授予「附近设备」读取权限，或使用首屏「通知使用权（可选）」按钮跳转授权"
-                },
+        val items = JSONArray()
+        com.obot.app.service.ObotNotificationCache.query(packageName, sinceMs, limit).forEach { record ->
+            items.put(
+                JSONObject()
+                    .put("id", record.id)
+                    .put("package", record.packageName)
+                    .put("title", record.title)
+                    .put("text", record.text)
+                    .put("posted_at_ms", record.postedAtMs),
             )
+        }
+        return ApiNotificationsResult.Ready(
+            JSONObject()
+                .put("ok", true)
+                .put("permission_granted", true)
+                .put("notifications", items)
+                .put("guidance", JSONObject.NULL),
+        )
     }
+
+    override fun capturePhoto(): ApiCameraCaptureResult =
+        StandaloneAgentHost.capturePhoto(context)
+
+    override fun currentLocation(): ApiLocationResult =
+        StandaloneAgentHost.currentLocation(context)
+
+    override fun dialPhone(number: String): ApiDialResult =
+        StandaloneAgentHost.dialPhone(context, number)
 
     override fun clearNotificationsCache() =
         com.obot.app.service.ObotNotificationCache.clear()
@@ -368,11 +464,7 @@ internal class StandaloneOpenApiRuntime(
         } finally {
             probe.shutdown()
         }
-        return ApiReadiness.toJson(
-            report = report,
-            edition = ApiEdition.current(),
-            vlmApplicable = ApiEdition.current() != ApiEdition.BRIDGE,
-        )
+        return ApiReadiness.toJson(report = report)
     }
 
     override fun auditEntries(limit: Int): JSONArray =
@@ -513,7 +605,7 @@ internal class StandaloneOpenApiRuntime(
                     vlmProfiles = emptyList(), activeVlmProfileId = null, hidToken = "", apiToken = "",
                     apiEnabled = defaults.apiEnabled, apiPort = defaults.apiPort,
                     riskGuardEnabled = defaults.riskGuardEnabled,
-                    deviceId = "", deviceName = "", deviceGroup = "", minimalMode = false,
+                    deviceId = "", deviceName = "", minimalMode = false,
                 ),
                 records = emptyList(),
             )
@@ -532,7 +624,7 @@ internal class StandaloneOpenApiRuntime(
                     hidToken = config.hidToken, apiToken = config.apiToken,
                     apiEnabled = config.apiEnabled, apiPort = config.apiPort,
                     riskGuardEnabled = config.riskGuardEnabled,
-                    deviceId = config.deviceId, deviceName = config.deviceName, deviceGroup = config.deviceGroup,
+                    deviceId = config.deviceId, deviceName = config.deviceName,
                     minimalMode = config.minimalMode,
                 ),
                 records = current.records,
@@ -677,7 +769,6 @@ internal object OpenApiServiceHost {
         val currentController = controller ?: OpenApiController(
             runtime = currentRuntime,
             auditLog = currentAudit,
-            edition = ApiEdition.current(),
         ).also { controller = it }
         val running = manager.apply(
             enabled = true,
@@ -690,7 +781,7 @@ internal object OpenApiServiceHost {
         return running
     }
 
-    /** 改名、编组、链路或外设状态变化后刷新广播；未开启时不做任何事。 */
+    /** 改名、链路或外设状态变化后刷新广播；未开启时不做任何事。 */
     fun refreshDiscovery(store: LocalAgentStore) {
         discovery.refresh(store)
     }
@@ -751,14 +842,23 @@ internal object OpenApiServiceHost {
             deviceId = config.deviceId,
             deviceName = config.deviceName,
             port = config.apiPort,
-            deviceGroup = config.deviceGroup,
-            edition = ApiEdition.current().wireName,
-            peripheral = peripheralIdentityOf(snapshot) { bondedPeripheralLabel() },
+            edition = OpenApiController.EDITION_STANDALONE,
+            peripheral = peripheralIdentityOf(snapshot) {
+                // 广播板号与端点/面板同源：快照板号或已绑候选解析，解析为空才回旧标签。
+                val candidates = appContext?.let { ctx ->
+                    runCatching {
+                        com.obot.app.bridge.BleDeviceDiscovery(ctx).bondedCandidates()
+                    }.getOrDefault(emptyList())
+                }.orEmpty()
+                com.obot.app.agent.resolveBondedBoardId(snapshot, candidates)
+                    .ifBlank { bondedPeripheralLabel().orEmpty() }
+                    .takeIf { it.isNotBlank() }
+            },
             link = peripheralLinkOf(snapshot),
         )
     }
 
-    private fun bondedPeripheralLabel(): String? = runCatching {
+    internal fun bondedPeripheralLabel(): String? = runCatching {
         val ctx = appContext ?: return@runCatching null
         val discovery = com.obot.app.bridge.BleDeviceDiscovery(ctx)
         val device = discovery.bondedCandidates().firstOrNull()

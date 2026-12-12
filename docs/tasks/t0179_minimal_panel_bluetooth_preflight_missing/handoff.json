@@ -1,0 +1,16 @@
+{
+  "tid": "t0179",
+  "attempt": 1,
+  "execution_id": "bd3df99963424d2685ee10750e12f268",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0179_minimal_panel_bluetooth_preflight_missing",
+  "base_sha": "fc5e0c8da7d27ed0ba716ec8fa6c3cd7f83bb753",
+  "spec_source_sha": "ff5d30e269b1d79c59452d060c96a467d8df2132",
+  "tests": "`test_cmd` 全量通过（`pytest tests/unit` 483 passed、Gradle standalone assemble/packageStandaloneRelease/testStandaloneDebugUnitTest 全套 867 项/lint 通过且 APK 结构门禁通过、模板契约测试 416 passed）",
+  "blackbox": "MEIZU 20 安装新 Debug APK 后极简面板真机走查三形态：就绪路径展示扫码/选板，pm revoke 蓝牙权限显示缺权文案与授权按钮、grant 后恢复，svc bluetooth disable 显示未开启文案与去开启蓝牙入口、enable 后恢复（bluetooth_on 回 1）；定位形态在该机 Android 16 豁免，由提供者 UI 用例覆盖；确定性设备回归 `test_testapp.py` 11/11 通过",
+  "review": "full 双路 Round 2 均 PASS（Round 1 八条 finding 已修并由复审逐条核实消除；整套单测单 worker 累积堆溢出卡死，改分片 8 包全量复验通过）",
+  "review_scope": "93324f78c2383f0b",
+  "follow_up_tasks": [],
+  "findings": []
+}

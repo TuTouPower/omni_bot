@@ -30,6 +30,9 @@ public:
     uint8_t contactCount;  // active contacts in this frame (0..2)
   };
 
+  /** 已派生的板广播名（板号单源：status 回报与广播同源复用）。 */
+  const std::string &deviceName() const { return deviceName_; }
+
   bool begin(const std::function<void(BLEServer)> &configureServer = {}) {
     // Unique per-board name + deterministic advertising backoff from the BT
     // MAC (readable before BLE init). esp_read_mac failure leaves zeros,

@@ -71,8 +71,6 @@ class MainActivity : AppCompatActivity() {
     private var copiedRecordId: String? = null
     private var lastRenderedChatDigest: String = ""
 
-    private var pendingAutoStandby = false
-    private var pendingStandaloneStart = false
     private var pendingNotificationCheck = false
     private var pendingBluetoothReconnect = false
     private var pendingGoal: String? = null
@@ -95,31 +93,33 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val bluetoothConnectPermission = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
+    private val bluetoothBondingPermissions = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
         if (activityDestroyed || isDestroyed) return@registerForActivityResult
         val goal = pendingGoal.also { pendingGoal = null }
         val reconnect = pendingBluetoothReconnect.also { pendingBluetoothReconnect = false }
-        if (granted) {
+        if (results.values.all { it }) {
             if (highlightedCheckupId == "bluetooth_permission") highlightedCheckupId = null
             when {
-                goal != null -> dispatchUserInput(goal)
+                goal != null -> {
+                    val blocker = evaluateCurrentReport().firstBlockerForLaunch(requireBluetoothForGoal = true)
+                    if (blocker == null) dispatchUserInput(goal) else guideBlockedLaunch("发送任务", blocker)
+                }
                 reconnect -> reconnectPeripheralAsync()
                 else -> showMessage("已授予蓝牙附近设备权限")
             }
         } else {
             spotlightItem("bluetooth_permission")
-            val permanentlyDenied = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                !shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT)
-            if (permanentlyDenied) {
+            val denied = results.filterValues { !it }.keys
+            if (BlePermissions.permanentlyDenied(this, denied)) {
                 showMessage("蓝牙权限已被永久拒绝，正打开应用权限设置…")
                 launchSettingsWithFallback(
                     ReadinessNavigator.buildBluetoothPermissionSettingsIntents(packageName),
                     "请在系统设置 → 应用 → 欧宝 中授予附近设备权限。",
                 )
             } else {
-                showMessage("请授予蓝牙连接权限后再连接 ESP32 外设")
+                showMessage("请授予蓝牙权限后再连接 ESP32 外设")
             }
         }
     }
@@ -130,8 +130,6 @@ class MainActivity : AppCompatActivity() {
         if (activityDestroyed || isDestroyed) return@registerForActivityResult
         val onlyCheck = pendingNotificationCheck.also { pendingNotificationCheck = false }
         if (!granted) {
-            pendingAutoStandby = false
-            pendingStandaloneStart = false
             spotlightItem("notifications")
             val permanentlyDenied = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
@@ -144,16 +142,14 @@ class MainActivity : AppCompatActivity() {
             } else {
                 showMessage("请允许通知，以便后台待命和随时急停。")
             }
-        } else if (onlyCheck) {
-            if (highlightedCheckupId == "notifications") highlightedCheckupId = null
-            ensureSilentStandbyIfReady()
-            showMessage("已允许待命与急停通知")
-        } else if (pendingAutoStandby) {
-            pendingAutoStandby = false
-            autoStandby()
-        } else if (pendingStandaloneStart) {
-            pendingStandaloneStart = false
-            startStandaloneStandby()
+        } else {
+            // 授权落地后先刷新已进入待命的状态文案（t0179），再走既有续行。
+            ObotAccessibilityService.instance?.refreshStandbyMessage()
+            if (onlyCheck) {
+                if (highlightedCheckupId == "notifications") highlightedCheckupId = null
+                ensureSilentStandbyIfReady()
+                showMessage("已允许待命与急停通知")
+            }
         }
     }
 
@@ -259,9 +255,8 @@ class MainActivity : AppCompatActivity() {
         EdgeCapsuleOverlayController.setMainActivityVisible(true)
     }
 
-    /** t0177：极简模式下主页入口一律重定向极简面板（仅 standalone 构建；bridge 恒极简走其清单入口）。 */
+    /** t0177：极简模式下主页入口一律重定向极简面板。 */
     private fun redirectToMinimalHomeIfNeeded(): Boolean {
-        if (com.obot.app.BuildConfig.EDITION != "standalone") return false
         if (!runCatching { agentStore.loadConfig().minimalMode }.getOrDefault(false)) return false
         startActivity(Intent(this, BridgeHomeActivity::class.java).apply { putExtras(intent) })
         finish()
@@ -394,11 +389,6 @@ class MainActivity : AppCompatActivity() {
             }
             !localReady ->
                 showMessage("请先在设置中完成模型密钥配置")
-            !notificationGranted() -> {
-                pendingAutoStandby = true
-                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            !service.canShowControls() -> showMessage("请在系统通知设置中启用欧宝待命通知。")
             else -> {
                 service.startStandaloneStandby()
                 prefs.edit().putInt(SELF_HEAL_ATTEMPTS, 0).apply()
@@ -411,15 +401,6 @@ class MainActivity : AppCompatActivity() {
     internal fun startStandaloneStandby() {
         val blocker = evaluateCurrentReport().firstBlockerForLaunch(requireBluetoothForGoal = false)
         if (blocker != null) {
-            if (blocker.id == "notifications" &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                !notificationGranted()
-            ) {
-                spotlightItem(blocker.id)
-                pendingStandaloneStart = true
-                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                return
-            }
             guideBlockedLaunch("待命", blocker)
             return
         }
@@ -435,11 +416,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun ensureSilentStandbyIfReady() {
         val service = ObotAccessibilityService.instance ?: return
-        if (service.canShowControls() &&
-            localConfigReady &&
-            ObotAccessibilityService.state.value.standbyMode == StandbyMode.NONE
-        ) {
-            service.startStandaloneStandby()
+        when (ObotAccessibilityService.state.value.standbyMode) {
+            // 已在待命时仅按当前通知授权刷新状态文案（设置页授权返回即生效）。
+            StandbyMode.STANDALONE -> service.refreshStandbyMessage()
+            StandbyMode.NONE -> if (localConfigReady) service.startStandaloneStandby()
+            else -> Unit
         }
     }
 
@@ -491,11 +472,14 @@ class MainActivity : AppCompatActivity() {
         val requireBt = !peripheral.connected && hasPairedPeripheral(peripheral)
         val blocker = evaluateCurrentReport().firstBlockerForLaunch(requireBluetoothForGoal = requireBt)
         if (blocker != null) {
-            if (blocker.id == "bluetooth_permission" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                spotlightItem(blocker.id)
-                pendingGoal = text
-                bluetoothConnectPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
-                return
+            if (blocker.id == "bluetooth_permission") {
+                val missing = BlePermissions.missing(this, BlePermissions.bonding())
+                if (missing.isNotEmpty()) {
+                    spotlightItem(blocker.id)
+                    pendingGoal = text
+                    bluetoothBondingPermissions.launch(missing.toTypedArray())
+                    return
+                }
             }
             guideBlockedLaunch("发送任务", blocker)
             return
@@ -864,17 +848,26 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             QuickFixAction.REQUEST_BLUETOOTH_PERMISSION -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBluetoothConnectPermission()) {
-                    pendingBluetoothReconnect = true
-                    bluetoothConnectPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
-                } else {
+                val missing = BlePermissions.missing(this, BlePermissions.bonding())
+                if (missing.isEmpty()) {
                     reconnectPeripheralAsync()
+                } else {
+                    pendingBluetoothReconnect = true
+                    bluetoothBondingPermissions.launch(missing.toTypedArray())
                 }
             }
             QuickFixAction.RECONNECT_PERIPHERAL -> reconnectPeripheralAsync()
             QuickFixAction.OPEN_BLUETOOTH_SETTINGS -> launchSettingsWithFallback(
                 ReadinessNavigator.buildBluetoothSettingsIntents(packageName),
                 "无法直达蓝牙设置，已打开系统设置，请配对 AI Fei Bluetooth HID。",
+            )
+            QuickFixAction.OPEN_LOCATION_SETTINGS -> launchSettingsWithFallback(
+                ReadinessNavigator.buildLocationSettingsIntents(packageName),
+                "无法直达定位设置，已打开应用或系统设置，请开启系统定位服务。",
+            )
+            QuickFixAction.OPEN_BATTERY_OPTIMIZATION_SETTINGS -> launchSettingsWithFallback(
+                ReadinessNavigator.buildBatteryOptimizationIntents(packageName),
+                "无法直达电池优化设置，请在系统设置中将欧宝设为不限制后台运行。",
             )
             QuickFixAction.TEST_OFFLINE_TTS -> {
                 showMessage("正在试播离线中文语音…")

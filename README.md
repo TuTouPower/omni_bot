@@ -2,7 +2,7 @@
 
 Android 11+ 随身语音 AI 手机助手：由「带麦克风或纯 ESP32 裸板的单块外接小装置」负责离线唤醒收音（无麦时改用手机短时开麦）与模拟鼠标点按（不抢手机麦克风、不申请无障碍手势权限、不顶掉手机屏幕输入法），由手机 App 独立完成看屏决策、本地记忆与系统离线语音播报，开箱脱离电脑即可使用；Mac 仅用于开发调试与自动化回归测试。
 
-同一代码库产出两个构建变体：`standalone` 是上述独立语音助手全功能版；`bridge` 是面向局域网电脑 Agent 的极简受控执行端，不含离线 ASR/JNI 与 VLM 任务流，一屏完成设备身份、三项就绪与电脑控制开关。
+构建只有 `standalone` 一个变体：上述独立语音助手全功能版；其极简运行时模式以一屏极简面板完成设备身份、三项就绪与电脑控制开关，面向局域网电脑 Agent 的受控执行。
 
 完整产品目标与交互设计见 [`standalone_voice_assistant.md`](docs/specs/standalone_voice_assistant.md)，当前开发进度见 [`handoff.md`](docs/handoff.md)。
 
@@ -28,25 +28,23 @@ Gradle 工程在 `src/`，根目录用 `./src/gradlew -p src <task>` 调用；�
 
 换机或恢复本机数据前先导出当前数据并确认回读成功。在目标手机选择「从加密备份恢复」，选定文件并确认替换范围。文件格式、完整性和口令验证通过后，App 一次替换本机快照。恢复后核对设置页，并按需重新连接外设。口令错误或文件损坏时，保留现有数据和备份文件。
 
-## 构建变体：`standalone` 与 `bridge`
+## 构建变体：`standalone`
 
 |变体|用途|关键差异|
 |---|---|---|
 |`standalone`|独立语音助手全功能版|保留 78MB 离线 ASR 模型与 sherpa-onnx/onnxruntime JNI、`RECORD_AUDIO` 与 `FOREGROUND_SERVICE_MICROPHONE`、单聊 `MainActivity`、多 VLM 配置与全部端侧任务端点|
-|`bridge`|局域网电脑控制的轻量执行端|物理不含 ASR/JNI，Manifest 无麦克风权限，内置 4MB 无麦通用固件，一屏三步受控首屏（设备身份/LAN 地址、无障碍/后台保活/外设就绪、电脑控制开关与硬急停），`/v1/tasks*`、`/v1/vlm-profiles*`、`/v1/voice/listen`、`/v1/voice/transcript`、`/v1/wake-words*` 返回 `501 UNSUPPORTED_IN_BRIDGE`|
 
-两变体共享 `applicationId=com.obot.app`，交替覆盖安装保留同一份加密快照；保存配置只做字段增量，不会清空另一变体写入的 `vlmProfiles`。Release 签名通过环境变量 `OBOT_RELEASE_STORE_FILE` / `OBOT_RELEASE_STORE_PASSWORD` / `OBOT_RELEASE_KEY_ALIAS` / `OBOT_RELEASE_KEY_PASSWORD` 或 `local.properties` 的 `obot.release.*` 注入，缺失时产出未签名 APK 并打印诊断。
+单一 standalone 变体使用 `applicationId=com.obot.app`；保存配置只做字段增量合并，保留既有 `vlmProfiles`。Release 签名通过环境变量 `OBOT_RELEASE_STORE_FILE` / `OBOT_RELEASE_STORE_PASSWORD` / `OBOT_RELEASE_KEY_ALIAS` / `OBOT_RELEASE_KEY_PASSWORD` 或 `local.properties` 的 `obot.release.*` 注入，缺失时产出未签名 APK 并打印诊断。
 
 ```bash
 ./src/gradlew -p src :app:assembleStandaloneDebug   # 独立助手（需先拉取 ASR 模型与同步 16MB 固件）
-./src/gradlew -p src :app:assembleBridgeDebug       # 电脑控制端，无需 ASR 模型
-./src/gradlew -p src :app:packageBridgeRelease      # 未配置签名时产出 unsigned APK
-bash scripts/dev_meizu.sh bridge                    # 安装并启动 bridge 首屏（默认 standalone）
+./src/gradlew -p src :app:packageStandaloneRelease # 未配置签名时产出 unsigned APK
+bash scripts/dev_meizu.sh                            # 安装并启动 standalone（极简模式走极简面板）
 ```
 
 ## 开放 API 与风险拦截（可选）
 
-设置页「模型与执行 → 电脑控制」可开启本机 HTTP API，供同一局域网、VPN 或自备穿透网络中的其他 Agent 驱动手机；默认关闭。开启后局域网内零鉴权（不校验 `Authorization`），立即监听 `0.0.0.0:<端口>` 并注册 `_obot._tcp` mDNS 广播；边界由单机执行互斥、请求体上限、按来源限流与不含请求体的审计日志承担。`bridge` 变体把同一开关放在一屏首屏，关闭即停止监听。全部接口、契约与任务级/原子级选择指南见 [`.agents/skills/obot-api/SKILL.md`](.agents/skills/obot-api/SKILL.md)，人类操作步骤见 [`docs/guides/open_api.md`](docs/guides/open_api.md)。给终端用户的外部桌面 Agent 只需拷贝 [`assets/user_skill/obot/`](assets/user_skill/obot/SKILL.md) 一个文件夹（已启用模型自动触发、无 `disable-model-invocation`），电脑零额外安装即可运行随附 `scripts/find_devices.sh|py|ps1` 做 mDNS + 同网段探活双通道发现并按多机群控规范操控。
+设置页「模型与执行 → 电脑控制」可开启本机 HTTP API，供同一局域网、VPN 或自备穿透网络中的其他 Agent 驱动手机；默认关闭。开启后局域网内零鉴权（不校验 `Authorization`），立即监听 `0.0.0.0:<端口>` 并注册 `_obot._tcp` mDNS 广播；边界由单机执行互斥、请求体上限、按来源限流与不含请求体的审计日志承担。极简面板同样提供电脑控制开关，关闭即停止监听。全部接口、契约与任务级/原子级选择指南见 [`.agents/skills/obot-api/SKILL.md`](.agents/skills/obot-api/SKILL.md)，人类操作步骤见 [`docs/guides/open_api.md`](docs/guides/open_api.md)。给终端用户的外部桌面 Agent 只需拷贝 [`assets/user_skill/obot/`](assets/user_skill/obot/SKILL.md) 一个文件夹（已启用模型自动触发、无 `disable-model-invocation`），电脑零额外安装即可运行随附 `scripts/find_devices.sh|py|ps1` 做 mDNS + 同网段探活双通道发现并按多机群控规范操控。
 
 同一时间仅允许 1 个任务或 1 个原子操作，冲突返回 `409`；只读查询与急停豁免。所有触控仍经 ESP32 外设硬件执行，不申请无障碍手势。
 

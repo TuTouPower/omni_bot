@@ -1,17 +1,16 @@
 package com.obot.app.api
 
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** 显式指定 standalone 版本时，bridge 能力门禁绝不能误伤既有端侧端点。 */
+/** bridge 变体删除后（t0182）：唯一构建恒为 standalone，端侧端点族不再因变体被 501。 */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32])
-class ApiEditionStandaloneRoutingTest {
+class ApiStandaloneRoutingTest {
     private fun request(method: String, path: String, body: String = "") = ApiHttpRequest(
         method = method,
         path = path,
@@ -23,18 +22,15 @@ class ApiEditionStandaloneRoutingTest {
 
     private fun controller() = OpenApiController(
         runtime = EditionTestRuntime(),
-        edition = ApiEdition.STANDALONE,
     )
 
     @Test
-    fun `build config flavor matches the resolved edition`() {
-        // standalone / bridge 两个变体都跑：变体档位与 EDITION 字段一旦错配立即失败，
-        // 避免 standalone 实际拿到 bridge 501 门禁而共享用例全绿。
-        assertEquals(com.obot.app.BuildConfig.FLAVOR, ApiEdition.current().wireName)
+    fun `build config flavor is standalone`() {
+        assertEquals("standalone", com.obot.app.BuildConfig.FLAVOR)
     }
 
     @Test
-    fun `standalone health reports standalone edition`() {
+    fun `health reports standalone edition`() {
         val response = controller().handle(request("GET", "/v1/health"))
         assertEquals(200, response.status)
         assertEquals("standalone", response.json!!.getString("edition"))
@@ -47,6 +43,21 @@ class ApiEditionStandaloneRoutingTest {
         assertEquals(200, controller.handle(request("GET", "/v1/vlm-profiles")).status)
         assertEquals(200, controller.handle(request("GET", "/v1/wake-words")).status)
         assertEquals(200, controller.handle(request("POST", "/v1/voice/listen")).status)
+    }
+
+    @Test
+    fun `no route family returns the removed bridge unsupported error`() {
+        val controller = controller()
+        listOf(
+            "POST" to "/v1/tasks",
+            "GET" to "/v1/vlm-profiles",
+            "GET" to "/v1/wake-words",
+            "POST" to "/v1/voice/listen",
+            "GET" to "/v1/voice/transcript",
+        ).forEach { (method, path) ->
+            val response = controller.handle(request(method, path, """{"goal":"打开测试应用"}"""))
+            assertFalse("$method $path", response.json?.optString("error_code") == "UNSUPPORTED_IN_BRIDGE")
+        }
     }
 
     @Test

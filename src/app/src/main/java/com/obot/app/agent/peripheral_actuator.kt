@@ -329,7 +329,35 @@ internal data class PeripheralStatusSnapshot(
     /** 已连外设的主体地址与广播名，供 mDNS/health 报告外设标识；未连为空。 */
     val deviceAddress: String = "",
     val deviceName: String = "",
+    /** 板子出厂唯一硬件 ID（AI Fei-XXXXXX，蓝牙/USB 同源）；未知为空。 */
+    val boardId: String = "",
 )
+
+/**
+ * 已绑板板号解析（统一口径）：快照板号优先；无板号时在已绑候选中先按
+ * 快照设备名/地址命中当前板，命中不了回退首个候选，无候选为空。
+ * 候选板号取 AI Fei-* 广播名，无名时由其 MAC 派生。
+ */
+internal fun resolveBondedBoardId(
+    snapshot: PeripheralStatusSnapshot,
+    candidates: List<android.bluetooth.BluetoothDevice>,
+): String {
+    if (snapshot.boardId.isNotBlank()) return snapshot.boardId
+    val matched = candidates.firstOrNull { dev ->
+        (snapshot.deviceName.isNotBlank() && dev.name == snapshot.deviceName) ||
+            (snapshot.deviceAddress.isNotBlank() &&
+                dev.address.equals(snapshot.deviceAddress, ignoreCase = true))
+    } ?: candidates.firstOrNull()
+    val device = matched ?: return ""
+    return device.name?.takeIf { it.startsWith("AI Fei-") }
+        ?: deriveBoardIdFromMac(device.address.orEmpty())
+}
+
+/** 由蓝牙 MAC 派生板号（与固件 deriveBleName 同规则：后三字节六位大写十六进制）。 */
+internal fun deriveBoardIdFromMac(mac: String): String {
+    val hex = mac.filter { it.isDigit() || it.lowercaseChar() in 'a'..'f' }.uppercase()
+    return if (hex.length >= 6) "AI Fei-" + hex.takeLast(6) else ""
+}
 
 /** 端侧任务执行器：将 LocalAgentRuntime 动作绑定到纯鼠标 PointerExecutor、免键盘 TextInputRouter 与全局急停。 */
 internal class PeripheralActuator(

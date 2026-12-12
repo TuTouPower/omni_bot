@@ -49,13 +49,13 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：权限状态查询视图可回读本批全部可选权限的实时授予状态与对应能力映射；未知权限/能力标识返回结构化错误，不静默成功。
-- [ ] AC-0002：任一已注册可选能力在未授权时返回统一缺权结构（含权限/能力标识、未授予标记、人类可读提示、授权类型与目标），且不执行能力、不以空列表或 404 伪装缺权。
-- [ ] AC-0003：用户确认后调用按需拉起授权接口，运行时权限拉起系统弹窗、特殊权限拉起对应系统设置页、永久拒绝拉起应用详情页；授予后重调原能力直接返回真实数据，拒绝后能力不执行并返回中止语义。
-- [ ] AC-0004：merged manifest 含 `READ_MEDIA_IMAGES`、`READ_MEDIA_VIDEO`、`READ_MEDIA_AUDIO`、`READ_MEDIA_VISUAL_USER_SELECTED` 与 `READ_EXTERNAL_STORAGE`（`maxSdkVersion="32"`）。
-- [ ] AC-0005：已授权时相册列表含图片、视频、音频真实条目且 `scope` 据实标明，下载可回读字节；部分照片授权时只返回可选范围内条目；无权时列表与下载均返回缺权结构而非静默 `app_written_only` 或 404，媒体真不存在时仍回 404。
-- [ ] AC-0006：极简模式开启时 `/v1/voice/listen` 与 `/v1/voice/transcript` 不再回 `UNSUPPORTED_IN_MINIMAL_MODE`，而是按模型就绪状态真实执行或回明确状态；同一极简模式下 `tasks`、`vlm-profiles`、`wake-words` 仍回 501 且错误码不变，极简关闭时行为与现网一致。
-- [ ] AC-0007：已授权媒体路由的既有字段（`media_id`、`mime_type`、`size_bytes`、`display_name`、`content_uri`）与列表结构不回归，未授权的新增缺权路径有回归单测锁定。
+- [x] AC-0001：权限状态查询视图可回读本批全部可选权限的实时授予状态与对应能力映射；未知权限/能力标识返回结构化错误，不静默成功。
+- [x] AC-0002：任一已注册可选能力在未授权时返回统一缺权结构（含权限/能力标识、未授予标记、人类可读提示、授权类型与目标），且不执行能力、不以空列表或 404 伪装缺权。
+- [x] AC-0003：用户确认后调用按需拉起授权接口，运行时权限拉起系统弹窗、特殊权限拉起对应系统设置页、永久拒绝拉起应用详情页；授予后重调原能力直接返回真实数据，拒绝后能力不执行并返回中止语义。
+- [x] AC-0004：merged manifest 含 `READ_MEDIA_IMAGES`、`READ_MEDIA_VIDEO`、`READ_MEDIA_AUDIO`、`READ_MEDIA_VISUAL_USER_SELECTED` 与 `READ_EXTERNAL_STORAGE`（`maxSdkVersion="32"`）。
+- [x] AC-0005：已授权时相册列表含图片、视频、音频真实条目且 `scope` 据实标明，下载可回读字节；部分照片授权时只返回可选范围内条目；无权时列表与下载均返回缺权结构而非静默 `app_written_only` 或 404，媒体真不存在时仍回 404。
+- [x] AC-0006：极简模式开启时 `/v1/voice/listen` 与 `/v1/voice/transcript` 不再回 `UNSUPPORTED_IN_MINIMAL_MODE`，而是按模型就绪状态真实执行或回明确状态；同一极简模式下 `tasks`、`vlm-profiles`、`wake-words` 仍回 501 且错误码不变，极简关闭时行为与现网一致。
+- [x] AC-0007：已授权媒体路由的既有字段（`media_id`、`mime_type`、`size_bytes`、`display_name`、`content_uri`）与列表结构不回归，未授权的新增缺权路径有回归单测锁定。
 
 ### 可测试性声明
 

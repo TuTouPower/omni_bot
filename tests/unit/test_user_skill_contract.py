@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 USER_SKILL_DIR = ROOT / "assets/user_skill/obot"
 REPO_SKILL = ROOT / ".repo_template/skills/obot-api/SKILL.md"
 EXPECTED_FIELDS = {
-    "device_id", "device_name", "device_group", "base_url", "edition",
+    "device_id", "device_name", "base_url", "edition",
     "busy", "peripheral_link", "board_name", "discovery_source",
 }
 
@@ -41,6 +41,8 @@ def test_simulate_outputs_are_isomorphic():
     for device in py_devices + sh_devices:
         assert set(device) == EXPECTED_FIELDS
         assert device["discovery_source"] == "simulate"
+        # bridge 变体已删除（t0182），simulate 样本 edition 必须与真机恒定值一致。
+        assert device["edition"] == "standalone"
 
 
 def test_ps1_static_contract_without_pwsh(tmp_path):
@@ -48,6 +50,9 @@ def test_ps1_static_contract_without_pwsh(tmp_path):
     ps1 = ps1_path.read_text(encoding="utf-8")
     for token in ["HttpClient", "Simulate", "discovery_source", "device_id", "board_name", "/v1/health", "5353"]:
         assert token in ps1, token
+    assert 'edition = "standalone"' in ps1
+    assert 'edition = "bridge"' not in ps1
+    assert "device_group" not in ps1
     assert "Import-Module" not in ps1
     assert "Invoke-WebRequest" not in ps1
     # 输出恒数组：禁止管道形式 ConvertTo-Json（单设备裸对象/零设备无输出），走 -InputObject 数组转换
@@ -112,12 +117,12 @@ def _health_handler(payload):
 MOCK_PAYLOADS = [
     {
         "ok": True, "service": "obot-open-api", "device_id": "mock-dev-001",
-        "device_name": "MEIZU20-0001", "device_group": "A", "edition": "bridge",
+        "device_name": "MEIZU20-0001", "edition": "standalone",
         "busy": False, "peripheral_link": "ble_gatt", "board_name": "AI Fei-5B1249",
     },
     {
         "ok": True, "service": "obot-open-api", "device_id": "mock-dev-002",
-        "device_name": "MEIZU20-0002", "device_group": "B", "edition": "bridge",
+        "device_name": "MEIZU20-0002", "edition": "standalone",
         "busy": True, "peripheral_link": "usb_cdc", "board_name": "AI Fei-5B1250",
     },
 ]
@@ -186,7 +191,7 @@ def test_sh_discovers_two_mock_devices_via_subnet_probe(tmp_path):
     by_id = discovered
     assert set(by_id) == {"mock-dev-001", "mock-dev-002"}, discovered
     assert by_id["mock-dev-001"]["board_name"] == "AI Fei-5B1249"
-    assert by_id["mock-dev-002"]["device_group"] == "B"
+    assert "device_group" not in by_id["mock-dev-002"]
 
 
 def _strip_front_matter(text):

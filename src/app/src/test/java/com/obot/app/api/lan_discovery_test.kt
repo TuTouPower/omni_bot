@@ -51,12 +51,10 @@ class LanDiscoveryTest {
         name: String = "#01号机",
         link: String = LanDiscoveryTxt.LINK_USB_CDC,
         peripheral: String = "AI Fei-84C7BB",
-        group: String = "",
     ) = DiscoveryIdentity(
         deviceId = "0123456789abcdef0123456789abcdef",
         deviceName = name,
         port = 8765,
-        deviceGroup = group,
         edition = LanDiscoveryTxt.EDITION_STANDALONE,
         peripheral = peripheral,
         link = link,
@@ -64,10 +62,10 @@ class LanDiscoveryTest {
 
     @Test
     fun `txt records carry device identity link and peripheral marker`() {
-        val txt = LanDiscoveryTxt.txt(identity(group = "A组"))
+        val txt = LanDiscoveryTxt.txt(identity())
         assertEquals("0123456789abcdef0123456789abcdef", txt[LanDiscoveryTxt.KEY_DEVICE_ID])
         assertEquals("#01号机", txt[LanDiscoveryTxt.KEY_DEVICE_NAME])
-        assertEquals("A组", txt[LanDiscoveryTxt.KEY_DEVICE_GROUP])
+        assertFalse("分组键已随 t0181 移除", txt.containsKey("device_group"))
         assertEquals("8765", txt[LanDiscoveryTxt.KEY_PORT])
         assertEquals(LanDiscoveryTxt.EDITION_STANDALONE, txt[LanDiscoveryTxt.KEY_EDITION])
         assertEquals(LanDiscoveryTxt.LINK_USB_CDC, txt[LanDiscoveryTxt.KEY_LINK])
@@ -76,7 +74,6 @@ class LanDiscoveryTest {
         val unbound = LanDiscoveryTxt.txt(identity(link = LanDiscoveryTxt.LINK_NONE, peripheral = LanDiscoveryTxt.PERIPHERAL_NONE))
         assertEquals(LanDiscoveryTxt.PERIPHERAL_NONE, unbound[LanDiscoveryTxt.KEY_PERIPHERAL])
         assertEquals(LanDiscoveryTxt.LINK_NONE, unbound[LanDiscoveryTxt.KEY_LINK])
-        assertEquals("", unbound[LanDiscoveryTxt.KEY_DEVICE_GROUP])
     }
 
     @Test
@@ -142,6 +139,37 @@ class LanDiscoveryTest {
         assertEquals("AI Fei-112233", peripheralIdentityOf(connected) { "fallback" })
         assertEquals(LanDiscoveryTxt.LINK_BLE_GATT, peripheralLinkOf(connected))
 
+        // board_id 优先于广播名与 MAC（USB 直连无广播名时亦可回读板号）。
+        val usbBoard = connected.copy(deviceName = "", boardId = "AI Fei-84C7BB")
+        assertEquals("AI Fei-84C7BB", peripheralIdentityOf(usbBoard) { "fallback" })
+        val both = connected.copy(boardId = "AI Fei-84C7BB")
+        assertEquals("AI Fei-84C7BB", peripheralIdentityOf(both) { "fallback" })
+
+        // 已绑板号解析：快照身份命中候选优先于首个候选；无名候选由 MAC 派生。
+        val adapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
+        val devA = adapter.getRemoteDevice("AA:BB:CC:DD:EE:FF")
+        shadowOf(devA).setName("AI Fei-112233")
+        val devB = adapter.getRemoteDevice("11:22:33:44:55:66")
+        shadowOf(devB).setName("AI Fei-445566")
+        val byAddress = com.obot.app.agent.PeripheralStatusSnapshot(
+            connected = false,
+            deviceAddress = "11:22:33:44:55:66",
+        )
+        assertEquals(
+            "AI Fei-445566",
+            com.obot.app.agent.resolveBondedBoardId(byAddress, listOf(devA, devB)),
+        )
+        assertEquals(
+            "AI Fei-112233",
+            com.obot.app.agent.resolveBondedBoardId(
+                com.obot.app.agent.PeripheralStatusSnapshot(connected = false),
+                listOf(devA, devB),
+            ),
+        )
+        assertEquals("AI Fei-DDEEFF", com.obot.app.agent.deriveBoardIdFromMac("AA:BB:CC:DD:EE:FF"))
+        assertEquals("", com.obot.app.agent.deriveBoardIdFromMac(""))
+        assertEquals("", com.obot.app.agent.deriveBoardIdFromMac("not-a-mac"))
+
         val addressOnly = connected.copy(deviceName = "")
         assertEquals("AA:BB:CC:DD:EE:FF", peripheralIdentityOf(addressOnly))
         assertEquals(
@@ -182,10 +210,9 @@ class LanDiscoveryTest {
         assertFalse(mixed.contains("\uFFFD"))
 
         val longTxt = LanDiscoveryTxt.txt(
-            identity(peripheral = "P".repeat(400), group = "组".repeat(100)),
+            identity(peripheral = "P".repeat(400)),
         )
         assertTrue(longTxt.getValue(LanDiscoveryTxt.KEY_PERIPHERAL).toByteArray(Charsets.UTF_8).size <= 255)
-        assertTrue(longTxt.getValue(LanDiscoveryTxt.KEY_DEVICE_GROUP).toByteArray(Charsets.UTF_8).size <= 255)
     }
 
     @Test
@@ -260,9 +287,9 @@ class LanDiscoveryTest {
 
         // 生产接线：PATCH /v1/device 落盘后必须触发一次广播重注册。
         val runtime = StandaloneOpenApiRuntime(app, store)
-        assertNotNull(runtime.saveDeviceIdentity { it.withDeviceNameAndGroup("B", "G") })
+        assertNotNull(runtime.saveDeviceIdentity { it.withDeviceName("B") })
         assertEquals("B", registry.registrations.last().instanceName)
-        assertEquals("G", registry.registrations.last().txt[LanDiscoveryTxt.KEY_DEVICE_GROUP])
+        assertFalse(registry.registrations.last().txt.containsKey("device_group"))
 
         OpenApiServiceHost.stop()
         assertFalse(controller.isPublished())

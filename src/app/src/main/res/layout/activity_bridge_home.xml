@@ -68,30 +68,12 @@
                     android:maxLength="32"
                     android:singleLine="true" />
 
-                <EditText
-                    android:id="@+id/etBridgeDeviceGroup"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:hint="设备分组（可留空）"
-                    android:inputType="text"
-                    android:maxLength="32"
-                    android:singleLine="true" />
-
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnBridgeSaveIdentity"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:text="保存设备身份" />
-
-                <TextView
-                    android:id="@+id/tvBridgeDeviceId"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
 
                 <TextView
                     android:id="@+id/tvBridgeLanUrl"
@@ -205,6 +187,13 @@
                     android:layout_height="wrap_content"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnBridgeBluetoothAction"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:visibility="gone" />
 
                 <LinearLayout
                     android:id="@+id/rowBridgePairingActions"

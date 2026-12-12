@@ -40,7 +40,6 @@ function New-DeviceObject {
     return [ordered]@{
         device_id = [string]$Health.device_id
         device_name = [string]$Health.device_name
-        device_group = [string]$Health.device_group
         base_url = $BaseUrl
         edition = [string]$Health.edition
         busy = [bool]$Health.busy
@@ -52,8 +51,8 @@ function New-DeviceObject {
 
 if ($Simulate) {
     $sample = @(
-        @{ device_id = "sample-device-001"; device_name = "MEIZU20-0001"; device_group = "A"; base_url = "http://192.168.1.101:8765"; edition = "bridge"; busy = $false; peripheral_link = "ble_gatt"; board_name = "AI Fei-5B1249"; discovery_source = "simulate" },
-        @{ device_id = "sample-device-002"; device_name = "MEIZU20-0002"; device_group = "A"; base_url = "http://192.168.1.102:8765"; edition = "bridge"; busy = $true; peripheral_link = "usb_cdc"; board_name = "AI Fei-5B1250"; discovery_source = "simulate" }
+        @{ device_id = "sample-device-001"; device_name = "MEIZU20-0001"; base_url = "http://192.168.1.101:8765"; edition = "standalone"; busy = $false; peripheral_link = "ble_gatt"; board_name = "AI Fei-5B1249"; discovery_source = "simulate" },
+        @{ device_id = "sample-device-002"; device_name = "MEIZU20-0002"; base_url = "http://192.168.1.102:8765"; edition = "standalone"; busy = $true; peripheral_link = "usb_cdc"; board_name = "AI Fei-5B1250"; discovery_source = "simulate" }
     )
     Write-Output (ConvertTo-JsonArray @($sample))
     return

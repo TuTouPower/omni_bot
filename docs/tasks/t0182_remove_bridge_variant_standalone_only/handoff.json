@@ -1,0 +1,16 @@
+{
+  "tid": "t0182",
+  "attempt": 1,
+  "execution_id": "58cd5364649a4a56ad6645d730d2c326",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0182_remove_bridge_variant_standalone_only",
+  "base_sha": "ff5d30e269b1d79c59452d060c96a467d8df2132",
+  "spec_source_sha": "ff5d30e269b1d79c59452d060c96a467d8df2132",
+  "tests": "`test_cmd` 全量通过（Python py_compile + `pytest tests/unit` 482 passed 后契约修复复跑通过、Gradle standalone assemble/packageStandaloneRelease/单测/lint 通过且 standalone APK 结构门禁通过、模板契约测试 416 passed）；Round 1 修复后定向复跑 `test_verify_apk_flavors` + `test_user_skill_contract`（11 passed）与 JVM 五类（ApiStandaloneRouting/ApiFullSurface/BridgeHomeUi/ReadinessCheckup/LanDiscovery）通过",
+  "blackbox": "MEIZU 20（192.168.31.78:38643）安装 standalone Debug APK 后启动 MainActivity 并重定向极简面板，面板三项就绪与外设行真机渲染；`GET /v1/health` 与 `/v1/device` 回 `edition=standalone`；确定性设备回归 `test_testapp.py` 11/11 通过；Round 1 修复后重建安装并复验 health 仍回 standalone",
+  "review": "full 双路 Round 2 均 PASS（code/test 0 新 finding；Round 1 五条 finding 已修并由复审逐条核实消除）",
+  "review_scope": "658a639f5ecf481e",
+  "follow_up_tasks": [],
+  "findings": []
+}

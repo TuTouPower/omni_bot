@@ -538,6 +538,34 @@ class StandaloneStandbyUiTest {
     }
 
     @Test
+    fun `standby starts without notification permission and keeps warning in status message`() {
+        val app = RuntimeEnvironment.getApplication()
+        val notificationManager = app.getSystemService(NotificationManager::class.java)
+        shadowOf(notificationManager).setNotificationsEnabled(false)
+        try {
+            connectService()
+            val service = ObotAccessibilityService.instance!!
+            assertFalse(service.canShowControls())
+
+            service.startStandaloneStandby()
+
+            val state = ObotAccessibilityService.state.value
+            assertEquals(StandbyMode.STANDALONE, state.standbyMode)
+            assertTrue(state.sharing)
+            assertTrue(state.message.contains("未允许通知"))
+
+            shadowOf(notificationManager).setNotificationsEnabled(true)
+            service.refreshStandbyMessage()
+            val restored = ObotAccessibilityService.state.value
+            assertEquals(StandbyMode.STANDALONE, restored.standbyMode)
+            assertTrue(restored.sharing)
+            assertEquals("独立待命中（闭眼休眠）", restored.message)
+        } finally {
+            shadowOf(notificationManager).setNotificationsEnabled(true)
+        }
+    }
+
+    @Test
     fun `startup and standby never request record permission proactively`() {
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecrets()
