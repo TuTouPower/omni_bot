@@ -4,12 +4,12 @@ slug: "file_upload_validation_dedup"
 title: "文件上传校验与拷贝逻辑去重收口（writeAppFile 与 uploadFile）"
 kind: "entry"
 created_at: "2026-12-12T06:48:08+08:00"
-status: "draft"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "single"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
@@ -29,7 +29,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-12T08:55:19+08:00 | promoted: draft -> todo (review_level=single)
 
 ## Review 处置
 
