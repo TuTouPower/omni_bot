@@ -1,0 +1,16 @@
+{
+  "tid": "t0186",
+  "attempt": 1,
+  "execution_id": "f7629d930404475da970136e674f634d",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0186_test_worker_single_run_stability",
+  "base_sha": "fcf4637eaa5690a463c4c6e7a98c48a3ec7906f7",
+  "spec_source_sha": "379dee1b472e48f255637e8e258a9cb1bd9a2473",
+  "tests": "单次完整 `:app:testStandaloneDebugUnitTest` 连续两次构建成功（925 项，0 失败/错误/跳过，第二次禁缓存真跑）；assemble/packageStandaloneRelease/lint/testapp 通过",
+  "blackbox": "无（testing.md 未配置黑盒门禁；本 task 为测试基础设施配置，整套连跑本身即验证）",
+  "review": "single Round 1 PASS（0 finding；reviewer 独立连跑两次整套复验）",
+  "review_scope": "672bc9cb2057bf25",
+  "follow_up_tasks": [],
+  "findings": []
+}
