@@ -46,6 +46,9 @@ internal class StandaloneOpenApiRuntime(
     private val context: Context,
     private val store: LocalAgentStore,
 ) : OpenApiRuntime {
+    /** 授予判定单源（t0188）：与权限中心 UI 共用同一探针实现。 */
+    private val permissionGrantProbe = AndroidPermissionGrantProbe(context)
+
     override fun isExecutionBusy(): Boolean = StandaloneAgentHost.isExecutionBusy()
 
     override fun startTask(goal: String, onFinished: (ApiTaskResult) -> Unit): Boolean =
@@ -282,19 +285,9 @@ internal class StandaloneOpenApiRuntime(
     override fun downloadMedia(mediaId: Long): ApiMediaDownloadResult =
         StandaloneAgentHost.downloadMedia(context, mediaId)
 
-    /**
-     * 授予态判定：MANAGE_EXTERNAL_STORAGE 是特殊设置页授予的 appop，
-     * 须与执行门禁同源走 isExternalStorageManager()，不能用 checkSelfPermission。
-     */
+    /** 授予态判定委托单一探针（特殊分派理由见 [AndroidPermissionGrantProbe]）。 */
     private fun permissionGranted(permission: String): Boolean =
-        if (permission == Manifest.permission.MANAGE_EXTERNAL_STORAGE) {
-            StandaloneAgentHost.externalStorageManagerChecker()
-        } else if (permission == Manifest.permission.BIND_NOTIFICATION_LISTENER_SERVICE) {
-            com.obot.app.service.ObotNotificationListenerService.isConnected()
-        } else {
-            context.checkSelfPermission(permission) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
-        }
+        permissionGrantProbe.isPermissionGranted(permission)
 
     override fun permissionStatusJson(): JSONObject {
         val items = JSONArray()
@@ -348,8 +341,9 @@ internal class StandaloneOpenApiRuntime(
     ): ApiFileUploadResult =
         StandaloneAgentHost.writeAppFile(context, input, declaredBytes, contentType, fileName)
 
+    /** 同走单一探针（失败模式与状态视图一致：探测异常按未授予兜底）。 */
     override fun isAllFilesAccessGranted(): Boolean =
-        StandaloneAgentHost.externalStorageManagerChecker()
+        permissionGrantProbe.isPermissionGranted(Manifest.permission.MANAGE_EXTERNAL_STORAGE)
 
     override fun queryContacts(query: String?, limit: Int, offset: Int): ApiContactsResult =
         StandaloneAgentHost.queryContacts(context, query, limit, offset)
