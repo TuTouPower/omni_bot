@@ -42,8 +42,7 @@ internal data class AgentState(
             .put("voice_source_mode", config.voiceSourceMode.name)
             .put("minimal_mode", config.minimalMode)
             .put("device_id", config.deviceId)
-            .put("device_name", config.deviceName)
-            .put("device_group", config.deviceGroup))
+            .put("device_name", config.deviceName))
         .put("task_records", JSONArray().apply {
             records.forEach { record ->
                 put(JSONObject()
@@ -140,7 +139,6 @@ internal data class AgentState(
                     },
                     deviceId = if (config.has("device_id")) config.string("device_id") else "",
                     deviceName = if (config.has("device_name")) config.string("device_name") else "",
-                    deviceGroup = if (config.has("device_group")) config.string("device_group") else "",
                     minimalMode = if (config.has("minimal_mode")) config.getBoolean("minimal_mode") else false,
                 ),
                 records = readRecords(root.getJSONArray("task_records")),

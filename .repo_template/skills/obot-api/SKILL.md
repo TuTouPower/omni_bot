@@ -1,6 +1,6 @@
 ---
 name: obot-api
-description: 通过欧宝端侧电脑控制 API 驱动一台 Android 手机：局域网零鉴权、mDNS 自动发现、任务级异步下发与追问/急停、原子级屏幕观测与 ESP32 硬件点击输入、设备改名编组、风险开关与运行日志管理。适用于电脑或局域网内的其他 Agent 批量挂载 10～20 台手机执行任务。
+description: 通过欧宝端侧电脑控制 API 驱动一台 Android 手机：局域网零鉴权、mDNS 自动发现、任务级异步下发与追问/急停、原子级屏幕观测与 ESP32 硬件点击输入、设备改名、风险开关与运行日志管理。适用于电脑或局域网内的其他 Agent 批量挂载 10～20 台手机执行任务。
 disable-model-invocation: true
 ---
 
@@ -32,7 +32,7 @@ disable-model-invocation: true
 电脑控制开启期间，手机以 `NsdManager` 注册 `_obot._tcp` 服务：
 
 - 实例名等于设备名称（如 `#01号机`）；
-- TXT 记录：`device_id`、`device_name`、`device_group`、`port`、`edition`、`link`（`usb_cdc`/`ble_gatt`/`none`）、`peripheral`（已连/已绑板广播名或 MAC，未绑为 `none`）；
+- TXT 记录：`device_id`、`device_name`、`port`、`edition`、`link`（`usb_cdc`/`ble_gatt`/`none`）、`peripheral`（已连/已绑板硬件 ID（`AI Fei-XXXXXX`）优先，其次广播名或 MAC，未绑为 `none`）；
 - 改名（`PATCH /v1/device`）、链路切换或关闭电脑控制都会刷新或注销广播。
 
 Mac 侧可用 `dns-sd -B _obot._tcp` 或任意 mDNS 客户端枚举。组播受网段边界限制，跨子网时用 `/24` 内并发 `GET /v1/health` 兜底探活。
@@ -153,7 +153,7 @@ curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=7
 - `GET /v1/apps?query=微信` → 已安装可启动应用名称与包名，`query` 为子串过滤（可空）。`DEV_TEST` 模式下严格只返回测试靶场与许可系统界面。
 - `GET /v1/readiness` → 与手机端体检同源的四灯与条目：无障碍看屏、待命与急停通知、蓝牙外设、离线语音/大模型，`vlm_applicable=true`。
 - `GET /v1/audit?limit=50` → `limit` 为 `1..500`；返回最近审计条目（方法、路径、状态、来源、体积、耗时），不含请求体正文。
-- `GET /v1/device` 在 `device_id`/`device_name`/`device_group`/`edition` 外补齐 `model`、`android_version`、`screen_width`、`screen_height`、`battery_percent` 与 `charging`；不可得字段为 `null`。
+- `GET /v1/device` 在 `device_id`/`device_name`/`edition`/`board_id`（已连/已绑板硬件 ID，蓝牙与 USB 同源）外补齐 `model`、`android_version`、`screen_width`、`screen_height`、`battery_percent` 与 `charging`；不可得字段为 `null`。
 
 ### 语义点击、等待与深链
 
@@ -253,9 +253,9 @@ curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=7
 
 ## 零安装发现与多机群控规范（10～20 台）
 
-用户分发包随附零依赖发现脚本（`scripts/find_devices.sh` / `find_devices.py` / `find_devices.ps1`，系统自带工具即可）：mDNS `_obot._tcp` 与同网段 `/24` 并发 `GET :8765/v1/health` 双通道合并去重，输出含 `device_id`/`device_name`/`device_group`/`base_url`/`edition`/`busy`/`peripheral_link`/`board_name`/`discovery_source` 的 JSON 数组并更新 `~/.obot/devices.json` 缓存；路由器隔离组播时探活通道兜底。`--simulate` 输出契约样例自检。电脑侧前置仅同局域网 + 手机已开电脑控制 + 系统自带命令行（macOS Bash/zsh 或 Windows PowerShell）与 `curl`，无任何额外安装。
+用户分发包随附零依赖发现脚本（`scripts/find_devices.sh` / `find_devices.py` / `find_devices.ps1`，系统自带工具即可）：mDNS `_obot._tcp` 与同网段 `/24` 并发 `GET :8765/v1/health` 双通道合并去重，输出含 `device_id`/`device_name`/`base_url`/`edition`/`busy`/`peripheral_link`/`board_name`/`discovery_source` 的 JSON 数组并更新 `~/.obot/devices.json` 缓存；路由器隔离组播时探活通道兜底。`--simulate` 输出契约样例自检。电脑侧前置仅同局域网 + 手机已开电脑控制 + 系统自带命令行（macOS Bash/zsh 或 Windows PowerShell）与 `curl`，无任何额外安装。
 
-1. **发现与批量编组**：首次发现或连接失败时运行对应系统发现脚本；用 `PATCH /v1/device` 给每台机改名/分组（机号 + 分组标签与 `device_id` 一并写入缓存核对），群控期逐台 `POST /v1/screen/keep_awake {"enabled": true}` 防闲置息屏。
+1. **发现与设备标识核对**：首次发现或连接失败时运行对应系统发现脚本；按需用 `PATCH /v1/device` 给每台机改名（机号与 `device_id` 一并写入缓存核对），群控期逐台 `POST /v1/screen/keep_awake {"enabled": true}` 防闲置息屏。
 2. **结构树优先、截图按需直拉**：常规步骤先 `GET /v1/observation`（默认不含截图）读 `@编号` 控件树决策；仅空树、Canvas 自绘或异常核验时 `curl -s "http://<host>:8765/v1/screenshot" -o <tmp.jpg>` 落盘后用看图工具读本地文件、用完即删，严禁把 Base64 塞进对话上下文。
 3. **多机并发与微批**：同构流程优先按文本定位 `tap_element` 与单请求多步 `POST /v1/actions/batch` 跨机并发下发，附随机短抖动错峰；单台 `409 BUSY` 独立退避不影响其余手机；不同手机的坐标与 `@编号` 严禁跨机混用。
 4. **媒体、通知与亮屏**：发图片/视频走 `POST /v1/media` 流式入相册（大规格明细走 `POST /v1/files` 入下载目录），收验证码/新消息走 `GET /v1/notifications`，无密码息屏走 `POST /v1/screen/wake`；极简模式下 `/v1/tasks` 端侧模型循环回 `501 UNSUPPORTED_IN_MINIMAL_MODE`。
@@ -284,8 +284,8 @@ curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=7
 |POST|`/v1/backup/import`|`{"backup":"…","passphrase":"…"}`|验证后原子恢复普通配置与偏好，保留本机凭据、任务历史、身份、安全和监听设置。口令错误或载荷无效返回 `400 BACKUP_REJECTED`|
 |GET|`/v1/history`|—|任务历史与小账本|
 |DELETE|`/v1/history`|—|清空任务历史，保留密钥与外设配置|
-|GET|`/v1/device`|—|读取 `device_id`、`device_name`、`device_group`、`edition` 与外设链路|
-|PATCH|`/v1/device`|`{"device_name":"…","device_group":"…"}`|远程改名与编组；名称非空且不超过 32 字符，立即落盘并刷新 mDNS 广播|
+|GET|`/v1/device`|—|读取 `device_id`、`device_name`、`edition`、`board_id` 与外设链路|
+|PATCH|`/v1/device`|`{"device_name":"…"}`|远程改名；名称非空且不超过 32 字符，立即落盘并刷新 mDNS 广播（带 `device_group` 回 400）|
 |GET|`/v1/settings`|—|查询设置（含 `risk_guard_enabled`、`computer_control_enabled`、`device_name`）|
 |PATCH/POST|`/v1/settings`|见下|修改安全设置字段|
 |GET|`/v1/vlm-profiles`|—|多视觉大模型列表与激活 ID；密钥只回 `api_key_configured` 布尔值|
@@ -307,7 +307,7 @@ curl -s -o screen.jpg "http://<手机地址>:8765/v1/screenshot?max_short_side=7
 
 ## 健康检查
 
-`GET /v1/health` → `{"ok":true,"service":"obot-open-api","version":"v1","busy":false,"device_id":"…","device_name":"#01号机","device_group":"A","edition":"standalone","peripheral_link":"usb_cdc","peripheral_connected":true,"peripheral_summary":"…"}`。`busy=true` 表示已有任务或原子操作占用执行槽。发现多台手机后先用本端点核对 `device_id` 再批量派发。
+`GET /v1/health` → `{"ok":true,"service":"obot-open-api","version":"v1","busy":false,"device_id":"…","device_name":"#01号机","edition":"standalone","peripheral_link":"usb_cdc","peripheral_connected":true,"peripheral_summary":"…"}`。`busy=true` 表示已有任务或原子操作占用执行槽。发现多台手机后先用本端点核对 `device_id` 再批量派发。
 
 ## 任务级 vs 原子级决策指南
 
@@ -324,7 +324,7 @@ BASE="http://192.168.1.20:8765"
 
 curl -s "$BASE/v1/health"
 curl -s "$BASE/v1/observation?include_screenshot=true"
-curl -s -X PATCH -H "Content-Type: application/json" -d '{"device_name":"#01号机","device_group":"A"}' "$BASE/v1/device"
+curl -s -X PATCH -H "Content-Type: application/json" -d '{"device_name":"#01号机"}' "$BASE/v1/device"
 
 TASK=$(curl -s -X POST -H "Content-Type: application/json" \
   -d '{"goal":"打开测试 App 并提交表单"}' "$BASE/v1/tasks" | jq -r .task_id)

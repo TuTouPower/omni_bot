@@ -86,7 +86,7 @@ class OpenApiSettingsUiTest {
     }
 
     @Test
-    fun `device name and group save immediately and persist`() {
+    fun `device name saves immediately and persists with small device id`() {
         val secrets = InMemorySecretStore()
         AgentSettingsActivity.secretStoreFactory = { secrets }
         Robolectric.buildActivity(AgentSettingsActivity::class.java).setup().use { controller ->
@@ -94,10 +94,12 @@ class OpenApiSettingsUiTest {
             val store = LocalAgentStore(app(), secrets)
             activity.openSheet(SettingsSheetKind.OPEN_API_SECURITY)
             activity.findViewById<EditText>(R.id.etDeviceName).setText("#01号机")
-            activity.findViewById<EditText>(R.id.etDeviceGroup).setText("A组")
             activity.findViewById<Button>(R.id.btnSaveDeviceIdentity).performClick()
             await { store.loadConfig().deviceName == "#01号机" }
-            assertEquals("A组", store.loadConfig().deviceGroup)
+            assertEquals(
+                "device_id: ${store.loadConfig().deviceId}",
+                activity.findViewById<TextView>(R.id.tvDeviceIdSmall).text.toString(),
+            )
             assertTrue(
                 activity.findViewById<TextView>(R.id.tvComputerControlStatus).text.contains("广播已刷新") ||
                     activity.findViewById<TextView>(R.id.tvComputerControlStatus).text.contains("已保存"),

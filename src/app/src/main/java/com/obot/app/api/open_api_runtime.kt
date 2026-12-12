@@ -72,7 +72,7 @@ internal interface OpenApiRuntime {
      */
     fun updateConfig(transform: (AgentConfig) -> AgentConfig?): AgentConfig?
 
-    /** 持久设备身份：`device_id` / `device_name` / `device_group` 与版本身份。 */
+    /** 持久设备身份：`device_id` / `device_name` 与版本身份。 */
     fun deviceJson(): JSONObject
 
     /** 二进制直出截图：只返回 JPEG 字节或类型化失败，绝不在错误分支携带图像正文。 */
@@ -145,7 +145,7 @@ internal interface OpenApiRuntime {
     fun syncApiListener(expected: AgentConfig, reservedSocket: java.net.ServerSocket?)
 
     /**
-     * 远程改名与编组：transform 在存储锁内基于最新快照执行，端点只表达字段增量，
+     * 远程改名：transform 在存储锁内基于最新快照执行，端点只表达字段增量，
      * 避免锁外旧快照把并发写入的同组字段回滚；落盘成功后刷新 mDNS 广播。
      */
     fun saveDeviceIdentity(transform: (AgentConfig) -> AgentConfig?): AgentConfig?

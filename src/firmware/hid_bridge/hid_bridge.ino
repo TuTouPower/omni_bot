@@ -312,6 +312,7 @@ String statusJson() {
   json += ",\"ble_paired\":" + String(bleHid.paired() ? "true" : "false");
   json += ",\"pairing_window_open\":" + String(bleHid.pairingWindowOpen() ? "true" : "false");
   json += ",\"pairing_window_remaining_sec\":" + String(bleHid.pairingWindowRemainingSec());
+  json += ",\"board_id\":\"" + String(bleHid.deviceName().c_str()) + "\"";
   json += ",\"fw_version\":\"" + String(OBOT_FW_VERSION) + "\"";
   json += ",\"ota_slot\":\"" + ota.slotName() + "\"";
   json += ",\"ota_active\":" + String(ota.active() ? "true" : "false");

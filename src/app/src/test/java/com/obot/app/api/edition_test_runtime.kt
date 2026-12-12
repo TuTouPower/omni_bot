@@ -70,7 +70,6 @@ internal open class EditionTestRuntime : OpenApiRuntime {
     override fun deviceJson(): JSONObject = JSONObject()
         .put(OpenApiController.DEVICE_ID, "dev-1")
         .put(OpenApiController.DEVICE_NAME, "桥-01")
-        .put(OpenApiController.DEVICE_GROUP, "A")
         .put(OpenApiController.DEVICE_EDITION, "standalone")
         .put("peripheral_link", "none")
 

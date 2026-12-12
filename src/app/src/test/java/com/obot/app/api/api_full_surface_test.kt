@@ -379,7 +379,6 @@ class ApiFullSurfaceTest {
         override fun deviceJson(): JSONObject = JSONObject()
             .put(OpenApiController.DEVICE_ID, "dev-1")
             .put(OpenApiController.DEVICE_NAME, "手机A")
-            .put(OpenApiController.DEVICE_GROUP, "A")
             .put(OpenApiController.DEVICE_EDITION, "standalone")
             .put("model", "Meizu 20")
             .put("android_version", "13")

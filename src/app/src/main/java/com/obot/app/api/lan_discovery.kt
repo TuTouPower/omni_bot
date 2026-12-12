@@ -18,7 +18,6 @@ internal data class DiscoveryIdentity(
     val deviceId: String,
     val deviceName: String,
     val port: Int,
-    val deviceGroup: String = "",
     val edition: String = LanDiscoveryTxt.EDITION_STANDALONE,
     /** 已连/已绑外设标识（板广播名或 MAC），未绑为 [LanDiscoveryTxt.PERIPHERAL_NONE]。 */
     val peripheral: String = LanDiscoveryTxt.PERIPHERAL_NONE,
@@ -27,13 +26,12 @@ internal data class DiscoveryIdentity(
 
 /**
  * `_obot._tcp` 广播内容构造：纯函数，供 JVM 单测直接校验 TXT 键值与实例名。
- * TXT 记录只承载发现与编组所需的最小事实，不含口令、Token 或业务数据。
+ * TXT 记录只承载发现所需的最小事实，不含口令、Token 或业务数据。
  */
 internal object LanDiscoveryTxt {
     const val SERVICE_TYPE = "_obot._tcp"
     const val KEY_DEVICE_ID = "device_id"
     const val KEY_DEVICE_NAME = "device_name"
-    const val KEY_DEVICE_GROUP = "device_group"
     const val KEY_PORT = "port"
     const val KEY_EDITION = "edition"
     const val KEY_LINK = "link"
@@ -56,7 +54,6 @@ internal object LanDiscoveryTxt {
     fun txt(identity: DiscoveryIdentity): Map<String, String> = linkedMapOf(
         KEY_DEVICE_ID to clamp(identity.deviceId),
         KEY_DEVICE_NAME to clamp(instanceName(identity.deviceName)),
-        KEY_DEVICE_GROUP to clamp(identity.deviceGroup.trim()),
         KEY_PORT to identity.port.toString(),
         KEY_EDITION to clamp(identity.edition),
         KEY_LINK to clamp(identity.link),
@@ -342,7 +339,8 @@ internal fun peripheralIdentityOf(
     snapshot: com.obot.app.agent.PeripheralStatusSnapshot,
     bondedFallback: () -> String? = { null },
 ): String {
-    val connected = snapshot.deviceName.takeIf { it.isNotBlank() }
+    val connected = snapshot.boardId.takeIf { it.isNotBlank() }
+        ?: snapshot.deviceName.takeIf { it.isNotBlank() }
         ?: snapshot.deviceAddress.takeIf { it.isNotBlank() }
     if (snapshot.connected && connected != null) return connected
     return bondedFallback()?.takeIf { it.isNotBlank() } ?: LanDiscoveryTxt.PERIPHERAL_NONE

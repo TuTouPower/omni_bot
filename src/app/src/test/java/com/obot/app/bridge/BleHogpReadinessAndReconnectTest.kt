@@ -73,6 +73,7 @@ class BleHogpReadinessAndReconnectTest {
         var usb: String = "asleep",
         var ble: String = "unavailable",
         var mic: String? = null,
+        var boardId: String? = null,
     ) : HidTransport {
         var linkState = LinkState.CONNECTED
         val sent = mutableListOf<String>()
@@ -84,7 +85,7 @@ class BleHogpReadinessAndReconnectTest {
             sent += cmd
             return when {
                 cmd == "status" ->
-                    """$id ok {"mode":"$mode","usb":"$usb","ble":"$ble","ble_abs":true,"path_guard":true,"keyboard":false,"ble_paired":true,"pairing_window_open":false,"pairing_window_remaining_sec":0${mic?.let { ",\"mic\":\"$it\"" } ?: ""}}"""
+                    """$id ok {"mode":"$mode","usb":"$usb","ble":"$ble","ble_abs":true,"path_guard":true,"keyboard":false,"ble_paired":true,"pairing_window_open":false,"pairing_window_remaining_sec":0${mic?.let { ",\"mic\":\"$it\"" } ?: ""}${boardId?.let { ",\"board_id\":\"$it\"" } ?: ""}}"""
                 cmd == "wake_list" -> """$id ok {"active":"nihaoxiaozhi","words":["nihaoxiaozhi"]}"""
                 cmd == "ota_info" -> """$id ok {"version":"0.4.2","slot":"app0","state":"valid","rollback":false}"""
                 else -> "$id ok"
@@ -143,13 +144,14 @@ class BleHogpReadinessAndReconnectTest {
         assertFalse(initial.bleHidReady)
 
         StandaloneAgentHost.applyLiveStatusJson(
-            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"ble_paired":true,"pairing_window_open":false,"pairing_window_remaining_sec":0}"""
+            """{"mode":"ble_abs","usb":"asleep","ble":"ok","ble_abs":true,"path_guard":true,"keyboard":false,"ble_paired":true,"pairing_window_open":false,"pairing_window_remaining_sec":0,"board_id":"AI Fei-84C7BB"}"""
         )
         val afterReady = StandaloneAgentHost.peripheralState.value
         assertTrue(afterReady.connected)
         assertTrue(afterReady.hidReady)
         assertTrue(afterReady.bleHidReady)
         assertEquals(HidMode.BLE_ABS, afterReady.mode)
+        assertEquals("AI Fei-84C7BB", afterReady.boardId)
 
         StandaloneAgentHost.applyLiveStatusJson(
             """{"mode":"ble_rel","usb":"asleep","ble":"unavailable","ble_abs":true,"path_guard":true,"keyboard":false,"ble_paired":true}"""
@@ -158,6 +160,16 @@ class BleHogpReadinessAndReconnectTest {
         assertTrue(afterDrop.connected)
         assertFalse(afterDrop.hidReady)
         assertFalse(afterDrop.bleHidReady)
+        // 旧固件不报 board_id 时保留已知的板号。
+        assertEquals("AI Fei-84C7BB", afterDrop.boardId)
+    }
+
+    @Test
+    fun `build connected snapshot propagates board id from status`() {
+        val tx = MutableBleTransport(mode = "ble_abs", usb = "asleep", ble = "ok", boardId = "AI Fei-84C7BB")
+        val client = BleHidClient(tx, "tok").apply { connect() }
+        val snapshot = StandaloneAgentHost.buildConnectedPeripheralSnapshot(client)
+        assertEquals("AI Fei-84C7BB", snapshot.boardId)
     }
 
     @Test

@@ -105,6 +105,20 @@ internal class StandaloneOpenApiRuntime(
             resetStop = resetStop,
         )
 
+    /**
+     * 板号统一解析：快照板号优先；冷启/断开无板号时回退已绑板候选
+     * （AI Fei-* 名优先，无名时由其 MAC 派生），三端点与 mDNS 同源。
+     */
+    private fun resolvedBoardId(
+        snapshot: com.obot.app.agent.PeripheralStatusSnapshot,
+    ): String {
+        if (snapshot.boardId.isNotBlank()) return snapshot.boardId
+        val candidates = runCatching {
+            com.obot.app.bridge.BleDeviceDiscovery(context).bondedCandidates()
+        }.getOrDefault(emptyList())
+        return com.obot.app.agent.resolveBondedBoardId(snapshot, candidates)
+    }
+
     override fun peripheralJson(): JSONObject {
         val snap = StandaloneAgentHost.peripheralState.value
         val ota = StandaloneAgentHost.otaState.value
@@ -133,6 +147,7 @@ internal class StandaloneOpenApiRuntime(
             .put("ota_progress_percent", ota.progressPercent)
             .put("last_error", snap.lastError ?: JSONObject.NULL)
             .put("wake_catalog_error", snap.wakeCatalogError ?: JSONObject.NULL)
+            .put("board_id", resolvedBoardId(snap))
     }
 
     override fun upgradePeripheralFirmware(token: String?): Boolean {
@@ -213,8 +228,8 @@ internal class StandaloneOpenApiRuntime(
         return JSONObject()
             .put(OpenApiController.DEVICE_ID, config.deviceId)
             .put(OpenApiController.DEVICE_NAME, config.deviceName)
-            .put(OpenApiController.DEVICE_GROUP, config.deviceGroup)
             .put(OpenApiController.DEVICE_EDITION, OpenApiController.EDITION_STANDALONE)
+            .put("board_id", resolvedBoardId(peripheral))
             .put("peripheral_link", peripheralLinkOf(peripheral))
             .put("model", deviceModel())
             .put("android_version", Build.VERSION.RELEASE ?: JSONObject.NULL)
@@ -590,7 +605,7 @@ internal class StandaloneOpenApiRuntime(
                     vlmProfiles = emptyList(), activeVlmProfileId = null, hidToken = "", apiToken = "",
                     apiEnabled = defaults.apiEnabled, apiPort = defaults.apiPort,
                     riskGuardEnabled = defaults.riskGuardEnabled,
-                    deviceId = "", deviceName = "", deviceGroup = "", minimalMode = false,
+                    deviceId = "", deviceName = "", minimalMode = false,
                 ),
                 records = emptyList(),
             )
@@ -609,7 +624,7 @@ internal class StandaloneOpenApiRuntime(
                     hidToken = config.hidToken, apiToken = config.apiToken,
                     apiEnabled = config.apiEnabled, apiPort = config.apiPort,
                     riskGuardEnabled = config.riskGuardEnabled,
-                    deviceId = config.deviceId, deviceName = config.deviceName, deviceGroup = config.deviceGroup,
+                    deviceId = config.deviceId, deviceName = config.deviceName,
                     minimalMode = config.minimalMode,
                 ),
                 records = current.records,
@@ -766,7 +781,7 @@ internal object OpenApiServiceHost {
         return running
     }
 
-    /** 改名、编组、链路或外设状态变化后刷新广播；未开启时不做任何事。 */
+    /** 改名、链路或外设状态变化后刷新广播；未开启时不做任何事。 */
     fun refreshDiscovery(store: LocalAgentStore) {
         discovery.refresh(store)
     }
@@ -827,14 +842,23 @@ internal object OpenApiServiceHost {
             deviceId = config.deviceId,
             deviceName = config.deviceName,
             port = config.apiPort,
-            deviceGroup = config.deviceGroup,
             edition = OpenApiController.EDITION_STANDALONE,
-            peripheral = peripheralIdentityOf(snapshot) { bondedPeripheralLabel() },
+            peripheral = peripheralIdentityOf(snapshot) {
+                // 广播板号与端点/面板同源：快照板号或已绑候选解析，解析为空才回旧标签。
+                val candidates = appContext?.let { ctx ->
+                    runCatching {
+                        com.obot.app.bridge.BleDeviceDiscovery(ctx).bondedCandidates()
+                    }.getOrDefault(emptyList())
+                }.orEmpty()
+                com.obot.app.agent.resolveBondedBoardId(snapshot, candidates)
+                    .ifBlank { bondedPeripheralLabel().orEmpty() }
+                    .takeIf { it.isNotBlank() }
+            },
             link = peripheralLinkOf(snapshot),
         )
     }
 
-    private fun bondedPeripheralLabel(): String? = runCatching {
+    internal fun bondedPeripheralLabel(): String? = runCatching {
         val ctx = appContext ?: return@runCatching null
         val discovery = com.obot.app.bridge.BleDeviceDiscovery(ctx)
         val device = discovery.bondedCandidates().firstOrNull()

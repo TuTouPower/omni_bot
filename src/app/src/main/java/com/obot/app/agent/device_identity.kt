@@ -4,7 +4,7 @@ import java.security.SecureRandom
 
 /**
  * 持久设备身份：`device_id` 只在首见时生成一次并随加密快照/口令备份往返，
- * `device_name` 默认「机型-短尾」，`device_group` 默认空串。
+ * `device_name` 默认「机型-短尾」。
  * 老快照缺字段时惰性补齐（[ensure]），不做版本迁移。
  */
 internal object DeviceIdentity {
@@ -46,18 +46,14 @@ internal object DeviceIdentity {
         )
     }
 
-    /** 远程改名/编组的输入校验：名称非空且有上界，分组允许为空但有上界。 */
-    fun mutationError(name: String, group: String): String? {
+    /** 远程改名的输入校验：名称非空且有上界。 */
+    fun mutationError(name: String): String? {
         val trimmedName = name.trim()
         if (trimmedName.isEmpty()) return "device_name 不能为空"
         if (trimmedName.length > AgentConfig.MAX_DEVICE_NAME_CHARS) {
             return "device_name 不得超过 ${AgentConfig.MAX_DEVICE_NAME_CHARS} 个字符"
         }
         if (trimmedName.any { it.isISOControl() }) return "device_name 不能包含控制字符"
-        if (group.trim().length > AgentConfig.MAX_DEVICE_GROUP_CHARS) {
-            return "device_group 不得超过 ${AgentConfig.MAX_DEVICE_GROUP_CHARS} 个字符"
-        }
-        if (group.any { it.isISOControl() }) return "device_group 不能包含控制字符"
         return null
     }
 }

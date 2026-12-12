@@ -1,0 +1,16 @@
+{
+  "tid": "t0181",
+  "attempt": 1,
+  "execution_id": "b00c2f0889f64c6c9c1f0080fa6dd7a0",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0181_remove_device_group_and_show_board_id",
+  "base_sha": "5a0b33c6b5129da88ecf59aac54f93cfa76fc2b3",
+  "spec_source_sha": "ff5d30e269b1d79c59452d060c96a467d8df2132",
+  "tests": "`test_cmd` 分片全量通过（`pytest tests/unit` 485 passed、Gradle assemble/packageStandaloneRelease 通过且 APK 门禁通过、App 单测分片 8 包全量通过、lint 通过、模板契约 416 passed；固件 ino 以 arduino-cli esp32s3 编译通过）",
+  "blackbox": "MEIZU 20 干净构建绝对路径安装后经 adb forward 验证：health/device 无 device_group 键且 device 回 board_id（未连为空），带分组 PATCH 回 400 未知字段、改名 200 并已还原原名，极简面板无分组输入与 device_id 文本；确定性回归 `test_testapp.py` 11/11 通过。板号真实回读需板子在线，未连态由解析与快照用例覆盖",
+  "review": "full 双路 Round 4 均 PASS（Round 1 十三条、Round 2 代码残余一条与测试三条 minor 全部已修并逐轮复核消除）",
+  "review_scope": "1aeb668a56d0a9b7",
+  "follow_up_tasks": [],
+  "findings": []
+}

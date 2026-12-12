@@ -191,10 +191,6 @@ class BridgeHomeActivity : AppCompatActivity() {
         val config = readConfig()
         val name = findViewById<EditText>(R.id.etBridgeDeviceName)
         if (!name.hasFocus()) name.setText(config.deviceName)
-        val group = findViewById<EditText>(R.id.etBridgeDeviceGroup)
-        if (!group.hasFocus()) group.setText(config.deviceGroup)
-
-        findViewById<TextView>(R.id.tvBridgeDeviceId).text = "device_id: ${config.deviceId}"
         findViewById<TextView>(R.id.tvBridgeLanUrl).text = OpenApiEndpoints.display(config.apiPort)
         findViewById<TextView>(R.id.tvBridgeLanState).text = if (config.apiEnabled) {
             "电脑控制已开启：局域网内无需口令，可直接访问 /v1/health"
@@ -334,31 +330,43 @@ class BridgeHomeActivity : AppCompatActivity() {
     }
 
     private fun peripheralSummary(snapshot: PeripheralStatusSnapshot): String = when {
-        !snapshot.connected -> "未连接：可扫码绑板或按信号强弱选择 AI Fei 设备"
-        snapshot.transport == ControlTransport.USB_CDC -> "USB 有线直连 · ${snapshot.linkSummary}"
+        !snapshot.connected -> {
+            val bondedBoard = snapshot.boardId.ifBlank {
+                runCatching {
+                    com.obot.app.agent.resolveBondedBoardId(
+                        snapshot,
+                        com.obot.app.bridge.BleDeviceDiscovery(this).bondedCandidates(),
+                    )
+                }.getOrDefault("")
+            }
+            if (bondedBoard.isNotBlank()) {
+                "未连接：已绑板 $bondedBoard，可扫码绑板或按信号强弱选择 AI Fei 设备"
+            } else {
+                "未连接：可扫码绑板或按信号强弱选择 AI Fei 设备"
+            }
+        }
+        snapshot.transport == ControlTransport.USB_CDC ->
+            "USB 有线直连 · ${snapshot.boardId.ifBlank { snapshot.linkSummary }}"
         snapshot.transport == ControlTransport.BLE_GATT -> {
-            val name = snapshot.deviceName.ifBlank { snapshot.linkSummary }
+            val name = snapshot.boardId.ifBlank { snapshot.deviceName }.ifBlank { snapshot.linkSummary }
             val tail = name.split('-').lastOrNull()?.takeIf { it.length in 2..12 } ?: name
             "蓝牙已连接 · ${tail} · 板广播名 $name"
         }
-        else -> "已连接 · ${snapshot.linkSummary}"
+        else -> "已连接 · ${snapshot.boardId.ifBlank { snapshot.linkSummary }}"
     }
 
     private fun saveIdentity() {
         val name = findViewById<EditText>(R.id.etBridgeDeviceName).text.toString().trim()
-        val group = findViewById<EditText>(R.id.etBridgeDeviceGroup).text.toString().trim()
         if (name.isEmpty()) {
             setActionStatus("设备名称不能为空。")
             return
         }
-        if (name.length > AgentConfig.MAX_DEVICE_NAME_CHARS ||
-            group.length > AgentConfig.MAX_DEVICE_GROUP_CHARS
-        ) {
-            setActionStatus("设备名称与分组均不得超过 ${AgentConfig.MAX_DEVICE_NAME_CHARS} 个字符。")
+        if (name.length > AgentConfig.MAX_DEVICE_NAME_CHARS) {
+            setActionStatus("设备名称不得超过 ${AgentConfig.MAX_DEVICE_NAME_CHARS} 个字符。")
             return
         }
         val updated = store.updateConfig { latest ->
-            latest.withDeviceNameAndGroup(name, group)
+            latest.withDeviceName(name)
         }
         if (updated == null) {
             setActionStatus("保存设备身份失败，请重试。")

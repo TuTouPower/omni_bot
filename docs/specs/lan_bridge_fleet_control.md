@@ -1,7 +1,7 @@
 ---
 slug: lan_bridge_fleet_control
 status: active
-tasks: [t0144, t0149, t0145, t0150, t0147, t0148, t0151, t0146, t0158, t0152, t0155, t0154, t0153, t0156, t0157, t0159, t0160, t0161, t0162, t0163, t0165, t0166, t0171, t0172, t0174, t0164, t0167, t0168, t0182, t0183, t0184]
+tasks: [t0144, t0149, t0145, t0150, t0147, t0148, t0151, t0146, t0158, t0152, t0155, t0154, t0153, t0156, t0157, t0159, t0160, t0161, t0162, t0163, t0165, t0166, t0171, t0172, t0174, t0164, t0167, t0168, t0182, t0183, t0184, t0181]
 ---
 # 局域网多设备受控端与双模外设桥技术规格
 
@@ -24,14 +24,14 @@ tasks: [t0144, t0149, t0145, t0150, t0147, t0148, t0151, t0146, t0158, t0152, t0
 
 - **单一构建变体（`t0182`）**：bridge 变体已删除，`src/app` 只保留 `standalone` 一个 Gradle Product Flavor，完整保留离线 `sherpa-onnx` JNI 与 `Paraformer` 模型资产、`RECORD_AUDIO` / `FOREGROUND_SERVICE_MICROPHONE` 权限、单聊 `MainActivity`、多 VLM 配置探测与 `LocalAgentRuntime` 端侧闭环，共享底层无障碍观察索引、四级免实体键盘文本输入路由、三路径指针执行器、BLE OTA、风险护栏、加密存储与开放 HTTP 服务；构建变体端点门禁随之删除，端点族不再因变体回 501。极简运行时模式（`t0177`）下任务/模型/唤醒词/语音路由仍回 501 `UNSUPPORTED_IN_MINIMAL_MODE`。
 - **一屏三步极简面板首屏（`t0150`，`t0182` 后归 standalone 极简模式）**：极简模式启动进入单屏受控面板，不展示聊天输入框、端侧模型配置或唤醒词入口，仅呈现：
-    1. **设备身份与网络卡片**：大字号展示可编辑 `device_name`（及分组标签 `device_group`，t0181 删除分组）、推荐局域网 `http://<IP>:<port>` 地址与屏幕常亮防息屏开关；
+    1. **设备身份与网络卡片**：大字号展示可编辑 `device_name`、推荐局域网 `http://<IP>:<port>` 地址与屏幕常亮防息屏开关；
     2. **三项运行前置状态与一步修复**：无障碍看屏服务（开启/一键自愈）、后台保活（电池优化白名单与通知权限）、外设链路（显示 `USB 有线直连` 或已绑板尾号；未连时提供 App 内相机扫码解析板 MAC 并直接调用 `createBond()` 原地弹窗配对、按 RSSI 信号强度排序的尾号选板列表，以及内置固件一键蓝牙升级入口）；
     3. **控制开关与底线急停**：「局域网电脑控制」监听总开关、当前 `risk_guard_enabled` 状态指示与全局红色硬急停按钮。
 
 ### 3. 局域网零鉴权发现、设备身份与安全底线
 
 - **零鉴权 HTTP 与 mDNS 广播（`t0145`）**：开启「电脑控制」后，HTTP 服务在局域网接口接受无 `Authorization` 头请求，保留单机互斥闸门（`409 BUSY`）、请求体上限、按来源限流与不含敏感正文的 `audit.jsonl` 审计日志；关闭开关立即停止监听并断开活动套接字。监听期间经 `NsdManager` 注册 `_obot._tcp` 服务（实例名跟随 `device_name`，TXT 记录包含 `device_id`、`port`、`edition`、`link` 与绑定板标识），设备改名、外设切换或关闭监听时同步更新或注销。
-- **持久化身份与远程批量编组（`t0145`）**：`AgentConfig` 持久化随机生成的 `device_id`、用户可读 `device_name` 与 `device_group`；`GET /v1/health` 与 `GET /v1/device` 回报上述身份及外设链路摘要，`PATCH /v1/device` 支持外部 Agent 远程批量重命名编号与写入分组标签。
+- **持久化身份与远程改名（`t0145`，分组于 `t0181` 移除）**：`AgentConfig` 持久化随机生成的 `device_id` 与用户可读 `device_name`；`GET /v1/health` 与 `GET /v1/device` 回报上述身份及外设链路摘要，`PATCH /v1/device` 支持外部 Agent 远程改名（带已移除分组字段的请求回 400）。
 - **风险拦截双端可控与不可绕过底线（`t0145`）**：`PATCH /v1/settings` 开放布尔字段 `risk_guard_enabled` 读写并记录新旧值审计日志。无论 `risk_guard_enabled` 开闭：无障碍观察快照缺失时所有效应动作一律 fail-closed 拒绝；系统安全锁屏态下严禁注入触控或文本动作；`/v1/tasks/stop` 急停路由采用高优先通道豁免入站限流，随时释放外设输入。
 
 ### 4. 全量开放 API 能力面
@@ -57,6 +57,11 @@ tasks: [t0144, t0149, t0145, t0150, t0147, t0148, t0151, t0146, t0158, t0152, t0
     - `POST/GET/DELETE /v1/media`：接收外部上传的图像/视频写入系统 `MediaStore` 公共相册并触发媒体扫描刷新（确保目标应用打开相册首图立即可选），以及列举、按 ID 下载二进制原图/视频与删除已导入媒体；
     - `GET/DELETE /v1/notifications`：经可选 `NotificationListenerService`（未授权时返回明确状态与设置引导标记）在内存有界环形缓冲区缓存近期系统通知（包名、标题、正文摘要、时间戳），支持按包名或起始时间过滤读取验证码与新消息提醒及清空缓存；
     - `GET /v1/screen`、`POST /v1/screen/keep_awake` 与 `POST /v1/screen/wake`：查询屏幕亮灭/锁屏/常亮状态；开关控机期屏幕常亮保活（配合可触控透传或任务前自动退避的超低亮度省电保护态，防止多台闲置手机自动息屏上锁）；在手机息屏且未设置系统安全锁屏凭据时点亮屏幕并可选执行上滑进入桌面，若检测到系统密码/图案安全锁则诚实返回 `LOCKED_SECURITY_REQUIRED`。
+
+- **设备分组移除与板号统一展示（`t0181`）**：
+
+    - `device_group` 全链路移除（配置、界面、OpenAPI、mDNS TXT 与用户侧脚本零残留），`PATCH /v1/device` 只接受 `device_name`，带已移除分组字段回 400，手机身份只保留设备名称（随机 `device_id` 仅设置页小字）；
+    - 板子采用芯片出厂唯一板号方案：固件 `status` 上报 `board_id`（`AI Fei-XXXXXX`，与蓝牙广播名一致、不写板载别名），Android 在极简面板、全功能界面、`GET /v1/peripheral`、`GET /v1/device` 与 mDNS `peripheral` 统一解析展示，蓝牙与 USB 直连同源。
 
 - **文件受控目录与通讯录/短信查询（`t0183`）**：
 

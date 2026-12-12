@@ -1100,7 +1100,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
-                    android:text="设备名称与分组"
+                    android:text="设备名称"
                     android:textColor="@color/text_primary"
                     android:textSize="14sp"
                     android:textStyle="bold" />
@@ -1120,22 +1120,13 @@
                     android:textColor="@color/text_primary"
                     android:textColorHint="@color/text_muted"
                     android:textSize="14sp" />
-
-                <EditText
-                    android:id="@+id/etDeviceGroup"
+                <TextView
+                    android:id="@+id/tvDeviceIdSmall"
                     android:layout_width="match_parent"
-                    android:layout_height="40dp"
-                    android:layout_marginTop="8dp"
-                    android:background="@drawable/bg_sheet_input"
-                    android:hint="分组编号（可空，最多 32 字符）"
-                    android:importantForAutofill="no"
-                    android:inputType="text"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
-                    android:saveEnabled="false"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="@color/text_muted"
-                    android:textSize="14sp" />
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:textColor="@color/text_muted"
+                    android:textSize="11sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnSaveDeviceIdentity"
@@ -1145,7 +1136,7 @@
                     android:layout_marginTop="8dp"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
-                    android:text="保存名称与分组"
+                    android:text="保存名称"
                     android:textSize="13sp"
                     app:cornerRadius="10dp" />
 

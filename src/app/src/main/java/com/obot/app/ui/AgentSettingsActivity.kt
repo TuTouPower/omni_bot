@@ -492,6 +492,18 @@ class AgentSettingsActivity : AppCompatActivity() {
             val desired = snap.activeWakeWord.takeIf { snap.connected }.orEmpty()
             peripheralStatus.text = buildString {
                 append(snap.linkSummary)
+                val boardForDisplay = snap.boardId.ifBlank {
+                    runCatching {
+                        com.obot.app.agent.resolveBondedBoardId(
+                            snap,
+                            com.obot.app.bridge.BleDeviceDiscovery(this@AgentSettingsActivity)
+                                .bondedCandidates(),
+                        )
+                    }.getOrDefault("")
+                }
+                if (boardForDisplay.isNotBlank()) {
+                    append(" ｜ 板号 $boardForDisplay")
+                }
                 when {
                     snap.blePaired == true -> append(" ｜ 主人已绑定")
                     snap.blePaired == false && snap.pairingWindowOpen == true ->
@@ -960,7 +972,6 @@ class AgentSettingsActivity : AppCompatActivity() {
         val minimalSwitch = findViewById<Switch>(R.id.swMinimalMode)
         val port = findViewById<EditText>(R.id.etApiPort)
         val deviceName = findViewById<EditText>(R.id.etDeviceName)
-        val deviceGroup = findViewById<EditText>(R.id.etDeviceGroup)
         // 展示身份取自已落盘快照：旧快照首次打开时惰性补齐并固定，避免每次重绘都换随机短尾。
         val identity = if (storeReadable) {
             runCatching { store.deviceConfig() }.getOrDefault(currentConfig)
@@ -974,7 +985,7 @@ class AgentSettingsActivity : AppCompatActivity() {
             minimalSwitch.isChecked = currentConfig.minimalMode
             port.setText(currentConfig.apiPort.toString())
             deviceName.setText(identity.deviceName)
-            deviceGroup.setText(currentConfig.deviceGroup)
+            findViewById<TextView>(R.id.tvDeviceIdSmall).text = "device_id: ${identity.deviceId}"
         } finally {
             renderingOpenApi = false
         }
@@ -1035,18 +1046,17 @@ class AgentSettingsActivity : AppCompatActivity() {
     private fun saveDeviceIdentity() {
         val status = findViewById<TextView>(R.id.tvComputerControlStatus)
         val name = findViewById<EditText>(R.id.etDeviceName).text.toString().trim()
-        val group = findViewById<EditText>(R.id.etDeviceGroup).text.toString().trim()
-        com.obot.app.agent.DeviceIdentity.mutationError(name, group)?.let {
+        com.obot.app.agent.DeviceIdentity.mutationError(name)?.let {
             status.text = it
             return
         }
         val base = runCatching { store.deviceConfig() }.getOrDefault(currentConfig)
-        if (!saveOpenApiConfig(base.withDeviceNameAndGroup(name, group))) {
-            status.text = "保存设备名称与分组失败，请重试。"
+        if (!saveOpenApiConfig(base.withDeviceName(name))) {
+            status.text = "保存设备名称失败，请重试。"
             return
         }
         OpenApiServiceHost.refreshDiscovery(store)
-        status.text = "已保存设备名称与分组，局域网广播已刷新。"
+        status.text = "已保存设备名称，局域网广播已刷新。"
         renderComputerControlSheet()
         renderGroupedSummary()
     }

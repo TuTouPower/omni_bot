@@ -2,7 +2,7 @@
 
 欧宝可在手机端开启「电脑控制」，供同一局域网、VPN 或用户自备穿透网络中的其他 Agent 驱动手机。默认关闭；开启后所有触控仍由 ESP32-S3 外设硬件执行，App 不申请无障碍手势权限。
 
-极简面板（standalone 极简模式主页）把设备身份、三项就绪、电脑控制开关与硬急停收敛到一屏首屏：设备名/分组可直接编辑，三项就绪分别提供无障碍开启/一键自愈、电池优化白名单/通知权限、扫码绑板/按 RSSI 选板与内置固件蓝牙升级。该面板没有单聊对话流、端侧 VLM 配置与唤醒词入口；极简模式下 `/v1/tasks*`、`/v1/vlm-profiles*`、`/v1/wake-words*` 统一返回 `501` 与 `error_code=UNSUPPORTED_IN_MINIMAL_MODE`，录音/转录端点在极简模式照常可用，全功能模式下全部可用；`GET /v1/health` 的 `edition` 恒为 `standalone`。观测、原子动作、外设、`/v1/speech` 离线 TTS、设置与运行日志接口照常可用。
+极简面板（standalone 极简模式主页）把设备身份、三项就绪、电脑控制开关与硬急停收敛到一屏首屏：设备名可直接编辑，三项就绪分别提供无障碍开启/一键自愈、电池优化白名单/通知权限、扫码绑板/按 RSSI 选板与内置固件蓝牙升级。该面板没有单聊对话流、端侧 VLM 配置与唤醒词入口；极简模式下 `/v1/tasks*`、`/v1/vlm-profiles*`、`/v1/wake-words*` 统一返回 `501` 与 `error_code=UNSUPPORTED_IN_MINIMAL_MODE`，录音/转录端点在极简模式照常可用，全功能模式下全部可用；`GET /v1/health` 的 `edition` 恒为 `standalone`。观测、原子动作、外设、`/v1/speech` 离线 TTS、设置与运行日志接口照常可用。
 
 ## 开启
 
@@ -10,7 +10,7 @@
 2. 打开「欧宝 → 设置 → 模型与执行 → 电脑控制」；极简面板首屏同样有「局域网电脑控制」开关。
 3. 开启「电脑控制」。App 立即监听 `0.0.0.0:<端口>` 并注册 `_obot._tcp` mDNS 广播。
 4. 按需修改端口（`1024..65535`，默认 `8765`）。端口变更后在弹窗内点「保存端口」。
-5. 按需修改「设备名称」与「分组编号」；也可由局域网电脑经 `PATCH /v1/device` 远程改名编组。
+5. 按需修改「设备名称」；也可由局域网电脑经 `PATCH /v1/device` 远程改名。
 
 关闭开关立即停止监听并注销广播。局域网内**零鉴权**：不校验 `Authorization`，无头或任意头都放行，因此只在受控网络内开启，用完即关。
 
@@ -19,7 +19,7 @@
 电脑控制开启期间手机广播 `_obot._tcp`：
 
 - 实例名 = 设备名称（默认「机型-短尾」，如 `MyPhoneA1B2`）；
-- TXT：`device_id`、`device_name`、`device_group`、`port`、`edition`、`link`（`usb_cdc`/`ble_gatt`/`none`）、`peripheral`（已连/已绑板广播名或 MAC，未绑为 `none`）。
+- TXT：`device_id`、`device_name`、`port`、`edition`、`link`（`usb_cdc`/`ble_gatt`/`none`）、`peripheral`（已连/已绑板硬件 ID（`AI Fei-XXXXXX`）优先，其次广播名或 MAC，未绑为 `none`）。
 
 Mac 侧验证：
 
@@ -32,17 +32,17 @@ curl -s http://<手机IP>:8765/v1/health
 
 ## 设备身份
 
-`GET /v1/health` 返回 `device_id`、`device_name`、`device_group`、`edition`、`busy` 与外设链路概要。`device_id` 首次生成后随加密快照与口令备份往返，老快照首次读取时惰性补齐。
+`GET /v1/health` 返回 `device_id`、`device_name`、`edition`、`busy` 与外设链路概要。`device_id` 首次生成后随加密快照与口令备份往返，老快照首次读取时惰性补齐。
 
-批量编组：
+远程改名：
 
 ```bash
 curl -s -X PATCH -H "Content-Type: application/json" \
-  -d '{"device_name":"#01号机","device_group":"A组"}' \
+  -d '{"device_name":"#01号机"}' \
   http://<手机IP>:8765/v1/device
 ```
 
-名称不能为空且不超过 32 字符；分组可为空但不超过 32 字符。保存后立即落盘并刷新 mDNS 实例名。
+名称不能为空且不超过 32 字符；带 `device_group` 字段的请求回 400（分组已移除）。保存后立即落盘并刷新 mDNS 实例名。板子硬件 ID（`AI Fei-XXXXXX`）见 `GET /v1/peripheral` 的 `board_id` 与 `GET /v1/device` 的 `board_id` 字段，蓝牙与 USB 直连同源。
 
 ## 实时截图与基础查询
 

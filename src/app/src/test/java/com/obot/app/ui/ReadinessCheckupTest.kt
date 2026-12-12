@@ -963,6 +963,37 @@ class ReadinessCheckupTest {
     }
 
     @Test
+    fun `settings peripheral status shows board id when connected`() {
+        val app = RuntimeEnvironment.getApplication()
+        val secrets = InMemorySecretStore()
+        AgentSettingsActivity.secretStoreFactory = { secrets }
+        MainActivity.ttsProbeFactory = { _, _ -> FakeTtsProbe() }
+        LocalAgentStore(app, secrets).saveConfig(
+            testAgentConfig(vlmBaseUrl = "https://vlm.example.com", vlmApiKey = "k", vlmModel = "m", hidToken = "tok"),
+        )
+        val controller = Robolectric.buildActivity(AgentSettingsActivity::class.java).setup()
+        shadowOf(Looper.getMainLooper()).idle()
+        val activity = controller.get()
+
+        StandaloneAgentHost.installTestPeripheralSnapshot(
+            PeripheralStatusSnapshot(
+                connected = true,
+                transport = com.obot.app.bridge.ControlTransport.USB_CDC,
+                linkSummary = "USB 有线直连",
+                mode = HidMode.USB_ABS,
+                hidReady = true,
+                boardId = "AI Fei-84C7BB",
+            ),
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+        val statusText = activity.findViewById<TextView>(R.id.tvPeripheralStatus).text.toString()
+        assertTrue("设置页外设行须回读板号，实际=$statusText", statusText.contains("板号 AI Fei-84C7BB"))
+
+        controller.pause().stop().destroy()
+        AgentSettingsActivity.secretStoreFactory = null
+    }
+
+    @Test
     fun `settings peripheral group shows unified mic suffix and micless wake row copy`() {
         val app = RuntimeEnvironment.getApplication()
         val secrets = InMemorySecretStore()

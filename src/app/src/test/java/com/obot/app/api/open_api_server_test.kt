@@ -153,7 +153,6 @@ class OpenApiServerTest {
         override fun clearHistory() { historyCleared = true }
 
         var deviceName = "Pixel-1234"
-        var deviceGroup = ""
         var beforeDeviceCommit: (() -> Unit)? = null
 
         override fun currentConfig(): AgentConfig =
@@ -174,7 +173,6 @@ class OpenApiServerTest {
         override fun deviceJson(): JSONObject = JSONObject()
             .put(OpenApiController.DEVICE_ID, "dev-fixture")
             .put(OpenApiController.DEVICE_NAME, deviceName)
-            .put(OpenApiController.DEVICE_GROUP, deviceGroup)
             .put(OpenApiController.DEVICE_EDITION, "standalone")
 
         override fun saveDeviceIdentity(transform: (AgentConfig) -> AgentConfig?): AgentConfig? {
@@ -187,7 +185,6 @@ class OpenApiServerTest {
             val updated = transform(current) ?: return null
             saved = updated
             deviceName = updated.deviceName
-            deviceGroup = updated.deviceGroup
             return updated
         }
 
@@ -574,7 +571,7 @@ class OpenApiServerTest {
         val body = JSONObject(request(port, "GET", "/v1/health").second)
         assertEquals("dev-fixture", body.getString("device_id"))
         assertEquals("Pixel-1234", body.getString("device_name"))
-        assertEquals("", body.getString("device_group"))
+        assertFalse("device_group 已随 t0181 移除", body.has("device_group"))
         assertEquals("standalone", body.getString("edition"))
         assertEquals("usb_cdc", body.getString("peripheral_link"))
         assertTrue(body.getBoolean("peripheral_connected"))
@@ -582,19 +579,28 @@ class OpenApiServerTest {
     }
 
     @Test
-    fun `device patch updates name and group and rejects invalid input`() {
+    fun `device patch updates name only and rejects group field and invalid input`() {
         val runtime = FakeRuntime()
         val (port, _) = startServer(runtime)
-        val patched = rawRequest(port, "PATCH", "/v1/device", """{"device_name":"#01号机","device_group":"A"}""")
+        val patched = rawRequest(port, "PATCH", "/v1/device", """{"device_name":"#01号机"}""")
         assertEquals(200, patched.first)
         val device = JSONObject(patched.second).getJSONObject("device")
         assertEquals("#01号机", device.getString("device_name"))
-        assertEquals("A", device.getString("device_group"))
+        assertFalse("device_group 已移除不得回显", device.has("device_group"))
         assertEquals("#01号机", runtime.deviceName)
-        assertEquals("A", runtime.saved!!.deviceGroup)
+        assertEquals("#01号机", runtime.saved!!.deviceName)
+
+        // 带 device_group 的请求整体拒绝且不改名（零兼容，t0181）。
+        val withGroup = rawRequest(
+            port, "PATCH", "/v1/device", """{"device_name":"不应落盘","device_group":"A"}""",
+        )
+        assertEquals(400, withGroup.first)
+        assertEquals("#01号机", runtime.deviceName)
+        assertEquals("#01号机", runtime.saved!!.deviceName)
 
         val reread = JSONObject(request(port, "GET", "/v1/device").second).getJSONObject("device")
         assertEquals("#01号机", reread.getString("device_name"))
+        assertFalse(reread.has("device_group"))
 
         assertEquals(400, rawRequest(port, "PATCH", "/v1/device", """{"device_name":"   "}""").first)
         assertEquals(
@@ -610,19 +616,13 @@ class OpenApiServerTest {
             """{"device_name":{"a":1}}""",
             """{"device_name":["a"]}""",
             """{"device_name":true}""",
-            """{"device_group":null}""",
-            """{"device_group":1}""",
-            """{"device_group":{"a":1}}""",
-            """{"device_group":["a"]}""",
-            """{"device_group":false}""",
+            """{"device_group":"A"}""",
         ).forEach { payload ->
             val status = rawRequest(port, "PATCH", "/v1/device", payload).first
             assertEquals("负载 $payload 必须 400", 400, status)
         }
         assertEquals("非字符串值的请求不得改写设备名", "#01号机", runtime.deviceName)
-        assertEquals("非字符串值的请求不得改写分组", "A", runtime.deviceGroup)
         assertEquals("#01号机", runtime.saved!!.deviceName)
-        assertEquals("A", runtime.saved!!.deviceGroup)
         assertEquals(
             "#01号机",
             JSONObject(request(port, "GET", "/v1/device").second).getJSONObject("device").getString("device_name"),
@@ -633,27 +633,23 @@ class OpenApiServerTest {
     }
 
     @Test
-    fun `device patch writes only supplied fields and cannot roll back a concurrent group write`() {
+    fun `device patch writes only supplied name and cannot roll back a concurrent port write`() {
         val runtime = FakeRuntime()
-        runtime.saved = testAgentConfig().copy(apiEnabled = true, deviceName = "N0", deviceGroup = "G0")
+        runtime.saved = testAgentConfig().copy(apiEnabled = true, deviceName = "N0", apiPort = 18765)
         runtime.deviceName = "N0"
-        runtime.deviceGroup = "G0"
-        // 模拟 T2 `{"device_group":"G1"}` 在 T1 的提交窗口内先落盘：
-        // T1 只提交 device_name，缺省分组必须取锁内最新值（G1），不得写回旧值 G0。
+        // 模拟并发端点在提交窗口内先写入 apiPort：T1 只改名不得把端口回滚成旧值。
         runtime.beforeDeviceCommit = {
-            runtime.saved = runtime.saved!!.copy(deviceGroup = "G1")
-            runtime.deviceGroup = "G1"
+            runtime.saved = runtime.saved!!.copy(apiPort = 18766)
         }
         val (port, _) = startServer(runtime)
         val patched = rawRequest(port, "PATCH", "/v1/device", """{"device_name":"#01号机"}""")
         assertEquals(200, patched.first)
         assertEquals("#01号机", runtime.saved!!.deviceName)
-        assertEquals("并发写入的分组不得被单字段改名回滚", "G1", runtime.saved!!.deviceGroup)
+        assertEquals("并发写入的端口不得被单字段改名回滚", 18766, runtime.saved!!.apiPort)
 
         val reread = JSONObject(request(port, "GET", "/v1/device").second).getJSONObject("device")
         assertEquals("#01号机", reread.getString("device_name"))
-        assertEquals("G1", reread.getString("device_group"))
-        assertEquals("G1", JSONObject(request(port, "GET", "/v1/health").second).getString("device_group"))
+        assertFalse(reread.has("device_group"))
     }
 
     @Test

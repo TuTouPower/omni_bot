@@ -591,7 +591,7 @@ internal object StandaloneAgentHost {
             pollCurrentSnapshot = {
                 val liveClient = synchronized(lock) { activeClient() }
                 if (liveClient?.connected == true) {
-                    updatePeripheral { buildConnectedPeripheralSnapshot(liveClient) }
+                    updatePeripheral { cur -> mergeRefreshedSnapshot(cur, buildConnectedPeripheralSnapshot(liveClient)) }
                 } else {
                     peripheralFlow.value
                 }
@@ -3529,7 +3529,7 @@ internal object StandaloneAgentHost {
                             if (!canApplyReconnectedRefresh(session === origin, origin.client.connected)) {
                                 false
                             } else {
-                                updatePeripheral { refreshed }
+                                updatePeripheral { cur -> mergeRefreshedSnapshot(cur, refreshed) }
                                 true
                             }
                         }
@@ -3606,13 +3606,29 @@ internal object StandaloneAgentHost {
             agentStore.loadConfig().riskGuardEnabled
         }
 
+        val snapshot = buildConnectedPeripheralSnapshot(client, kind)
         return updatePeripheral {
-            buildConnectedPeripheralSnapshot(client, kind).copy(
+            snapshot.copy(
                 deviceAddress = identity?.address.orEmpty(),
                 deviceName = identity?.name.orEmpty(),
+                boardId = snapshot.boardId.ifBlank {
+                    identity?.name?.takeIf { it.startsWith("AI Fei-") }.orEmpty()
+                },
             )
         }
     }
+
+    /** 刷新快照合并：新快照缺失的板号/设备名/地址保留当前会话已知值（同会话不倒退）。 */
+    private fun mergeRefreshedSnapshot(
+        cur: PeripheralStatusSnapshot,
+        refreshed: PeripheralStatusSnapshot,
+    ): PeripheralStatusSnapshot = refreshed.copy(
+        boardId = refreshed.boardId.ifBlank {
+            cur.boardId.ifBlank { cur.deviceName.takeIf { it.startsWith("AI Fei-") }.orEmpty() }
+        },
+        deviceName = refreshed.deviceName.ifBlank { cur.deviceName },
+        deviceAddress = refreshed.deviceAddress.ifBlank { cur.deviceAddress },
+    )
 
     internal fun buildConnectedPeripheralSnapshot(
         client: BleHidClient,
@@ -3673,6 +3689,7 @@ internal object StandaloneAgentHost {
             otaRollbackDetected = otaInfo?.rollbackDetected ?: false,
             otaLastInvalidSlot = otaInfo?.lastInvalidSlot,
             transport = status?.transport ?: kind,
+            boardId = status?.boardId.orEmpty(),
         )
     }
 
@@ -3722,6 +3739,7 @@ internal object StandaloneAgentHost {
                     pairingWindowOpen = parsed.pairingWindowOpen ?: cur.pairingWindowOpen,
                     pairingWindowRemainingSec = parsed.pairingWindowRemainingSec ?: cur.pairingWindowRemainingSec,
                     transport = parsed.transport ?: cur.transport,
+                    boardId = parsed.boardId.ifBlank { cur.boardId },
                     lastError = clearedErr,
                 )
             }

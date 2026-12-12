@@ -58,7 +58,7 @@ class LocalAgentStoreTest {
                 // 上一轮已判定为串行，屏障处于破损状态，直接放行。
             }
         }
-        store.saveConfig(store.deviceConfig().copy(deviceName = "N0", deviceGroup = "G0"))
+        store.saveConfig(store.deviceConfig().copy(deviceName = "N0", apiPort = 18000))
 
         val rounds = 4
         val start = CountDownLatch(1)
@@ -69,8 +69,8 @@ class LocalAgentStoreTest {
             if (snapshot.deviceName != "#${round + 1}号机") {
                 failures += "第 ${round + 1} 轮改名被回滚：${snapshot.deviceName}"
             }
-            if (snapshot.deviceGroup != "G${round + 1}") {
-                failures += "第 ${round + 1} 轮编组被回滚：${snapshot.deviceGroup}"
+            if (snapshot.apiPort != 18000 + round + 1) {
+                failures += "第 ${round + 1} 轮端口被回滚：${snapshot.apiPort}"
             }
         }
 
@@ -88,7 +88,7 @@ class LocalAgentStoreTest {
             val regroup = pool.submit {
                 start.await()
                 repeat(rounds) { round ->
-                    store.updateConfig { it.copy(deviceGroup = "G${round + 1}") }
+                    store.updateConfig { it.copy(apiPort = 18000 + round + 1) }
                     roundSync.await()
                     verify(round)
                     roundSync.await()
@@ -104,7 +104,7 @@ class LocalAgentStoreTest {
         assertTrue(failures.joinToString(), failures.isEmpty())
         val final = store.loadConfig()
         assertEquals("#${rounds}号机", final.deviceName)
-        assertEquals("G$rounds", final.deviceGroup)
+        assertEquals(18000 + rounds, final.apiPort)
     }
 
     @Test
@@ -112,16 +112,15 @@ class LocalAgentStoreTest {
         val context = RuntimeEnvironment.getApplication()
         val store = LocalAgentStore(context, FakeSecrets())
         store.saveConfig(store.deviceConfig().copy(deviceName = "A", riskGuardEnabled = true, apiPort = 19000))
-        // 模拟并发端点先写入的风险开关，随后另一端点只改分组：不得把开关回滚成旧值。
+        // 模拟并发端点先写入的风险开关，随后另一端点只改名称：不得把开关回滚成旧值。
         store.saveConfig(store.loadConfig().copy(riskGuardEnabled = false))
 
-        val updated = store.updateConfig { it.copy(deviceGroup = "G") }
+        val updated = store.updateConfig { it.copy(deviceName = "B") }
         assertNotNull(updated)
-        assertEquals("G", updated!!.deviceGroup)
-        assertEquals("A", updated.deviceName)
+        assertEquals("B", updated!!.deviceName)
         assertEquals(19000, updated.apiPort)
-        assertFalse("只改分组的更新不得回滚已写入的风险开关", store.loadConfig().riskGuardEnabled)
-        assertEquals("G", store.loadConfig().deviceGroup)
+        assertFalse("只改名称的更新不得回滚已写入的风险开关", store.loadConfig().riskGuardEnabled)
+        assertEquals("B", store.loadConfig().deviceName)
 
         // transform 返回 null：参数不合法，必须放弃写入。
         val before = store.loadConfig()

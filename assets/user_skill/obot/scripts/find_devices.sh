@@ -38,16 +38,15 @@ json_field_bool() {
 emit_device() {
   # $1=body $2=base_url $3=source -> one-line JSON object on stdout
   local body="$1" base="$2" source="$3"
-  local dev_id dev_name dev_group edition busy link board
+  local dev_id dev_name edition busy link board
   dev_id=$(json_field_str "$body" "device_id")
   dev_name=$(json_field_str "$body" "device_name")
-  dev_group=$(json_field_str "$body" "device_group")
   edition=$(json_field_str "$body" "edition")
   busy=$(json_field_bool "$body" "busy")
   link=$(json_field_str "$body" "peripheral_link")
   board=$(json_field_str "$body" "board_name")
-  printf '{"device_id":"%s","device_name":"%s","device_group":"%s","base_url":"%s","edition":"%s","busy":%s,"peripheral_link":"%s","board_name":"%s","discovery_source":"%s"}\n' \
-    "$(json_escape "$dev_id")" "$(json_escape "$dev_name")" "$(json_escape "$dev_group")" \
+  printf '{"device_id":"%s","device_name":"%s","base_url":"%s","edition":"%s","busy":%s,"peripheral_link":"%s","board_name":"%s","discovery_source":"%s"}\n' \
+    "$(json_escape "$dev_id")" "$(json_escape "$dev_name")" \
     "$(json_escape "$base")" "$(json_escape "$edition")" "${busy:-false}" \
     "$(json_escape "$link")" "$(json_escape "$board")" "$source"
 }
@@ -169,8 +168,8 @@ merge_results() {
 if [ "$SIMULATE" = "1" ]; then
   cat <<'JSON'
 [
-  {"device_id":"sample-device-001","device_name":"MEIZU20-0001","device_group":"A","base_url":"http://192.168.1.101:8765","edition":"standalone","busy":false,"peripheral_link":"ble_gatt","board_name":"AI Fei-5B1249","discovery_source":"simulate"},
-  {"device_id":"sample-device-002","device_name":"MEIZU20-0002","device_group":"A","base_url":"http://192.168.1.102:8765","edition":"standalone","busy":true,"peripheral_link":"usb_cdc","board_name":"AI Fei-5B1250","discovery_source":"simulate"}
+  {"device_id":"sample-device-001","device_name":"MEIZU20-0001","base_url":"http://192.168.1.101:8765","edition":"standalone","busy":false,"peripheral_link":"ble_gatt","board_name":"AI Fei-5B1249","discovery_source":"simulate"},
+  {"device_id":"sample-device-002","device_name":"MEIZU20-0002","base_url":"http://192.168.1.102:8765","edition":"standalone","busy":true,"peripheral_link":"usb_cdc","board_name":"AI Fei-5B1250","discovery_source":"simulate"}
 ]
 JSON
   exit 0

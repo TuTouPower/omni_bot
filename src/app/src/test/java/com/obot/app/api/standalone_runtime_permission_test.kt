@@ -143,6 +143,84 @@ class StandaloneRuntimePermissionTest {
     }
 
     @Test
+    fun `peripheral and device endpoints expose board id from snapshot and bonded fallback`() {
+        val app = RuntimeEnvironment.getApplication()
+        try {
+            com.obot.app.agent.StandaloneAgentHost.installTestPeripheralSnapshot(
+                com.obot.app.agent.PeripheralStatusSnapshot(
+                    connected = true,
+                    boardId = "AI Fei-84C7BB",
+                    linkSummary = "USB 有线直连",
+                ),
+            )
+            assertEquals("AI Fei-84C7BB", runtime().peripheralJson().getString("board_id"))
+            assertEquals("AI Fei-84C7BB", runtime().deviceJson().getString("board_id"))
+
+            // 已绑未连：快照无板号时回退已绑候选广播名（冷启同源），经生产同步路径置上下文。
+            com.obot.app.agent.StandaloneAgentHost.installTestPeripheralSnapshot(
+                com.obot.app.agent.PeripheralStatusSnapshot(connected = false),
+            )
+            shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+            val adapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
+            val bonded = adapter.getRemoteDevice("AA:BB:CC:DD:EE:FF")
+            shadowOf(bonded).setName("AI Fei-112233")
+            shadowOf(adapter).setBondedDevices(setOf(bonded))
+            val store = com.obot.app.agent.LocalAgentStore(app, com.obot.app.agent.InMemorySecretStore())
+            store.saveConfig(
+                com.obot.app.agent.testAgentConfig().copy(apiEnabled = true, apiPort = 18765),
+            )
+            val previousProbe = OpenApiServiceHost.accessibilityBoundProbe
+            OpenApiServiceHost.accessibilityBoundProbe = { true }
+            try {
+                OpenApiServiceHost.sync(app, store)
+                assertEquals("AI Fei-112233", runtime().peripheralJson().getString("board_id"))
+                assertEquals("AI Fei-112233", runtime().deviceJson().getString("board_id"))
+            } finally {
+                OpenApiServiceHost.stop()
+                OpenApiServiceHost.accessibilityBoundProbe = previousProbe
+            }
+        } finally {
+            com.obot.app.agent.StandaloneAgentHost.resetForTest()
+        }
+    }
+
+    @Test
+    fun `discovery identity prefers retained snapshot board over first bonded candidate`() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+        val adapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
+        val devA = adapter.getRemoteDevice("AA:BB:CC:DD:EE:FF")
+        shadowOf(devA).setName("AI Fei-AAAA11")
+        val devB = adapter.getRemoteDevice("11:22:33:44:55:66")
+        shadowOf(devB).setName("AI Fei-BBBB22")
+        shadowOf(adapter).setBondedDevices(setOf(devA, devB))
+        com.obot.app.agent.StandaloneAgentHost.installTestPeripheralSnapshot(
+            com.obot.app.agent.PeripheralStatusSnapshot(
+                connected = false,
+                boardId = "AI Fei-BBBB22",
+                deviceAddress = "11:22:33:44:55:66",
+            ),
+        )
+        val store = com.obot.app.agent.LocalAgentStore(app, com.obot.app.agent.InMemorySecretStore())
+        store.saveConfig(
+            com.obot.app.agent.testAgentConfig().copy(apiEnabled = true, apiPort = 18765),
+        )
+        val previousProbe = OpenApiServiceHost.accessibilityBoundProbe
+        OpenApiServiceHost.accessibilityBoundProbe = { true }
+        try {
+            OpenApiServiceHost.sync(app, store)
+            assertEquals(
+                "AI Fei-BBBB22",
+                OpenApiServiceHost.discoveryIdentity(store)?.peripheral,
+            )
+        } finally {
+            OpenApiServiceHost.stop()
+            OpenApiServiceHost.accessibilityBoundProbe = previousProbe
+            com.obot.app.agent.StandaloneAgentHost.resetForTest()
+        }
+    }
+
+    @Test
     fun `notifications list without listener access is missing`() {
         val outcome = runtime().notificationsList(null, null, 10)
         assertEquals(ApiNotificationsResult.Missing("notification_listener"), outcome)

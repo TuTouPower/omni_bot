@@ -21,6 +21,7 @@ data class HidStatus(
     val pairingWindowRemainingSec: Int? = null,
     val micState: HidMicState = HidMicState.UNKNOWN,
     val transport: ControlTransport? = null,
+    val boardId: String = "",
 )
 
 interface HidTransport {

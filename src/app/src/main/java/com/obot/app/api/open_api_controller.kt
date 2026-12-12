@@ -241,7 +241,6 @@ internal class OpenApiController(
                 .put("busy", gate.isBusy() || runtime.isExecutionBusy())
                 .put("device_id", device.optString(DEVICE_ID))
                 .put("device_name", device.optString(DEVICE_NAME))
-                .put("device_group", device.optString(DEVICE_GROUP))
                 .put("edition", EDITION_STANDALONE)
                 .put("peripheral_link", peripheral.optString("transport", LanDiscoveryTxt.LINK_NONE))
                 .put("peripheral_connected", peripheral.optBoolean("connected", false))
@@ -254,13 +253,16 @@ internal class OpenApiController(
             "GET" -> ApiHttpResponse.ok(JSONObject().put("ok", true).put("device", runtime.deviceJson()))
             "PATCH" -> {
                 val body = request.bodyJson()
-                if (!body.has("device_name") && !body.has("device_group")) {
-                    throw ApiBadRequest("至少需要提供 device_name 或 device_group")
+                if (body.has("device_group")) {
+                    throw ApiBadRequest("未知字段：device_group")
+                }
+                if (!body.has("device_name")) {
+                    throw ApiBadRequest("至少需要提供 device_name")
                 }
                 // 与 /v1/settings 的 risk_guard_enabled 同强度：字段出现时必须是 JSON 字符串。
                 // JSON null/数字/对象/数组/布尔经 optString 会变成 "null"/"1"/"{...}" 文本，
                 // 一旦落盘就成为 mDNS 实例名与 TXT，客户端误用不得污染持久身份。
-                listOf(DEVICE_NAME, DEVICE_GROUP).forEach { key ->
+                listOf(DEVICE_NAME).forEach { key ->
                     if (body.has(key) && body.opt(key) !is String) {
                         throw ApiBadRequest("$key 必须是字符串")
                     }
@@ -269,16 +271,15 @@ internal class OpenApiController(
                 // 否则并发两个单字段 PATCH 会各自把对方的字段写回旧值。
                 var rejection: String? = null
                 runtime.saveDeviceIdentity { config ->
-                    val name = if (body.has("device_name")) body.optString("device_name") else config.deviceName
-                    val group = if (body.has("device_group")) body.optString("device_group") else config.deviceGroup
-                    DeviceIdentity.mutationError(name, group)?.let { error ->
+                    val name = body.optString("device_name")
+                    DeviceIdentity.mutationError(name)?.let { error ->
                         rejection = error
                         return@saveDeviceIdentity null
                     }
-                    config.withDeviceNameAndGroup(name.trim(), group.trim())
+                    config.withDeviceName(name.trim())
                 } ?: return ApiHttpResponse.error(
                     if (rejection != null) 400 else 500,
-                    rejection ?: "保存设备名称与分组失败",
+                    rejection ?: "保存设备名称失败",
                 )
                 ApiHttpResponse.ok(JSONObject().put("ok", true).put("device", runtime.deviceJson()))
             }
@@ -1598,7 +1599,6 @@ internal class OpenApiController(
         .put("voice_source_mode", config.voiceSourceMode.name)
         .put("device_id", config.deviceId)
         .put("device_name", config.deviceName)
-        .put("device_group", config.deviceGroup)
 
     private fun profileJson(profile: VlmProfile): JSONObject = JSONObject()
         .put("id", profile.id)
@@ -1670,7 +1670,6 @@ internal class OpenApiController(
         const val MAX_TASKS = 100
         const val DEVICE_ID = "device_id"
         const val DEVICE_NAME = "device_name"
-        const val DEVICE_GROUP = "device_group"
         const val DEVICE_EDITION = "edition"
 
         /** bridge 变体已删除（t0182），构建变体恒为 standalone。 */
@@ -1685,7 +1684,7 @@ internal class OpenApiController(
             ApiRouteSpec(setOf("GET"), "/v1/health"),
             ApiRouteSpec(
                 setOf("GET", "PATCH"), "/v1/device",
-                listOf("device_name", "device_group"),
+                listOf("device_name"),
             ),
             ApiRouteSpec(setOf("GET", "POST"), "/v1/tasks", listOf("goal"), successStatus = 202),
             ApiRouteSpec(setOf("GET"), "/v1/tasks/current"),

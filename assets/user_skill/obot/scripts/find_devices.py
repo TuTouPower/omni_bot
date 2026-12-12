@@ -2,7 +2,7 @@
 """零依赖发现欧宝设备：mDNS (_obot._tcp) + 同网段 /24 HTTP 探活双通道合并。
 
 仅使用 Python 标准库。输出严格同构 JSON 数组（字段：device_id, device_name,
-device_group, base_url, edition, busy, peripheral_link, board_name,
+base_url, edition, busy, peripheral_link, board_name,
 discovery_source），合并结果写入 ~/.obot/devices.json（按 device_id 去重）。
 用法: find_devices.py [--simulate] [--subnet 192.168.1.0/24] [--port 8765]
                       [--timeout-ms 450] [--cache PATH]
@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 SERVICE = b"_obot._tcp.local"
 FIELDS = [
-    "device_id", "device_name", "device_group", "base_url", "edition",
+    "device_id", "device_name", "base_url", "edition",
     "busy", "peripheral_link", "board_name", "discovery_source",
 ]
 
@@ -137,7 +137,6 @@ def device_from_health(health: dict, base_url: str, source: str) -> dict:
     device = {
         "device_id": str(health.get("device_id") or ""),
         "device_name": str(health.get("device_name") or ""),
-        "device_group": str(health.get("device_group") or ""),
         "base_url": base_url,
         "edition": str(health.get("edition") or ""),
         "busy": bool(health.get("busy")),
@@ -198,7 +197,6 @@ def simulate() -> list[dict]:
         {
             "device_id": "sample-device-001",
             "device_name": "MEIZU20-0001",
-            "device_group": "A",
             "base_url": "http://192.168.1.101:8765",
             "edition": "standalone",
             "busy": False,
@@ -209,7 +207,6 @@ def simulate() -> list[dict]:
         {
             "device_id": "sample-device-002",
             "device_name": "MEIZU20-0002",
-            "device_group": "A",
             "base_url": "http://192.168.1.102:8765",
             "edition": "standalone",
             "busy": True,

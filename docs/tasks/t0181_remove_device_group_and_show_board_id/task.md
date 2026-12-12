@@ -38,13 +38,13 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：生产代码、UI 布局、配置存档、OpenAPI 回执、mDNS TXT、用户侧 Skill 与发现脚本中不再出现 `device_group` 标识与分组入口（历史 task/review 归档与模板仓内容除外）。
-- [ ] AC-0002：`PATCH /v1/device` 只接受 `device_name`：仅含 `device_group` 或同时含有该字段的请求被拒绝且设备名称不被改动，设备名称的长度与控制字符校验语义保持不变。
-- [ ] AC-0003：极简首屏与设置页只展示设备名称编辑与保存；`device_id` 在极简首屏不出现、仅在设置页以小字保留；接口与 mDNS 记录仍携带 `device_id` 与 `device_name`。
-- [ ] AC-0004：固件 `status` 回执含 `AI Fei-XXXXXX` 形式的板号且与蓝牙广播名一致，板端不发生自定义别名 NVS 写入。
-- [ ] AC-0005：蓝牙已连、蓝牙已绑未连与 USB 直连三种形态下，极简面板、全功能界面、`GET /v1/peripheral`、`GET /v1/device` 与 mDNS `peripheral` 均能回读当前板子的同一硬件 ID，USB 直连不再缺失板号。
-- [ ] AC-0006：发现脚本三端输出不再含 `device_group` 键且 `--simulate` 契约自检通过，用户侧 Skill 契约测试与新行为一致。
-- [ ] AC-0007：设备名称的局域网改名与 mDNS 刷新、`health` 身份字段的既有语义不回归（固件 `status` 新字段与 Android 严格解析兼容）。
+- [x] AC-0001：生产代码、UI 布局、配置存档、OpenAPI 回执、mDNS TXT、用户侧 Skill 与发现脚本中不再出现 `device_group` 标识与分组入口（历史 task/review 归档与模板仓内容除外）。
+- [x] AC-0002：`PATCH /v1/device` 只接受 `device_name`：仅含 `device_group` 或同时含有该字段的请求被拒绝且设备名称不被改动，设备名称的长度与控制字符校验语义保持不变。
+- [x] AC-0003：极简首屏与设置页只展示设备名称编辑与保存；`device_id` 在极简首屏不出现、仅在设置页以小字保留；接口与 mDNS 记录仍携带 `device_id` 与 `device_name`。
+- [x] AC-0004：固件 `status` 回执含 `AI Fei-XXXXXX` 形式的板号且与蓝牙广播名一致，板端不发生自定义别名 NVS 写入。
+- [x] AC-0005：蓝牙已连、蓝牙已绑未连与 USB 直连三种形态下，极简面板、全功能界面、`GET /v1/peripheral`、`GET /v1/device` 与 mDNS `peripheral` 均能回读当前板子的同一硬件 ID，USB 直连不再缺失板号。
+- [x] AC-0006：发现脚本三端输出不再含 `device_group` 键且 `--simulate` 契约自检通过，用户侧 Skill 契约测试与新行为一致。
+- [x] AC-0007：设备名称的局域网改名与 mDNS 刷新、`health` 身份字段的既有语义不回归（固件 `status` 新字段与 Android 严格解析兼容）。
 
 ### 可测试性声明
 
