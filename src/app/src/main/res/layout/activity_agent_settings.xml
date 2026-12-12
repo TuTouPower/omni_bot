@@ -12,7 +12,7 @@
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="48dp"
+            android:layout_height="56dp"
             android:background="@color/app_header"
             android:gravity="center_vertical"
             android:orientation="horizontal"
@@ -27,7 +27,7 @@
                 android:contentDescription="返回"
                 android:padding="7dp"
                 android:scaleType="centerInside"
-                android:src="@drawable/ic_nav_back" />
+                android:src="@drawable/ic_nav_back_on_dark" />
 
             <TextView
                 android:layout_width="0dp"
@@ -35,8 +35,8 @@
                 android:layout_marginStart="2dp"
                 android:layout_weight="1"
                 android:text="设置"
-                android:textColor="@color/text_primary"
-                android:textSize="17sp"
+                android:textColor="@color/text_on_header"
+                android:textSize="18sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -72,6 +72,23 @@
 
                 <LinearLayout
                     android:id="@+id/llGroupGuard"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_inset_group"
+                    android:orientation="vertical" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:paddingStart="12dp"
+                    android:paddingBottom="6dp"
+                    android:text="权限与能力"
+                    android:textColor="@color/text_muted"
+                    android:textSize="12sp" />
+
+                <LinearLayout
+                    android:id="@+id/llGroupPermissions"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@drawable/bg_inset_group"
@@ -217,7 +234,7 @@
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="48dp"
+            android:layout_height="56dp"
             android:background="@color/app_header"
             android:gravity="center_vertical"
             android:orientation="horizontal"
@@ -232,7 +249,7 @@
                 android:contentDescription="返回设置"
                 android:padding="7dp"
                 android:scaleType="centerInside"
-                android:src="@drawable/ic_nav_back" />
+                android:src="@drawable/ic_nav_back_on_dark" />
 
             <TextView
                 android:layout_width="0dp"
@@ -240,8 +257,8 @@
                 android:layout_marginStart="2dp"
                 android:layout_weight="1"
                 android:text="离线唤醒词"
-                android:textColor="@color/text_primary"
-                android:textSize="17sp"
+                android:textColor="@color/text_on_header"
+                android:textSize="18sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -249,7 +266,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="0 个"
-                android:textColor="@color/text_muted"
+                android:textColor="@color/text_on_header_secondary"
                 android:textSize="12sp" />
         </LinearLayout>
 
