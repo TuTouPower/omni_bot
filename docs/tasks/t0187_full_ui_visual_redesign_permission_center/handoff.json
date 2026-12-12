@@ -1,0 +1,18 @@
+{
+  "tid": "t0187",
+  "attempt": 1,
+  "execution_id": "3bd9fb10f2f94c02be211dd90cac6ea8",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0187_full_ui_visual_redesign_permission_center",
+  "base_sha": "d3ed449d30d55eb51688bb68fde05d37a4ef82a6",
+  "spec_source_sha": "d3ed449d30d55eb51688bb68fde05d37a4ef82a6",
+  "tests": "`test_cmd` 分片全量通过（`pytest tests/unit` 486 passed/1 skipped、App 与 testapp 单测 + assemble/package/lint 成功、模板契约 416 passed）；Round 1 修复后定向重跑权限中心四类 14 例与 BridgeHome/Standby 既有界面类全绿",
+  "blackbox": "`scripts/build_install_devices.sh` 双机 release 安装（魅族 speed、红米 speed-profile）；魅族极简面板新顶栏/卡片、权限卡逐项状态、通讯录系统弹窗拉起与返回刷新，红米全功能主页与设置页权限分区 11 项均实测，截图入仓 `evidence/`；inset 修复后魅族重装复拍顶栏无遮挡",
+  "review": "full Round 1 双路 PASS（9 条 minor：1 遗留 t0188，其余 8 已修）；Round 2 双路复审 PASS、零新发现",
+  "review_scope": "076617f5df1e27a0",
+  "follow_up_tasks": [
+    "t0188"
+  ],
+  "findings": []
+}

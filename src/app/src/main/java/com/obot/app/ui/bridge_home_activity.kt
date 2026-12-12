@@ -134,6 +134,7 @@ class BridgeHomeActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_bridge_home)
+        findViewById<View>(R.id.llBridgeHeaderBand).applyTopStatusBarInset()
         StandaloneAgentHost.ensureInitialized()
         StandaloneAgentHost.refreshBundledFirmware(applicationContext)
 
@@ -167,6 +168,20 @@ class BridgeHomeActivity : AppCompatActivity() {
             }
         }
         render()
+    }
+
+    /**
+     * 深色顶栏只吃状态栏高度 inset（防标题被状态栏遮挡）：不含 IME/底部，
+     * 避免键盘弹起时顶栏底部多出深色空带。
+     */
+    private fun View.applyTopStatusBarInset() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return
+        val initialTop = paddingTop
+        setOnApplyWindowInsetsListener { view, insets ->
+            val top = insets.getInsets(android.view.WindowInsets.Type.statusBars()).top
+            view.setPadding(paddingLeft, initialTop + top, paddingRight, paddingBottom)
+            insets
+        }
     }
 
     override fun onResume() {
@@ -262,6 +277,11 @@ class BridgeHomeActivity : AppCompatActivity() {
         } else {
             "风险拦截已关闭（risk_guard_enabled=false）：仅保留锁屏禁触控底线。"
         }
+
+        val (grantedPermissions, totalPermissions) =
+            PermissionCenterUi.buildRows(this, findViewById(R.id.llBridgePermissions))
+        findViewById<TextView>(R.id.tvBridgePermissionSummary).text =
+            "已授予 $grantedPermissions/$totalPermissions 项可选权限；未授予不影响取屏与外设执行。"
     }
 
     private fun renderBluetoothPreflight(peripheral: PeripheralStatusSnapshot): BluetoothPreflightState {

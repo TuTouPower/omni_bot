@@ -651,14 +651,14 @@ class MainActivity : AppCompatActivity() {
         val micSuffix = VoiceRoutingPolicy.micBadgeLabel(peripheral.connected, peripheral.micState)
         val label = baseLabel + micSuffix
         val bgRes = when {
-            splitBrain -> R.color.standby_idle_bg
-            online -> R.color.esp_online_bg
-            else -> R.color.esp_offline_bg
+            splitBrain -> R.color.header_badge_warn_bg
+            online -> R.color.header_badge_ready_bg
+            else -> R.color.header_badge_offline_bg
         }
         val fgRes = when {
-            splitBrain -> R.color.standby_idle_fg
-            online -> R.color.esp_online_fg
-            else -> R.color.esp_offline_fg
+            splitBrain -> R.color.header_badge_warn_fg
+            online -> R.color.header_badge_ready_fg
+            else -> R.color.header_badge_offline_fg
         }
         val dotColor = ContextCompat.getColor(
             this,
@@ -685,8 +685,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderTopStandbyBadge(standbyMode: StandbyMode) {
         val style = when (standbyMode) {
-            StandbyMode.STANDALONE -> BadgeStyle("闭眼待命", R.color.esp_online_bg, R.color.esp_online_fg, R.color.brand_emerald)
-            StandbyMode.NONE -> BadgeStyle("开启待命", R.color.standby_idle_bg, R.color.standby_idle_fg, R.color.amber_accent)
+            StandbyMode.STANDALONE -> BadgeStyle("闭眼待命", R.color.header_badge_ready_bg, R.color.header_badge_ready_fg, R.color.brand_emerald)
+            StandbyMode.NONE -> BadgeStyle("开启待命", R.color.header_badge_idle_bg, R.color.header_badge_idle_fg, R.color.amber_accent)
         }
         binding.btnStandbyBadge.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE

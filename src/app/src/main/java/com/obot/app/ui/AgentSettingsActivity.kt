@@ -1249,6 +1249,7 @@ class AgentSettingsActivity : AppCompatActivity() {
         val status = findViewById<TextView>(R.id.tvConfigStatus)
 
         val groupGuard = findViewById<LinearLayout>(R.id.llGroupGuard)
+        val groupPermissions = findViewById<LinearLayout>(R.id.llGroupPermissions)
         val groupPeripheral = findViewById<LinearLayout>(R.id.llGroupPeripheral)
         val groupModel = findViewById<LinearLayout>(R.id.llGroupModel)
         val groupDataRows = findViewById<LinearLayout>(R.id.llGroupDataRows)
@@ -1256,6 +1257,7 @@ class AgentSettingsActivity : AppCompatActivity() {
         groupPeripheral.removeAllViews()
         groupModel.removeAllViews()
         groupDataRows.removeAllViews()
+        PermissionCenterUi.buildRows(this, groupPermissions)
 
         // 1. 运行守护分组
         val checkupInput = ReadinessCollector.collect(
