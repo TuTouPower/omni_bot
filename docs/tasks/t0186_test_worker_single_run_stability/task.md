@@ -25,9 +25,9 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：单次完整 `:app:testStandaloneDebugUnitTest` 调用连续两次构建成功，无 OutOfMemoryError、无测试执行器非零退出。
-- [ ] AC-0002：完整套件用例数与分片合计一致（无用例被过滤/跳过增加），且全部通过。
-- [ ] AC-0003：改动仅限测试任务配置（build.gradle.kts 的 unitTests 段），无生产代码与测试源码变更。
+- [x] AC-0001：单次完整 `:app:testStandaloneDebugUnitTest` 调用连续两次构建成功，无 OutOfMemoryError、无测试执行器非零退出。
+- [x] AC-0002：完整套件用例数与分片合计一致（无用例被过滤/跳过增加），且全部通过。
+- [x] AC-0003：改动仅限测试任务配置（build.gradle.kts 的 unitTests 段），无生产代码与测试源码变更。
 
 ### 可测试性声明
 

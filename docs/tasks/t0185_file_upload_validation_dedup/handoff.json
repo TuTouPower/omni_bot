@@ -1,0 +1,16 @@
+{
+  "tid": "t0185",
+  "attempt": 1,
+  "execution_id": "7e8bb5d3edcd45689e6c81d9ab5366fb",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0185_file_upload_validation_dedup",
+  "base_sha": "379dee1b472e48f255637e8e258a9cb1bd9a2473",
+  "spec_source_sha": "379dee1b472e48f255637e8e258a9cb1bd9a2473",
+  "tests": "`test_cmd` 分片全量通过（`pytest tests/unit` 486 passed、App 单测分片 8 包、assemble/packageStandaloneRelease/lint 通过、模板契约 416 passed），双路径既有上传矩阵不变",
+  "blackbox": "MEIZU 20 干净构建绝对路径安装后经转发验证：App 目录写入回 path 并回读字节一致，坏文件名回 400 `INVALID_FILE_NAME`，公共写入未授回 403 `files_all`；确定性回归 `test_testapp.py` 11/11 通过",
+  "review": "single Round 2 PASS（Round 1 一条 minor 已修并复核消除）",
+  "review_scope": "91b96a75b0129692",
+  "follow_up_tasks": [],
+  "findings": []
+}

@@ -110,6 +110,8 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
+            // 整套单 worker 常驻多 SDK Robolectric 沙箱，默认 512 MiB 易堆溢出（t0186）。
+            it.maxHeapSize = "2048m"
             it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
             it.jvmArgs("-Duser.home=${System.getProperty("user.home")}", "--add-opens", "java.base/java.io=ALL-UNNAMED")
             System.getProperty("obot.screenshot.dir")?.let { dir ->

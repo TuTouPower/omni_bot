@@ -4,16 +4,16 @@ slug: "test_worker_single_run_stability"
 title: "单 worker 整套单测堆溢出修复（测试堆配置）"
 kind: "entry"
 created_at: "2026-12-12T08:55:03+08:00"
-status: "todo"
-delivery_mode: ""
+status: "done"
+delivery_mode: "standard"
 resolution: ""
-branch: ""
+branch: "t0186_test_worker_single_run_stability"
 worktree: ""
 review_level: "single"
 review_limit: "5"
 verify_limit: "5"
-diff_anchor: ""
-spec_source_sha: ""
+diff_anchor: "fcf4637eaa5690a463c4c6e7a98c48a3ec7906f7"
+spec_source_sha: "379dee1b472e48f255637e8e258a9cb1bd9a2473"
 depends_on: ""
 conflicts_with: ""
 note: ""
@@ -29,7 +29,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-12 | 根因判定：整套约 925 项在默认 512 MiB 单 worker 内累计多 SDK Robolectric 沙箱类加载器，堆需求随套件增长越过默认上限后随机点位 OOM（分片各自新 worker 恒绿）；修复限定 `src/app/build.gradle.kts` 的 unitTests 配置，maxHeapSize 2048m，未加 forkEvery（两次整套连跑均通过，无需分片兜底）。
 
 ## Review 处置
 
@@ -48,16 +48,16 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 ### 验收与验证
 
 - task：[`task.md`](task.md)
-- 结果：全部满足 / 未满足
-- 测试：待执行时填写
-- 黑盒：待执行时填写
-- review：待执行时填写
+- 结果：全部满足
+- 测试：单次完整 `:app:testStandaloneDebugUnitTest` 连续两次构建成功（925 项，0 失败/错误/跳过，第二次禁缓存真跑）；assemble/packageStandaloneRelease/lint/testapp 通过
+- 黑盒：无（testing.md 未配置黑盒门禁；本 task 为测试基础设施配置，整套连跑本身即验证）
+- review：single Round 1 PASS（0 finding；reviewer 独立连跑两次整套复验）
 - AC 判定：见 `task.md` 行内打勾
 
 ### 结果摘要
 
-- 待执行时填写；遗留只写引用，不复制正文
+- 测试堆上限 2048m 消除单 worker 整套跑的累积堆溢出，两次整套连跑通过。
 
 ### 长期文档闭环
 
-在 active spec 的 front matter `tasks` 清单中登记当前 tid（`task.py specs --json`）；无长期 spec 变更时写 `- specs_index: not_applicable: 具体原因`。正式 spike 须有 report、现存 finding、采纳结论、后续 tid 或无需后续理由；finish 会检查这些引用。
+- specs_index: not_applicable: 无关联 spec，长期文档仅在 testing.md 日常门禁结论段记 t0186 稳定性结论。
